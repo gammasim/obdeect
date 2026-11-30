@@ -2,15 +2,16 @@
 
 ## Scope
 
-`obdeect` is one project with four components, released together under one version
+`obdeect` is one project with five components, released together under one version
 (tags `vX.Y.Z`). Each component is a portable C++20 core with a thin Python interface:
 
 - `src/stream`: photon-stream format, EventIO to and from CORSIKA and sim_telarray.
 - `src/propagation`: photon propagation through the atmosphere.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
+- `src/camera`: camera response, electronics, local and array triggers, readout (development).
 
-Air-shower generation, electronics, triggers and event writing are out of scope.
+Air-shower generation is out of scope.
 Read the relevant code and tests first. Use the component pages under `docs/<component>/`
 for architecture and science changes.
 
@@ -27,8 +28,9 @@ Per component `src/<c>/`:
 Documentation: the Sphinx sources of all components are the root `docs/` tree (one folder per
 component, plus `docs/user-guide/`); there are no per-component docs folders.
 
-Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.ray_tracing`.
-Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-ray-tracing`.
+Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.ray_tracing`, `.camera`.
+Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-ray-tracing`,
+`obdeect-camera`.
 `pip install obdeect` installs all. CLI: `obdeect <component> <command>`.
 Root `docs/changes/` is the Towncrier input for all components.
 
@@ -81,6 +83,10 @@ Root `docs/changes/` is the Towncrier input for all components.
   types, serialized keys, fixture variables and test call sites together.
   Use `docs/ray-tracing/VALIDATION.md` and `docs/ray-tracing/optical-models.md` for architectural
   or scientific changes.
+- `camera`: Configuration is the versioned native camera model (`docs/camera/model.md`) written
+  by simtools; never fill in camera values in the core. Keep the trigger-path and readout
+  samples of one telescope event from one signal and noise realization. Use sim_telarray only as
+  the reference for parity tests.
 
 ## Changes and validation
 
@@ -98,11 +104,11 @@ Root `docs/changes/` is the Towncrier input for all components.
 Run from the repository root. One combined build covers all components:
 
 ```bash
-# The root pyproject has no dev extra. Editable installs of the four components (-C
+# The root pyproject has no dev extra. Editable installs of the five components (-C
 # editable.rebuild=true rebuilds the C++ on import), then the dev tools:
 python -m pip install "scikit-build-core>=0.11" "setuptools-scm>=8" "nanobind>=3.1"
 python -m pip install --no-build-isolation -C editable.rebuild=true \
-  -e src/stream -e src/propagation -e src/sources -e "src/ray_tracing[plot]"
+  -e src/stream -e src/propagation -e src/sources -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
 cmake -S . -B build
 cmake --build build

@@ -1,0 +1,218 @@
+"""EventIO instrument output: written by the native writer, read back with obdeect.camera.eventio.
+
+The file holds the fixture camera (seven hexagonal pixels, two gains, 40 samples) of two telescopes
+and two array events, written from known inputs. The tests compare what the native reader returns
+with those inputs. One optional cross-check reads the same file with pyeventio (``SimTelFile``); it
+is an external reference and is skipped when pyeventio is not importable, also under
+OBDEECT_REQUIRE_TOOLS=1.
+"""
+
+import numpy as np
+import pytest
+from obdeect.camera import _core, eventio
+
+N_PIXELS = 7
+N_SAMPLES = 40
+FOCAL_LENGTH = 28.0
+TRIGGER_TIMES = {1: 10.0, 2: 12.5}
+START_BIN = {1: 3, 2: 4}
+
+
+def _config():
+    return {
+        "telescopes": [
+            {"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0},
+            {"telescope": 2, "x": 40.0, "y": 0.0, "z": 0.0},
+        ],
+        "groups": [{"telescopes": [1, 2], "multiplicity": 2, "window": 20.0, "hard_stereo": False}],
+        "pointing_azimuth": 0.0,
+        "pointing_zenith": 0.0,
+    }
+
+
+def _samples(telescope):
+    """Pedestal 400 counts; a pulse in pixel 0 that is larger in the high gain (gain 0)."""
+    samples = np.full((2, N_PIXELS, N_SAMPLES), 400, np.uint16)
+    samples[0, 0, 5:10] = 480 + telescope
+    samples[1, 0, 5:10] = 420
+    return samples
+
+
+@pytest.fixture
+def written(tmp_path_factory, model):
+    """The file of the fixture run and the inputs it was written from."""
+    path = tmp_path_factory.mktemp("eventio") / "instrument_output.simtel"
+    config = _config()
+    lit = [
+        {
+            "telescope": t,
+            "triggered": True,
+            "trigger_bits": 2,
+            "trigger_time": TRIGGER_TIMES[t],
+            "time_origin": 0.0,
+            "delay": 0.0,
+        }
+        for t in (1, 2)
+    ]
+    dark = [
+        {"telescope": t, "triggered": False, "trigger_bits": 0, "time_origin": 0.0, "delay": 0.0}
+        for t in (1, 2)
+    ]
+    readouts = [
+        {
+            "telescope": t,
+            "local_count": 0,
+            "start_bin": START_BIN[t],
+            "readout_time": 5.0,
+            "relative_trigger_time": TRIGGER_TIMES[t] - 5.0,
+            "samples": _samples(t),
+        }
+        for t in (1, 2)
+    ]
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "test-target", "test-observer", config)
+        writer.write_telescope(model, 1, FOCAL_LENGTH)
+        writer.write_telescope(model, 2, FOCAL_LENGTH)
+        writer.write_event(1, config, lit, readouts)
+        writer.write_event(2, config, dark, [])
+    finally:
+        writer.close()
+    return path
+
+
+@pytest.fixture
+def data(written):
+    return eventio.read(written)
+
+
+def test_no_objects_skipped_or_unsupported(data):
+    assert data["skipped"] == {}
+    assert data["unsupported"] == {}
+    assert [e["event_id"] for e in data["events"]] == [1, 2]
+    assert sorted(data["telescopes"]) == [1, 2]
+
+
+def test_run_header(data):
+    run = data["run"]
+    assert run["run"] == 11
+    assert run["time"] == 1700000000
+    assert run["run_type"] == -1  # MC run
+    assert run["tracking_mode"] == 0
+    assert list(run["telescope_ids"]) == [1, 2]
+    np.testing.assert_allclose(run["telescope_positions"], [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]])
+    assert run["target"] == "test-target"
+    assert run["observer"] == "test-observer"
+    assert run["direction_altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
+
+
+def test_camera_settings_equal_the_model(data, model):
+    for telescope in (1, 2):
+        camera = data["telescopes"][telescope]["camera"]
+        assert camera["n_pixels"] == N_PIXELS
+        assert camera["focal_length"] == pytest.approx(FOCAL_LENGTH)
+        np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-7)
+        np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-7)
+        np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"])
+        assert np.all(camera["pixel_shape"] == 1)  # hexagon
+        np.testing.assert_allclose(
+            camera["pixel_area"], (model["pixel_size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0), rtol=1e-6
+        )
+
+
+def test_description_blocks(data):
+    for telescope in (1, 2):
+        desc = data["telescopes"][telescope]
+        org = desc["organisation"]
+        assert (org["n_pixels"], org["n_drawers"], org["n_gains"]) == (N_PIXELS, 1, 2)
+        assert org["card"].shape == (N_PIXELS, 2)
+        pixel = desc["pixel_settings"]
+        assert pixel["time_slice"] == pytest.approx(1.0)  # ns, 1 GHz
+        assert pixel["sum_bins"] == N_SAMPLES
+        assert np.all(pixel["hv_dac"] == 0)  # not modelled
+        assert desc["disabled_pixels"]["hv_disabled"].size == 0  # fixture pixels are enabled
+        software = desc["software_settings"]
+        assert software["data_red_mode"] == 0
+        assert software["zero_sup_mode"] == 0
+        assert desc["pointing_correction"]["function_type"] == 0
+        assert desc["pointing_correction"]["n_parameters"] == 0
+        assert desc["drive_settings"]["sign_az"] == pytest.approx(1.0)
+
+
+def test_central_event_and_telescope_events(data):
+    event = data["events"][0]
+    central = event["central"]
+    assert list(central["triggered_telescopes"]) == [1, 2]
+    assert list(central["telescopes_with_data"]) == [1, 2]
+    assert list(central["teltrg_type_mask"]) == [2, 2]  # analog sum (io_hess.h)
+    assert central["trigger_pattern"] == 0b11
+    assert central["data_pattern"] == 0b11
+    np.testing.assert_allclose(central["trigger_times"], [TRIGGER_TIMES[1], TRIGGER_TIMES[2]])
+    assert central["azimuth"] == pytest.approx(0.0)
+    assert central["altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
+    assert central["wavefront_speed"] == pytest.approx(29.9792458, rel=1e-6)
+
+    for telescope in (1, 2):
+        tel = event["telescopes"][telescope]
+        header = tel["header"]
+        assert header["local_count"] == 0
+        assert header["global_count"] == 1
+        assert header["trigger_source"] == 1
+        assert header["start_readout"] == START_BIN[telescope]
+        assert header["readout_time"] == pytest.approx(5.0)
+        assert header["relative_trigger_time"] == pytest.approx(TRIGGER_TIMES[telescope] - 5.0)
+        # The central trigger time is the readout start plus the relative trigger time.
+        assert header["readout_time"] + header["relative_trigger_time"] == pytest.approx(
+            TRIGGER_TIMES[telescope]
+        )
+
+        samples = tel["adc_samples"]["samples"]
+        assert samples.shape == (2, N_PIXELS, N_SAMPLES)
+        assert samples.dtype == np.uint16
+        np.testing.assert_array_equal(samples, _samples(telescope))
+        sums = tel["adc_sums"]["sums"]
+        assert sums.shape == (2, N_PIXELS)
+        np.testing.assert_array_equal(sums, samples.astype(np.int64).sum(axis=-1))
+
+        track = event["tracking"][telescope]
+        assert track["azimuth"] == pytest.approx(0.0)
+        assert track["altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
+
+
+def test_event_without_trigger(data):
+    event = data["events"][1]
+    assert event["central"]["trigger_pattern"] == 0
+    assert event["central"]["data_pattern"] == 0
+    assert len(event["central"]["triggered_telescopes"]) == 0
+    assert event["telescopes"] == {}
+    assert event["tracking"] == {}
+
+
+def test_not_an_eventio_file_is_rejected(tmp_path):
+    path = tmp_path / "garbage.simtel"
+    path.write_bytes(b"not an EventIO file at all")
+    with pytest.raises(RuntimeError, match="EventIO"):
+        eventio.read(path)
+
+
+def test_missing_file_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="cannot open"):
+        eventio.read(tmp_path / "missing.simtel")
+
+
+def test_pyeventio_cross_check(written, data):
+    """Optional: the same file read with pyeventio's SimTelFile (external reference)."""
+    eventio_ref = pytest.importorskip("eventio")
+    with eventio_ref.SimTelFile(str(written)) as sf:
+        events = list(sf)
+        cameras = {t: dict(d)["camera_settings"] for t, d in sf.telescope_descriptions.items()}
+    assert [event["event_id"] for event in events] == [1, 2]
+    first = events[0]
+    for telescope in (1, 2):
+        np.testing.assert_allclose(
+            cameras[telescope]["pixel_x"], data["telescopes"][telescope]["camera"]["pixel_x"]
+        )
+        np.testing.assert_array_equal(
+            first["telescope_events"][telescope]["adc_samples"],
+            data["events"][0]["telescopes"][telescope]["adc_samples"]["samples"],
+        )

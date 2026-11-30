@@ -20,6 +20,7 @@ DISTRIBUTIONS = {
     "propagation": "obdeect-propagation",
     "sources": "obdeect-sources",
     "ray-tracing": "obdeect-ray-tracing",
+    "camera": "obdeect-camera",
 }
 
 

@@ -146,6 +146,7 @@ stream/index
 propagation/index
 sources/index
 ray-tracing/index
+camera/index
 ```
 
 ```{toctree}
