@@ -86,3 +86,12 @@ def test_ray_intersections_cover_nadir_tangent_miss_and_away_direction():
 def test_invalid_geometry_inputs_are_rejected(call):
     with pytest.raises(ValueError):
         call()
+
+
+@pytest.mark.parametrize("z_sign", [-1, 1])
+@pytest.mark.parametrize("x", [0.01, 1e-6])
+def test_near_polar_ecef_height_and_round_trip(x, z_sign):
+    position = (x, 0.0, z_sign * (WGS84_B_M + 400_000.0))
+    latitude, longitude, height = ecef_to_geodetic(position)
+    assert height == pytest.approx(400_000.0, abs=1e-6)
+    assert geodetic_to_ecef(latitude, longitude, height) == pytest.approx(position, abs=1e-6)

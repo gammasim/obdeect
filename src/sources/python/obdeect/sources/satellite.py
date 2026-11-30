@@ -110,6 +110,7 @@ class SatelliteLaser:
         })
         object.__setattr__(self, "position_ecef_m", tuple(map(float, position)))
         object.__setattr__(self, "direction_ecef", tuple(map(float, direction)))
+        emission["axis"] = tuple(direction)
         object.__setattr__(self, "emission", MappingProxyType(emission))
 
 

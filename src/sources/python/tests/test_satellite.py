@@ -90,3 +90,14 @@ def test_satellite_pulse_from_geolocated_sample():
     assert laser.footprint_ecef_m() == pytest.approx((radius, 0, 0), abs=1e-7)
     with pytest.raises(ValueError, match="transverse"):
         SatelliteLaser(laser.position_ecef_m, laser.direction_ecef, {}, (-1, 0, 0))
+
+
+def test_satellite_emission_axis_cannot_be_mutated():
+    laser = SatelliteLaser(
+        (6778137, 0, 0),
+        (-1, 0, 0),
+        {"photons": 1, "spectrum": {"kind": "fixed", "wavelength_nm": 355}},
+    )
+    with pytest.raises(TypeError):
+        laser.emission["axis"][0] = 1
+    assert tuple(laser.emission["axis"]) == laser.direction_ecef

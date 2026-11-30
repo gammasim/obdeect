@@ -72,11 +72,11 @@ def ecef_to_geodetic(position_ecef_m: Sequence[float]) -> tuple[float, float, fl
         for _ in range(5):
             sin_lat = math.sin(latitude)
             n = WGS84_A_M / math.sqrt(1.0 - e2 * sin_lat**2)
-            height = p / math.cos(latitude) - n
-            latitude = math.atan2(z, p * (1.0 - e2 * n / (n + height)))
+            latitude = math.atan2(z + e2 * n * sin_lat, p)
         sin_lat = math.sin(latitude)
         n = WGS84_A_M / math.sqrt(1.0 - e2 * sin_lat**2)
-        height = p / math.cos(latitude) - n
+        cos_lat = math.cos(latitude)
+        height = p * cos_lat + z * sin_lat - n * (1.0 - e2 * sin_lat**2)
     return math.degrees(latitude), math.degrees(longitude), height
 
 
