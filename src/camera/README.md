@@ -18,5 +18,5 @@ Requires Python 3.14 or higher.
 obdeect camera check model.json      # validate a native camera model and print a summary
 ```
 
-Status: development. Scientific parity with sim_telarray is not yet established; see
+Status: development. Scientific parity with the reference simulation is not yet established; see
 `docs/camera/`.

@@ -27,12 +27,12 @@ std::vector<T> pixel_slice(const std::vector<T> &column, const PixelPulses &p, s
 
 int main() {
   return run_checks([] {
-    // FADC phase grid (sim_signal.c:1475-1478): the centre of the 1/40-sample phase bin.
+    // FADC phase grid: the centre of the 1/40-sample phase bin.
     CHECK_NEAR(fadc_phase_time(0.31, 0.0, 1.0), 0.3125, 1e-12); // floor(12.4) = 12
     CHECK_NEAR(fadc_phase_time(0.33, 0.0, 1.0), 0.3375, 1e-12); // floor(13.2) = 13
     // Origin -1, sample 2 ns: (-0.5 + 1) / 2 * 40 = 10 -> phase bin 10 -> -1 + 10.5 * 2 / 40.
     CHECK_NEAR(fadc_phase_time(-0.5, -1.0, 2.0), -0.475, 1e-12);
-    // Discriminator onset (sim_signal.c read_pulse_shape): peak 1 at 4 ns; walking down in 0.25
+    // Discriminator onset (discriminator_shape_onset): peak 1 at 4 ns; walking down in 0.25
     // ns steps the lowest point with |S| >= 1e-3 is 1.25 ns (S = 0.01), so the onset is 1.5 ns.
     const Curve bump{{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, {0.0, 0.0, 0.04, 0.5, 1.0, 0.5, 0.0}};
     CHECK_NEAR(discriminator_shape_onset(bump, 0.25), 1.5, 1e-12);
@@ -62,7 +62,7 @@ int main() {
     // SpeSampler: triangle pdf on [0, 2] has mean 1 and median 1.
     const Curve triangle{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}};
     const SpeSampler tri(triangle);
-    CHECK_NEAR(tri.mean_before_scaling(), 1.0, 1e-3);
+    CHECK_NEAR(tri.mean(), 1.0, 1e-3);
     constexpr int n_draws = 100000;
     double sum = 0.0;
     for (int i = 0; i < n_draws; ++i) {
@@ -71,6 +71,19 @@ int main() {
     CHECK_NEAR(sum / n_draws, 1.0, 1e-3);
     CHECK_NEAR(tri.sample(0.5), 1.0, 1e-3);
     CHECK(tri.sample(0.0) <= tri.sample(0.5));
+    // The values are not rescaled to mean 1: the mean is the mean of the table as the sampler
+    // builds it. Reference
+    // values from the same algorithm in simtools (simtools/camera/native_model_spe.py).
+    const SpeSampler unnormalised(Curve{{0.0, 1.0, 2.0, 3.0, 4.0}, {0.0, 2.0, 1.0, 0.5, 0.0}});
+    CHECK_NEAR(unnormalised.mean(), 1.5714285675, 1e-9);
+    const SpeSampler stepped(
+        Curve{{0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0}, {0.1, 0.9, 1.0, 0.6, 0.3, 0.1, 0.0}});
+    CHECK_NEAR(stepped.mean(), 1.0666666666666669, 1e-9);
+    double unnormalised_sum = 0.0;
+    for (int i = 0; i < n_draws; ++i) {
+      unnormalised_sum += unnormalised.sample((i + 0.5) / n_draws);
+    }
+    CHECK_NEAR(unnormalised_sum / n_draws, unnormalised.mean(), 2e-3);
     CHECK(
         throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0}, {0.0, 0.0}}); }, "positive integral"));
     CHECK(throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0}, {-1.0, 1.0}}); }, "negative"));
@@ -81,13 +94,13 @@ int main() {
     m.spe.amplitude_pdf = delta;
     const SpeSampler delta_sampler(delta);
     const EventKey key{42, 1, 3, 0};
-    // The PE sits on the event's FADC grid origin, which carries the per-event clock phase: the
-    // hand values below are relative to the origin.
-    const double grid0 = fadc_grid_origin(m, key);
+    // Time origin 0: the FADC grid starts at trace_start. The PE sits on the grid origin, and the
+    // hand values below are relative to it.
+    const double grid0 = m.electronics.trace_start;
     const std::uint32_t pe_pixel[] = {0};
     const double pe_time[] = {grid0};
     PixelPulses pulses;
-    build_pulses(m, delta_sampler, pe_pixel, pe_time, 1, key, false, pulses);
+    build_pulses(m, delta_sampler, pe_pixel, pe_time, 1, key, false, 0.0, pulses);
     CHECK(pulses.time.size() == 1);
     CHECK(pulses.offsets.size() == m.pixels.size() + 1);
     CHECK(pulses.offsets[1] == 1 && pulses.offsets[2] == 1);
@@ -101,7 +114,7 @@ int main() {
       CameraModel shifted = m;
       shifted.pixels.time_offset[0] = 24.74;
       PixelPulses shifted_pulses;
-      build_pulses(shifted, delta_sampler, pe_pixel, pe_time, 1, key, false, shifted_pulses);
+      build_pulses(shifted, delta_sampler, pe_pixel, pe_time, 1, key, false, 0.0, shifted_pulses);
       CHECK(shifted_pulses.time.size() == 1);
       CHECK_NEAR(shifted_pulses.time[0], grid0, 1e-12);
     }
@@ -112,7 +125,7 @@ int main() {
     const std::size_t n = m.electronics.n_samples;
     CHECK(samples.size() == m.pixels.size() * n);
     // Sample k is the pulse at the end of its bin (k + 1 ns), minus the PE phase (0.5/40 ns for a
-    // PE at 0 with a 1 ns grid, sim_signal.c:1466-1470).
+    // PE at 0 with a 1 ns grid).
     for (std::size_t k = 0; k < n; ++k) {
       const double t = static_cast<double>(k + 1) - fadc_phase_time(0.0, 0.0, 1.0);
       const double expected =
@@ -130,7 +143,7 @@ int main() {
     CameraModel scaled = m;
     scaled.pixels.gain_scale[0] = 2.0;
     PixelPulses scaled_pulses;
-    build_pulses(scaled, delta_sampler, pe_pixel, pe_time, 1, key, false, scaled_pulses);
+    build_pulses(scaled, delta_sampler, pe_pixel, pe_time, 1, key, false, 0.0, scaled_pulses);
     CHECK_NEAR(scaled_pulses.amplitude[0], 2.0 * amp, 1e-12);
 
     // Saturation: 1000 PEs at the same time in one pixel.
@@ -139,7 +152,7 @@ int main() {
     const SpeSampler sampler(m.spe.amplitude_pdf);
     PixelPulses heavy;
     build_pulses(m, sampler, many_pixel.data(), many_time.data(), many_pixel.size(), key, false,
-                 heavy);
+                 0.0, heavy);
     std::vector<std::uint16_t> high_samples;
     std::vector<std::uint16_t> low_samples;
     digitize(m, heavy, 0, heavy.grid_origin, key, high_samples);
@@ -158,7 +171,7 @@ int main() {
     // Zero light: pedestal only without noise; with noise the mean and RMS match.
     m.electronics.gains[0].noise = 0.0;
     PixelPulses none;
-    build_pulses(m, sampler, nullptr, nullptr, 0, key, false, none);
+    build_pulses(m, sampler, nullptr, nullptr, 0, key, false, 0.0, none);
     digitize(m, none, 0, none.grid_origin, key, samples);
     bool all_pedestal = true;
     for (const std::uint16_t s : samples) {
@@ -185,7 +198,7 @@ int main() {
     CHECK_NEAR(rms, 2.0, 0.1); // 5 % of sigma = 2
 
     // NSB window: the trace and trigger windows [-20, 100) ns, extended before the start by the
-    // longest pulse end (8 ns for the test pulse) and one sample (1 ns), as sim_telarray does.
+    // longest pulse end (8 ns for the test pulse) and one sample (1 ns), .
     CameraModel nsb = camera_fixtures::hex7();
     nsb.spe.amplitude_pdf = triangle;
     for (double &r : nsb.pixels.nsb_rate) {
@@ -193,7 +206,7 @@ int main() {
     }
     nsb.pixels.enabled[3] = 0;
     const SpeSampler nsb_sampler(nsb.spe.amplitude_pdf);
-    const NsbWindow window = nsb_window(nsb);
+    const NsbWindow window = nsb_window(nsb, nsb.electronics.trace_start);
     CHECK_NEAR(nsb_prehistory(nsb), 9.0, 1e-12);
     CHECK_NEAR(window.begin, -29.0, 1e-12);
     // The end is one sample longer than the trace: the event grid may be shifted by half a sample.
@@ -206,14 +219,16 @@ int main() {
     bool times_in_window = true;
     PixelPulses nsb_pulses;
     for (std::uint32_t e = 0; e < n_events; ++e) {
-      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, true, nsb_pulses);
+      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, true, 0.0,
+                   nsb_pulses);
       nsb_count_pixel0 += static_cast<double>(nsb_pulses.offsets[1] - nsb_pulses.offsets[0]);
       nsb_count_disabled += nsb_pulses.offsets[4] - nsb_pulses.offsets[3];
       for (const double t : nsb_pulses.time) {
         times_in_window = times_in_window && t >= window.begin && t < window.end;
         nsb_count_before_trace += t < nsb.electronics.trace_start ? 1.0 : 0.0;
       }
-      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, false, nsb_pulses);
+      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, false, 0.0,
+                   nsb_pulses);
       nsb_count_off += nsb_pulses.time.size();
     }
     // Mean NSB pulses per pixel: rate x window length = 0.1 x 129 ns.
@@ -226,7 +241,7 @@ int main() {
     CHECK(nsb_count_off == 0);
     CHECK(times_in_window);
 
-    // Stationary NSB baseline (sim_telarray REVISED_NSB_HANDLING): with AC coupling every sample
+    // Stationary NSB baseline (NSB pulses start before the trace): with AC coupling every sample
     // of a pixel averages to the pedestal, including the first samples, whose pulses start before
     // the trace. Without AC coupling the mean is pedestal + the expected NSB baseline. Rate 0.5
     // GHz gives a baseline of 10 x 0.5 x area (about 12.5 ADC); the noise is zero, the rounding is
@@ -240,7 +255,8 @@ int main() {
       base.electronics.gains[0].noise = 0.0;
       const SpeSampler base_sampler(base.spe.amplitude_pdf);
       const GainChannel &high = base.electronics.gains[0];
-      const double baseline = nsb_baseline_per_sample(high, pulse_area(high.pulse_shape), 1.0, 0.5);
+      const double baseline =
+          nsb_baseline_per_sample(high, pulse_area(high.pulse_shape), 1.0, 0.5, 1.0);
       CHECK_NEAR(baseline, 10.0 * 0.5 * pulse_area(high.pulse_shape), 1e-9);
       constexpr std::uint32_t n_stat = 4000;
       const std::size_t n = base.electronics.n_samples;
@@ -251,7 +267,7 @@ int main() {
         std::vector<std::uint16_t> samples;
         for (std::uint32_t e = 0; e < n_stat; ++e) {
           const EventKey k{43, e, 3, 0};
-          build_pulses(base, base_sampler, nullptr, nullptr, 0, k, true, pulses);
+          build_pulses(base, base_sampler, nullptr, nullptr, 0, k, true, 0.0, pulses);
           digitize(base, pulses, 0, pulses.grid_origin, k, samples);
           for (std::size_t i = 0; i < n; ++i) {
             mean[i] += static_cast<double>(samples[i]) / n_stat; // pixel 0
@@ -293,8 +309,8 @@ int main() {
     const double time_b[] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
     PixelPulses a;
     PixelPulses b;
-    build_pulses(ordered, sampler, pix_a, time_a, 5, EventKey{9, 4, 1, 0}, true, a);
-    build_pulses(ordered, sampler, pix_b, time_b, 8, EventKey{9, 4, 1, 0}, true, b);
+    build_pulses(ordered, sampler, pix_a, time_a, 5, EventKey{9, 4, 1, 0}, true, 0.0, a);
+    build_pulses(ordered, sampler, pix_b, time_b, 8, EventKey{9, 4, 1, 0}, true, 0.0, b);
     CHECK(pixel_slice(a.time, a, 0) == pixel_slice(b.time, b, 0));
     CHECK(pixel_slice(a.amplitude, a, 0) == pixel_slice(b.amplitude, b, 0));
     CHECK(pixel_slice(a.is_nsb, a, 0) == pixel_slice(b.is_nsb, b, 0));
@@ -302,13 +318,15 @@ int main() {
 
     // Invalid input is rejected.
     const std::uint32_t bad_pixel[] = {99};
-    CHECK(throws_with([&] { build_pulses(ordered, sampler, bad_pixel, time_a, 1, key, false, a); },
-                      "out of range"));
+    CHECK(throws_with(
+        [&] { build_pulses(ordered, sampler, bad_pixel, time_a, 1, key, false, 0.0, a); },
+        "out of range"));
+    double scratch[4] = {};
     CHECK(throws_with(
         [&] {
           digitize(ordered, a, 0, a.grid_origin, key, samples);
           accumulate_pulses(a, 99, ordered.electronics.gains[0].pulse_shape, 1.0, 0.0, 1.0, 4,
-                            nullptr);
+                            scratch);
         },
         "outside the pulses"));
 
@@ -320,7 +338,7 @@ int main() {
       const std::uint32_t one_pixel[] = {2};
       const double one_time[] = {5.0};
       PixelPulses grid_pulses;
-      build_pulses(noisy_grid, sampler, one_pixel, one_time, 1, key, false, grid_pulses);
+      build_pulses(noisy_grid, sampler, one_pixel, one_time, 1, key, false, 0.0, grid_pulses);
       std::vector<std::uint16_t> full;
       std::vector<std::uint16_t> window;
       digitize_samples(noisy_grid, grid_pulses, 0, 0, 120, key, full);
@@ -343,7 +361,7 @@ int main() {
 
     // Trigger-path window before the readout trace (trigger_path_offset < 0): the background covers
     // the window as well, and the pre-history (9 ns) comes before the earlier of the two
-    // (sim_signal.c:1676-1700). With 20 GHz per pixel over the 12 ns before trace_start (-32 to
+    // With 20 GHz per pixel over the 12 ns before trace_start (-32 to
     // -20 ns: 3 ns of trigger offset and 9 ns of pre-history) and 7 pixels, about 1680 background
     // pulses fall before the trace.
     {
@@ -351,10 +369,11 @@ int main() {
       m.pixels.nsb_rate.assign(m.pixels.size(), 20.0);
       m.electronics.trigger_path_offset = -3.0;
       const SpeSampler window_sampler(m.spe.amplitude_pdf);
-      const NsbWindow window = nsb_window(m);
+      const NsbWindow window = nsb_window(m, m.electronics.trace_start);
       CHECK_NEAR(window.begin, -32.0, 1e-12);
       PixelPulses background;
-      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, background);
+      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, 0.0,
+                   background);
       double early = 0.0;
       double earliest = 0.0;
       for (const double t : background.time) {
@@ -366,9 +385,10 @@ int main() {
       CHECK(earliest < -20.0);
       // Without the offset the window starts 9 ns before the trace (-29 ns).
       m.electronics.trigger_path_offset = 0.0;
-      CHECK_NEAR(nsb_window(m).begin, -29.0, 1e-12);
+      CHECK_NEAR(nsb_window(m, m.electronics.trace_start).begin, -29.0, 1e-12);
       PixelPulses none_early;
-      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, none_early);
+      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, 0.0,
+                   none_early);
       double earliest_no_offset = 0.0;
       for (const double t : none_early.time) {
         earliest_no_offset = std::min(earliest_no_offset, t);
@@ -387,7 +407,7 @@ int main() {
       CHECK_NEAR(pixel_nsb_rate(m, 1), 0.0, 1e-12);
     }
 
-    // Zenith auto-scale (sim_config.c:4036-4045): LSTN-01 coefficients [0.84, 0.29] at 20 deg give
+    // Zenith auto-scale: LSTN-01 coefficients [0.84, 0.29] at 20 deg give
     // 1.033; inactive (a = 0) and the zenith 0 give 1.
     {
       CameraModel m = camera_fixtures::hex7();
@@ -440,7 +460,7 @@ int main() {
       }
       const SpeSampler sampler(long_shape.spe.amplitude_pdf);
       const GainChannel &high = long_shape.electronics.gains[0];
-      const double baseline = nsb_baseline_per_sample(high, pulse_area(decay), 1.0, 0.1);
+      const double baseline = nsb_baseline_per_sample(high, pulse_area(decay), 1.0, 0.1, 1.0);
       constexpr std::uint32_t n_stat = 4000;
       const std::size_t n = long_shape.electronics.n_samples;
       for (const bool ac : {true, false}) {
@@ -450,7 +470,7 @@ int main() {
         std::vector<std::uint16_t> samples;
         for (std::uint32_t e = 0; e < n_stat; ++e) {
           const EventKey k{44, e, 3, 0};
-          build_pulses(long_shape, sampler, nullptr, nullptr, 0, k, true, pulses);
+          build_pulses(long_shape, sampler, nullptr, nullptr, 0, k, true, 0.0, pulses);
           digitize(long_shape, pulses, 0, pulses.grid_origin, k, samples);
           for (std::size_t i = 0; i < n; ++i) {
             mean[i] += static_cast<double>(samples[i]) / n_stat;
@@ -469,7 +489,7 @@ int main() {
       const Curve tail{{0.0, 1.0, 2.0, 3.0}, {0.0, 1.0, -1e-64, 0.0}};
       const SpeSampler clipped(tail);
       const SpeSampler reference(Curve{{0.0, 1.0, 2.0, 3.0}, {0.0, 1.0, 0.0, 0.0}});
-      CHECK_NEAR(clipped.mean_before_scaling(), reference.mean_before_scaling(), 1e-12);
+      CHECK_NEAR(clipped.mean(), reference.mean(), 1e-12);
       CHECK_NEAR(clipped.sample(0.7), reference.sample(0.7), 1e-12);
       CHECK(throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0, 2.0}, {0.0, -0.1, 1.0}}); },
                         "negative"));
@@ -482,10 +502,10 @@ int main() {
       CHECK(throws_with([&] { big.validate(); }, "n_samples"));
     }
 
-    // Per-event FADC clock phase (sim_signal.c:1203): u uniform in (0, 1) from Philox, phase
-    // (u - 1/2) x sample, grid origin = trace_start - phase. Over many events the phase is uniform
-    // over one sample (5 sigma tests on the mean, the variance and the bin counts), deterministic
-    // per key, and different for other telescope and reuse keys.
+    // Per-event FADC clock phase: u uniform in (0, 1) from Philox, phase
+    // (u - 1/2) x sample, entering fadc_delay. Over many events the phase
+    // is uniform over one sample (5 sigma tests on the mean, the variance and the bin counts),
+    // deterministic per key, and different for other telescope and reuse keys.
     {
       const CameraModel m = camera_fixtures::hex7();
       const double dt = 1.0 / m.electronics.sampling_rate;
@@ -515,16 +535,19 @@ int main() {
       // Deterministic per key; a different telescope or reuse draws a different phase.
       const EventKey k{9, 4, 1, 0};
       CHECK(fadc_sampling_phase(k, dt) == fadc_sampling_phase(k, dt));
-      CHECK(fadc_grid_origin(m, k) == m.electronics.trace_start - fadc_sampling_phase(k, dt));
+      // fadc_delay = (0.2 fadc_bins + 1.5) I + phase + photon_delay (fadc_bins = 120 here).
+      CHECK_NEAR(fadc_delay(m, k), (0.2 * 120.0 + 1.5) * dt + fadc_sampling_phase(k, dt), 1e-12);
       CHECK(fadc_sampling_phase(EventKey{9, 4, 2, 0}, dt) != fadc_sampling_phase(k, dt));
       CHECK(fadc_sampling_phase(EventKey{9, 4, 1, 1}, dt) != fadc_sampling_phase(k, dt));
     }
 
     // Summed-pulse peak in the photon frame is unbiased over the clock phase. One PE at 5 ns, a
     // symmetric triangle pulse (peak at 0 ns, half width 2 ns) at 1 GHz, no noise or pedestal:
-    // the centroid of the samples, each at its bin end (the shape is evaluated there, sim_signal.c:
-    // 1466-1470), estimates the photon-frame peak at 5 ns. The mean error over events is zero
-    // within 5 standard errors, and the grid origin is trace_start on average.
+    // the centroid of the samples, each at its bin end (the shape is evaluated there),
+    // estimates the photon-frame peak at 5 ns. The event's time origin is the PE time
+    // minus fadc_delay (one PE is its own median), so the grid origin carries the phase. The mean
+    // error over events is zero within 5 standard errors, and the grid origin averages to
+    // 5 - fadc_delay (mean phase 0) + trace_start.
     {
       CameraModel m = camera_fixtures::hex7();
       m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
@@ -550,7 +573,8 @@ int main() {
       for (int i = 0; i < n_events; ++i) {
         const EventKey key{77, static_cast<std::uint32_t>(i), 1, 0};
         PixelPulses p;
-        build_pulses(m, sampler, pixel, pe_time, 1, key, false, p);
+        const double origin = t_pe - fadc_delay(m, key);
+        build_pulses(m, sampler, pixel, pe_time, 1, key, false, origin, p);
         std::vector<std::uint16_t> s;
         digitize_samples(m, p, 0, 0, m.electronics.n_samples, key, s);
         double w = 0.0;
@@ -571,7 +595,8 @@ int main() {
       CHECK(sd_err > 0.0);
       CHECK(std::abs(mean_err) < 5.0 * sd_err / std::sqrt(n));
       CHECK(std::abs(mean_err) < 0.02); // quantisation of the PE phase is 1/80 ns at most
-      CHECK(std::abs(sum_origin / n - m.electronics.trace_start) < 5.0 / std::sqrt(12.0 * n));
+      const double mean_origin = t_pe - (0.2 * 40.0 + 1.5) + m.electronics.trace_start;
+      CHECK(std::abs(sum_origin / n - mean_origin) < 5.0 / std::sqrt(12.0 * n));
     }
   });
 }

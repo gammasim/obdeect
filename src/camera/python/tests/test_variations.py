@@ -164,3 +164,15 @@ def test_trigger_path_offset_is_not_allowed_for_digital_sums(model):
     model["trigger"]["kind"] = "digital_sum"
     with pytest.raises(ValueError, match="digital sums"):
         _core.validate_model(model)
+
+
+def test_photon_delay_must_be_finite(model):
+    model["electronics"]["photon_delay"] = float("nan")
+    with pytest.raises(ValueError, match="photon_delay"):
+        _core.validate_model(model)
+
+
+def test_trace_must_hold_whole_fadc_bins(model):
+    model["electronics"]["trace_length"] = 120.5
+    with pytest.raises(ValueError, match="whole number of FADC bins"):
+        _core.validate_model(model)

@@ -5,8 +5,8 @@ a summary.
 
 ``run MODEL INPUT --seed N --output OUT.npz`` simulates every telescope event of a photon stream
 (camera frame C) with the camera model and writes the trigger results and readout samples. With
-``--eventio OUT.simtel`` it also writes the read-out telescope events as sim_telarray-compatible
-EventIO.
+``--eventio OUT.simtel`` it also writes the read-out telescope events as EventIO in the hessio
+layout.
 """
 
 import argparse
@@ -49,29 +49,35 @@ other keys give other cameras. A model with active variations needs a run record
 otherwise the command fails. --nominal skips the realization (debugging only); the output then
 records realized = False.
 
+Telescope pointing: the array decision (central times), the EventIO header and the NSB zenith
+auto-scale need the pointing of the telescopes, in the simtools convention of ray tracing (zenith
+from the vertical, azimuth from north towards east). It is, in this order: --pointing-zenith-deg
+and --pointing-azimuth-deg (deg), pointing_zenith and pointing_azimuth of --array-config (rad;
+not both), or the run keys telescope_pointing_zenith_rad and telescope_pointing_azimuth_rad of the
+stream. The shower direction of the event records (zenith_rad, azimuth_rad: CORSIKA EVTH, PHIP) is
+never used. Without a pointing these outputs fail with an error.
+
 Night-sky background: --nsb adds the NSB of the model (nsb_rate per pixel, times the collection
 efficiency and the pixel qe_scale). The NSB scale is --nsb-scale X (dimensionless, >= 0) or, when
 the model has an NSB zenith auto-scale (electronics.nsb_autoscale_airmass), the scale of the
-telescope zenith angle --zenith-deg; the zenith defaults to the pointing of the stream's event
-records (zenith_rad), which must not change between events for a telescope. The two options
-conflict. Default: scale 1 (the model has no auto-scale).
+telescope zenith angle --zenith-deg; the zenith defaults to the telescope pointing zenith (above).
+The two options conflict. Default: scale 1 (the model has no auto-scale).
 
 Readout of untriggered telescopes:
   --readout-all          read out every telescope event: triggered telescopes at their trigger
                          time, untriggered ones at --forced-readout-time (default: the start of
-                         the trace, model trace_start).
+                         the trace, model trace_start). Times of the readout are ADC-frame times.
   --pedestal-events N    simulate N events without photons for each telescope in --telescope
                          (calibration-like events: read out at the forced time, NSB as --nsb says).
                          These rows are marked pedestal = True; their event is 0, 1, ... .
 
-EventIO (--eventio OUT.simtel, needs --focal-length): run header, camera and telescope
+EventIO (--eventio OUT.simtel): run header, camera and telescope
 descriptions of each telescope of the stream, and one array event per stream event with the
-read-out telescopes. Without --array-config the telescope positions (m, ground frame) and the
-pointing (zenith_rad and azimuth_rad of the event record) come from the stream, and every triggered
-telescope is read out. With --array-config the positions, delays and groups come from the file, and
-the pointing is the file's pointing_zenith and pointing_azimuth when given, else the stream's. The
-stream must have one array index (0) per event, and one pointing for all events. Pedestal events
-are not written to EventIO. --readout-all cannot be combined with --array-config.
+read-out telescopes. Without --array-config the telescope positions (m, ground frame) come from
+the stream, and every triggered telescope is read out. With --array-config the positions, delays
+and groups come from the file. The pointing is the telescope pointing (see above); EventIO needs
+one for the whole run. The stream must have one array index (0) per event. Pedestal events are not
+written to EventIO. --readout-all cannot be combined with --array-config.
 
 Output (.npz, compressed; N = telescope events, G = trigger groups of the model, M = read out,
 G and the pixel counts from the model):
@@ -87,10 +93,15 @@ G and the pixel counts from the model):
   reuse                    int64 (N), array_index of the telescope record (0 if absent)
   pedestal                 bool (N), True for pedestal events (--pedestal-events)
   triggered                bool (N)
-  trigger_time             float64 (N), ns, earliest group trigger; NaN if not triggered
+  time_origin              float64 (N), ns, photon frame: the event's time origin t0, the median
+                           primary photoelectron arrival minus fadc_delay;
+                           0 without photoelectrons, minus fadc_delay for calibration events
+  trigger_time             float64 (N), ns, earliest group trigger, from time_origin (ADC
+                           time frame: photon time = trigger_time + time_origin); NaN if not
+                           triggered
   first_group              int64 (N), group of trigger_time
   group_fired              bool (N, G)
-  group_time               float64 (N, G), ns; NaN where the group did not fire
+  group_time               float64 (N, G), ns from time_origin; NaN where the group did not fire
   rows                     int64 (N), photon rows
   weight_in, weight_gap,   float64 (N), photons: total, outside the pixels, in disabled pixels,
   weight_masked,           from behind the pixel surface
@@ -99,9 +110,11 @@ G and the pixel counts from the model):
   photoelectrons_nsb       int64 (N), night-sky background photoelectrons (with --nsb)
   pe_pixel                 uint32 (N, pixels), primary photoelectrons per pixel
   pe_nsb_pixel             uint32 (N, pixels), night-sky background photoelectrons per pixel
-  pe_first_time            float32 (N, pixels), ns, earliest primary photoelectron after jitter;
-                           NaN where the pixel has none
-  readout_start            float64 (N), ns, readout window start; NaN if not read out
+  pe_first_time            float32 (N, pixels), ns, photon frame: earliest primary photoelectron
+                           after jitter; NaN where the pixel has none
+  readout_start            float64 (N), ns, photon frame: t0 + the readout window start (the
+                           readout time of sim_telarray, time_offset + bin x sample interval);
+                           NaN if not read out
   readout_forced           bool (N), True when read out at the forced time (not triggered, or a
                            pedestal event)
   readout_index            int64 (N), row of samples for this event, -1 if not read out
@@ -113,8 +126,9 @@ pedestal events have False and NaN):
   array_in_coincidence     bool (N), the telescope is a triggered member of a satisfied group
   array_readout            bool (N), the telescope is in the readout mask (its samples are kept
                            only then)
-  array_central_time       float64 (N), ns, central time of the telescope (array decision frame);
-                           NaN if not triggered
+  array_central_time       float64 (N), ns, central time of the telescope relative to the earliest
+                           triggered telescope of its array event (that one at 0; the central
+                           event time of sim_telarray); NaN if not triggered
 """
 
 
@@ -141,11 +155,18 @@ def check(argv: list[str]) -> int:
     return 0
 
 
-def _pointing(metadata):
-    """(zenith, azimuth) in rad of an event record, or None when the record has none."""
-    if "zenith_rad" in metadata and "azimuth_rad" in metadata:
-        return float(metadata["zenith_rad"]), float(metadata["azimuth_rad"])
-    return None
+RUN_POINTING_KEYS = ("telescope_pointing_zenith_rad", "telescope_pointing_azimuth_rad")
+
+
+def _run_pointing(metadata):
+    """(zenith, azimuth) in rad of the telescopes from a run record (the keys ray tracing reads,
+    simtools convention), or None when it has none. The shower direction is never read here."""
+    present = [key in metadata for key in RUN_POINTING_KEYS]
+    if not any(present):
+        return None
+    if not all(present):
+        raise ValueError(f"run record: give both {' and '.join(RUN_POINTING_KEYS)} or neither")
+    return float(metadata[RUN_POINTING_KEYS[0]]), float(metadata[RUN_POINTING_KEYS[1]])
 
 
 def _position(metadata):
@@ -159,7 +180,7 @@ def _telescope_blocks(path, selected):
     """Yield the telescope blocks of a stream.
 
     Each block is a dict with run (run_number of the run record, None if absent), event, telescope,
-    reuse, position (x, y, z in m, None if absent), pointing ((zenith, azimuth) rad of the event
+    reuse, position (x, y, z in m, None if absent), run_pointing ((zenith, azimuth) rad of the run
     record, None if absent) and the photon records of the block.
 
     Blocks of telescopes not in ``selected`` (None: all) are skipped. Photon records must be in
@@ -167,19 +188,19 @@ def _telescope_blocks(path, selected):
     """
     event_index = -1
     event = None
-    pointing = None
     block = None
     run = None
+    run_pointing = None
     with Reader(path) as reader:
         for record in reader:
             kind = record["type"]
             if kind == "run":
                 run = record["metadata"].get("run_number")
                 run = None if run is None else int(run)
+                run_pointing = _run_pointing(record["metadata"])
             elif kind == "event":
                 event_index += 1
                 event = int(record["metadata"].get("event_number", event_index))
-                pointing = _pointing(record["metadata"])
             elif kind == "telescope":
                 metadata = record["metadata"]
                 if "telescope_id" not in metadata:
@@ -194,7 +215,7 @@ def _telescope_blocks(path, selected):
                         "telescope": telescope,
                         "reuse": int(metadata.get("array_index", 0)),
                         "position": _position(metadata),
-                        "pointing": pointing,
+                        "run_pointing": run_pointing,
                         "photons": [],
                     }
                 else:
@@ -271,6 +292,7 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         "reuse": np.array([r.reuse for r in results], dtype=np.int64),
         "pedestal": np.array(pedestal, dtype=bool),
         "triggered": np.array([r.triggered for r in results], dtype=bool),
+        "time_origin": np.array([r.time_origin for r in results], dtype=np.float64),
         "trigger_time": np.array([r.time for r in results], dtype=np.float64),
         "first_group": np.array([r.first_group for r in results], dtype=np.int64),
         "group_fired": np.array([r.group_fired for r in results], dtype=bool).reshape(n, groups),
@@ -296,7 +318,10 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
             n, n_pixels
         ),
         "readout_start": np.array(
-            [np.nan if r.readout_start is None else r.readout_start for r in results],
+            [
+                np.nan if r.readout_start is None else r.readout_start + r.time_origin
+                for r in results
+            ],
             dtype=np.float64,
         ),
         "readout_forced": np.array(forced, dtype=bool),
@@ -327,26 +352,26 @@ def _compiled_camera(model, args, run, telescope, zenith=None):
 
 
 def _forced_readout_time(args, model) -> float:
-    """Readout time (ns, trigger-time equivalent) of untriggered telescopes (see RUN_EPILOG)."""
+    """Readout time (ns, ADC frame: trigger-time equivalent) of untriggered telescopes (see
+    RUN_EPILOG)."""
     if args.forced_readout_time is not None:
         return float(args.forced_readout_time)
     return float(model["electronics"]["trace_start"])
 
 
-def _simulate_stream(args, model):
-    """Simulate the telescope blocks of the stream: (results, pedestal flags, runs, cameras,
-    positions, pointings of the events)."""
+def _simulate_stream(args, model, explicit):
+    """Simulate the telescope blocks of the stream: (results, cameras, runs, positions, pointing,
+    selected). ``explicit`` is the telescope pointing given by the command line or the array
+    configuration (rad), else the run record's pointing is used; ``pointing`` is None without
+    one."""
     selected = set(args.telescope) if args.telescope else None
     forced = _forced_readout_time(args, model) if args.readout_all else None
     cameras = {}
-    zeniths = {}
     runs = set()
     results = []
     positions = {}
-    pointings = {}
+    pointing = None
     seen = set()
-    airmass = model["electronics"].get("nsb_autoscale_airmass", [0.0, 0.0])
-    autoscale = airmass[0] != 0.0 and args.nsb_scale is None and args.zenith_deg is None
     for block in _telescope_blocks(args.input, selected):
         runs.add(block["run"])
         if len(runs) > 1:
@@ -360,19 +385,12 @@ def _simulate_stream(args, model):
         seen.add(key)
         if block["position"] is not None:
             positions.setdefault(block["telescope"], block["position"])
-        if block["pointing"] is not None:
-            pointings.setdefault(block["event"], block["pointing"])
+        # One run record, so one telescope pointing for all events.
+        pointing = explicit if explicit is not None else block["run_pointing"]
         telescope = block["telescope"]
-        zenith = block["pointing"][0] if block["pointing"] is not None else None
+        zenith = None if pointing is None else pointing[0]
         if telescope not in cameras:
             cameras[telescope] = _compiled_camera(model, args, block["run"], telescope, zenith)
-            zeniths[telescope] = zenith
-        elif autoscale and zenith is not None and zeniths[telescope] is not None:
-            if abs(zenith - zeniths[telescope]) > 1e-9:
-                raise ValueError(
-                    f"telescope {telescope} points at different zenith angles; the NSB "
-                    "auto-scale needs one: give --zenith-deg or --nsb-scale"
-                )
         camera = cameras[telescope]
         first_index, arrays = _photon_arrays(block["telescope"], block["photons"])
         results.append(
@@ -389,7 +407,7 @@ def _simulate_stream(args, model):
                 forced_readout_time=forced,
             )
         )
-    return results, cameras, runs, positions, pointings, selected
+    return results, cameras, runs, positions, pointing, selected
 
 
 def _simulate_pedestals(args, model, runs, cameras):
@@ -438,7 +456,7 @@ _ARRAY_GROUP_KEYS = {"telescopes", "multiplicity", "window", "hard_stereo", "min
 class _ArrayConfig:
     """Array trigger of one run: ``decide`` is the configuration of simulate.decide_array without
     pointing, ``delays`` the fixed telescope delays (ns, by id) and ``pointing`` the pointing
-    override (zenith, azimuth in rad) or None for the pointing of the stream's event records."""
+    override (zenith, azimuth in rad) or None (the command line or the run record gives it)."""
 
     decide: dict
     delays: dict
@@ -578,28 +596,49 @@ def _check_array_telescopes(array: _ArrayConfig, results) -> None:
         raise ValueError(f"--array-config lacks telescopes {absent} of the stream")
 
 
-def _event_pointing(array: _ArrayConfig, event: int, pointings) -> tuple:
-    """(zenith, azimuth) in rad of an event: the configuration override or the stream's pointing."""
-    if array.pointing is not None:
-        return array.pointing
-    if event not in pointings:
-        raise ValueError(
-            f"event {event} has no pointing (zenith_rad, azimuth_rad); give pointing_zenith and "
-            "pointing_azimuth in --array-config"
+def _explicit_pointing(args, array: _ArrayConfig | None):
+    """(zenith, azimuth) in rad of the telescopes given on the command line (--pointing-zenith-deg
+    and --pointing-azimuth-deg) or in the array configuration (pointing_zenith, pointing_azimuth),
+    else None. Giving both is an error. The run record's pointing is the fallback (see
+    _simulate_stream); the shower direction is never used."""
+    command_line = None
+    if args.pointing_zenith_deg is not None:
+        command_line = (
+            math.radians(args.pointing_zenith_deg),
+            math.radians(args.pointing_azimuth_deg),
         )
-    return pointings[event]
+    configured = None if array is None else array.pointing
+    if command_line is not None and configured is not None:
+        raise ValueError(
+            "give the telescope pointing once: --pointing-zenith-deg or pointing_zenith in "
+            "--array-config, not both"
+        )
+    return command_line if command_line is not None else configured
+
+
+def _require_pointing(pointing, use: str):
+    """The telescope pointing, or an error naming the sources of it (``use``: what needs it)."""
+    if pointing is None:
+        raise ValueError(
+            f"{use} needs the telescope pointing: give --pointing-zenith-deg and "
+            "--pointing-azimuth-deg, pointing_zenith and pointing_azimuth in --array-config, or "
+            f"the run keys {' and '.join(RUN_POINTING_KEYS)} of the stream (the shower direction "
+            "zenith_rad, azimuth_rad of the event records is not the telescope pointing)"
+        )
+    return pointing
 
 
 def _summaries(results, delays: dict) -> list:
-    """Per-telescope summaries of the array decision (fixed delays from the configuration; the
-    trigger times are in the event time frame, so the time origin is 0)."""
+    """Per-telescope summaries of the array decision (fixed delays from the configuration). The
+    trigger times are ADC-frame times, so each telescope's time origin (its t0) is added, as in
+    the central time (time_offset + trigger time + delays)."""
     summaries = []
     for result in results:
         summary = {
             "telescope": result.telescope,
             "triggered": bool(result.triggered),
             "trigger_bits": 1 if result.triggered else 0,
-            "time_origin": 0.0,
+            "time_origin": float(result.time_origin),
             "delay": delays.get(result.telescope, 0.0),
         }
         if result.triggered:
@@ -608,15 +647,16 @@ def _summaries(results, delays: dict) -> list:
     return summaries
 
 
-def _decide_events(array: _ArrayConfig, results, pointings) -> dict:
+def _decide_events(array: _ArrayConfig, results, pointing) -> dict:
     """Array decision of each array event: {(event, array index): (result indices, decision)}.
-    The results of one stream event with the same array index form one array event."""
+    The results of one stream event with the same array index form one array event. ``pointing``
+    is the telescope pointing (zenith, azimuth in rad)."""
     events = {}
     for index, result in enumerate(results):
         events.setdefault((result.event, result.reuse), []).append(index)
     decisions = {}
+    zenith, azimuth = pointing
     for key, indices in events.items():
-        zenith, azimuth = _event_pointing(array, key[0], pointings)
         config = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
         summaries = _summaries([results[i] for i in indices], array.delays)
         decisions[key] = (indices, simulate.decide_array(config, summaries))
@@ -654,18 +694,13 @@ def _apply_readout_mask(results, n_stream: int, fields: dict) -> list:
     return masked
 
 
-def _write_eventio(path, args, model, stream_results, run, array, decisions, pointings) -> int:
-    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of events."""
+def _write_eventio(path, args, model, stream_results, run, array, decisions, pointing) -> int:
+    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of events.
+    ``pointing`` is the telescope pointing (zenith, azimuth in rad)."""
     for event, reuse in decisions:
         if reuse != 0:
             raise ValueError(f"EventIO output needs array index 0 (event {event} has {reuse})")
-    pointing_values = {_event_pointing(array, event, pointings) for event, _ in decisions}
-    if len(pointing_values) > 1:
-        raise ValueError(
-            "the pointing differs between events; EventIO needs one array pointing: "
-            "give --array-config with pointing_zenith and pointing_azimuth"
-        )
-    zenith, azimuth = next(iter(pointing_values)) if pointing_values else (0.0, 0.0)
+    zenith, azimuth = pointing
     telescope_ids = [int(t["telescope"]) for t in array.decide["telescopes"]]
     sampling_rate = float(model["electronics"]["sampling_rate"])
     writer = _core.EventioWriter(str(path))
@@ -694,7 +729,7 @@ def _write_eventio(path, args, model, stream_results, run, array, decisions, poi
                     "telescope": r.telescope,
                     "local_count": count,
                     "start_bin": int(round((r.readout_start - r.grid_origin) * sampling_rate)),
-                    "readout_time": float(r.readout_start),
+                    "readout_time": float(r.readout_start + r.time_origin),
                     "relative_trigger_time": float(r.time - r.readout_start),
                     "samples": r.samples,
                 })
@@ -709,7 +744,11 @@ def _write_eventio(path, args, model, stream_results, run, array, decisions, poi
 
 def _run(args) -> int:
     model = camera_model.load(args.model)
-    stream_results, cameras, runs, positions, pointings, selected = _simulate_stream(args, model)
+    array = load_array_config(args.array_config) if args.array_config else None
+    explicit = _explicit_pointing(args, array)
+    stream_results, cameras, runs, positions, pointing, selected = _simulate_stream(
+        args, model, explicit
+    )
     results = list(stream_results)
     pedestal = [False] * len(stream_results)
     if args.pedestal_events:
@@ -723,16 +762,15 @@ def _run(args) -> int:
             )
     realized = bool(cameras) and all(camera.realized for camera in cameras.values())
     run = next(iter(runs)) if runs else None
-    array = None
-    if args.array_config:
-        array = load_array_config(args.array_config)
+    if array is not None:
         _check_array_telescopes(array, stream_results)
     fields = None
     decisions = None
     if array is not None or args.eventio:
         if array is None:
             array = _stream_array_config(sorted({r.telescope for r in stream_results}), positions)
-        decisions = _decide_events(array, stream_results, pointings)
+        pointing = _require_pointing(pointing, "the array decision")
+        decisions = _decide_events(array, stream_results, pointing)
     if args.array_config:
         fields = _array_fields(results, decisions)
         results = _apply_readout_mask(results, len(stream_results), fields)
@@ -745,7 +783,7 @@ def _run(args) -> int:
     )
     if args.eventio:
         events = _write_eventio(
-            args.eventio, args, model, stream_results, run, array, decisions, pointings
+            args.eventio, args, model, stream_results, run, array, decisions, pointing
         )
         print(f"obdeect camera run: {events} array events written to {args.eventio}")
     return 0
@@ -757,6 +795,10 @@ def _validate_options(args) -> None:
         raise ValueError("--nsb-scale and --zenith-deg conflict: give one of them")
     if args.zenith_deg is not None and not (0.0 <= args.zenith_deg <= 90.0):
         raise ValueError("--zenith-deg must be from 0 to 90")
+    if (args.pointing_zenith_deg is None) != (args.pointing_azimuth_deg is None):
+        raise ValueError("give both --pointing-zenith-deg and --pointing-azimuth-deg, or neither")
+    if args.pointing_zenith_deg is not None and not (0.0 <= args.pointing_zenith_deg <= 90.0):
+        raise ValueError("--pointing-zenith-deg must be from 0 to 90")
     if args.nsb_scale is not None and not (args.nsb_scale >= 0.0):
         raise ValueError("--nsb-scale must be >= 0")
     if args.pedestal_events < 0:
@@ -765,8 +807,6 @@ def _validate_options(args) -> None:
         raise ValueError("--pedestal-events needs --telescope (the telescopes to simulate)")
     if args.forced_readout_time is not None and not (args.readout_all or args.pedestal_events):
         raise ValueError("--forced-readout-time needs --readout-all or --pedestal-events")
-    if args.eventio and args.focal_length is None:
-        raise ValueError("--eventio needs --focal-length (m)")
     if args.focal_length is not None and not (args.focal_length > 0):
         raise ValueError("--focal-length must be positive")
     if args.array_config and args.readout_all:
@@ -816,7 +856,25 @@ def run(argv: list[str]) -> int:
         default=None,
         metavar="DEG",
         help="telescope zenith angle (deg, 0 to 90) for the model's NSB zenith auto-scale; "
-        "default: the pointing of the stream's event records",
+        "default: the telescope pointing zenith (see --pointing-zenith-deg)",
+    )
+    parser.add_argument(
+        "--pointing-zenith-deg",
+        type=float,
+        default=None,
+        metavar="DEG",
+        help="telescope pointing zenith angle (deg, 0 to 90; simtools convention, as ray tracing "
+        "--pointing-zenith-deg). Needed by the array decision, EventIO and the NSB auto-scale "
+        "unless the stream or --array-config give it. Not the CORSIKA shower direction",
+    )
+    parser.add_argument(
+        "--pointing-azimuth-deg",
+        type=float,
+        default=None,
+        metavar="DEG",
+        help="telescope pointing azimuth (deg, from north towards east; simtools convention, as "
+        "ray tracing --pointing-azimuth-deg). Give with --pointing-zenith-deg. Not the CORSIKA "
+        "shower azimuth (EVTH PHIP)",
     )
     parser.add_argument(
         "--nominal",
@@ -853,14 +911,15 @@ def run(argv: list[str]) -> int:
     parser.add_argument(
         "--eventio",
         metavar="OUT.simtel",
-        help="also write the read-out telescope events as sim_telarray-compatible EventIO",
+        help="also write the read-out telescope events as EventIO in the hessio layout",
     )
     parser.add_argument(
         "--focal-length",
         type=float,
         default=None,
         metavar="M",
-        help="telescope focal length (m) for the EventIO camera settings",
+        help="telescope focal length (m) for the EventIO camera settings; optional when the "
+        "model has an optics section, which it must then equal",
     )
     parser.add_argument(
         "--array-config",

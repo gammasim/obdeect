@@ -9,10 +9,12 @@
 #include "obdeect/camera/curve.hpp"
 #include "obdeect/camera/variations.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,9 +57,8 @@ struct Pixels {
 
 // Angle at which the detection filter table is evaluated. pixel_normal: the angle between the
 // photon and the pixel normal (cos = d . n). camera_axis: the angle between the photon and the
-// camera axis, atan(sqrt(cx^2 + cy^2) / cz) (camera_filter_angle_axis), as sim_telarray evaluates
-// its camera filter (sim_telarray.c:3166-3171, ti = atan(sqrt(xscam^2 + yscam^2))). Light guides
-// always use the pixel normal.
+// camera axis, atan(sqrt(cx^2 + cy^2) / cz) (camera_filter_angle_axis), for a camera filter that is
+// a function of the angle to the camera axis. Light guides always use the pixel normal.
 enum class FilterAngle : std::uint8_t { pixel_normal = 0, camera_axis = 1 };
 
 // Photon detection from the focal reference to a primary photoelectron.
@@ -66,8 +67,8 @@ struct Detection {
   Curve quantum_efficiency;
   // Window or filter transmission as function of (incidence angle rad, wavelength nm). An empty
   // table means transmission 1. The angle is given by filter_angle. The table is the full
-  // transmission: sim_telarray's wavelength-only cover projection (its zxmax) is part of it, so the
-  // QE curve must not include that factor (see filter_cover and docs/camera/model.md).
+  // transmission, including any wavelength-only cover projection, so the QE curve must not include
+  // that factor (see filter_cover and docs/camera/model.md).
   Table2D filter;
   // Angle reference of the filter table (absent in the schema = pixel_normal).
   FilterAngle filter_angle{FilterAngle::pixel_normal};
@@ -96,17 +97,17 @@ struct GainChannel {
   double max_signal{}; // largest count (saturation)
 };
 
-// Pixel DC (anode) current limit of sim_telarray (TRIGGER_CURRENT_LIMIT). The DC current of a pixel
+// Pixel DC (anode) current limit. The DC current of a pixel
 // in uA is nsb_rate (GHz) x 1e9 x gain_scale x pm_gain x elementary_charge (C) x 1e6 x spe_norm
-// (sim_signal.c:885-896, with the realized rate and gain). A pixel whose current is at or above the
+// (with the realized rate and gain). A pixel whose current is at or above the
 // limit cannot trigger: realize_run sets Trigger::pixel_trigger_disabled. Inactive when `active`
 // is false.
 struct PixelCurrentLimit {
   bool active{false};
-  double limit_ua{}; // uA, sim_telarray trigger_current_limit (default 20 uA)
-  double pm_gain{};  // nominal photomultiplier gain (sim_telarray ref_pm_gain)
-  double spe_norm{}; // achieved / expected mean single-p.e. signal (sim_telarray spe_norm)
-  double elementary_charge_c{}; // C, explicit: sim_telarray uses 1.609e-19 (sim_signal.c:890)
+  double limit_ua{};            // uA (default 20 uA)
+  double pm_gain{};             // nominal photomultiplier gain
+  double spe_norm{};            // achieved / expected mean single-p.e. signal
+  double elementary_charge_c{}; // C, explicit (no default)
 };
 
 struct Electronics {
@@ -116,26 +117,29 @@ struct Electronics {
   double readout_offset{};
   // Step of the oversampled analog signal (ns).
   double analog_step{};
-  // Simulated time range of the analog signal relative to the event time origin (ns).
+  // Simulated time range of the analog signal relative to the event time origin (ns). The time
+  // origin is t0 = median photoelectron time - fadc_delay (see telescope.hpp); the exporter sets
+  // trace_start to 0.
   double trace_start{};
   double trace_length{};
+  // Photon delay (ns, default 0): part of fadc_delay, the time from the event time origin to the
+  // median photoelectron. Absent in the schema = 0.
+  double photon_delay{0.0};
   // Start of the trigger-path window relative to trace_start (ns). The trigger path covers
-  // [trace_start + trigger_path_offset, +trace_length). sim_telarray starts the discriminator
-  // window disc_start FADC bins before the readout window (sim_signal.c:1479,
-  // sim_config.c:5260-5268), so the exporter writes -disc_start / sampling_rate. Analog and
-  // majority trigger times are reported in the discriminator frame, trace time + disc_start x
-  // interval (sim_signal.c:3503, 3424), and the readout is anchored to them (sim_signal.c:2873).
+  // [trace_start + trigger_path_offset, +trace_length). A negative value starts the discriminator
+  // window before the readout window. Analog and majority trigger times are reported in the
+  // discriminator frame, trace time - trigger_path_offset, and the readout is anchored to them.
   // Not allowed for digital sums. Absent in the schema = 0.
   double trigger_path_offset{0.0};
   // Pixel current limit (optional; inactive by default).
   PixelCurrentLimit pixel_current;
   std::vector<GainChannel> gains;
-  // AC coupling (sim_telarray FADC_AC_COUPLED and DISC_AC_COUPLED). Coupled: the mean NSB baseline
+  // AC coupling of the FADC samples. Coupled: the mean NSB baseline
   // is subtracted from the FADC samples (or the discriminator input); decoupled: the NSB
   // baseline stays in the signal. Absent in the schema = decoupled. See docs/camera/model.md.
   bool fadc_ac_coupled{false};
-  // sim_telarray NSB auto-scale with the zenith angle (sim_config.c:4036-4045, 5933-5942): [airglow
-  // fraction a, extinction e]. Inactive when a = 0 (the default). See nsb_autoscale().
+  // NSB auto-scale with the zenith angle: [airglow fraction a, extinction e]. Inactive when a = 0
+  // (the default). See nsb_autoscale().
   std::array<double, 2> nsb_autoscale_airmass{0.0, 0.0};
   bool disc_ac_coupled{false};
 };
@@ -149,11 +153,11 @@ struct TriggerGroup {
   std::vector<std::uint32_t> pixels;
   std::vector<std::uint8_t> required;
   std::uint32_t multiplicity{1};
-  // Pre-summation (sim_telarray "head[a,b]" in the trigger file), majority and digital sum only.
+  // Pre-summation (head[a,b] lists), majority and digital sum only.
   // Per member j, the pixels listed are summed with the member pixel (the head of member j):
   //   digital sum: the shaped samples are added to the member's own sample (the patch of member j);
   //   majority: the analog signals are added to the head's discriminator input, and the listed
-  //   pixels have no discriminator (sim_imaging.c:6810-6850, sim_signal.c:1764-1793, 2247-2254).
+  //   pixels have no discriminator.
   // Empty = no pre-summation in this group; otherwise one list per member (possibly empty).
   std::vector<std::vector<std::uint32_t>> presum_from;
 };
@@ -172,25 +176,25 @@ struct Trigger {
   double gate_length{};
   double hysteresis{};
   // Step of the trigger evaluation (ns). Majority and analog sum: one discriminator sub-bin,
-  // (1 / sampling_rate) / DISC_BITS_PER_BIN (4 in the sim_telarray CTA and HESS builds).
+  // (1 / sampling_rate) / 4 (four discriminator bins per FADC sample).
   double time_step{};
   // Delay added to the local trigger time (ns).
   double delay{};
 
-  // Optional sim_telarray parameters. Defaults are inactive; see docs/camera/model.md.
-  // Majority discriminator threshold = threshold * threshold_scale (sim: discriminator scale).
+  // Optional parameters. Defaults are inactive; see docs/camera/model.md.
+  // Majority discriminator threshold = threshold * threshold_scale.
   double threshold_scale{1.0};
   // Discriminator time over threshold (ns) and integral of (signal - threshold) over it (mV ns).
   double time_over_threshold{0.0};
   double sigsum_over_threshold{0.0};
-  // Strict gate: one output gate per over-threshold episode (sim: negative gate length).
+  // Strict gate: one output gate per over-threshold episode (negative gate length in the file).
   bool gate_strict{false};
   // Discriminator output amplitude (mV) and output rise and fall times (ns). Both rise and fall
-  // zero selects the binary logic of sim_telarray.
+  // zero selects the binary logic.
   double output_amplitude{0.0};
   double output_rise_time{0.0};
   double output_fall_time{0.0};
-  // Majority group: offset of the multiplicity, -0.5 .. 0.5 (sim: multiplicity_offset).
+  // Majority group: offset of the multiplicity, -0.5 .. 0.5.
   double multiplicity_offset{-0.5};
   // Majority group: minimum time over threshold (ns) and minimum integral (mV ns) of the group.
   double min_time{0.0};
@@ -206,41 +210,50 @@ struct Trigger {
   std::vector<double> pixel_gate_length;
   std::vector<double> pixel_time_over_threshold;
   // Realized per-pixel trigger mask (1 = the pixel's discriminator cannot fire; analog and digital
-  // sums still include it, as in sim_telarray; empty = none).
+  // sums still include it; empty = none).
   std::vector<std::uint8_t> pixel_trigger_disabled;
   // Majority amplitude mode: realized discriminator output amplitude per pixel (mV). It replaces
   // the nominal output_amplitude for that pixel (percent = 100 x value / output_amplitude). Empty =
   // nominal. Requires output_amplitude > 0.
   std::vector<double> pixel_output_amplitude;
 
-  // Digital sum (sim_telarray DSUM_* parameters; all counts are FADC counts, all shifts are FADC
+  // Digital sum (all counts are FADC counts, all shifts are FADC
   // samples). Defaults are inactive except dsum_pedsub, which reproduces the earlier behaviour.
   // Order of operations: docs/camera/model.md ("Digital sum").
-  // DSUM_PEDSUB: subtract the pedestal (the gain-0 pedestal, truncated to an integer) before
+  // Pedestal subtraction (the gain-0 pedestal, truncated to an integer) before
   // shaping.
   bool dsum_pedsub{true};
-  // DSUM_PRE_CLIPPING: clip each pixel after pedestal subtraction, before shaping (0 = none).
+  // Pre-clipping: clip each pixel after pedestal subtraction, before shaping (0 = none).
   std::int64_t dsum_pre_clipping{0};
-  // DSUM_SHAPING: integer FIR taps applied to the FADC samples (empty = delta, no shaping).
+  // Shaping: integer FIR taps applied to the FADC samples (empty = delta, no shaping).
   std::vector<std::int64_t> dsum_shape;
-  // Shape offset in samples (sim_telarray dsum_shape_offset: centre of gravity of the shape file).
+  // Shape offset in samples (centre of gravity of the shape).
   std::int64_t dsum_shape_offset{0};
-  // DSUM_OFFSET: ns, shape offset converted as (int)(dsum_offset x sampling_rate) samples.
+  // Offset: ns, converted as (int)(dsum_offset x sampling_rate) samples.
   double dsum_offset{0.0};
-  // DSUM_IGNORE_BELOW: shaped samples below this value are set to 0 (0 = off). Takes precedence
+  // Ignore-below: shaped samples below this value are set to 0 (0 = off). Takes precedence
   // over zero_clip.
   std::int64_t dsum_ignore_below{0};
-  // DSUM_ZERO_CLIP: > 0 sets negative shaped samples to 0 (when ignore_below is 0); < 0 clamps
+  // Zero clip: > 0 sets negative shaped samples to 0 (when ignore_below is 0); < 0 clamps
   // pre-summed patch sums at 0 (presum path).
   std::int64_t dsum_zero_clip{0};
-  // DSUM_PRESCALE {numerator, denominator}: shaped samples times numerator, divided by
+  // Prescale {numerator, denominator}: shaped samples times numerator, divided by
   // denominator (integer, truncated toward zero). Equal entries = inactive.
   std::array<std::int64_t, 2> dsum_prescale{1, 1};
-  // DSUM_PRESUM_SHIFT: right bit shift of pre-summed patch sums (or of single pixels without
+  // Presum shift: right bit shift of pre-summed patch sums (or of single pixels without
   // pre-summation). 0 = none.
   std::int64_t dsum_presum_shift{0};
-  // DSUM_PRESUM_MAX: upper limit of pre-summed patch sums before the shift (0 = no limit).
+  // Presum max: upper limit of pre-summed patch sums before the shift (0 = no limit).
   std::int64_t dsum_presum_max{0};
+};
+
+// Telescope optics (optional section `optics`, docs/camera/model.md): the nominal focal length and
+// the effective focal length, both in m. The effective focal length is 0 when unknown; otherwise it
+// lies in [0.9, 1.25] x focal_length; an implausible value is reset to zero. The EventIO camera
+// settings take them (flen and eff_flen).
+struct Optics {
+  double focal_length{};
+  double effective_focal_length{};
 };
 
 struct CameraModel {
@@ -255,6 +268,8 @@ struct CameraModel {
   Trigger trigger;
   // Channel variations (variations.hpp). Absent in the schema = no variation.
   Variations variations;
+  // Telescope optics (see Optics). Absent in the schema = not given.
+  std::optional<Optics> optics;
 
   // Throws std::invalid_argument for missing, inconsistent or non-physical values.
   void validate() const;
@@ -323,14 +338,22 @@ inline void CameraModel::validate() const {
   if (e.gains.empty()) {
     fail("electronics needs at least one gain channel");
   }
-  // The readout window lies in the trace (sim_telarray clamps it there, sim_signal.c:2873-2877),
-  // so a readout longer than the trace cannot be represented.
+  // The readout window lies in the trace, so a readout longer than the trace cannot be represented.
   if (static_cast<double>(e.n_samples) > std::floor(e.trace_length * e.sampling_rate + 1e-9)) {
     fail("electronics.n_samples must not exceed trace_length x sampling_rate (the readout window "
          "lies in the trace)");
   }
   if (!std::isfinite(e.trigger_path_offset)) {
     fail("electronics.trigger_path_offset must be finite");
+  }
+  if (!std::isfinite(e.photon_delay)) {
+    fail("electronics.photon_delay must be finite");
+  }
+  // The trace length in FADC bins enters the time origin.
+  const double bins = e.trace_length * e.sampling_rate;
+  if (!(std::abs(bins - std::round(bins)) <= 1e-6 * std::max(1.0, bins)) || !(bins >= 1.0)) {
+    fail(
+        "electronics.trace_length x sampling_rate must be a whole number of FADC bins (1 or more)");
   }
   for (const double v : e.nsb_autoscale_airmass) {
     if (!std::isfinite(v)) {
@@ -382,6 +405,16 @@ inline void CameraModel::validate() const {
     }
   }
   variations.validate(e.gains.size());
+  if (optics) {
+    const double f = optics->focal_length;
+    const double eff = optics->effective_focal_length;
+    if (!(f > 0.0) || !std::isfinite(f)) {
+      fail("optics.focal_length must be a finite length > 0 (m)");
+    }
+    if (!std::isfinite(eff) || (eff != 0.0 && (eff < 0.9 * f || eff > 1.25 * f))) {
+      fail("optics.effective_focal_length must be 0 (unknown) or in [0.9, 1.25] x focal_length");
+    }
+  }
   if (trigger.kind == TriggerKind::digital_sum && e.trigger_path_offset != 0.0) {
     fail("electronics.trigger_path_offset applies to the discriminator paths, not to digital sums");
   }
@@ -423,10 +456,10 @@ inline void CameraModel::validate() const {
     }
   }
   if (t.kind == TriggerKind::majority || t.kind == TriggerKind::analog_sum) {
-    // sim_telarray evaluates the discriminator input on sub-bins of one FADC sample.
+    // The discriminator input is evaluated on sub-bins of one FADC sample.
     const double sub_bins = (1.0 / electronics.sampling_rate) / t.time_step;
     if (!(sub_bins >= 1.0) || std::abs(sub_bins - std::round(sub_bins)) > 1e-6) {
-      fail("analog and majority triggers need time_step = 1 / (sampling_rate * DISC_BITS_PER_BIN)");
+      fail("analog and majority triggers need time_step = 1 / (4 x sampling_rate)");
     }
   }
   if (t.kind != TriggerKind::digital_sum) {
@@ -481,8 +514,8 @@ inline void CameraModel::validate() const {
     any_presum = true;
     const std::string where = "trigger group " + std::to_string(g);
     if (t.kind == TriggerKind::analog_sum) {
-      // sim_imaging.c:6817-6821 rejects pre-summation outside the majority and digital sum kinds.
-      fail(where + " has pre-summation, which sim_telarray supports for majority and digital sum "
+      // Pre-summation is rejected outside the majority and digital sum kinds.
+      fail(where + " has pre-summation, which is supported for majority and digital sum "
                    "triggers only");
     }
     if (group.presum_from.size() != group.pixels.size()) {
@@ -496,10 +529,9 @@ inline void CameraModel::validate() const {
       }
     }
   }
-  // Majority pre-summation (sim_telarray discriminator inputs, sim_imaging.c:7110-7124): a source
-  // pixel feeds one head pixel for the whole camera, and sim_telarray has no chained pre-summation
-  // (a head cannot be a source, a source cannot be a member). sim_telarray rejects the conflicting
-  // assignments with an error (rc = -1), so they are rejected here as well.
+  // Majority pre-summation: a source pixel feeds one head pixel for the whole camera, and there is
+  // no chained pre-summation (a head cannot be a source, a source cannot be a member). Conflicting
+  // assignments are rejected.
   if (any_presum && t.kind == TriggerKind::majority) {
     std::vector<std::int64_t> head_of(n, -1);
     for (std::size_t g = 0; g < t.groups.size(); ++g) {
@@ -529,8 +561,8 @@ inline void CameraModel::validate() const {
     }
   }
 
-  // Digital sum parameters (sim_telarray integer arithmetic). The threshold and clipping must be
-  // integers as well, since sim_telarray stores them as int.
+  // Digital sum parameters (integer arithmetic). The threshold and clipping must be integers as
+  // well.
   if (t.kind == TriggerKind::digital_sum) {
     const auto is_count = [](double v) { return std::abs(v - std::round(v)) <= 1e-9; };
     if (!is_count(t.threshold) || !is_count(t.clipping)) {
@@ -564,7 +596,7 @@ inline void CameraModel::validate() const {
 }
 
 // Effective NSB photoelectron rate of pixel p (GHz): the nightsky rate of the model times the
-// collection efficiency of the detection times the pixel QE scale (sim_config.c:6016, 6448-6449).
+// collection efficiency of the detection times the pixel QE scale.
 // The model's nsb_rate is the rate before the QE; realize_run changes qe_scale (the QE draw), so
 // the realized rate follows it without a second factor.
 [[nodiscard]] inline double pixel_nsb_rate(const CameraModel &m, std::size_t p) {
@@ -576,7 +608,7 @@ inline void CameraModel::validate() const {
   return m.electronics.nsb_autoscale_airmass[0] != 0.0;
 }
 
-// NSB scale of sim_telarray's zenith auto-scale (sim_config.c:4036-4045, 5933-5942) for a
+// NSB scale of the zenith auto-scale for a
 // telescope zenith angle z (rad, 0 to pi/2): airmass X = (1 - 0.96 sin^2 z)^(-1/2), scale =
 // ((1 - a) + a X) exp(-e (X - 1)) with [a, e] = nsb_autoscale_airmass. Returns 1 when inactive.
 [[nodiscard]] inline double nsb_autoscale(const CameraModel &m, double zenith_rad) {

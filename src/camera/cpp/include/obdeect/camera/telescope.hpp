@@ -4,7 +4,7 @@
 // reuse, from photons in the C frame to the local trigger, and the readout of the same signal
 // and noise realization after the array decision.
 //
-// Order of work, as in sim_telarray: detection -> primary photoelectrons (canonical order) ->
+// Order of work: detection -> primary photoelectrons (canonical order) ->
 // pulses with NSB -> trigger-path signals -> local trigger -> (array decision) -> readout. The
 // task keeps its workspace (pulses, trigger samples) until the readout, so the readout never
 // redraws a random number. Results depend only on the photons, the model and the event key,
@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -46,8 +47,8 @@ public:
             "must equal 1 / sampling_rate");
       }
     } else {
-      // Discriminator paths: the pulse shape is read from its sim_telarray onset on the sub-bin
-      // grid of one FADC sample (sim_signal.c:1479-1487, read_pulse_shape).
+      // Discriminator paths: the pulse shape is read from its onset on the sub-bin
+      // grid of one FADC sample.
       disc_onset_ = discriminator_shape_onset(
           t.pulse_shape, 1.0 / (model_.electronics.sampling_rate * disc_bits_per_bin));
     }
@@ -92,14 +93,14 @@ struct TelescopeWorkspace {
   std::vector<std::size_t> order;
   std::vector<std::uint32_t> sorted_pixel;
   std::vector<double> sorted_time;
+  std::vector<double> median_scratch;
 };
 
-// Digital-sum pedestal per pixel (counts), as sim_telarray subtracts it (sim_signal.c:2644 uses
-// pedestal_nsb[0] = calib.pedestal[0] + fadc_ped_shift, sim_signal.c:1085, 986-988): the gain-0
-// pedestal with the realized per-pixel offset, plus the mean NSB baseline of the pixel when the
-// FADC is DC coupled and the NSB is in the signal (the AC-coupled baseline is removed from the
-// samples instead, so the pedestal stays). Not included: the event-level pedestal offset (not in
-// sim_telarray's calibration) and the calibration error of the pedestal. The kernel truncates it.
+// Digital-sum pedestal per pixel (counts): the gain-0 pedestal with the realized per-pixel
+// offset, plus the mean NSB baseline of the pixel when the FADC is DC coupled and the NSB is
+// in the signal (the AC-coupled baseline is removed from the samples instead, so the pedestal
+// stays). Not included: the event-level pedestal offset and the calibration error of the
+// pedestal. The kernel truncates it.
 inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
                              std::vector<double> &out) {
   const GainChannel &g0 = m.electronics.gains[0];
@@ -113,13 +114,44 @@ inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
       out[p] += m.pixels.pedestal_offset[0][p];
     }
     if (dc_nsb && m.pixels.enabled[p] != 0) {
-      out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p], pixel_nsb_rate(m, p));
+      out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p], pixel_nsb_rate(m, p),
+                                        pulses.spe_mean);
     }
   }
 }
 
+// Median photoelectron time (ns) of the n >= 1 arrival times t. Odd n: the middle value. Even n:
+// the mean of the upper pair t[n/2] and t[n/2 + 1] (0-based, sorted ascending). For n = 2 the
+// mean of the two values is used. `scratch` is overwritten (the sort), t is not.
+[[nodiscard]] inline double median_arrival_time(std::vector<double> &scratch, const double *t,
+                                                std::size_t n) {
+  scratch.assign(t, t + n);
+  std::sort(scratch.begin(), scratch.end());
+  if (n % 2 == 1) {
+    return scratch[n / 2];
+  }
+  if (n == 2) {
+    return 0.5 * (scratch[0] + scratch[1]);
+  }
+  return 0.5 * (scratch[n / 2] + scratch[n / 2 + 1]);
+}
+
+// Time origin t0 of a telescope event (ns, photon frame):
+//  - an event with photoelectrons: t0 = median photoelectron time - fadc_delay;
+//  - an event without photoelectrons: t0 = 0, and no clock phase is drawn;
+//  - a calibration (no-signal) event: t0 = -fadc_delay.
+// The trace, trigger grid and readout are relative to t0 (trace_start is measured from it).
+[[nodiscard]] inline double event_time_origin(const CameraModel &m, const EventKey &key,
+                                              std::optional<double> median) {
+  if (!median) {
+    return 0.0;
+  }
+  return *median - fadc_delay(m, key);
+}
+
 struct LocalTrigger {
-  TriggerResult trigger;
+  TriggerResult trigger; // times in the photon frame (readout and reports convert them)
+  double time_origin{};  // ns, t0 of the event (photon frame)
   std::uint64_t primary_photoelectrons{};
   std::uint64_t nsb_photoelectrons{};
 };
@@ -157,8 +189,13 @@ inline void add_photons(const CompiledCamera &camera, const obdeect::stream::Pho
 // in canonical order (photon index, then order of creation within the photon) before any
 // further random draw, so chunk order does not matter. With include_nsb the model's per-pixel
 // NSB rates supply the background; the caller must not also pass simulated NSB photons.
+// The event's time origin is the median of the primary photoelectron arrival times minus
+// fadc_delay (see event_time_origin); calibration = true takes the no-signal origin of
+// calibration events instead, whatever the photoelectrons. Reported trigger times
+// are photon-frame.
 inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &key,
-                                  bool include_nsb, TelescopeWorkspace &ws) {
+                                  bool include_nsb, TelescopeWorkspace &ws,
+                                  bool calibration = false) {
   const CameraModel &m = camera.model();
   const PhotoElectrons &pe = ws.photoelectrons;
   const std::size_t n_pe = pe.size();
@@ -172,8 +209,15 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
     ws.sorted_pixel[i] = pe.pixel[ws.order[i]];
     ws.sorted_time[i] = pe.time[ws.order[i]];
   }
+  double origin = 0.0;
+  if (calibration) {
+    origin = -fadc_delay(m, key);
+  } else if (n_pe > 0) {
+    origin = event_time_origin(m, key,
+                               median_arrival_time(ws.median_scratch, ws.sorted_time.data(), n_pe));
+  }
   build_pulses(m, camera.spe(), ws.sorted_pixel.data(), ws.sorted_time.data(), n_pe, key,
-               include_nsb, ws.pulses);
+               include_nsb, origin, ws.pulses);
 
   const std::size_t n_pix = m.pixels.size();
   const std::size_t n_steps = camera.trigger_steps();
@@ -184,8 +228,7 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
   in.n_steps = n_steps;
   // The trigger grid starts at the trigger-path window of the event grid (grid origin +
   // trigger_path_offset). The reported trigger times are in the discriminator frame
-  // (report_offset = -trigger_path_offset, i.e. + disc_start x interval), as sim_telarray reports
-  // them; the readout is anchored to them.
+  // (report_offset = -trigger_path_offset), and the readout is anchored to them.
   in.t0 = trigger_window_start(m.electronics, ws.pulses.grid_origin);
   in.dt = t.time_step;
   in.report_offset = -m.electronics.trigger_path_offset;
@@ -205,8 +248,8 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
           n_steps, ws.trigger_signal.data() + p * n_steps);
     }
     // HOOK (channel variations): AC-coupled discriminators subtract the expected NSB baseline of
-    // each pixel, rate x integral of the trigger pulse per mean photoelectron (sim_signal.c:
-    // 1145-1154, 1771). Only when the NSB background is part of the pulses.
+    // each pixel, rate x integral of the trigger pulse per mean photoelectron. Only when the NSB
+    // background is part of the pulses.
     if (m.electronics.disc_ac_coupled && ws.pulses.nsb_included) {
       const double area = pulse_area(t.pulse_shape);
       for (std::size_t p = 0; p < n_pix; ++p) {
@@ -224,6 +267,7 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
   in.signal = ws.trigger_signal.data();
 
   LocalTrigger out;
+  out.time_origin = ws.pulses.time_origin;
   evaluate_trigger(m, in, out.trigger);
   for (const std::uint8_t nsb : ws.pulses.is_nsb) {
     if (nsb != 0) {
@@ -237,9 +281,9 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
 
 // Start of the readout window for a telescope trigger time (ns): trigger time + readout_offset,
 // moved down to the FADC grid of the event (grid_origin), then clamped so that the window lies in
-// the trace, as sim_telarray does (sim_signal.c:2873-2877: istart = trigger_time / interval -
-// sum_offset, to 0 below and to fadc_bins - sum_bins above). A trigger before the trace (or after
-// its end) reads out the first (or last) window of the trace; no valid model fails here.
+// the trace: istart = trigger_time / interval - sum_offset, to 0 below and to fadc_bins - sum_bins
+// above. A trigger before the trace (or after its end) reads out the first (or last) window of the
+// trace; no valid model fails here.
 [[nodiscard]] inline double readout_start(const Electronics &e, double grid_origin,
                                           double trigger_time) {
   const double dt = 1.0 / e.sampling_rate;

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -258,7 +259,8 @@ int main() {
         CHECK(c.pixel_x[i] == static_cast<float>(m.pixels.x[i]));
         CHECK(c.pixel_y[i] == static_cast<float>(m.pixels.y[i]));
         CHECK(c.pixel_size[i] == static_cast<float>(m.pixel_size));
-        CHECK(c.pixel_shape[i] == static_cast<std::int32_t>(PixelShape::hexagon));
+        // Code 3: hexagon with flat sides towards +-y (the model's rotation-0 hexagon).
+        CHECK(c.pixel_shape[i] == 3);
       }
       const double area = (0.05 / 2.0) * (0.05 / 2.0) * 6.0 / std::sqrt(3.0);
       CHECK(c.pixel_area.size() == n_pixels && std::abs(c.pixel_area[0] - area) < 1e-9);
@@ -268,7 +270,7 @@ int main() {
       CHECK(o.n_pixels == 7 && o.n_drawers == 1 && o.n_gains == 2);
       CHECK(o.module.size() == n_pixels && o.card.size() == 2 * n_pixels);
       CHECK(o.chip.size() == 2 * n_pixels && o.channel.size() == 2 * n_pixels);
-      CHECK(o.sector_count.size() == n_pixels);
+      CHECK(o.sectors.size() == n_pixels && o.n_sectors == 0 && o.sector_type.empty());
 
       // Pixel settings: no HV DAC values, no drawer entries, time slice 1 ns, sum bins = samples.
       const PixelSettings &p = *d.pixel_settings;
@@ -388,6 +390,259 @@ int main() {
       }
     }
 
+    // A rotated camera (pixel_rotation = rho) is written in the hessio layout: positions
+    // R(-rho) times the model's, cam_rot = rho, hexagons with code 3, camera settings v5 with the
+    // effective focal length equal to the focal length. Checked against the stored values.
+    {
+      CameraModel rotated = camera.model();
+      const double rho = 0.19011871541974232; // value of a reference EventIO camera file
+      rotated.pixel_rotation = rho;
+      std::ostringstream rot_out;
+      write_camera(rot_out, tel_a, rotated, focal_m);
+      std::istringstream rot_in(rot_out.str());
+      const InstrumentFile f = read_instrument(rot_in);
+      const CameraSettings &c = *f.telescopes.at(tel_a).camera;
+      CHECK(c.camera_rotation == static_cast<float>(rho));
+      CHECK(c.effective_focal_length == static_cast<float>(focal_m));
+      CHECK(c.focal_length == static_cast<float>(focal_m));
+      for (std::size_t i = 0; i < n_pixels; ++i) {
+        const double x = rotated.pixels.x[i];
+        const double y = rotated.pixels.y[i];
+        CHECK(std::abs(c.pixel_x[i] - (std::cos(rho) * x + std::sin(rho) * y)) < 1e-7);
+        CHECK(std::abs(c.pixel_y[i] - (-std::sin(rho) * x + std::cos(rho) * y)) < 1e-7);
+        CHECK(c.pixel_shape[i] == 3);
+      }
+      // The unrotated model gives cam_rot 0 and the same shapes (version 5 for both).
+      std::ostringstream flat_out;
+      write_camera(flat_out, tel_a, camera.model(), focal_m);
+      std::istringstream flat_in(flat_out.str());
+      const InstrumentFile g = read_instrument(flat_in);
+      CHECK(g.telescopes.at(tel_a).camera->camera_rotation == 0.0F);
+    }
+
+    // Layouts that the hessio writers produce and this writer does not: bytes built here from the
+    // hessio writers (see docs/camera/eventio.md), read back by the native reader.
+    {
+      using obdeect::stream::ByteWriter;
+      auto half = [](std::uint16_t bits, ByteWriter &w) { w.put(bits, 2); };
+
+      // Central event v3 with per-type times: telescope 1 has types 0 and 1 (two times), telescope
+      // 2 has the v3 bit 0x10 that hessio moves to 0x100 (one type: no times).
+      std::vector<std::uint8_t> central_body;
+      {
+        ByteWriter w{central_body};
+        w.i32(0);
+        w.i32(0);
+        w.i32(0);
+        w.i32(0);    // cpu and gps time
+        w.i32(0b11); // trigger pattern
+        w.i32(0b11); // data pattern
+        w.i16(2);
+        w.i16(1);
+        w.i16(2); // triggered telescopes 1, 2
+        w.f32(10.0F);
+        w.f32(11.0F); // trigger times
+        w.i16(2);
+        w.i16(1);
+        w.i16(2);                            // telescopes with data
+        out::encoding::put_uvarint(w, 0x3);  // masks: telescope 1 types 0 and 1
+        out::encoding::put_uvarint(w, 0x10); // telescope 2: v3 bit 4 -> 0x100
+        w.f32(5.0F);
+        w.f32(6.0F); // per-type times of telescope 1
+        w.f32(0.5F);
+        w.f32(0.25F);
+        w.f32(29.9F); // wavefront: az, alt, speed of light
+      }
+      // Telescope event header v4 with a trigger-sector list (ids 3, 4, times), a physical
+      // address (7), readout time -3.5 ns, relative trigger time 12 ns and start sample 4.
+      std::vector<std::uint8_t> header_body;
+      {
+        ByteWriter w{header_body};
+        w.i32(1);
+        w.i32(5); // local and global count
+        w.i32(0);
+        w.i32(0);
+        w.i32(0);
+        w.i32(0);
+        w.i16(0x701); // source 1, sectors, physical addresses, times
+        out::encoding::put_svarint(w, 2);
+        out::encoding::put_svarint(w, 3);
+        out::encoding::put_svarint(w, 4);
+        w.f32(10.5F);
+        w.f32(11.25F);
+        out::encoding::put_svarint(w, 1);
+        out::encoding::put_svarint(w, 7);
+        w.f32(-3.5F);
+        w.f32(12.0F);
+        w.i32(4);
+      }
+      const EventioBlock event3 =
+          make_container(out::array_event_type, 0, 3,
+                         {make_block(out::trigger_information_type, 3, 3, central_body)});
+      const EventioBlock event4 = make_container(
+          out::array_event_type, 0, 4,
+          {make_container(out::telescope_event_type(1), 1, 1,
+                          {make_block(out::telescope_event_header_type, 4, 1, header_body)})});
+      std::istringstream central_in(bytes_of({event3, event4}));
+      const InstrumentFile f = read_instrument(central_in);
+      CHECK(f.unsupported.empty() && f.skipped.empty());
+      const CentralEvent &c = *f.events.at(0).central;
+      CHECK((c.teltrg_type_mask == std::vector<std::uint32_t>{0x3, 0x100}));
+      CHECK(c.type_trigger_times.size() == 2);
+      if (c.type_trigger_times.size() == 2) {
+        CHECK((c.type_trigger_times[0] == std::map<std::uint32_t, float>{{0, 5.0F}, {1, 6.0F}}));
+        CHECK(c.type_trigger_times[1].empty());
+      }
+      CHECK(c.azimuth == 0.5F && c.altitude == 0.25F && c.wavefront_speed == 29.9F);
+      const TelescopeHeader &h = *f.events.at(1).telescopes.at(0).header;
+      CHECK(h.trigger_source == 1 && h.local_count == 1 && h.global_count == 5);
+      CHECK((h.trigger_sectors == std::vector<std::int32_t>{3, 4}));
+      CHECK((h.trigger_sector_times == std::vector<float>{10.5F, 11.25F}));
+      CHECK((h.physical_addresses == std::vector<std::int32_t>{7}));
+      CHECK(h.readout_time == -3.5F && h.relative_trigger_time == 12.0F && h.start_readout == 4);
+
+      // Pixel settings v3: two drawers with thresholds and ADC windows, two reference pulse shapes
+      // of three samples (IEEE half precision), sum offset 9.
+      std::vector<std::uint8_t> pixel_body;
+      {
+        ByteWriter w{pixel_body};
+        w.i32(0);
+        w.i32(0);
+        w.i32(3); // setup, trigger mode, minimum multiplicity
+        w.i32(2);
+        w.i32(0);
+        w.i32(0); // pixels and their HV DAC values
+        w.i32(2);
+        w.i32(10);
+        w.i32(11); // drawers and threshold DAC values
+        w.i32(2);
+        w.i16(1);
+        w.i16(2); // drawers again, ADC start
+        w.i16(3);
+        w.i16(4); // ADC count
+        w.f32(0.5F);
+        w.i32(40);                        // time slice (ns), sum bins
+        out::encoding::put_svarint(w, 2); // reference shapes
+        out::encoding::put_svarint(w, 3); // samples per shape
+        w.f32(0.25F);                     // reference step
+        for (const std::uint16_t bits : {0x3C00, 0x3800, 0x4000, 0xBC00, 0x0000, 0x3400}) {
+          half(bits, w); // 1, 0.5, 2, -1, 0, 0.25
+        }
+        w.i32(9); // sum offset
+      }
+      const EventioBlock pixel = make_block(out::pixel_settings_type, 3, 1, pixel_body);
+      std::istringstream pixel_in(bytes_of({pixel}));
+      const InstrumentFile pixel_file = read_instrument(pixel_in);
+      const PixelSettings &ps = pixel_file.telescopes.at(1).pixel_settings.value();
+      CHECK((ps.threshold_dac == std::vector<std::int32_t>{10, 11}));
+      CHECK((ps.adc_start == std::vector<std::int16_t>{1, 2}));
+      CHECK((ps.adc_count == std::vector<std::int16_t>{3, 4}));
+      CHECK(ps.ref_shapes == 2 && ps.ref_shape_length == 3 && ps.ref_step == 0.25F);
+      CHECK((ps.ref_shape == std::vector<float>{1.0F, 0.5F, 2.0F, -1.0F, 0.0F, 0.25F}));
+      CHECK(ps.sum_offset == 9 && ps.sum_bins == 40 && ps.time_slice == 0.5F);
+
+      // Photo-electron lists (1208 v2 and v3, identifier 1000 * array + telescope id - 1) inside
+      // telescope data (1204) of event 7, and a photo-electron sum (2026 v2) of the same event.
+      std::vector<std::uint8_t> pe_body;
+      {
+        ByteWriter w{pe_body};
+        w.i32(3);
+        w.i32(7);     // photo-electrons, pixels
+        w.i16(1 | 4); // flags: amplitudes, photons
+        w.i32(2);     // non-empty pixels
+        w.i16(1);
+        w.i32(2);
+        w.f32(1.5F);
+        w.f32(2.5F);
+        w.f32(0.5F);
+        w.f32(0.75F);
+        w.i16(3);
+        w.i32(1);
+        w.f32(4.0F);
+        w.f32(1.0F);
+        w.i32(1);
+        w.i16(1);
+        w.i32(9); // photons: pixel 1
+      }
+      std::vector<std::uint8_t> pe3_body;
+      {
+        ByteWriter w{pe3_body};
+        w.i32(1);
+        w.i32(300);
+        w.i16(0);
+        w.i32(1);
+        out::encoding::put_uvarint(w, 299); // v3 pixel index: variable-length count
+        w.i32(1);
+        w.f32(7.0F);
+      }
+      std::vector<std::uint8_t> sum_body;
+      {
+        ByteWriter w{sum_body};
+        w.i32(3);
+        w.i32(2); // shower, telescopes
+        w.i32(3);
+        w.i32(0); // photo-electrons per telescope
+        w.i32(7);
+        w.i32(0); // pixels per telescope
+        w.i16(2);
+        w.i16(1);
+        w.i16(3); // telescope 0: pixels 1 and 3
+        w.i32(2);
+        w.i32(1);                     // counts
+        for (int k = 0; k < 5; ++k) { // photons, atm, atm 3-6, atm qe, atm 400
+          w.f32(1.0F + k);
+          w.f32(0.0F);
+        }
+      }
+      const EventioBlock pe_t1 = make_block(photoelectron_list_type, 2, 0, pe_body);
+      const EventioBlock pe_t2 = make_block(photoelectron_list_type, 3, 1, pe3_body);
+      const EventioBlock mc_data = make_container(telescope_data_type, 0, 7, {pe_t1, pe_t2});
+      const EventioBlock pe_sum = make_block(pe_sum_type, 2, 7, sum_body);
+      const EventioBlock event7 = make_container(out::array_event_type, 0, 7, {});
+      std::istringstream mc_in(bytes_of({mc_data, pe_sum, event7}));
+      const InstrumentFile m = read_instrument(mc_in);
+      CHECK(m.unsupported.empty() && m.skipped.empty() && m.mc_without_event.empty());
+      CHECK(m.events.size() == 1 && m.events[0].mc.has_value());
+      if (m.events.size() == 1 && m.events[0].mc) {
+        const McEvent &mc = *m.events[0].mc;
+        CHECK(mc.photoelectrons.size() == 2);
+        if (mc.photoelectrons.size() == 2) {
+          const PhotoElectronList &a = mc.photoelectrons[0];
+          CHECK(a.telescope == 1 && a.array == 0 && a.npe == 3 && a.n_pixels == 7 && a.flags == 5);
+          CHECK((a.pixels == std::vector<std::uint32_t>{1, 3}));
+          CHECK((a.counts == std::vector<std::uint32_t>{2, 1}));
+          CHECK((a.times == std::vector<float>{1.5F, 2.5F, 4.0F}));
+          CHECK((a.amplitudes == std::vector<float>{0.5F, 0.75F, 1.0F}));
+          CHECK((a.photon_pixels == std::vector<std::uint32_t>{1}));
+          CHECK((a.photon_counts == std::vector<std::uint32_t>{9}));
+          const PhotoElectronList &b = mc.photoelectrons[1];
+          CHECK(b.telescope == 2 && b.npe == 1 && b.n_pixels == 300);
+          CHECK((b.pixels == std::vector<std::uint32_t>{299}) &&
+                b.times == std::vector<float>{7.0F});
+        }
+        CHECK(mc.pe_sum.has_value());
+        if (mc.pe_sum) {
+          const PhotoElectronSum &s = *mc.pe_sum;
+          CHECK(s.shower_num == 3 && s.num_pe == std::vector<std::int32_t>({3, 0}));
+          CHECK(s.pixel_pe.size() == 2 && s.pixel_pe[0].size() == 2);
+          if (s.pixel_pe.size() == 2 && s.pixel_pe[0].size() == 2) {
+            CHECK(s.pixel_pe[0][0].pixel == 1 && s.pixel_pe[0][0].pe == 2);
+            CHECK(s.pixel_pe[0][1].pixel == 3 && s.pixel_pe[0][1].pe == 1);
+            CHECK(s.pixel_pe[1].empty());
+          }
+          CHECK(s.photons == std::vector<float>({1.0F, 0.0F}));
+          CHECK(s.photons_atm_400 == std::vector<float>({5.0F, 0.0F}));
+        }
+      }
+
+      // Rejected: a photo-electron list whose per-pixel counts do not add up to the total.
+      std::vector<std::uint8_t> bad_body = pe_body;
+      bad_body[0] = 4; // npe 4 instead of 3
+      const EventioBlock bad = make_block(photoelectron_list_type, 2, 0, bad_body);
+      std::istringstream bad_in(bytes_of({make_container(telescope_data_type, 0, 8, {bad})}));
+      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(bad_in); }, "add up"));
+    }
+
     // Reader rules. Unknown top-level types and unknown sub-objects of an array event are skipped
     // and counted; the rest of the file is read.
     {
@@ -411,33 +666,56 @@ int main() {
       EventioBlock camera_block;
       obdeect::stream::EventioReader cam_reader{cam_in};
       CHECK(cam_reader.next(camera_block));
-      const EventioBlock camera_v5 =
-          make_block(out::camera_settings_type, 5, tel_a, camera_block.body);
-      std::istringstream v5_in(bytes_of({camera_v5}));
-      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(v5_in); }, "version 5"));
+      const EventioBlock camera_v6 =
+          make_block(out::camera_settings_type, 6, tel_a, camera_block.body);
+      std::istringstream v6_in(bytes_of({camera_v6}));
+      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(v6_in); }, "version 6"));
 
-      std::istringstream v5_allowed(bytes_of({camera_v5}));
-      const InstrumentFile f = read_instrument(v5_allowed, ReadOptions{true});
-      CHECK(f.unsupported.at({out::camera_settings_type, 5}) == 1);
+      std::istringstream v6_allowed(bytes_of({camera_v6}));
+      const InstrumentFile f = read_instrument(v6_allowed, ReadOptions{true});
+      CHECK(f.unsupported.at({out::camera_settings_type, 6}) == 1);
       CHECK(f.telescopes.empty()); // nothing decoded from the unknown version
     }
 
-    // A layout that is not decoded (a camera organisation with a sector table) is rejected, or
-    // skipped and counted with skip_unsupported.
+    // Camera organisation v1 with a sector table, bytes as hessio io_hess.c writes them:
+    // 7 pixels, 1 drawer, 2 gains, 1 sector; pixel 2 in sector 2; sector 0: type 1, threshold
+    // 30.5, pixel threshold 0.25. A missing sector table is rejected.
     {
       std::vector<std::uint8_t> org_body;
       obdeect::stream::ByteWriter w{org_body};
-      w.i32(7); // pixels
-      w.i32(1); // drawers
-      w.i32(2); // gains
-      w.i32(1); // sectors: not decoded
+      w.i32(7);
+      w.i32(1);
+      w.i32(2);
+      w.i32(1);
+      for (int i = 0; i < 7; ++i) {
+        w.i16(0); // module
+      }
+      for (int i = 0; i < 3 * 14; ++i) {
+        w.i16(0); // card, chip, channel per pixel and gain
+      }
+      for (int i = 0; i < 7; ++i) {
+        w.i16(i == 0 ? 1 : 0); // sectors of pixel 0 (count) ...
+        if (i == 0) {
+          w.i16(2); // ... one sector id
+        }
+      }
+      w.put(1, 1);  // sector type
+      w.f32(30.5F); // threshold
+      w.f32(0.25F); // pixel threshold
       const EventioBlock org = make_block(out::camera_organisation_type, 1, tel_a, org_body);
       std::istringstream org_in(bytes_of({org}));
-      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(org_in); }, "sectors"));
-      std::istringstream org_skip(bytes_of({org}));
-      const InstrumentFile f = read_instrument(org_skip, ReadOptions{true});
-      CHECK(f.unsupported.at({out::camera_organisation_type, 1}) == 1);
-      CHECK(f.telescopes.empty());
+      const InstrumentFile f = read_instrument(org_in);
+      const CameraOrganisation &o = f.telescopes.at(tel_a).organisation.value();
+      CHECK(o.n_sectors == 1 && o.sectors.size() == 7);
+      CHECK(o.sectors[0] == std::vector<std::int16_t>{2} && o.sectors[1].empty());
+      CHECK(o.sector_type == std::vector<std::uint8_t>{1});
+      CHECK(o.sector_threshold == std::vector<float>{30.5F});
+      CHECK(o.sector_pixel_threshold == std::vector<float>{0.25F});
+
+      std::vector<std::uint8_t> short_body(org_body.begin(), org_body.end() - 9);
+      const EventioBlock missing = make_block(out::camera_organisation_type, 1, tel_a, short_body);
+      std::istringstream missing_in(bytes_of({missing}));
+      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(missing_in); }, "sector"));
     }
 
     // Trailing bytes after the last field of an object are rejected (the sizes are exact).
@@ -448,6 +726,40 @@ int main() {
       CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(trailing); }, "trailing"));
     }
 
+    // Optics section of the model: the focal lengths are written from it (flen and eff_flen). An
+    // effective focal length of 0 (unknown) is written as the focal length. A focal length given
+    // with the model must agree with it; without the section a focal length is required.
+    {
+      CameraModel with_optics = camera.model();
+      with_optics.optics = Optics{28.0, 29.237};
+      std::ostringstream optics_out;
+      write_camera(optics_out, tel_a, with_optics, std::nullopt);
+      std::istringstream optics_in(optics_out.str());
+      const InstrumentFile optics_file = read_instrument(optics_in);
+      const CameraSettings &c = *optics_file.telescopes.at(tel_a).camera;
+      CHECK(c.focal_length == 28.0F);
+      CHECK(c.effective_focal_length == static_cast<float>(29.237));
+
+      std::ostringstream agree_out;
+      write_camera(agree_out, tel_a, with_optics, 28.0);
+      CHECK(agree_out.str() == optics_out.str());
+
+      CameraModel unknown_eff = camera.model();
+      unknown_eff.optics = Optics{28.0, 0.0};
+      std::ostringstream unknown_out;
+      write_camera(unknown_out, tel_a, unknown_eff, std::nullopt);
+      std::istringstream unknown_in(unknown_out.str());
+      const InstrumentFile unknown_file = read_instrument(unknown_in);
+      const CameraSettings &u = *unknown_file.telescopes.at(tel_a).camera;
+      CHECK(u.focal_length == 28.0F);
+      CHECK(u.effective_focal_length == 28.0F);
+
+      std::ostringstream sink;
+      CHECK(rejected([&] { write_camera(sink, tel_a, with_optics, 27.0); }));
+      CHECK(rejected([&] { write_camera(sink, tel_a, camera.model(), std::nullopt); }));
+      CHECK(rejected([&] { write_camera(sink, tel_a, camera.model(), -1.0); }));
+    }
+
     // Inputs that cannot be written faithfully are rejected, not dropped.
     {
       CameraModel curved = camera.model();
@@ -455,11 +767,6 @@ int main() {
       std::ostringstream sink;
       CHECK(rejected([&] { write_camera(sink, tel_a, curved, focal_m); }));
       CHECK(rejected([&] { (void)make_readout(tel_a, camera.model(), 0.0, 0.0, 1, {1, 2, 3}); }));
-
-      // A pixel rotation has no field in camera settings: cam_rot rotates the image frame.
-      CameraModel rotated = camera.model();
-      rotated.pixel_rotation = 0.1;
-      CHECK(rejected([&] { write_camera(sink, tel_a, rotated, focal_m); }));
 
       TelescopeSummary two_types = a1.summary;
       two_types.trigger_bits = 0x3;

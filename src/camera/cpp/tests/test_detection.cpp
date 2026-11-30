@@ -377,7 +377,7 @@ int main() {
       CHECK(out.size() == 0);
     }
 
-    // Filter angle reference (sim_telarray camera filter, sim_telarray.c:3166-3171). The pixel
+    // Filter angle reference (camera filter, angle to the camera axis). The pixel
     // normal is tilted 0.2 rad in x, the photon 0.3 rad in x: the angle to the pixel normal is
     // 0.1 rad, to the camera axis 0.3 rad. Filter 1 - theta (wavelength-independent), QE 1.
     {
@@ -421,7 +421,7 @@ int main() {
       CHECK_NEAR(counts2.weight_in, 1.0, 0.0);
       CHECK_NEAR(counts2.weight_back, 0.0, 0.0);
     }
-    // Cover projection (sim zxmax): max over the angle at each wavelength, linear in wavelength.
+    // Cover projection: max over the angle at each wavelength, linear in wavelength.
     // Rows (angle 0, 0.5, 1 rad) at 300 and 600 nm: 0.2 0.9 / 0.6 0.3 / 0.1 0.4.
     {
       const Table2D f{{0.0, 0.5, 1.0}, {300.0, 600.0}, {0.2, 0.9, 0.6, 0.3, 0.1, 0.4}};
@@ -429,7 +429,7 @@ int main() {
       CHECK_NEAR(cover.at(300.0), 0.6, 1e-12);
       CHECK_NEAR(cover.at(600.0), 0.9, 1e-12);
       CHECK_NEAR(cover.at(450.0), 0.75, 1e-12);
-      // sim_telarray: QE * cover (table QE), then q / cover per photon: the product is QE * q.
+      // QE * cover (table QE), then q / cover per photon: the product is QE * q.
       const double qe = 0.3;
       const double q = f.at(0.25, 450.0); // bilinear: (0.55 + 0.45) / 2 = 0.5
       CHECK_NEAR(q, 0.5, 1e-12);
@@ -438,7 +438,7 @@ int main() {
       CHECK_NEAR(qe * q, 0.15, 1e-12);
     }
 
-    // The filter table is extended by its edge values (sim_telarray rpolate_2d, clip = 0).
+    // The filter table is extended by its edge values.
     {
       CameraModel m = camera_fixtures::hex7();
       m.detection.filter = Table2D{{0.0, 0.2}, {300.0, 600.0}, {0.9, 0.8, 0.5, 0.4}};

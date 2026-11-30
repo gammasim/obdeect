@@ -1,6 +1,6 @@
 #pragma once
 
-// sim_telarray-compatible EventIO instrument output (docs/camera/eventio.md).
+// EventIO instrument output in the hessio layout (docs/camera/eventio.md).
 //
 // Written per file: run header 2000 (v2), and per telescope camera settings 2002 (v4), camera
 // organisation 2003 (v1), pixel settings 2004 (v1), disabled pixels 2005 (v0), camera software
@@ -17,8 +17,8 @@
 // Units in the file (hessio io_hess.h, field comments): positions m, telescope positions in the
 // hessio frame (x north, y west, z up), times ns, pixel sizes and areas m and m^2, focal length m,
 // tracking angles rad, wavefront speed cm/ns (ls_comp).
-// Pixel rotation is written as sim_telarray writes it: the pixel positions are rotated by -rotation
-// and cam_rot holds the rotation (camera settings v5, reference: LSTN-01 sim_telarray file).
+// Pixel rotation is written in the hessio layout: the pixel positions are rotated by -rotation
+// and cam_rot holds the rotation (camera settings v5).
 // Not written yet, and rejected rather than dropped: curved focal surfaces or per-pixel normals,
 // trigger types with individual times (more than one type bit per telescope), and reserved
 // trigger bits.
@@ -37,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -47,7 +48,7 @@ namespace obdeect::camera::eventio_output {
 using obdeect::stream::EventioBlock;
 using obdeect::stream::make_block;
 
-// Object types (sim_telarray hessio, see docs/camera/eventio.md for the references).
+// Object types (hessio layout, see docs/camera/eventio.md for the references).
 inline constexpr std::uint32_t run_header_type = 2000;
 inline constexpr std::uint32_t camera_settings_type = 2002;
 inline constexpr std::uint32_t camera_organisation_type = 2003;
@@ -116,7 +117,7 @@ struct TrackingSetup {
 };
 
 // Readout of one telescope in one event: the output of CompiledCamera readout() for the local
-// trigger of that telescope, plus the times that sim_telarray stores with it.
+// trigger of that telescope, plus the times that the layout stores with it.
 struct TelescopeReadout {
   std::uint32_t telescope{};
   std::uint32_t local_count{}; // per-telescope event counter (loc_count)
@@ -213,8 +214,8 @@ inline void put_string(ByteWriter &w, const std::string &s) {
   }
 }
 
-// Pixel shape codes of sim_telarray: 0 circle, 1 hexagon, 2 square (the PixelShape values).
-// Pixel areas as sim_conv2hess computes them: circle pi d^2 / 4, square s^2, hexagon with
+// Pixel shape codes: 0 circle, 1 hexagon, 2 square (the PixelShape values).
+// Pixel areas: circle pi d^2 / 4, square s^2, hexagon with
 // flat-to-flat width s: (s / 2)^2 * 6 / sqrt(3).
 inline double pixel_area(PixelShape shape, double size) {
   switch (shape) {
@@ -241,11 +242,11 @@ inline void require_flat_camera(const CameraModel &m) {
   }
 }
 
-// sim_telarray pixel shape codes (sim_conv2hess.c, sim_imaging.c pm_grid_search): 0 circle,
-// 2 square, 3 hexagon with flat sides towards +-y. The model's hexagon at rotation 0 has vertices
+// Pixel shape codes in the file: 0 circle, 2 square, 3 hexagon with flat sides towards +-y. The
+// model's hexagon at rotation 0 has vertices
 // on the x axis (docs/camera/model.md), i.e. flat sides towards +-y, so it is code 3 (code 1 is
 // the other orientation).
-inline std::int64_t sim_shape_code(PixelShape shape) {
+inline std::int64_t eventio_shape_code(PixelShape shape) {
   switch (shape) {
   case PixelShape::circle:
     return 0;
@@ -257,17 +258,46 @@ inline std::int64_t sim_shape_code(PixelShape shape) {
   fail("unknown pixel shape");
 }
 
-// Camera settings (2002, v5). The model's pixel rotation is written the way sim_telarray writes
-// its rotated cameras: the pixel positions are the model's positions rotated by -rotation
+// Focal lengths of the camera settings (m). With the model's optics section, both values come from
+// it: the focal length, and the effective focal length (0 = unknown, written as the focal length).
+// A focal length given by the caller must then equal the model's (relative 1e-9), so that the file
+// cannot disagree with the model. Without the section, the given focal length is written for both,
+// since the model has no effective focal length of its own; it is then required.
+struct FocalLengths {
+  double focal_m{};
+  double effective_m{};
+};
+
+inline FocalLengths resolve_focal_lengths(const CameraModel &m,
+                                          std::optional<double> given_focal_m) {
+  if (m.optics) {
+    const double focal = m.optics->focal_length;
+    if (given_focal_m && std::abs(*given_focal_m - focal) > 1e-9 * std::abs(focal)) {
+      fail("focal length " + std::to_string(*given_focal_m) +
+           " m disagrees with optics.focal_length " + std::to_string(focal) + " m of camera '" +
+           m.name + "'");
+    }
+    const double effective = m.optics->effective_focal_length;
+    return {focal, effective > 0.0 ? effective : focal};
+  }
+  if (!given_focal_m) {
+    fail("camera '" + m.name + "' has no optics section: give the focal length (m)");
+  }
+  return {*given_focal_m, *given_focal_m};
+}
+
+// Camera settings (2002, v5). The model's pixel rotation is written the way the hessio layout
+// stores rotated cameras: the pixel positions are the model's positions rotated by -rotation
 // (x' = cos x + sin y, y' = -sin x + cos y), the shapes stay in the file frame (code 3 for
-// hexagons), and cam_rot is the rotation. Checked on the LSTN-01 sim_telarray file (rotation
+// hexagons), and cam_rot is the rotation. Checked against a reference EventIO camera file (rotation
 // 0.19011872 rad: the file's pixel positions equal R(-cam_rot) times the model's to 5e-8 m).
-// Version 5 carries the effective focal length; the model has none, so it equals the focal length.
+// Version 5 carries the focal length and the effective focal length (resolve_focal_lengths).
 inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const CameraModel &m,
-                                               double focal_length_m) {
+                                               std::optional<double> given_focal_m) {
   m.validate();
   const std::size_t n = m.pixels.size();
-  if (!(focal_length_m > 0.0) || !std::isfinite(focal_length_m)) {
+  const FocalLengths focal = resolve_focal_lengths(m, given_focal_m);
+  if (!(focal.focal_m > 0.0) || !std::isfinite(focal.focal_m)) {
     fail("focal length must be a positive, finite length in m");
   }
   require_flat_camera(m);
@@ -276,8 +306,8 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   std::vector<std::uint8_t> body;
   ByteWriter w{body};
   w.i32(static_cast<std::int32_t>(n));
-  w.f32(static_cast<float>(focal_length_m));
-  w.f32(static_cast<float>(focal_length_m)); // effective focal length (= focal length)
+  w.f32(static_cast<float>(focal.focal_m));
+  w.f32(static_cast<float>(focal.effective_m));
   std::vector<double> px(n);
   std::vector<double> py(n);
   for (std::size_t i = 0; i < n; ++i) {
@@ -293,12 +323,12 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   put_svarint(w, 0); // curved_surface
   put_svarint(w, 1); // pixels_parallel: no per-pixel normal tilt
   put_svarint(w, 1); // common_pixel_shape: one shape and size for all pixels
-  put_svarint(w, sim_shape_code(m.pixel_shape));
+  put_svarint(w, eventio_shape_code(m.pixel_shape));
   put_f32(w, pixel_area(m.pixel_shape, m.pixel_size), "pixel area");
   put_f32(w, m.pixel_size, "pixel size");
-  w.i32(0);                                        // n_mirrors (not modelled)
-  w.f32(0.0F);                                     // mirror_area (not modelled)
-  put_f32(w, m.pixel_rotation, "pixel rotation");  // cam_rot
+  w.i32(0);                                       // n_mirrors (not modelled)
+  w.f32(0.0F);                                    // mirror_area (not modelled)
+  put_f32(w, m.pixel_rotation, "pixel rotation"); // cam_rot
   return make_block(camera_settings_type, camera_settings_version, telescope, std::move(body));
 }
 
@@ -385,7 +415,7 @@ inline EventioBlock make_disabled_pixels_block(std::uint32_t telescope, const Ca
 // meaning fixed by hessio (0 is "no data reduction" and "no zero suppression" in the ADC writers,
 // io_hess.c `write_simtel_teladc_sums`), and this file writes every sample and sum unreduced. The
 // other fields are dynamic modes, thresholds and periods that the file does not use; hessio does
-// not define their values, so they are written as zero (not verified against sim_telarray).
+// not define their values, so they are written as zero (not verified against a reference file).
 inline EventioBlock make_camera_software_settings_block(std::uint32_t telescope) {
   std::vector<std::uint8_t> body;
   ByteWriter w{body};
@@ -608,7 +638,8 @@ inline EventioBlock make_tracking_block(std::uint32_t telescope, double azimuth_
 
 // Camera settings (2002) and camera organisation (2003) of one telescope.
 [[nodiscard]] inline std::vector<obdeect::stream::EventioBlock>
-make_camera_blocks(std::uint32_t telescope, const CameraModel &m, double focal_length_m) {
+make_camera_blocks(std::uint32_t telescope, const CameraModel &m,
+                   std::optional<double> focal_length_m) {
   return {encoding::make_camera_settings_block(telescope, m, focal_length_m),
           encoding::make_camera_organisation_block(telescope, m)};
 }
@@ -766,7 +797,7 @@ inline void write_run_header(std::ostream &out, const RunInfo &run) {
 }
 
 inline void write_camera(std::ostream &out, std::uint32_t telescope, const CameraModel &m,
-                         double focal_length_m) {
+                         std::optional<double> focal_length_m) {
   for (const obdeect::stream::EventioBlock &block :
        make_camera_blocks(telescope, m, focal_length_m)) {
     obdeect::stream::write_block(out, block);

@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -15,9 +16,23 @@ namespace {
 
 void usage() {
   std::fprintf(stderr, "usage: obdeect stream to-simtel [--camera-map FILE] [--atmprof FILE] "
-                       "[--allow-pending FACTOR]... [--allow-pending-atmosphere] "
-                       "[--scaled-factor FACTOR]... [--keep-telpos-height] "
+                       "[--bypass-optics 1|2|3] [--allow-pending FACTOR]... "
+                       "[--allow-pending-atmosphere] [--scaled-factor FACTOR]... "
                        "[-o FILE|-] [input|-]\n");
+}
+
+// Value of --bypass-optics: sim_telarray Bypass_Optics mode 1, 2 or 3.
+int parse_bypass_optics(const std::string &value) {
+  if (value == "1") {
+    return 1;
+  }
+  if (value == "2") {
+    return 2;
+  }
+  if (value == "3") {
+    return 3;
+  }
+  throw obdeect::stream::cli::UsageError("--bypass-optics must be 1, 2 or 3, not '" + value + "'");
 }
 
 } // namespace
@@ -32,6 +47,7 @@ int main(int argc, char **argv) {
     std::string atmprof_path;
     std::set<std::string> allow_pending;
     std::set<std::string> scaled;
+    std::optional<int> bypass_optics;
     bool keep_telpos_height = false;
     bool have_input = false;
     std::string arg;
@@ -48,6 +64,13 @@ int main(int argc, char **argv) {
         allow_pending.insert("atmosphere");
       } else if (arg == "--scaled-factor") {
         scaled.insert(args.value(arg));
+      } else if (arg == "--bypass-optics") {
+        const int mode = parse_bypass_optics(args.value(arg));
+        if (bypass_optics && *bypass_optics != mode) {
+          throw obdeect::stream::cli::UsageError("--bypass-optics given twice with different "
+                                                 "modes");
+        }
+        bypass_optics = mode;
       } else if (arg == "--keep-telpos-height") {
         keep_telpos_height = true;
       } else if (arg == "--atmprof") {
@@ -64,11 +87,23 @@ int main(int argc, char **argv) {
       }
     }
 
+    // --keep-telpos-height is a deprecated alias of --bypass-optics 3 (heights are kept in mode 3).
+    if (keep_telpos_height) {
+      std::cerr << "obdeect stream to-simtel: warning: --keep-telpos-height is deprecated; it "
+                   "implies --bypass-optics 3\n";
+      if (bypass_optics && *bypass_optics != 3) {
+        throw obdeect::stream::cli::UsageError("--keep-telpos-height implies --bypass-optics 3 "
+                                               "and cannot be combined with --bypass-optics " +
+                                               std::to_string(*bypass_optics));
+      }
+      bypass_optics = 3;
+    }
+
     obdeect::stream::SimtelOptions options;
     options.warnings = &std::cerr;
     options.allow_pending = std::move(allow_pending);
     options.scaled = std::move(scaled);
-    options.keep_telpos_height = keep_telpos_height;
+    options.bypass_optics = bypass_optics;
     if (!camera_path.empty()) {
       std::ifstream map_file(camera_path);
       if (!map_file) {

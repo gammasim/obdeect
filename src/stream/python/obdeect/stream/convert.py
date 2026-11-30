@@ -41,6 +41,7 @@ def stream_to_simtel(
     allow_pending: Iterable[str] = (),
     scaled_factors: Iterable[str] = (),
     allow_pending_atmosphere: bool = False,
+    bypass_optics: int | None = None,
 ) -> None:
     """Convert a photon stream file to sim_telarray input (EventIO).
 
@@ -64,6 +65,11 @@ def stream_to_simtel(
     frame, for runs where sim_telarray applies it. ``scaled_factors`` names factors whose
     sim_telarray table holds f/f_env (e.g. a QE table divided by the QE envelope): they must be
     in state ``envelope``. Streams without any efficiency status are not checked.
+
+    ``bypass_optics`` is the sim_telarray Bypass_Optics mode of the receiving run (1, 2 or 3,
+    see docs/stream/command-line.md, "Bypass_Optics mode"). It is required with camera- or
+    telescope-frame photons, and an error without them. Mode 3 keeps the TELPOS heights of the
+    camera-map telescopes; modes 1 and 2 set them to zero.
     """
     for name, value in (("allow_pending", allow_pending), ("scaled_factors", scaled_factors)):
         if isinstance(value, str):
@@ -77,6 +83,7 @@ def stream_to_simtel(
         _camera_entries(camera_map),
         pending,
         [str(name) for name in scaled_factors],
+        None if bypass_optics is None else int(bypass_optics),
     )
 
 

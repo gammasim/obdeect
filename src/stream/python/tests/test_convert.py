@@ -29,7 +29,7 @@ def _photons(rows, telescope_offset=0.0):
 
 
 def _write_light_source_stream(
-    path, rows=50, run_efficiency_status=None, telescope_efficiency_status=None
+    path, rows=50, run_efficiency_status=None, telescope_efficiency_status=None, z_m=(0.0, 0.0)
 ):
     """A stream without CORSIKA blobs: telescope 1 ground frame, telescope 2 camera frame.
 
@@ -44,7 +44,7 @@ def _write_light_source_stream(
                 "observation_level_m": 2200.0,
                 "telescope_x_m": np.array([0.0, 100.0]),
                 "telescope_y_m": np.array([0.0, 0.0]),
-                "telescope_z_m": np.array([0.0, 0.0]),
+                "telescope_z_m": np.array(z_m),
                 "telescope_r_m": np.array([12.0, 12.0]),
             },
         )
@@ -81,7 +81,7 @@ def test_stream_to_simtel_and_back(tmp_path):
     simtel = tmp_path / "light.simtel"
     back = tmp_path / "back.pst"
     _write_light_source_stream(stream)
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=1)
     assert simtel.read_bytes()[:4] == bytes.fromhex("378a1fd4")  # EventIO sync tag
     obdeect_stream.corsika_to_stream(simtel, back)
 
@@ -102,11 +102,11 @@ def test_camera_frame_conversion(tmp_path, camera_map):
     _write_light_source_stream(stream)
     original = _photons_by_telescope(stream)[2]
     if camera_map == "dict":
-        obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)})
+        obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=1)
     else:
         map_file = tmp_path / "camera.txt"
         map_file.write_text("# telescope mirror_class rotation\n2 1 0.0\n")
-        obdeect_stream.stream_to_simtel(stream, simtel, map_file)
+        obdeect_stream.stream_to_simtel(stream, simtel, map_file, bypass_optics=1)
     obdeect_stream.corsika_to_stream(simtel, back)
     converted = _photons_by_telescope(back)[2]
     # Single mirror: (x, y) -> (x, -y) and (cx, cy) -> (cx, -cy), in metres.
@@ -159,7 +159,7 @@ def test_telescope_frame_conversion(tmp_path):
     simtel = tmp_path / "flasher.simtel"
     back = tmp_path / "back.pst"
     _write_flasher_stream(stream)
-    obdeect_stream.stream_to_simtel(stream, simtel, {1: (2, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, simtel, {1: (2, 0.0)}, bypass_optics=1)
     obdeect_stream.corsika_to_stream(simtel, back)
     converted = _photons_by_telescope(back)[1]
     # Crossing of the plane z = 0 after 0.625 m: x = 0.1 + 0.625 * 0.6.
@@ -181,8 +181,9 @@ def test_upward_or_horizontal_photons_rejected(tmp_path, frame, cz, message):
     stream = tmp_path / "upward.pst"
     _write_flasher_stream(stream, frame=frame, cz=cz)
     camera = {1: (2, 0.0)} if frame == "telescope" else {}
+    mode = 1 if camera else None
     with pytest.raises(ValueError, match=message):
-        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", camera)
+        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", camera, bypass_optics=mode)
 
 
 def test_downward_ground_frame_photons_accepted(tmp_path):
@@ -268,7 +269,7 @@ def test_efficiency_status_accepted_in_camera_frame(tmp_path, efficiency_status)
     stream = tmp_path / "light.pst"
     simtel = tmp_path / "light.simtel"
     _write_light_source_stream(stream, telescope_efficiency_status=efficiency_status)
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=1)
     assert simtel.stat().st_size > 0
 
 
@@ -277,7 +278,9 @@ def test_efficiency_status_rejected_in_camera_frame(tmp_path, efficiency_status)
     stream = tmp_path / "light.pst"
     _write_light_source_stream(stream, telescope_efficiency_status=efficiency_status)
     with pytest.raises(RuntimeError, match=efficiency_status["factors"]):
-        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", {2: (1, 0.0)})
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1
+        )
 
 
 def test_efficiency_status_pending_accepted_with_allow_pending(tmp_path):
@@ -286,11 +289,17 @@ def test_efficiency_status_pending_accepted_with_allow_pending(tmp_path):
     constant = _with_atmosphere(_efficiency_status("telescope_transmission_constant", "pending"))
     _write_light_source_stream(stream, telescope_efficiency_status=constant)
     obdeect_stream.stream_to_simtel(
-        stream, simtel, {2: (1, 0.0)}, allow_pending=["telescope_transmission_constant"]
+        stream,
+        simtel,
+        {2: (1, 0.0)},
+        bypass_optics=1,
+        allow_pending=["telescope_transmission_constant"],
     )
     assert simtel.stat().st_size > 0
     with pytest.raises(TypeError):
-        obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, allow_pending="qe")
+        obdeect_stream.stream_to_simtel(
+            stream, simtel, {2: (1, 0.0)}, bypass_optics=1, allow_pending="qe"
+        )
 
 
 def test_efficiency_status_missing_atmosphere_rejected_in_camera_frame(tmp_path):
@@ -300,7 +309,9 @@ def test_efficiency_status_missing_atmosphere_rejected_in_camera_frame(tmp_path)
         stream, telescope_efficiency_status=_efficiency_status("qe", "pending")
     )
     with pytest.raises(RuntimeError, match="'atmosphere' is missing"):
-        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", {2: (1, 0.0)})
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1
+        )
 
 
 def test_allow_pending_atmosphere_accepts_missing_atmosphere(tmp_path):
@@ -309,7 +320,9 @@ def test_allow_pending_atmosphere_accepts_missing_atmosphere(tmp_path):
     _write_light_source_stream(
         stream, telescope_efficiency_status=_efficiency_status("qe", "pending")
     )
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, allow_pending_atmosphere=True)
+    obdeect_stream.stream_to_simtel(
+        stream, simtel, {2: (1, 0.0)}, bypass_optics=1, allow_pending_atmosphere=True
+    )
     assert simtel.stat().st_size > 0
 
 
@@ -323,7 +336,7 @@ def test_ground_frame_without_atmosphere_is_accepted(tmp_path):
         run_efficiency_status=_efficiency_status("qe", "pending"),
         telescope_efficiency_status=_efficiency_status("atmosphere", "applied"),
     )
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=1)
     assert simtel.stat().st_size > 0
 
 
@@ -342,6 +355,8 @@ def test_cli_allow_pending_atmosphere_option(tmp_path):
         find_program("obdeect.stream", "obdeect-stream-to-simtel"),
         "--camera-map",
         str(camera),
+        "--bypass-optics",
+        "1",
         "-o",
         str(tmp_path / "ok.simtel"),
     ]
@@ -364,11 +379,17 @@ def test_efficiency_status_scaled_factor_accepts_envelope(tmp_path):
         telescope_efficiency_status=_with_atmosphere(_efficiency_status("qe", "envelope")),
     )
     with pytest.raises(RuntimeError, match="--scaled-factor qe"):
-        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", {2: (1, 0.0)})
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, scaled_factors=["qe"])
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1
+        )
+    obdeect_stream.stream_to_simtel(
+        stream, simtel, {2: (1, 0.0)}, bypass_optics=1, scaled_factors=["qe"]
+    )
     assert simtel.stat().st_size > 0
     with pytest.raises(TypeError, match="scaled_factors"):
-        obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, scaled_factors="qe")
+        obdeect_stream.stream_to_simtel(
+            stream, simtel, {2: (1, 0.0)}, bypass_optics=1, scaled_factors="qe"
+        )
 
 
 @pytest.mark.parametrize(
@@ -391,7 +412,7 @@ def test_efficiency_status_scaled_factor_needs_envelope_applied_by_sim_telarray(
     name = efficiency_status["factors"]
     with pytest.raises(RuntimeError, match="given as scaled"):
         obdeect_stream.stream_to_simtel(
-            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, scaled_factors=[name]
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1, scaled_factors=[name]
         )
 
 
@@ -403,7 +424,9 @@ def test_run_efficiency_status_applies_to_camera_telescope(tmp_path):
         stream, run_efficiency_status=_efficiency_status("mirror_reflectivity", "pending")
     )
     with pytest.raises(RuntimeError, match="mirror_reflectivity"):
-        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", {2: (1, 0.0)})
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1
+        )
 
 
 def test_rejects_truncated_stream(tmp_path):
@@ -427,12 +450,14 @@ def test_cli_matches_python_api(tmp_path):
     cli_out = tmp_path / "cli.simtel"
     _write_light_source_stream(stream)
     camera.write_text("2 1 0.0\n")
-    obdeect_stream.stream_to_simtel(stream, api_out, {2: (1, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, api_out, {2: (1, 0.0)}, bypass_optics=1)
     subprocess.run(
         [
             find_program("obdeect.stream", "obdeect-stream-to-simtel"),
             "--camera-map",
             str(camera),
+            "--bypass-optics",
+            "1",
             "-o",
             str(cli_out),
             str(stream),
@@ -472,6 +497,8 @@ def test_cli_allow_pending_option(tmp_path):
         find_program("obdeect.stream", "obdeect-stream-to-simtel"),
         "--camera-map",
         str(camera),
+        "--bypass-optics",
+        "1",
         "-o",
         str(tmp_path / "x"),
     ]
@@ -506,7 +533,7 @@ def test_conversion_reports_output_failure(tmp_path, operation):
     stream = tmp_path / "light.pst"
     simtel = tmp_path / "light.simtel"
     _write_light_source_stream(stream)
-    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)})
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=1)
     source = stream if operation == "stream_to_simtel" else simtel
     code = """
 import resource
@@ -518,7 +545,7 @@ signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
 try:
     if sys.argv[1] == 'stream_to_simtel':
-        obdeect_stream.stream_to_simtel(sys.argv[2], sys.argv[3], {2: (1, 0.0)})
+        obdeect_stream.stream_to_simtel(sys.argv[2], sys.argv[3], {2: (1, 0.0)}, bypass_optics=1)
     else:
         obdeect_stream.corsika_to_stream(sys.argv[2], sys.argv[3])
 except RuntimeError:
@@ -567,6 +594,8 @@ def test_cli_scaled_factor_option(tmp_path):
         find_program("obdeect.stream", "obdeect-stream-to-simtel"),
         "--camera-map",
         str(camera),
+        "--bypass-optics",
+        "1",
         "-o",
         str(out),
     ]
@@ -601,3 +630,116 @@ def test_photons3d_fixture_converts_to_sphere_run(tmp_path):
     assert _column(tel2, "zem") == pytest.approx([2248.0, 2211.2, 2223.0], abs=1e-3)
     assert _column(tel2, "path") == pytest.approx([20.0, 5.0, 0.0])
     assert _column(tel2, "w") == pytest.approx([1.0, 4.0, 2.0])
+
+
+def _run_metadata(path):
+    """Metadata of the run record of a stream file."""
+    for record in obdeect_stream.Reader(str(path)):
+        if record["type"] == "run":
+            return record["metadata"]
+    raise AssertionError("no run record")
+
+
+def test_camera_frame_requires_bypass_optics(tmp_path):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    with pytest.raises(RuntimeError, match="--bypass-optics"):
+        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", {2: (1, 0.0)})
+
+
+def test_bypass_optics_rejected_without_camera_or_telescope_photons(tmp_path):
+    stream = tmp_path / "ground.pst"
+    _write_flasher_stream(stream, frame="ground", cz=-0.8)
+    with pytest.raises(RuntimeError, match="no camera-frame or telescope-frame photons"):
+        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", bypass_optics=1)
+    obdeect_stream.stream_to_simtel(stream, tmp_path / "ok.simtel")
+    assert (tmp_path / "ok.simtel").stat().st_size > 0
+
+
+@pytest.mark.parametrize("mode, camera_class", [(1, 2), (2, 1), (3, 2)])
+def test_bypass_optics_mode_must_match_mirror_class(tmp_path, mode, camera_class):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    with pytest.raises(RuntimeError, match="--bypass-optics"):
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (camera_class, 0.0)}, bypass_optics=mode
+        )
+
+
+def test_bypass_optics_must_be_1_2_or_3(tmp_path):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    for mode in (0, 4):
+        with pytest.raises(ValueError, match="1, 2 or 3"):
+            obdeect_stream.stream_to_simtel(
+                stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=mode
+            )
+
+
+def test_bypass_optics_mode_3_keeps_heights_modes_1_and_2_zero(tmp_path):
+    # Telescope 2 (camera frame, in the camera map) is at 20 m; telescope 1 is ground frame.
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream, z_m=(0.0, 20.0))
+    heights = {}
+    for mode in (1, 3):
+        simtel = tmp_path / f"mode{mode}.simtel"
+        back = tmp_path / f"back{mode}.pst"
+        obdeect_stream.stream_to_simtel(stream, simtel, {2: (1, 0.0)}, bypass_optics=mode)
+        obdeect_stream.corsika_to_stream(simtel, back)
+        heights[mode] = list(_run_metadata(back)["telescope_z_m"])
+    assert heights[3] == pytest.approx([0.0, 20.0])
+    assert heights[1] == pytest.approx([0.0, 0.0])
+
+
+@pytest.mark.skipif(
+    find_program("obdeect.stream", "obdeect-stream-to-simtel") is None,
+    reason="obdeect stream to-simtel is not installed",
+)
+def test_cli_bypass_optics_option(tmp_path):
+    stream = tmp_path / "light.pst"
+    camera = tmp_path / "camera.txt"
+    camera.write_text("2 1 0.0\n")
+    _write_light_source_stream(stream)
+    program = find_program("obdeect.stream", "obdeect-stream-to-simtel")
+
+    def run(*options, output="out.simtel"):
+        return subprocess.run(
+            [
+                program,
+                "--camera-map",
+                str(camera),
+                "-o",
+                str(tmp_path / output),
+                *options,
+                str(stream),
+            ],
+            capture_output=True,
+        )
+
+    missing = run()
+    assert missing.returncode != 0
+    assert b"--bypass-optics" in missing.stderr
+
+    single = run("--bypass-optics", "1", output="single.simtel")
+    assert single.returncode == 0
+    assert b"Bypass_Optics=1" in single.stderr
+
+    for bad in (("--bypass-optics", "4"), ("--bypass-optics", "x")):
+        rejected = run(*bad, output="bad.simtel")
+        assert rejected.returncode != 0
+        assert b"--bypass-optics must be 1, 2 or 3" in rejected.stderr
+    twice = run("--bypass-optics", "1", "--bypass-optics", "3", output="twice.simtel")
+    assert twice.returncode != 0
+    assert b"different modes" in twice.stderr
+
+    alias = run("--keep-telpos-height", output="alias.simtel")
+    assert alias.returncode == 0
+    assert b"deprecated" in alias.stderr
+    assert b"Bypass_Optics=3" in alias.stderr
+
+    same = run("--keep-telpos-height", "--bypass-optics", "3", output="same.simtel")
+    assert same.returncode == 0
+
+    conflict = run("--keep-telpos-height", "--bypass-optics", "1", output="conflict.simtel")
+    assert conflict.returncode != 0
+    assert b"implies --bypass-optics 3" in conflict.stderr

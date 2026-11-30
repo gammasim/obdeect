@@ -69,6 +69,8 @@ int main() {
       CHECK(d.in_coincidence == (std::vector<std::uint8_t>{1, 1}));
       CHECK(d.missing.empty());
       CHECK_NEAR(d.central_time[1] - d.central_time[0], 5.0, 1e-12);
+      // Reported central times are relative to the earliest triggered telescope.
+      CHECK_NEAR(d.central_time[0], 0.0, 1e-12);
     }
     {
       const ArrayDecision d = decide(pair, {hit(0, 20.0), hit(1, 35.0)});
@@ -111,7 +113,10 @@ int main() {
       const ArrayDecision d = decide(tilted, wavefront);
       CHECK(d.accepted);
       CHECK(d.in_coincidence == (std::vector<std::uint8_t>{1, 1, 1}));
-      CHECK_NEAR(d.central_time[1], 40.0, 1e-9);
+      // All three share one central time (40 ns absolute), so relative to the earliest: 0 ns.
+      CHECK_NEAR(d.central_time[0], 0.0, 1e-9);
+      CHECK_NEAR(d.central_time[1], 0.0, 1e-9);
+      CHECK_NEAR(d.central_time[2], 0.0, 1e-9);
     }
 
     // Missing (no summary or failed) versus untriggered and skipped.
@@ -147,7 +152,7 @@ int main() {
       const ArrayDecision reference = decide(config, base);
       CHECK(reference.accepted);
       CHECK(reference.missing == (std::vector<std::uint32_t>{4}));
-      // Every triggered member of a satisfied group is in coincidence (sim_telarray).
+      // Every triggered member of a satisfied group is in coincidence.
       CHECK(reference.in_coincidence == (std::vector<std::uint8_t>{1, 1, 1, 1, 0}));
       std::vector<std::size_t> order = {0, 1, 2, 3};
       std::size_t permutations = 0;
@@ -228,7 +233,7 @@ int main() {
     }
 
     // Stereo: telescopes 0 and 1 coincide; telescope 3 triggers outside the coincidence.
-    // Without hard stereo it is read out. With hard stereo (sim_telarray readout_ok), a telescope
+    // Without hard stereo it is read out. With hard stereo (readout_ok), a telescope
     // of an unsatisfied hard group is not read out, unless it is a mono telescope; a telescope in
     // no hard group is read out.
     const std::vector<TelescopeSummary> stereo = {hit(0, 20.0), hit(1, 22.0), hit(3, 25.0)};
@@ -256,7 +261,7 @@ int main() {
       CHECK(d.readout == (std::vector<std::uint8_t>{1, 1, 0, 1}));
     }
 
-    // Minimum separation (sim_telarray minsep, sim_signal.c array_trigger): two members 10 m
+    // Minimum separation (min_separation): two members 10 m
     // apart with multiplicity 2 pass only if the separation is at most 10 m (>= test) and the
     // nearest telescope is isolated beyond min_separation.
     ArrayTriggerConfig close;
@@ -286,7 +291,7 @@ int main() {
       CHECK(decide(far, {hit(0, 20.0), hit(1, 20.0)}).accepted);
     }
     {
-      // Multiplicity 1 and hard-stereo groups do not apply min_separation (as sim_telarray).
+      // Multiplicity 1 and hard-stereo groups do not apply min_separation .
       ArrayTriggerConfig single = close;
       single.groups = {{{0, 1}, 1, 10.0, false, 40.0}};
       CHECK(decide(single, {hit(0, 20.0)}).accepted);

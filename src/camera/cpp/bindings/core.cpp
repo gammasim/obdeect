@@ -253,10 +253,12 @@ CameraModel to_model(nb::handle h) {
     e.disc_ac_coupled = nb::cast<bool>(ac);
   }
 
-  // Optional trigger-path window offset (sim_telarray disc_start) and pixel current limit
-  // (sim_telarray trigger_current_limit); absent = 0 and inactive.
+  // Optional trigger-path window offset and pixel current limit; absent = 0 and inactive.
   if (el.has_value("trigger_path_offset"))
     e.trigger_path_offset = el.real("trigger_path_offset");
+  // Optional photon delay (ns); absent = 0.
+  if (el.has_value("photon_delay"))
+    e.photon_delay = el.real("photon_delay");
   if (el.has_value("nsb_autoscale_airmass")) {
     const std::vector<double> a = el.reals("nsb_autoscale_airmass");
     if (a.size() != 2)
@@ -313,7 +315,7 @@ CameraModel to_model(nb::handle h) {
   t.hysteresis = tr.real("hysteresis");
   t.time_step = tr.real("time_step");
   t.delay = tr.real("delay");
-  // Optional sim_telarray parameters (defaults are inactive, docs/camera/model.md).
+  // Optional parameters (defaults are inactive, docs/camera/model.md).
   if (tr.has_value("threshold_scale"))
     t.threshold_scale = tr.real("threshold_scale");
   if (tr.has_value("time_over_threshold"))
@@ -343,7 +345,7 @@ CameraModel to_model(nb::handle h) {
   if (tr.has_value("asum_offset"))
     t.asum_offset = tr.real("asum_offset");
 
-  // Optional digital sum parameters (sim_telarray DSUM_*; defaults inactive except dsum_pedsub,
+  // Optional digital sum parameters (defaults inactive except dsum_pedsub,
   // docs/camera/model.md, "Digital sum").
   const auto flag = [](const Section &s, const char *key) {
     const nb::object v = s.get(key);
@@ -414,6 +416,11 @@ CameraModel to_model(nb::handle h) {
     v.voltage.transit_time_first_dynode = vo.real("transit_time_first_dynode");
     v.voltage.first_dynode_fraction = vo.real("first_dynode_fraction");
     v.voltage.gain_index = vo.real("gain_index");
+  }
+  // Optional telescope optics (docs/camera/model.md, section optics); absent = not given.
+  if (top.has_value("optics")) {
+    const Section os = top.section("optics");
+    m.optics = Optics{os.real("focal_length"), os.real("effective_focal_length")};
   }
   m.validate();
   return m;
@@ -532,7 +539,7 @@ CameraModel model_to_compile(CameraModel m, std::optional<std::uint64_t> seed,
     throw nb::value_error("nsb_scale must be a finite number >= 0");
   }
   // The scale multiplies the nominal NSB rates before the run realization, so the realized rates
-  // (and the pixel DC-current limit that uses them) carry it, as sim_telarray's NSB scaling does.
+  // (and the pixel DC-current limit that uses them) carry it.
   if (nsb_scale != 1.0) {
     for (double &rate : m.pixels.nsb_rate) {
       rate *= nsb_scale;
@@ -638,24 +645,32 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
       const auto chunk = photon_chunk(cols, begin, rows, first_index + begin, telescope);
       add_photons(cam, chunk, key, ws, allow_weighted);
     }
-    local = local_trigger(cam, key, include_nsb, ws);
+    local = local_trigger(cam, key, include_nsb, ws, calibration);
     truth = pixel_truth(cam, ws);
     // A forced readout (untriggered telescope, or every event of a calibration run) is read out at
-    // forced_readout_time; a triggered telescope otherwise at its trigger time.
+    // forced_readout_time (ADC frame); a triggered telescope otherwise at its trigger time. The
+    // readout works in the photon frame, where the time origin is local.time_origin.
     const bool forced =
         forced_readout_time.has_value() && (calibration || !local.trigger.triggered);
     if (with_readout && (local.trigger.triggered || forced)) {
-      const double trigger_time = forced ? *forced_readout_time : local.trigger.time;
+      const double trigger_time =
+          forced ? local.time_origin + *forced_readout_time : local.trigger.time;
       start = readout_start(cam.model().electronics, ws.pulses.grid_origin, trigger_time);
       obdeect::camera::readout(cam, key, trigger_time, ws, samples);
       read = true;
     }
   }
 
+  // Times leave the kernel in the ADC frame of the event: relative
+  // to the time origin t0 (time_offset). NaN stays NaN.
+  const double origin = local.time_origin;
+  for (double &t : local.trigger.group_time) {
+    t -= origin;
+  }
   const std::size_t n_groups = local.trigger.group_fired.size();
   nb::dict trigger;
   trigger["triggered"] = nb::bool_(local.trigger.triggered);
-  trigger["time"] = nb::float_(local.trigger.time);
+  trigger["time"] = nb::float_(local.trigger.time - origin);
   trigger["first_group"] = nb::int_(local.trigger.first_group);
   trigger["group_fired"] = numpy_array(
       std::vector<std::uint8_t>(local.trigger.group_fired.begin(), local.trigger.group_fired.end()),
@@ -678,10 +693,13 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   out["pixel_photoelectrons"] = numpy_array(std::move(truth.primary), {n_pix});
   out["pixel_nsb_photoelectrons"] = numpy_array(std::move(truth.nsb), {n_pix});
   out["pixel_first_time"] = numpy_array(std::move(truth.first_time), {n_pix});
-  out["grid_origin"] = nb::float_(ws.pulses.grid_origin);
+  // Frame of the reported times: t0 (time_origin) is photon frame; the FADC grid origin, the
+  // readout start and the trigger times are relative to t0 (trace_start is the grid origin).
+  out["time_origin"] = nb::float_(origin);
+  out["grid_origin"] = nb::float_(ws.pulses.grid_origin - origin);
   if (read) {
     const Electronics &e = cam.model().electronics;
-    out["readout_start"] = nb::float_(start);
+    out["readout_start"] = nb::float_(start - origin);
     out["samples"] =
         numpy_array(std::move(samples), {e.gains.size(), cam.model().pixels.size(), e.n_samples});
   } else {
@@ -835,7 +853,7 @@ std::vector<eventio_output::TelescopeReadout> readouts_of(nb::handle h) {
   return out;
 }
 
-// EventIO file of a run (sim_telarray-compatible, docs/camera/eventio.md): write_run once, then
+// EventIO file of a run (hessio layout, docs/camera/eventio.md): write_run once, then
 // write_telescope for each telescope, then write_event per array event. Errors are ValueError.
 class PyEventioWriter {
 public:
@@ -859,7 +877,8 @@ public:
     eventio_output::write_run_header(out_, info);
   }
 
-  void write_telescope(nb::dict model, std::uint32_t telescope, double focal_length) {
+  void write_telescope(nb::dict model, std::uint32_t telescope,
+                       std::optional<double> focal_length) {
     const CameraModel m = to_model(model);
     eventio_output::write_camera(out_, telescope, m, focal_length);
     eventio_output::write_telescope_description(out_, telescope, m,
@@ -1063,7 +1082,7 @@ nb::dict central_dict(ei::CentralEvent c) {
   return d;
 }
 
-nb::dict header_dict(const ei::TelescopeHeader &h) {
+nb::dict header_dict(ei::TelescopeHeader h) {
   nb::dict d;
   d["local_count"] = nb::cast(h.local_count);
   d["global_count"] = nb::cast(h.global_count);
@@ -1295,7 +1314,7 @@ NB_MODULE(_core, mod) {
         return nsb_autoscale(to_model(model), zenith_rad);
       },
       nb::arg("model"), nb::arg("zenith"),
-      "sim_telarray zenith NSB auto-scale of a checked model for a zenith angle (rad); 1 when the "
+      "Zenith NSB auto-scale of a checked model for a zenith angle (rad); 1 when the "
       "model has no nsb_autoscale_airmass.");
   mod.def("core_version", [] {
     return std::make_tuple(obdeect::stream::version_major, obdeect::stream::version_minor,
@@ -1349,14 +1368,16 @@ NB_MODULE(_core, mod) {
           "Array trigger decision from the compact per-telescope summaries.");
 
   nb::class_<PyEventioWriter>(mod, "EventioWriter",
-                              "EventIO file writer (sim_telarray-compatible, see eventio.md).")
+                              "EventIO file writer (hessio layout, see eventio.md).")
       .def(nb::init<std::string>(), nb::arg("path"))
       .def("write_run", &PyEventioWriter::write_run, nb::arg("run"), nb::arg("time"),
            nb::arg("target"), nb::arg("observer"), nb::arg("config"),
            "Run header (2000) from the array config (telescope positions and pointing).")
       .def("write_telescope", &PyEventioWriter::write_telescope, nb::arg("model"),
-           nb::arg("telescope"), nb::arg("focal_length"),
-           "Camera and telescope description blocks of one telescope from its camera model.")
+           nb::arg("telescope"), nb::arg("focal_length") = nb::none(),
+           "Camera and telescope description blocks of one telescope from its camera model. "
+           "The focal lengths come from the model's optics section; focal_length (m) is needed "
+           "without it and must agree with it.")
       .def("write_event", &PyEventioWriter::write_event, nb::arg("event_id"), nb::arg("config"),
            nb::arg("summaries"), nb::arg("readouts"),
            "One array event: the decision of decide_array, then the central event and the "

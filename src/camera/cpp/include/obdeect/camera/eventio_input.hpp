@@ -1,6 +1,6 @@
 #pragma once
 
-// Reader of the EventIO instrument objects of sim_telarray-style files (docs/camera/eventio.md):
+// Reader of the EventIO instrument objects in the hessio layout (docs/camera/eventio.md):
 // run header, telescope descriptions (2002-2008), array events (2010) with the central event
 // (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples (2013),
 // tracking positions (2100 + id), and the MC truth of an event: telescope data (1204) with the
@@ -104,7 +104,7 @@ struct CameraSettings {
   std::vector<float> pixel_y;            // m
   std::vector<float> pixel_area;         // m^2
   std::vector<float> pixel_size;         // m, flat-to-flat for hexagons
-  std::vector<std::int32_t> pixel_shape; // sim_telarray codes: 0 circle, 2 square, 3 hexagon
+  std::vector<std::int32_t> pixel_shape; // codes: 0 circle, 2 square, 3 hexagon
   std::int32_t n_mirrors{};
   float mirror_area{};
   float camera_rotation{}; // cam_rot (rad): the pixel positions are rotated by -camera_rotation
@@ -116,14 +116,14 @@ struct CameraOrganisation {
   std::int32_t n_drawers{};
   std::int32_t n_gains{};
   std::int32_t n_sectors{};
-  std::vector<std::int16_t> module;                // per pixel
-  std::vector<std::int16_t> card;                  // [pixel][gain]
-  std::vector<std::int16_t> chip;                  // [pixel][gain]
-  std::vector<std::int16_t> channel;               // [pixel][gain]
-  std::vector<std::vector<std::int16_t>> sectors;  // per pixel: sector ids as written
-  std::vector<std::uint8_t> sector_type;           // per sector
-  std::vector<float> sector_threshold;             // per sector
-  std::vector<float> sector_pixel_threshold;       // per sector
+  std::vector<std::int16_t> module;               // per pixel
+  std::vector<std::int16_t> card;                 // [pixel][gain]
+  std::vector<std::int16_t> chip;                 // [pixel][gain]
+  std::vector<std::int16_t> channel;              // [pixel][gain]
+  std::vector<std::vector<std::int16_t>> sectors; // per pixel: sector ids as written
+  std::vector<std::uint8_t> sector_type;          // per sector
+  std::vector<float> sector_threshold;            // per sector
+  std::vector<float> sector_pixel_threshold;      // per sector
 };
 
 // Pixel settings (2004, v1 or v3). v3 adds the per-drawer threshold and ADC window entries, the
@@ -133,16 +133,16 @@ struct PixelSettings {
   std::int32_t trigger_mode{};
   std::int32_t min_pixel_multiplicity{};
   std::vector<std::int32_t> hv_dac;
-  std::vector<std::int32_t> threshold_dac;     // per drawer (v3)
-  std::vector<std::int16_t> adc_start;         // per drawer (v3)
-  std::vector<std::int16_t> adc_count;         // per drawer (v3)
-  float time_slice{};                          // ns
+  std::vector<std::int32_t> threshold_dac; // per drawer (v3)
+  std::vector<std::int16_t> adc_start;     // per drawer (v3)
+  std::vector<std::int16_t> adc_count;     // per drawer (v3)
+  float time_slice{};                      // ns
   std::int32_t sum_bins{};
-  float ref_step{};                            // ns (v3)
-  std::int32_t ref_shapes{};                   // (v3)
-  std::int32_t ref_shape_length{};             // samples per reference shape (v3)
-  std::vector<float> ref_shape;                // [shape][sample] (v3)
-  std::int32_t sum_offset{};                   // (v3)
+  float ref_step{};                // ns (v3)
+  std::int32_t ref_shapes{};       // (v3)
+  std::int32_t ref_shape_length{}; // samples per reference shape (v3)
+  std::vector<float> ref_shape;    // [shape][sample] (v3)
+  std::int32_t sum_offset{};       // (v3)
 };
 
 struct DisabledPixels {
@@ -211,11 +211,11 @@ struct CentralEvent {
   // modifiers; the v3 bits 4-7 are moved to 8-11 as hessio does for versions up to 3).
   std::vector<std::uint32_t> teltrg_type_mask;
   // Per triggered telescope: trigger time of each type (bit -> ns). Filled only when more than
-  // one of the bits 0-3 is set, as sim_telarray writes it; otherwise empty.
+  // one of the bits 0-3 is set, as the hessio layout writes it; otherwise empty.
   std::vector<std::map<std::uint32_t, float>> type_trigger_times;
-  float azimuth{};                             // rad
-  float altitude{};                            // rad
-  float wavefront_speed{};                     // cm/ns
+  float azimuth{};         // rad
+  float altitude{};        // rad
+  float wavefront_speed{}; // cm/ns
 };
 
 // Telescope event header (2011, v4).
@@ -226,13 +226,13 @@ struct TelescopeHeader {
   std::int32_t cpu_nanoseconds{};
   std::int32_t gps_seconds{};
   std::int32_t gps_nanoseconds{};
-  std::uint8_t trigger_source{}; // low byte of the trigger word (1: internal)
-  std::vector<std::int32_t> trigger_sectors;     // trigger sector ids (word bit 8)
-  std::vector<float> trigger_sector_times;       // ns, one per sector (word bit 10 with bit 8)
-  std::vector<std::int32_t> physical_addresses;  // (word bit 9)
-  float readout_time{};          // ns
-  float relative_trigger_time{}; // ns
-  std::int32_t start_readout{};  // sample index on the trace grid
+  std::uint8_t trigger_source{};                // low byte of the trigger word (1: internal)
+  std::vector<std::int32_t> trigger_sectors;    // trigger sector ids (word bit 8)
+  std::vector<float> trigger_sector_times;      // ns, one per sector (word bit 10 with bit 8)
+  std::vector<std::int32_t> physical_addresses; // (word bit 9)
+  float readout_time{};                         // ns
+  float relative_trigger_time{};                // ns
+  std::int32_t start_readout{};                 // sample index on the trace grid
 };
 
 // ADC sums (2012, v3): sums[gain * n_pixels + pixel], raw sums of the samples.
@@ -270,9 +270,9 @@ struct TrackingPosition {
 struct PhotoElectronList {
   std::uint32_t array{};
   std::uint32_t telescope{};
-  std::int32_t npe{};            // total number of photo-electrons (negative: not filled)
+  std::int32_t npe{}; // total number of photo-electrons (negative: not filled)
   std::uint32_t n_pixels{};
-  std::uint16_t flags{};         // bit 0 amplitudes, bit 1 NSB photo-electrons, bit 2 photon counts
+  std::uint16_t flags{}; // bit 0 amplitudes, bit 1 NSB photo-electrons, bit 2 photon counts
   std::vector<std::uint32_t> pixels;        // pixels with photo-electrons, in file order
   std::vector<std::uint32_t> counts;        // photo-electrons per listed pixel
   std::vector<float> times;                 // ns, all photo-electrons (pixel after pixel)
@@ -283,17 +283,17 @@ struct PhotoElectronList {
 
 // Photo-electron numbers per pixel of one telescope (2026, v2; hessio
 // hess/io_hess.c write_simtel_mc_pe_sum). The telescope index is the position in the array's
-// telescope list (the sim_telarray index, telescope id = index + 1 for the usual numbering).
+// telescope list (the array index; telescope id = index + 1 for the usual numbering).
 struct PixelCount {
   std::uint32_t pixel{};
   std::int32_t pe{};
 };
 struct PhotoElectronSum {
   std::int32_t shower_num{};
-  std::vector<std::int32_t> num_pe;                    // per telescope index
-  std::vector<std::int32_t> num_pixels;                // per telescope index
-  std::vector<std::vector<PixelCount>> pixel_pe;       // per telescope index, non-empty pixels
-  std::vector<float> photons;                          // per telescope index
+  std::vector<std::int32_t> num_pe;              // per telescope index
+  std::vector<std::int32_t> num_pixels;          // per telescope index
+  std::vector<std::vector<PixelCount>> pixel_pe; // per telescope index, non-empty pixels
+  std::vector<float> photons;                    // per telescope index
   std::vector<float> photons_atm;
   std::vector<float> photons_atm_3_6;
   std::vector<float> photons_atm_qe;
@@ -331,8 +331,8 @@ struct InstrumentFile {
   std::optional<RunHeader> run;
   std::map<std::uint32_t, TelescopeDescription> telescopes; // by telescope id
   std::vector<ArrayEvent> events;
-  std::map<std::uint32_t, McEvent> mc_without_event;        // MC truth without an array event
-  std::map<std::uint32_t, std::uint64_t> skipped;           // object type -> count
+  std::map<std::uint32_t, McEvent> mc_without_event; // MC truth without an array event
+  std::map<std::uint32_t, std::uint64_t> skipped;    // object type -> count
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t>
       unsupported; // (type, version) -> count, with ReadOptions::skip_unsupported
 };
@@ -550,12 +550,13 @@ RunHeader decode_run_header(const Object &o) {
   return r;
 }
 
-// Camera settings, v4 (no effective focal length) and v5 (hessio io_hess.c:943-1020).
+// Camera settings, v4 (no effective focal length) and v5 (hessio io_hess.c).
 CameraSettings decode_camera_settings(const Object &o) {
   ByteReader in{o.body, o.size};
   CameraSettings c;
   c.n_pixels = in.i32();
-  const std::size_t n = checked_count(c.n_pixels, in.remaining(), 17, "pixel");
+  // Each pixel takes at least its x and y (a common shape adds no per-pixel bytes).
+  const std::size_t n = checked_count(c.n_pixels, in.remaining(), 8, "pixel");
   c.focal_length = in.f32();
   if (o.version >= 5) {
     c.effective_focal_length = in.f32();
@@ -573,14 +574,13 @@ CameraSettings decode_camera_settings(const Object &o) {
     unsupported_layout("camera settings with a curved focal surface or tilted pixels");
   }
   if (common_shape == 1) {
+    // One shape, area and size for all pixels (hessio io_hess.c: one value each).
     const auto shape = static_cast<std::int32_t>(read_svarint(in));
+    const float area = in.f32();
+    const float size = in.f32();
     c.pixel_shape.assign(n, shape);
-    for (std::size_t i = 0; i < n; ++i) {
-      c.pixel_area.push_back(in.f32());
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-      c.pixel_size.push_back(in.f32());
-    }
+    c.pixel_area.assign(n, area);
+    c.pixel_size.assign(n, size);
   } else if (common_shape == 0) {
     for (std::size_t i = 0; i < n; ++i) {
       c.pixel_shape.push_back(static_cast<std::int32_t>(read_svarint(in)));
@@ -601,7 +601,7 @@ CameraSettings decode_camera_settings(const Object &o) {
   return c;
 }
 
-// Camera organisation v1 (hessio io_hess.c:1382-1423 writer, 1472-1560 reader): int32 header,
+// Camera organisation v1 (hessio io_hess.c writer and reader): int32 header,
 // int16 electronics mapping, per pixel an int16 count and int16 sector ids, then the sector table
 // (uint8 type, float32 threshold, float32 pixel threshold per sector).
 CameraOrganisation decode_camera_organisation(const Object &o) {
@@ -644,7 +644,7 @@ CameraOrganisation decode_camera_organisation(const Object &o) {
   return c;
 }
 
-// Pixel settings v1 and v3 (hessio io_hess.c:1889-2010). Drawer entries (thresholds, ADC windows)
+// Pixel settings v1 and v3 (hessio io_hess.c). Drawer entries (thresholds, ADC windows)
 // are read for v1 and v3 alike; v3 adds the reference pulse shapes and the sum offset.
 PixelSettings decode_pixel_settings(const Object &o) {
   ByteReader in{o.body, o.size};
@@ -678,9 +678,9 @@ PixelSettings decode_pixel_settings(const Object &o) {
     if (p.ref_shapes < 0 || p.ref_shape_length < 0) {
       fail("pixel settings: negative reference pulse shape count");
     }
-    const std::size_t nr = checked_count(
-        static_cast<std::int64_t>(p.ref_shapes) * p.ref_shape_length, in.remaining(), 2,
-        "reference pulse shape sample");
+    const std::size_t nr =
+        checked_count(static_cast<std::int64_t>(p.ref_shapes) * p.ref_shape_length, in.remaining(),
+                      2, "reference pulse shape sample");
     for (std::size_t i = 0; i < nr; ++i) {
       p.ref_shape.push_back(float_of_half(static_cast<std::uint16_t>(in.take(2))));
     }
@@ -763,7 +763,7 @@ PointingCorrection decode_pointing_correction(const Object &o) {
   return p;
 }
 
-// Central event v3 (hessio io_hess.c:2639-2735 writer, 2746-2900 reader): the masks of all
+// Central event v3 (hessio io_hess.c writer and reader): the masks of all
 // triggered telescopes come first, then, for each telescope with more than one of the type bits
 // 0-3, one float32 per set type bit.
 CentralEvent decode_central_event(const Object &o) {
@@ -790,7 +790,7 @@ CentralEvent decode_central_event(const Object &o) {
     e.teltrg_type_mask.push_back(static_cast<std::uint32_t>(read_uvarint(in)));
   }
   // Versions up to 3: bits 4-7 are the bits 8-11 shifted by one hex order of magnitude
-  // (hessio io_hess.c:2826-2836 applies the same move).
+  // (hessio io_hess.c applies the same move).
   for (std::uint32_t &mask : e.teltrg_type_mask) {
     mask = (mask & ~0xF0U) | ((mask & 0xF0U) << 4);
   }
@@ -812,7 +812,7 @@ CentralEvent decode_central_event(const Object &o) {
   return e;
 }
 
-// Telescope event header v4 (hessio io_hess.c:3346-3420). The trigger word holds the source in
+// Telescope event header v4 (hessio io_hess.c). The trigger word holds the source in
 // its low byte; bit 8: trigger-sector list (count, ids, and with bit 10 one time per sector),
 // bit 9: physical-address list. Counts and ids are signed varints (put_scount32).
 TelescopeHeader decode_telescope_header(const Object &o) {
@@ -937,7 +937,7 @@ std::uint32_t read_pixel_index(ByteReader &in, std::uint32_t version, std::uint3
   return static_cast<std::uint32_t>(pixel);
 }
 
-// Photo-electron list (1208, v2/v3; hessio corsika/io_simtel.c:2760-2870 writer,
+// Photo-electron list (1208, v2/v3; hessio corsika/io_simtel.c writer,
 // 2890-3010 reader). Identifier: 1000 * array + (telescope id - 1).
 PhotoElectronList decode_photoelectron_list(const Object &o) {
   ByteReader in{o.body, o.size};
@@ -956,8 +956,8 @@ PhotoElectronList decode_photoelectron_list(const Object &o) {
   std::int64_t total = 0;
   for (std::size_t i = 0; i < nonempty; ++i) {
     const std::uint32_t pixel = read_pixel_index(in, o.version, p.n_pixels);
-    const std::size_t count = checked_count(in.i32(), in.remaining(), 4 + amplitude_bytes,
-                                            "photo-electrons of a pixel");
+    const std::size_t count =
+        checked_count(in.i32(), in.remaining(), 4 + amplitude_bytes, "photo-electrons of a pixel");
     p.pixels.push_back(pixel);
     p.counts.push_back(static_cast<std::uint32_t>(count));
     for (std::size_t k = 0; k < count; ++k) {
@@ -988,12 +988,13 @@ PhotoElectronList decode_photoelectron_list(const Object &o) {
   return p;
 }
 
-// Photo-electron sum (2026, v2; hessio hess/io_hess.c:9139-9190 writer, 9197-.. reader).
+// Photo-electron sum (2026, v2; hessio hess/io_hess.c writer and reader).
 PhotoElectronSum decode_photoelectron_sum(const Object &o) {
   ByteReader in{o.body, o.size};
   PhotoElectronSum s;
   s.shower_num = in.i32();
-  const std::size_t n = checked_count(in.i32(), in.remaining(), 8, "telescope (photo-electron sum)");
+  const std::size_t n =
+      checked_count(in.i32(), in.remaining(), 8, "telescope (photo-electron sum)");
   s.num_pe.resize(n);
   s.num_pixels.resize(n);
   s.pixel_pe.resize(n);
@@ -1260,8 +1261,7 @@ inline InstrumentFile read_instrument(std::istream &in, const ReadOptions &optio
       if (m.pe_sum) {
         fail("more than one photo-electron sum for event " + std::to_string(o.ident));
       }
-      decode_or_count(o, options, file,
-                      [&] { m.pe_sum = decode_photoelectron_sum(o); });
+      decode_or_count(o, options, file, [&] { m.pe_sum = decode_photoelectron_sum(o); });
     } else {
       skip(o, file);
     }

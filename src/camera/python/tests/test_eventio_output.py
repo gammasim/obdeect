@@ -114,7 +114,7 @@ def test_camera_settings_equal_the_model(data, model):
         np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-7)
         np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-7)
         np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"])
-        assert np.all(camera["pixel_shape"] == 1)  # hexagon
+        assert np.all(camera["pixel_shape"] == 3)  # code 3: hexagon
         np.testing.assert_allclose(
             camera["pixel_area"], (model["pixel_size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0), rtol=1e-6
         )
@@ -147,7 +147,10 @@ def test_central_event_and_telescope_events(data):
     assert list(central["teltrg_type_mask"]) == [2, 2]  # analog sum (io_hess.h)
     assert central["trigger_pattern"] == 0b11
     assert central["data_pattern"] == 0b11
-    np.testing.assert_allclose(central["trigger_times"], [TRIGGER_TIMES[1], TRIGGER_TIMES[2]])
+    # Central times are relative to the earliest triggered telescope (telescope 1 at 0 ns).
+    np.testing.assert_allclose(
+        central["trigger_times"], [0.0, TRIGGER_TIMES[2] - TRIGGER_TIMES[1]], atol=1e-6
+    )
     assert central["azimuth"] == pytest.approx(0.0)
     assert central["altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
     assert central["wavefront_speed"] == pytest.approx(29.9792458, rel=1e-6)
@@ -216,3 +219,75 @@ def test_pyeventio_cross_check(written, data):
             first["telescope_events"][telescope]["adc_samples"],
             data["events"][0]["telescopes"][telescope]["adc_samples"]["samples"],
         )
+
+
+def test_rotated_camera_written_in_hessio_layout(tmp_path, model):
+    """pixel_rotation rho: positions rotated by -rho, cam_rot = rho, hexagon code 3, version 5."""
+    rho = 0.19011871541974232  # value of a reference EventIO camera file
+    rotated = dict(model)
+    rotated["pixel_rotation"] = rho
+    path = tmp_path / "rotated.simtel"
+    config = {
+        "telescopes": [{"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0}],
+        "groups": [{"telescopes": [1], "multiplicity": 1, "window": 20.0, "hard_stereo": False}],
+        "pointing_azimuth": 0.0,
+        "pointing_zenith": 0.0,
+    }
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(1, 0, "", "", config)
+        writer.write_telescope(rotated, 1, FOCAL_LENGTH)
+    finally:
+        writer.close()
+    camera = eventio.read(path)["telescopes"][1]["camera"]
+    x = np.asarray(model["pixels"]["x"])
+    y = np.asarray(model["pixels"]["y"])
+    np.testing.assert_allclose(camera["pixel_x"], np.cos(rho) * x + np.sin(rho) * y, atol=1e-6)
+    np.testing.assert_allclose(camera["pixel_y"], -np.sin(rho) * x + np.cos(rho) * y, atol=1e-6)
+    assert camera["camera_rotation"] == pytest.approx(rho, abs=1e-7)
+    assert camera["effective_focal_length"] == pytest.approx(FOCAL_LENGTH)
+    assert np.all(camera["pixel_shape"] == 3)
+
+
+def _write_telescope(path, model, focal_length):
+    """One telescope description (run header and camera settings) with the given focal length."""
+    config = {
+        "telescopes": [{"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0}],
+        "groups": [{"telescopes": [1], "multiplicity": 1, "window": 20.0, "hard_stereo": False}],
+        "pointing_azimuth": 0.0,
+        "pointing_zenith": 0.0,
+    }
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(1, 0, "", "", config)
+        writer.write_telescope(model, 1, focal_length)
+    finally:
+        writer.close()
+    return eventio.read(path)["telescopes"][1]["camera"]
+
+
+def test_focal_lengths_from_the_optics_section(tmp_path, model):
+    """flen and eff_flen come from optics; an unknown effective focal length (0) is written as the
+    focal length; a given focal length is optional and must agree with optics."""
+    optics = {"focal_length": 28.0, "effective_focal_length": 29.237}
+    camera = _write_telescope(tmp_path / "optics.simtel", {**model, "optics": optics}, None)
+    assert camera["focal_length"] == pytest.approx(28.0)
+    assert camera["effective_focal_length"] == pytest.approx(29.237, abs=1e-6)
+
+    camera = _write_telescope(tmp_path / "agree.simtel", {**model, "optics": optics}, 28.0)
+    assert camera["effective_focal_length"] == pytest.approx(29.237, abs=1e-6)
+
+    unknown = {"focal_length": 28.0, "effective_focal_length": 0.0}
+    camera = _write_telescope(tmp_path / "unknown.simtel", {**model, "optics": unknown}, None)
+    assert camera["effective_focal_length"] == pytest.approx(28.0)
+
+
+def test_focal_length_disagreeing_with_optics_is_rejected(tmp_path, model):
+    optics = {**model, "optics": {"focal_length": 28.0, "effective_focal_length": 29.237}}
+    with pytest.raises(ValueError, match="disagrees"):
+        _write_telescope(tmp_path / "bad.simtel", optics, 27.0)
+
+
+def test_focal_length_is_required_without_optics(tmp_path, model):
+    with pytest.raises(ValueError, match="give the focal length"):
+        _write_telescope(tmp_path / "none.simtel", model, None)

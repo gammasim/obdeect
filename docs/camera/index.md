@@ -3,7 +3,7 @@
 The camera component takes photons at the focal surface (C frame) through detection,
 electronics, the local trigger, the array trigger and readout. Its configuration is a versioned
 native [camera model](model.md) that simtools writes from the resolved simulation-model
-parameters. Status: development. Scientific parity with sim_telarray is not yet established.
+parameters. Status: development. Scientific parity with the reference simulation is not yet established.
 
 ```sh
 obdeect camera check model.json

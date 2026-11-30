@@ -14,8 +14,8 @@
 
 using namespace obdeect::camera;
 
-// Expectations are hand-computed from sim_telarray (common/sim_signal.c). Steps are 0.25 ns (one
-// discriminator sub-bin of a 1 GHz FADC sample, DISC_BITS_PER_BIN = 4 here), so a 1 ns gate is 4
+// Expectations are hand-computed from the definitions in trigger.hpp. Steps are 0.25 ns (one
+// discriminator sub-bin of a 1 GHz FADC sample, four sub-bins per sample), so a 1 ns gate is 4
 // steps, a 0.5 ns output rise or fall is 2 steps, and a step k has time 0.25 k ns.
 
 namespace {
@@ -93,7 +93,7 @@ TriggerResult run(const CameraModel &m, const Signals &s, double pedestal = 0.0)
 
 int main() {
   return run_checks([] {
-    // ---- analog_sum (sim_telarray: strict threshold, sample times, shaping, then clipping) ----
+    // ---- analog_sum (strict threshold, sample times, shaping, then clipping) ----
     {
       // Two pixels step 0 -> 5 mV at step 20 (t = 5 ns): sum 10. The decision is strict (>).
       CameraModel m = model(TriggerKind::analog_sum, {group({0, 1})});
@@ -139,7 +139,7 @@ int main() {
     }
     {
       // Linear ramp 2 mV per step: S(k) = 2k. Threshold 5: first k with 2k > 5 is k = 3, so the
-      // sample time is 0.75 ns (sim_telarray gives sample times, no interpolation).
+      // sample time is 0.75 ns (no interpolation).
       CameraModel m = model(TriggerKind::analog_sum, {group({0})});
       m.trigger.threshold = 5.0;
       Signals s;
@@ -211,7 +211,8 @@ int main() {
     }
 
     {
-      // Trigger grid origin (disc_start, electronics.hpp trigger_window_start): the caller starts
+      // Trigger grid origin (trigger_path_offset, electronics.hpp trigger_window_start): the caller
+      // starts
       // the grid t0 = trace_start + trigger_path_offset. A 5 mV step at sample 20 with t0 = -24 ns
       // (trace start -20 ns, offset -4 ns) is at -24 + 5 = -19 ns; the sample times follow the
       // grid.
@@ -227,7 +228,7 @@ int main() {
       CHECK_NEAR(out.time, -19.0, 1e-12);
     }
 
-    // ---- majority (sim_telarray discriminator, gate, time/sigsum over threshold, outputs) ----
+    // ---- majority (discriminator, gate, time/sigsum over threshold, outputs) ----
     {
       // Pixel 1 crosses at 10 ns, pixel 2 at 12 ns: the gates (16 steps from each crossing) overlap
       // and the count reaches 2 at 12 ns.
@@ -320,7 +321,7 @@ int main() {
       CHECK(!run(m, s).triggered);
     }
     {
-      // Strict gate (sim gate_length < 0): a pixel with pulses at 40 ns and 56 ns (10 ns and
+      // Strict gate (negative gate_length): a pixel with pulses at 40 ns and 56 ns (10 ns and
       // 14 ns) sets one 16-step gate, steps 40..55, and the second pulse does not reopen it. The
       // second pixel at 70 (17.5 ns) then finds pixel 0 off. Non-strict: pixel 0's gate from
       // step 56 covers step 70, so the group fires at 17.5 ns.
@@ -366,7 +367,7 @@ int main() {
       CHECK(r.triggered);
       CHECK_NEAR(r.time, 10.75, 1e-12);
 
-      // Without an output amplitude sim_telarray takes the minimum integral as zero.
+      // Without an output amplitude the minimum integral is taken as zero.
       m.trigger.output_amplitude = 0.0;
       CHECK_NEAR(run(m, s).time, 10.0, 1e-12);
     }
@@ -391,7 +392,7 @@ int main() {
     }
     {
       // Output amplitude mode with two full pixels at step 40 (sum 200): (200 - offset) / 100 with
-      // the sim default offset -50 gives 2, and fires at 10 ns. With multiplicity_offset +0.5
+      // the default offset -50 gives 2, and fires at 10 ns. With multiplicity_offset +0.5
       // (offset +50 percent) it gives 1 and the group does not fire.
       CameraModel m = majority();
       m.trigger.output_fall_time = 0.5;
@@ -465,11 +466,11 @@ int main() {
       CHECK(!run(m, s).triggered);
     }
     {
-      // A majority trigger needs time_step = 1 / (sampling_rate * DISC_BITS_PER_BIN). Here the
+      // A majority trigger needs time_step = 1 / (4 x sampling_rate). Here the
       // step is 0.3 ns, which is not a sub-bin of the 1 ns FADC sample.
       CameraModel m = majority();
       m.trigger.time_step = 0.3;
-      CHECK(throws_with([&] { m.validate(); }, "DISC_BITS_PER_BIN"));
+      CHECK(throws_with([&] { m.validate(); }, "time_step = 1 / (4 x sampling_rate)"));
     }
 
     // ---- digital_sum ----
@@ -500,7 +501,7 @@ int main() {
       CHECK_NEAR(r.time, 5.0 * kDt, 1e-12);
     }
     {
-      // The sum must exceed the threshold (sim_telarray '>'): exactly 30 counts at threshold 30
+      // The sum must exceed the threshold (strict '>'): exactly 30 counts at threshold 30
       // does not fire, threshold 29 does.
       CameraModel m = model(TriggerKind::digital_sum, {group({0, 1})});
       m.trigger.threshold = 30.0;
@@ -512,7 +513,7 @@ int main() {
       CHECK(run(m, s, 100.0).triggered);
     }
 
-    // ---- digital_sum: sim_telarray stages in order (sim_signal.c 2638-2750, 3562-3670) ----
+    // ---- digital_sum: stages in order ----
     // Samples at 4 GHz: one FADC sample is one step (kDt = 0.25 ns), so sample k has time 0.25 k
     // ns.
     {
@@ -739,7 +740,7 @@ int main() {
 
     // ---- per-pixel trigger mask and output amplitude ----
     {
-      // Trigger-disabled pixel 0 still contributes to a digital sum (sim_telarray: the sums do not
+      // Trigger-disabled pixel 0 still contributes to a digital sum (the sums do not
       // check the flag): 130 - 100 = 30 > 15 either way.
       CameraModel m = dsum({group({0, 1})});
       m.trigger.threshold = 15.0;
@@ -884,7 +885,7 @@ int main() {
       CHECK(!out.triggered);
     }
 
-    // ---- majority pre-summation (sim_imaging.c:6810-6850; sim_signal.c:1764-1793, 2247-2254) ----
+    // ---- majority pre-summation ----
     {
       // Head pixel 0 (6 mV from 10 ns) with sources 1 and 2 (5 mV each, from 10 ns). The head's
       // discriminator input is the sum of the three rows: 16 mV above the 15 mV threshold at
@@ -922,14 +923,14 @@ int main() {
       CameraModel masked_source = m;
       masked_source.pixels.enabled[2] = 0;
       CHECK(!run(masked_source, s).triggered);
-      // Trigger-disabled sources still contribute (sim_telarray sums do not check the flag).
+      // Trigger-disabled sources still contribute (sums do not check the flag).
       CameraModel disabled_source = m;
       disabled_source.trigger.pixel_trigger_disabled.assign(kPixels, 0);
       disabled_source.trigger.pixel_trigger_disabled[1] = 1;
       CHECK(run(disabled_source, s).triggered);
     }
     {
-      // Analog-sum pre-summation is not a sim_telarray trigger (sim_imaging.c:6817-6821).
+      // Analog-sum pre-summation is not a valid trigger (rejected by validation).
       CameraModel m = model(TriggerKind::analog_sum, {group({0, 1})});
       m.trigger.groups[0].presum_from = {{2}, {}};
       CHECK(throws_with([&] { m.validate(); }, "majority and digital sum"));
@@ -950,7 +951,7 @@ int main() {
       shared.trigger.groups[1].presum_from = {{1}, {}};
       shared.validate();
     }
-    // ---- digital sum: per-pixel pedestal (sim_signal.c:2644 pedestal_nsb per channel) ----
+    // ---- digital sum: per-pixel pedestal ----
     {
       // Counts 100 everywhere. With per-pixel pedestals 100 (pixel 0) and 60 (pixel 1), pixel 1
       // gives 40 > 15 at the first sample. The common pedestal 100 would give 0 for both.

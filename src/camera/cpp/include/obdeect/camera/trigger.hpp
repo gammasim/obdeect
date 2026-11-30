@@ -6,13 +6,12 @@
 //   analog_sum, majority: discriminator-path signal in mV, amplitude scaling included;
 //   digital_sum: FADC counts of the trigger gain per sample (integer values), pedestal NOT
 //                subtracted; the kernel subtracts it when dsum_pedsub is set.
-// Majority pre-summation (presum_from, sim_telarray "head[a,b]"): the signal rows of a head's
+// Majority pre-summation (presum_from, head[a,b] lists): the signal rows of a head's
 // sources are added to the head's row before its discriminator; the sources have no discriminator
 // (see the majority section below).
 //
-// The analog and majority kernels follow sim_telarray (common/sim_signal.c, telescope_trigger).
-// Their step is one discriminator sub-bin: dt = (1 / sampling_rate) / DISC_BITS_PER_BIN, with
-// DISC_BITS_PER_BIN = 4 in the sim_telarray CTA and HESS builds (common/mc_aux.h, DISC_BITS_4).
+// The analog and majority kernels evaluate on a discriminator sub-bin grid. Their step is one
+// sub-bin: dt = (1 / sampling_rate) / 4, i.e. four sub-bins per FADC sample.
 //
 // Conventions shared by all kinds:
 //   - Pixel and group order are the model order. Groups are evaluated independently; each group
@@ -20,8 +19,8 @@
 //     index on ties).
 //   - Masked pixels (enabled = 0) are ignored by every kind. Trigger-disabled pixels
 //     (pixel_trigger_disabled = 1, e.g. above the current limit) never fire a discriminator but
-//     still contribute to analog and digital sums, as in sim_telarray (sim_signal.c 2382; the sums
-//     do not check the flag). A required member that is ignored prevents its group from firing.
+//     still contribute to analog and digital sums (the sums do not check the flag). A required
+//     member that is ignored prevents its group from firing.
 //   - Group times include m.trigger.delay. Result time = group time of first_group.
 //   - Times are sample times (t0 + k * dt); no interpolation between steps.
 
@@ -56,12 +55,12 @@ struct TriggerInput {
   double dt{};       // ns, must equal m.trigger.time_step (relative 1e-9)
   double pedestal{}; // counts, digital_sum only: common pedestal of all pixels
   // Digital sum only, optional: pedestal per pixel (counts, indexed by pixel; overrides `pedestal`
-  // when non-null). sim_telarray subtracts the calibrated per-pixel pedestal, including the mean
-  // NSB baseline of DC-coupled FADCs (sim_signal.c:2644, 1085); the telescope task fills it.
+  // when non-null). The calibrated per-pixel pedestal, including the mean NSB baseline of
+  // DC-coupled FADCs, is subtracted; the telescope task fills it.
   const double *pixel_pedestal{nullptr};
   // ns added to the reported times (group and camera trigger times, readout reference). The
-  // analog and majority kinds report in the discriminator frame, trace time + disc_start x
-  // interval (sim_signal.c:3503, 3424; the readout is anchored to it, sim_signal.c:2873).
+  // analog and majority kinds report in the discriminator frame (trace time - trigger_path_offset);
+  // the readout is anchored to it.
   double report_offset{};
 };
 
@@ -76,12 +75,12 @@ inline bool trigger_active(const Trigger &t, const Pixels &pixels, std::size_t i
          (t.pixel_trigger_disabled.empty() || t.pixel_trigger_disabled[i] == 0);
 }
 
-// Steps in a duration (ns, >= 0) rounded half up: (int)(ns / dt + 0.5), as in sim_telarray.
+// Steps in a duration (ns, >= 0) rounded half up: (int)(ns / dt + 0.5).
 inline long long steps_of(double ns, double dt) {
   return static_cast<long long>(std::floor(ns / dt + 0.5));
 }
 
-// Majority parameters in trigger steps, derived as sim_telarray does (sim_config.c, sim_signal.c).
+// Majority parameters in trigger steps.
 struct MajoritySteps {
   long long gate{1};      // output gate length (steps, >= 1)
   bool strict{false};     // strict gate: one gate per over-threshold episode
@@ -92,7 +91,7 @@ struct MajoritySteps {
   long long rise{0};      // output rise (steps); <= 1 means none
   long long fall{0};      // output fall (steps); <= 1 means none
   bool logic{true};       // rise and fall both 0: binary logic, otherwise amplitude sums
-  long long offset{-50}; // multiplicity offset (percent), sim_telarray: (int)(100 mo + 100.5) - 100
+  long long offset{-50};  // multiplicity offset (percent, rounded to whole percent)
 };
 
 inline MajoritySteps majority_steps(const Trigger &t, double sampling_rate) {
@@ -106,7 +105,7 @@ inline MajoritySteps majority_steps(const Trigger &t, double sampling_rate) {
   s.min_sigsum = t.sigsum_over_threshold / dt;
   s.min_n = steps_of(t.min_time, dt);
   s.q_min = t.output_amplitude != 0.0 ? t.min_sigsum / t.output_amplitude / dt : 0.0;
-  // sim_telarray: disc_rise_steps = (int)((rise_time * DISC_BITS + 0.5) / interval).
+  // Rise steps: (int)((rise_time x 4 + 0.5) / interval).
   s.rise = t.output_rise_time > 0.0
                ? static_cast<long long>((t.output_rise_time * disc_bins + 0.5) / interval)
                : 0;
@@ -123,10 +122,10 @@ struct MajorityPixels {
   std::vector<std::uint8_t> fired; // per pixel: 1 if the discriminator fired at any step
   std::vector<std::uint8_t> bits;  // [pixel][step]: discriminator output gate (0 or 1)
   std::vector<std::int32_t> out;   // [pixel][step]: output in percent (amplitude mode only)
-  std::vector<std::int32_t> scale; // per pixel: full output in percent (sim disc_output_intamp)
+  std::vector<std::int32_t> scale; // per pixel: full output in percent
 };
 
-// Discriminator of one pixel (sim_signal.c, the "Binary digitisation" block). The level is
+// Discriminator of one pixel. The level is
 // over threshold while the signal is at or above it; hysteresis lowers the level only while an
 // over-threshold episode lasts. The discriminator fires at a step when the episode has lasted
 // min_over steps and the integral of (signal - level) over the episode is at least min_sigsum.
@@ -170,7 +169,7 @@ inline bool discriminator_pixel(const Trigger &t, const MajoritySteps &s, const 
   return fired;
 }
 
-// Output of one pixel in percent (sim_signal.c, "Analogue output from discriminator"): `scale`
+// Output of one pixel in percent: `scale`
 // (100 nominal) in the gate, a linear rise of `rise` steps before each gate start and fall of
 // `fall` steps after each gate end, ramp values (scale x (steps - j)) / steps in integer
 // arithmetic; the larger value wins where ramps overlap.
@@ -208,9 +207,9 @@ inline void shape_output(const MajoritySteps &s, const std::uint8_t *bits, std::
   }
 }
 
-// Majority pre-summation map (sim_imaging.c:6810-6850, 7110-7124). A source pixel listed in
-// presum_from of a member (head) is assigned to that head for the whole camera, as sim_telarray
-// does (disc_input_to). Validation (CameraModel::validate) guarantees one head per source.
+// Majority pre-summation map. A source pixel listed in presum_from of a member (head) is
+// assigned to that head for the whole camera. Validation (CameraModel::validate) guarantees one
+// head per source.
 // offset/sources: CSR list of the sources of each head pixel.
 struct PreSumMap {
   std::vector<std::int64_t> head_of; // per pixel: head of a source, -1 otherwise
@@ -247,7 +246,7 @@ inline PreSumMap majority_presum_map(const Trigger &t, std::size_t n_pix) {
   return map;
 }
 
-// Majority group (sim_signal.c, telescope_trigger, majority mode). At each step the members that
+// Majority group. At each step the members that
 // fired at any time contribute: in logic mode the count of set gates, in amplitude mode the sum
 // of their outputs in percent. The group is over threshold when the count (logic) or
 // (sum - offset) / 100 (amplitude) reaches the multiplicity. The group fires at the first step
@@ -315,7 +314,7 @@ inline bool majority_group(const MajoritySteps &s, const Pixels &pixels, const T
           continue;
         }
         // Full output: the gate in logic mode, the pixel's full output level in amplitude mode
-        // (sim_signal.c 3307: amp >= disc_output_intamp).
+        // (amplitude at or above the full output level).
         const bool full = s.logic ? mp.bits[p * n + k] != 0 : mp.out[p * n + k] >= mp.scale[p];
         if (full) {
           ++n_full_required;
@@ -335,9 +334,9 @@ inline bool majority_group(const MajoritySteps &s, const Pixels &pixels, const T
 
 } // namespace detail
 
-// Analog sum (sim_signal.c, analog sum mode). Each enabled member's signal is shaped by the
-// analog-sum shaping (asum_shape, empty = delta), offset by asum_offset (ns, truncated to steps as
-// sim_telarray does: the shaped sample k takes input k + offset/dt, minus the shape index), and
+// Analog sum. Each enabled member's signal is shaped by the
+// analog-sum shaping (asum_shape, empty = delta), offset by asum_offset (ns, truncated to whole
+// steps; the shaped sample k takes input k + offset/dt, minus the shape index), and
 // clipped per pixel after shaping (asum_clipping, 0 = none). The group fires at the first step
 // where the sum is strictly above the threshold. Returns true and sets `time` (ns, delay not
 // added) if the group fires.
@@ -374,7 +373,7 @@ inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const Trigg
   return false;
 }
 
-// Digital sum, sim_telarray integer arithmetic. Per pixel (sim_signal.c 2638-2750), in order:
+// Digital sum, integer arithmetic. Per pixel, in order:
 //   1. z = counts - (dsum_pedsub ? (int) pedestal : 0)
 //   2. z = min(z, dsum_pre_clipping) when dsum_pre_clipping > 0
 //   3. shaping: s[j] = sum_i shape[i] x z[clamp(j - i + ks)], ks = dsum_shape_offset +
@@ -383,7 +382,7 @@ inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const Trigg
 //   4. dsum_ignore_below > 0: s < ignore_below gives 0; otherwise dsum_zero_clip > 0: s < 0 gives 0
 //   5. dsum_prescale: s = (s x num) / den when num != den (truncated toward zero)
 //   6. dsum_clipping > 0: s = min(s, clipping)
-// Masked and trigger-disabled pixels give 0. Per group (sim_signal.c 3562-3670): with pre-summed
+// Masked and trigger-disabled pixels give 0. Per group: with pre-summed
 // members (presum_from), the patch of member j is its sample plus the listed pixels; in the presum
 // path (dsum_presum_shift > 0, dsum_presum_max > 0 or dsum_zero_clip < 0) the patch is limited to
 // [0, presum_max] (presum_max 0 = 2^24 - 1) and shifted right by dsum_presum_shift. Without
@@ -495,7 +494,7 @@ inline bool digital_sum_group(const Trigger &t, const TriggerGroup &g, const std
         sum += v;
       }
     }
-    if (static_cast<double>(sum) > t.threshold) { // strict, as sim_telarray (sim_signal.c 3667)
+    if (static_cast<double>(sum) > t.threshold) { // strict
       time = in.t0 + static_cast<double>(k) * in.dt + in.report_offset;
       return true;
     }
@@ -559,7 +558,7 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
       pixels.out.assign(n_pix * n_steps, 0);
     }
     // Full output per pixel (percent): nominal 100, or the realized output amplitude relative to
-    // the nominal one (sim_signal.c: disc_output_intamp, a percentage of the nominal amplitude).
+    // the nominal one (a percentage of the nominal amplitude).
     pixels.scale.assign(n_pix, 100);
     for (std::size_t p = 0; p < t.pixel_output_amplitude.size(); ++p) {
       pixels.scale[p] = static_cast<std::int32_t>(
@@ -568,12 +567,12 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
     const detail::PreSumMap presum = detail::majority_presum_map(t, n_pix);
     std::vector<double> summed(n_steps, 0.0);
     for (std::size_t p = 0; p < n_pix; ++p) {
-      // A pre-summed pixel has no discriminator of its own (sim_signal.c:2247-2254).
+      // A pre-summed pixel has no discriminator of its own.
       if (presum.head_of[p] >= 0 || !detail::trigger_active(t, m.pixels, p)) {
         continue;
       }
       // Discriminator input of the pixel: its own row plus the rows of its enabled sources
-      // (sim_signal.c:1764-1793; sums do not check the trigger mask).
+      // (sums do not check the trigger mask).
       const double *row = in.signal + p * n_steps;
       if (presum.offset[p + 1] > presum.offset[p]) {
         std::copy(row, row + n_steps, summed.begin());

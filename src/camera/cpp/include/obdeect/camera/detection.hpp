@@ -82,17 +82,16 @@ struct DetectionCounts {
 };
 
 // Angle between a photon direction and the camera axis (rad): atan(sqrt(cx^2 + cy^2) / cz) for
-// cz > 0. This is the angle sim_telarray uses for its camera filter (ti, sim_telarray.c:3166-3171).
+// cz > 0. This is the angle of the camera filter.
 // atan2 gives the same angle and stays exact at grazing incidence.
 [[nodiscard]] inline double camera_filter_angle_axis(double cx, double cy, double cz) {
   return std::atan2(std::sqrt(cx * cx + cy * cy), cz);
 }
 
 // Cover projection of a filter table: the maximum over the incidence angle of the transmission at
-// each wavelength node, a curve over wavelength (nm). This is sim_telarray's zxmax of a 2-D camera
-// filter (rpolator.c:1095-1106; the 1-D lookup with scheme -1, rpolator.c:3111-3121). sim_telarray
-// multiplies its quantum-efficiency table by this curve and applies the per-photon factor
-// filter(theta, lambda) / cover(lambda) to the photon (sim_telarray.c:3166-3171). The two factors
+// each wavelength node, a curve over wavelength (nm). This is the envelope of a 2-D camera
+// filter over the incidence angle. The QE table is multiplied by this curve and the per-photon
+// factor filter(theta, lambda) / cover(lambda) is applied to the photon. The two factors
 // multiply to the table itself, so detection_probability applies the table directly. The cover
 // is wavelength-only, so it is the QE-side factor only, not a separate response.
 [[nodiscard]] inline Curve filter_cover(const Table2D &filter) {
@@ -132,8 +131,7 @@ struct DetectionCounts {
       }
       theta = theta_axis;
     }
-    // Outside the table the edge values apply, as sim_telarray's rpolate_2d with clip = 0
-    // (rpolator.c 2958-3000); the QE curve still limits the wavelength range.
+    // Outside the table the edge values apply; the QE curve still limits the wavelength range.
     const Table2D &f = m.detection.filter;
     p *= f.at(std::clamp(theta, f.u.front(), f.u.back()),
               std::clamp(wavelength_nm, f.v.front(), f.v.back()));

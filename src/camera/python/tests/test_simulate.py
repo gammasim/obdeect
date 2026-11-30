@@ -298,8 +298,21 @@ def test_decide_array_two_telescope_coincidence():
     assert decision["telescopes"] == [1, 2]
     assert decision["readout"] == [True, True]
     assert decision["in_coincidence"] == [True, True]
-    assert decision["central_time"] == [10.0, 12.0]
+    # Central times are relative to the earliest triggered telescope (sim_telarray 2009 frame).
+    assert decision["central_time"] == pytest.approx([0.0, 2.0])
     assert decision["missing"] == []
+
+
+def test_decide_array_central_time_is_relative_to_earliest():
+    # Absolute central time: time_offset (t0) + trigger time + delays (111.5 and 112.5 ns); the
+    # reported value is relative to the earliest triggered telescope.
+    summaries = [
+        {**_triggered(1, 10.0), "time_origin": 100.0, "delay": 1.5},
+        {**_triggered(2, 12.0), "time_origin": 101.0, "delay": -0.5},
+    ]
+    decision = simulate.decide_array(_two_telescopes(), summaries)
+    assert decision["accepted"]
+    assert decision["central_time"] == pytest.approx([0.0, 1.0])
 
 
 def test_decide_array_window_too_short():
@@ -462,7 +475,8 @@ def test_compile_without_variations_is_nominal(model):
 
 def _grid_start(result, forced, offset=-10.0, n_max=80):
     """Readout start on the event grid: origin + k, k = floor(forced + offset - origin) clamped to
-    the trace (sim_signal.c:2873-2877). The origin carries the per-event FADC phase."""
+    the trace. The origin is the grid origin in the ADC frame (trace_start,
+    the per-event FADC phase is in the time origin)."""
     origin = result.grid_origin
     k = min(max(math.floor(forced + offset - origin + 1e-9), 0), n_max)
     return origin + k
@@ -524,7 +538,7 @@ def test_nsb_scale_zero_and_invalid(model):
 def test_zenith_auto_scale(model):
     lstn = copy.deepcopy(model)
     lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
-    # LSTN-01 coefficients at 20 deg zenith give 1.033 (sim_config.c:4036-4045).
+    # LSTN-01 coefficients at 20 deg zenith give 1.033.
     camera = simulate.compile_camera(lstn, zenith=math.radians(20.0))
     assert camera.nsb_scale == pytest.approx(1.033, abs=5e-4)
     # Without the model's auto-scale the zenith does not change the scale.
@@ -538,3 +552,45 @@ def test_zenith_auto_scale(model):
     lstn["electronics"]["nsb_autoscale_airmass"] = [0.84]
     with pytest.raises(ValueError):
         simulate.compile_camera(lstn)
+
+
+def test_shift_invariance_in_the_adc_frame(camera):
+    # The same light 500 ns later: the time origin moves with the photons (median - fadc_delay),
+    # so trigger, trigger time and readout are the same in the event's ADC frame.
+    base = run(camera, photons(3, w=500.0, t=0.0))
+    late = run(camera, photons(3, w=500.0, t=500.0))
+    assert base.triggered and late.triggered
+    assert late.time_origin - base.time_origin == pytest.approx(500.0, abs=1e-9)
+    # time, readout_start and group times are ADC-frame times (ns from the time origin).
+    assert late.time == pytest.approx(base.time, abs=1e-9)
+    assert late.readout_start == pytest.approx(base.readout_start, abs=1e-9)
+    assert late.photoelectrons_primary == base.photoelectrons_primary
+    np.testing.assert_array_equal(late.samples, base.samples)
+
+
+def test_time_origin_without_photoelectrons_is_zero(camera, model):
+    result = run(camera, photons(0), forced_readout_time=-5.0)
+    assert result.time_origin == 0.0
+    # The grid origin is then trace_start in the ADC frame.
+    assert result.grid_origin == pytest.approx(model["electronics"]["trace_start"])
+
+
+def test_time_origin_of_calibration_event_is_minus_fadc_delay(camera, model):
+    # No-signal origin: -fadc_delay, 25.5 + phase ns here
+    # (fadc_bins = 120, photon_delay 0, phase within half a sample).
+    result = run(camera, photons(0), forced_readout_time=-20.0, calibration=True)
+    assert -26.0 < result.time_origin < -25.0
+
+
+def test_photon_delay_moves_the_time_origin(model):
+    base = simulate.compile_camera(model)
+    shifted_model = copy.deepcopy(model)
+    shifted_model["electronics"]["photon_delay"] = 19.0
+    shifted = simulate.compile_camera(shifted_model)
+    light = photons(3, w=500.0, t=10.0)
+    a = run(base, light)
+    b = run(shifted, light)
+    # Same key, so the same phase: the origin moves by -photon_delay exactly.
+    assert a.time_origin - b.time_origin == pytest.approx(19.0, abs=1e-9)
+    # The light sits at fadc_delay in the ADC frame, so the ADC trigger moves with photon_delay.
+    assert b.time - a.time == pytest.approx(19.0, abs=1e-9)

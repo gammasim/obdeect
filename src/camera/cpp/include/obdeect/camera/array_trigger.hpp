@@ -1,26 +1,24 @@
 #pragma once
 
 // Array trigger: joins compact per-telescope camera results into one array decision.
-// Semantics follow sim_telarray (common/sim_signal.c, array_trigger): a coincidence group is
-// satisfied when `multiplicity` triggered members lie within one window; a triggered mono
-// telescope accepts the event alone, as the mono alternative does there. Without hard stereo,
-// every triggered telescope of an accepted stereo event is read out (parasitic readout, as in
-// sim_telarray); when only the mono alternative accepts, the other triggered telescopes are
-// suppressed. Hard stereo is a property of a group, as in sim_telarray (readout_ok there): a
-// triggered telescope that belongs to a hard-stereo group is read out only if it is a mono
-// telescope, belongs to a non-hard group, or belongs to a satisfied hard group. A group with
-// min_separation (sim_telarray `minsep`) and multiplicity > 1 that is not hard stereo also needs
-// separated members (see separation_ok). Required trigger types of sim_telarray groups are not
+// A coincidence group is satisfied when `multiplicity` triggered members lie within one window;
+// a triggered mono telescope accepts the event alone (mono alternative). Without hard stereo,
+// every triggered telescope of an accepted stereo event is read out (parasitic readout); when
+// only the mono alternative accepts, the other triggered telescopes are suppressed. Hard stereo
+// is a property of a group (readout_ok): a triggered telescope that belongs to a hard-stereo group
+// is read out only if it is a mono telescope, belongs to a non-hard group, or belongs to a
+// satisfied hard group. A group with min_separation and multiplicity > 1 that is not hard stereo
+// also needs separated members (see separation_ok). Required trigger types of groups are not
 // supported yet.
 //
 // Frame and units: ground frame, x north, y west, z up (m); times ns; angles rad.
 // Pointing: azimuth measured from north towards east (east = -y), zenith from the vertical.
 // The unit vector towards the sky is s = (sin(zen) cos(az), -sin(zen) sin(az), cos(zen)),
-// the direction of sim_telarray's nominal_delay (altitude = 90 deg - zenith).
+// the direction of the nominal-delay reference (altitude = 90 deg - zenith).
 // Wavefront: a plane front arriving from s reaches a position r earlier by (s . r) / c, so
 // the correction added to the local time is +(s . r) / c. This equals -(p . r) / c with
 // p = -s the direction of light travel. The plan's "-(p . r)" with p towards the sky would
-// have the opposite sign; the sim_telarray sign is used here and pinned by the tests.
+// have the opposite sign; the sign used here is pinned by the tests.
 
 #include <algorithm>
 #include <cmath>
@@ -76,8 +74,11 @@ struct ArrayDecision {
   bool accepted{false};
   std::vector<std::uint8_t> readout;        // per expected telescope (config order)
   std::vector<std::uint8_t> in_coincidence; // triggered member of a satisfied group
-  std::vector<double> central_time;         // per expected telescope, NaN if not triggered
-  std::vector<std::uint32_t> missing;       // expected ids with no summary or status failed
+  // Per expected telescope, NaN if not triggered: the central time relative to the earliest
+  // triggered telescope of the event (that telescope is at 0 ns). Reported in this frame, as the
+  // central event of the reference simulator (docs/camera/eventio.md, central event).
+  std::vector<double> central_time;
+  std::vector<std::uint32_t> missing; // expected ids with no summary or status failed
 };
 
 namespace array_trigger_detail {
@@ -152,7 +153,7 @@ inline double distance(const ArrayTelescope &a, const ArrayTelescope &b) {
 }
 
 // Distance of each expected telescope to its nearest other expected telescope (m); infinity for
-// a single telescope. sim_telarray's `stel` (sim_telarray.c), over the expected array.
+// a single telescope, over the expected array.
 inline std::vector<double> nearest_distances(const ArrayTriggerConfig &config) {
   const std::size_t n = config.telescopes.size();
   std::vector<double> nearest(n, std::numeric_limits<double>::infinity());
@@ -166,8 +167,8 @@ inline std::vector<double> nearest_distances(const ArrayTriggerConfig &config) {
   return nearest;
 }
 
-// Minimum-separation test of a group (sim_telarray Trigger ... minsep, sim_signal.c array_trigger,
-// "ag->min_sep" block). Applies to a non-hard group with multiplicity > 1 and min_separation > 0.
+// Minimum-separation test of a group. Applies to a non-hard group with multiplicity > 1 and
+// min_separation > 0.
 // A member counts when its nearest expected telescope is farther than min_separation, or when at
 // least multiplicity - 1 other members are at least min_separation away. The group passes when
 // at least multiplicity - 1 members count. `hits` are config indices of the triggered members.
@@ -291,10 +292,10 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
   }
 
   // Coincidence: a group is satisfied if some window of length `window` holds at least
-  // `multiplicity` triggered members (window = [t, t + window), as sim_telarray's "< window").
-  // Every triggered member of a satisfied group is in coincidence (sim_telarray readout_ok = 2
+  // `multiplicity` triggered members (window = [t, t + window), strict upper edge).
+  // Every triggered member of a satisfied group is in coincidence (readout_ok = 2
   // for hard groups). Ties are sorted by telescope id.
-  // readout_ok as in sim_telarray: 0 undecided, -1 blocked by a hard group, 1 safe, 2 safe
+  // readout_ok: 0 undecided, -1 blocked by a hard group, 1 safe, 2 safe
   // through a satisfied hard group.
   std::vector<int> readout_ok(n, 0);
   bool with_hard_stereo = false;
@@ -356,6 +357,20 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
     } else if (mono_accepted && by_index[i]->mono) {
       // Mono alternative: the mono telescopes are read out alone.
       decision.readout[i] = 1;
+    }
+  }
+
+  // Reference frame of the reported central times: the earliest triggered telescope is at 0 ns.
+  // Coincidence and readout use differences only, so the decision does not change.
+  double reference = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < n; ++i) {
+    if (contributes[i] != 0) {
+      reference = std::min(reference, decision.central_time[i]);
+    }
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    if (contributes[i] != 0) {
+      decision.central_time[i] -= reference;
     }
   }
   return decision;

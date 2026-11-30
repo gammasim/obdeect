@@ -30,18 +30,22 @@ MAX_REUSE = 4095
 class TelescopeResult:
     """Result of one telescope event (:func:`simulate_telescope`).
 
-    ``time`` and ``group_time`` are the local trigger times (ns, delay included); they are NaN
-    when the telescope did not trigger. ``readout_start`` (ns) and ``samples`` are None unless
-    the telescope was read out, which needs a trigger or a forced readout time. ``samples`` is a
+    ``time``, ``group_time`` and ``readout_start`` are in the event's ADC frame: ns from its time
+    origin ``time_origin`` (photon frame). ``time``
+    and ``group_time`` are the local trigger times (delay included); they are NaN when the
+    telescope did not trigger. ``readout_start`` (ns) and ``samples`` are None unless the telescope
+    was read out, which needs a trigger or a forced readout time (ADC frame). ``samples`` is a
     uint16 array of shape (gains, pixels, samples), high gain first.
 
-    ``grid_origin`` (ns, photon frame) is the event's FADC grid origin: trace_start minus the
-    per-event sub-sample clock phase. Sample k of the grid lies at grid_origin + k / sampling_rate.
+    ``time_origin`` (ns, photon frame) is the event's t0: the median primary photoelectron arrival
+    minus fadc_delay (0 without photoelectrons; minus fadc_delay for calibration events). The
+    photon-frame time of an ADC time t is t + time_origin. ``grid_origin`` (ns, ADC frame) is the
+    FADC grid origin, trace_start. Sample k of the grid lies at grid_origin + k / sampling_rate.
 
     ``pixel_photoelectrons`` and ``pixel_nsb_photoelectrons`` (uint32, pixels) count the primary
     and NSB photoelectrons per pixel; their sums equal ``photoelectrons_primary`` and
-    ``photoelectrons_nsb``. ``pixel_first_time`` (float64, pixels, ns) is the earliest primary
-    photoelectron arrival after jitter, NaN for a pixel without one.
+    ``photoelectrons_nsb``. ``pixel_first_time`` (float64, pixels, ns, photon frame) is the
+    earliest primary photoelectron arrival after jitter, NaN for a pixel without one.
     """
 
     event: int
@@ -66,6 +70,7 @@ class TelescopeResult:
     pixel_first_time: np.ndarray
     nsb_scale: float
     grid_origin: float
+    time_origin: float
 
 
 def _realization_keys(seed, run, telescope, nominal: bool) -> dict[str, Any]:
@@ -120,7 +125,7 @@ def compile_camera(
 
     The NSB scale (dimensionless) multiplies the nominal NSB rate of every pixel before the
     realization. It is ``nsb_scale`` (>= 0), or, for a telescope at zenith angle ``zenith`` (rad,
-    0 to pi/2), the model's sim_telarray auto-scale (electronics.nsb_autoscale_airmass; 1 when the
+    0 to pi/2), the model's zenith auto-scale (electronics.nsb_autoscale_airmass; 1 when the
     model has none). Give one of them, or neither when the model has no auto-scale.
 
     The compiled camera reports ``realized``, ``run``, ``telescope`` and ``nsb_scale`` (the applied
@@ -227,11 +232,11 @@ def simulate_telescope(
     readout
         Read out the telescope when it triggers (or when ``forced_readout_time`` is given).
     forced_readout_time
-        Readout window time (ns) for a telescope that did not trigger; None for none. A
-        triggered telescope is read out at its trigger time.
+        Readout window time (ns, ADC frame of the event) for a telescope that did not trigger;
+        None for none. A triggered telescope is read out at its trigger time.
     calibration
         Read out at ``forced_readout_time`` even when the telescope triggered, as for the
-        calibration (pedestal) events of sim_telarray, which have no trigger. Needs
+        calibration (pedestal) events, which have no trigger. Needs
         ``forced_readout_time``.
     chunk_rows
         Rows per internal chunk (1 to 65536). The result does not depend on it; it is exposed to
@@ -289,6 +294,7 @@ def simulate_telescope(
         pixel_first_time=raw["pixel_first_time"],
         nsb_scale=float(camera.nsb_scale),
         grid_origin=float(raw["grid_origin"]),
+        time_origin=float(raw["time_origin"]),
     )
 
 
@@ -297,7 +303,7 @@ def decide_array(config: Mapping[str, Any], summaries: Sequence[Mapping[str, Any
 
     ``config`` has ``telescopes`` (list of ``{telescope, x, y, z}``, m in the ground frame),
     ``groups`` (list of ``{telescopes, multiplicity, window, hard_stereo, min_separation}``;
-    ``hard_stereo`` defaults to False, ``min_separation`` (m, sim_telarray minsep) to 0, which is
+    ``hard_stereo`` defaults to False, ``min_separation`` (m) to 0, which is
     no separation requirement; it applies to non-hard groups with multiplicity > 1),
     ``pointing_azimuth`` and ``pointing_zenith`` (rad) and optionally ``wavefront_speed`` (m/ns,
     default c).
@@ -308,8 +314,9 @@ def decide_array(config: Mapping[str, Any], summaries: Sequence[Mapping[str, Any
     required; they may be omitted for a telescope that did not trigger.
 
     Returns a dict with ``accepted`` (bool), and per expected telescope in config order:
-    ``telescopes`` (ids), ``readout`` and ``in_coincidence`` (bool), ``central_time`` (ns, NaN
-    if not triggered); ``missing`` lists the expected ids without a usable summary.
+    ``telescopes`` (ids), ``readout`` and ``in_coincidence`` (bool), ``central_time`` (ns, relative
+    to the earliest triggered telescope of the event, NaN if not triggered); ``missing`` lists the
+    expected ids without a usable summary.
     """
     if not isinstance(config, Mapping):
         raise TypeError("config must be a mapping")

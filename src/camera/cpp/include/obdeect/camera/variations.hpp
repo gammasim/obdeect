@@ -1,10 +1,9 @@
 #pragma once
 
 // Channel variations of the camera (docs/camera/model.md, section "variations"): the
-// pixel-to-pixel and event-to-event spread of sim_telarray's electronics, as settings. Run-level
+// pixel-to-pixel and event-to-event spread of the electronics, as settings. Run-level
 // settings are drawn once per run and telescope by realize_run (realize.hpp); event-level
-// settings are drawn by the telescope task for each event. The sim_telarray parameter of each
-// field is named in its comment; the schema is in docs/camera/model.md.
+// settings are drawn by the telescope task for each event. The schema is in docs/camera/model.md.
 //
 // Units: relative factors are dimensionless, pedestals counts, thresholds mV, times ns.
 
@@ -17,15 +16,14 @@
 namespace obdeect::camera {
 
 // Voltage-to-time relation of a photomultiplier. A relative total voltage v gives the delay
-// (transit_time - transit_time_first_dynode) * (1/sqrt(v) - 1) (sim_signal.c:929).
+// (transit_time - transit_time_first_dynode) * (1/sqrt(v) - 1).
 struct VoltageRelation {
-  double transit_time{};              // ns, sim_telarray PM_TRANSIT_TIME[0]
-  double transit_time_first_dynode{}; // ns, PM_TRANSIT_TIME[1]
-  // Fraction of the total voltage at the first dynode, in [0, 1). sim_telarray takes
-  // PM_TRANSIT_TIME[2] / PM_TRANSIT_TIME[3] (or PM_TRANSIT_TIME[2] when [3] is 0),
-  // sim_config.c:6080-6081.
+  double transit_time{};              // ns, transit time at nominal voltage
+  double transit_time_first_dynode{}; // ns, transit time of the first dynode
+  // Fraction of the total voltage at the first dynode, in [0, 1). Ratio of the third to the fourth
+  // photomultiplier transit-time setting, or the third alone when the fourth is 0.
   double first_dynode_fraction{};
-  // Gain ~ voltage^gain_index (PM_GAIN_INDEX). Values <= 0 decouple the gain from the transit time.
+  // Gain ~ voltage^gain_index. Values <= 0 decouple the gain from the transit time.
   double gain_index{};
 };
 
@@ -33,70 +31,58 @@ struct Variations {
   // Run-level: realize_run draws these once per (run, telescope) and then sets them to zero.
 
   // Relative quantum efficiency per pixel, Gaussian with mean 1, truncated to > 0 by rejection.
-  // Also scales the NSB rate of the pixel. sim_telarray QE_VARIATION (sim_signal.c:796-798).
+  // Also scales the NSB rate of the pixel.
   double qe_relative_sigma{};
   // Relative gain per pixel, Gaussian with mean 1, truncated to > 0 by rejection.
-  // sim_telarray GAIN_VARIATION (sim_signal.c:849, 858).
   double gain_relative_sigma{};
   // Relative total voltage per pixel, Gaussian with mean 1 and sigma
   // voltage_relative_sigma / (1 - first_dynode_fraction), truncated to > 0. Shifts the transit
-  // time only (sim_signal.c:914-933). sim_telarray PM_VOLTAGE_VARIATION.
+  // time only.
   double voltage_relative_sigma{};
   // Relative FADC sensitivity per pixel and gain, Gaussian with mean 1, truncated to > 0.
-  // Index = gain channel (high gain first). sim_telarray FADC_VAR_SENSITIVITY and
-  // FADC_LG_VAR_SENSITIVITY (sim_signal.c:812-827). Empty = no variation.
+  // Index = gain channel (high gain first). Empty = no variation.
   std::vector<double> sensitivity_relative_sigma;
   // True when all gains share one sensitivity draw per pixel: the draw of gain 0 is used for every
-  // gain. sim_telarray uses it when FADC_LG_SENSITIVITY and FADC_LG_VAR_SENSITIVITY are both -1
-  // (sim_signal.c:783-785, 819-820). Requires equal sigmas for all gains (validate).
+  // gain. Requires equal sigmas for all gains (validate).
   bool sensitivity_shared_between_gains{false};
   // Pedestal per pixel and gain, counts, Gaussian with mean 0 and no truncation. Index = gain
-  // channel. sim_telarray FADC_VAR_PEDESTAL and FADC_LG_VAR_PEDESTAL (sim_signal.c:1026-1028).
-  // Empty = no variation.
+  // channel. Empty = no variation.
   std::vector<double> pedestal_sigma;
   // Discriminator threshold per pixel, mV, Gaussian with mean 0 and no truncation, added to
-  // Trigger::threshold x Trigger::threshold_scale. sim_telarray DISCRIMINATOR_VAR_THRESHOLD x
-  // DISCRIMINATOR_SCALE_THRESHOLD (sim_signal.c:1142).
+  // Trigger::threshold x Trigger::threshold_scale.
   double discriminator_threshold_sigma{};
   // Discriminator gate length per pixel, ns. Gaussian around the nominal gate length, truncated
-  // to > 0 by rejection. sim_telarray DISCRIMINATOR_VAR_GATE_LENGTH (sim_signal.c:1164-1168).
-  // sim_telarray rounds the result to whole discriminator bins; this model does not.
+  // to > 0 by rejection. The result is not rounded to whole discriminator bins.
   double discriminator_gate_length_sigma{};
   // Per pixel time over threshold, ns: Gaussian around Trigger::time_over_threshold, clipped at 0
   // (not rejected). When the nominal value equals the nominal gate length, the realized gate
-  // length is used per pixel instead, as sim_telarray does (sim_signal.c:1176-1182).
-  // sim_telarray DISCRIMINATOR_VAR_TIME_OVER_THRESHOLD.
+  // length is used per pixel instead.
   double discriminator_time_over_threshold_sigma{};
   // Transit-time error per pixel, ns, Gaussian with mean 0 added to the transit-time delay of the
-  // pixel before compensation (sim_telarray TRANSIT_TIME_ERROR, sim_signal.c:932-933).
-  // sim_telarray's special value -1 (uniform within one FADC bin) is not represented.
+  // pixel before compensation. A uniform error within one FADC bin is not represented.
   double transit_time_error{};
   // Electronic transit-time compensation, ns. The delay is rounded to whole steps (ns) and the
-  // rounded value is removed; the residual remains (sim_telarray TRANSIT_TIME_COMPENSATE_STEP,
-  // sim_signal.c:942-946). 0 = no compensation.
+  // rounded value is removed; the residual remains. 0 = no compensation.
   double transit_time_compensate_step{};
   // Error of the compensation evaluation, ns, Gaussian with mean 0 added to the delay before the
-  // rounding (sim_telarray TRANSIT_TIME_COMPENSATE_ERROR, sim_signal.c:944).
+  // rounding.
   double transit_time_compensate_error{};
   // Discriminator output amplitude variation, percent: per pixel, the output amplitude is
-  // round(100 + sigma x N(0,1)) percent of nominal (sim_telarray DISCRIMINATOR_OUTPUT_VAR_PERCENT,
-  // sim_signal.c:882-883). Realized into Trigger::pixel_output_amplitude.
+  // round(100 + sigma x N(0,1)) percent of nominal. Realized into Trigger::pixel_output_amplitude.
   double discriminator_output_var_percent{};
 
   // Event-level: the telescope task draws these for each event. realize_run keeps them.
 
   // Transit time per pixel and event, ns, Gaussian with mean 0. Applied to the primary
-  // photoelectrons of the pixel in that event (sim_signal.c:1814-1816, 1850, 1875). sim_telarray
-  // TRANSIT_TIME_RANDOM.
+  // photoelectrons of the pixel in that event.
   double transit_time_sigma{};
   // Pedestal offset common to all pixels of one event, counts, per gain channel. Gaussian with
-  // mean 0 relative to the nominal pedestal, drawn per event (sim_signal.c:1716, 2135).
-  // sim_telarray FADC_SYSVAR_PEDESTAL and FADC_LG_SYSVAR_PEDESTAL. Empty = no variation.
+  // mean 0 relative to the nominal pedestal, drawn per event. Empty = no variation.
   std::vector<double> pedestal_event_sigma;
 
   // Configuration of the draws.
-  // sim_telarray FLATFIELDING: when set, the gain is adjusted by the QE and sensitivity draws, so
-  // the readout amplitude per photoelectron is flatfielded (sim_signal.c:844-860).
+  // When set, the gain is adjusted by the QE and sensitivity draws, so the readout amplitude per
+  // photoelectron is flatfielded.
   bool flatfielding{true};
   VoltageRelation voltage;
 

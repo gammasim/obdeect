@@ -4,13 +4,17 @@
 // CORSIKA output to a photon stream (obdeect stream from-corsika) and a photon stream to
 // sim_telarray input (obdeect stream to-simtel). Header-only, standard library only.
 //
-// Camera-frame (C) photons are converted per telescope to the Bypass_Optics
-// convention of the receiving program:
-//   - single mirror (Bypass_Optics=1): (x, y) -> (x, -y), (cx, cy) -> (cx, -cy);
-//   - dual mirror (Bypass_Optics=2): the camera rotation by camera_rotation_deg,
+// The receiving sim_telarray run sets its Bypass_Optics mode once for all telescopes; the mode is
+// an option of the conversion (bypass_optics, obdeect stream to-simtel --bypass-optics 1, 2 or 3):
+//   - 1 (single mirror): camera-frame telescopes of mirror class 1, and telescope-frame telescopes;
+//   - 2 (dual mirror): camera-frame telescopes of mirror class 2;
+//   - 3 (camera only): camera-frame telescopes of mirror class 1.
+// A mode is required when the stream has camera-frame or telescope-frame photons, and is an error
+// when the stream has none. Each converted telescope is reported with its mode.
+// Camera-frame (C) photons are converted per telescope to the Bypass_Optics convention:
+//   - single mirror (modes 1 and 3): (x, y) -> (x, -y), (cx, cy) -> (cx, -cy);
+//   - dual mirror (mode 2): the camera rotation by camera_rotation_deg,
 //     x' = x cos r + y sin r, y' = y cos r - x sin r (same for cx, cy).
-// The Bypass_Optics value is printed by obdeect stream to-simtel for each converted telescope;
-// it must be set as an option of the receiving run.
 //
 // Telescope-frame (T) photons are for dual-mirror telescopes only (camera map
 // mirror_class 2), e.g. flashers at the camera firing onto the secondary mirror. Each photon
@@ -35,15 +39,17 @@
 // a single mirror), so it is not checked.
 //
 // Camera-frame (C) chunks without zem get zem = observation_level_m + z (as T photons).
-// Telescopes with C photons get z = 0 in TELPOS (1201), because their photons
-// are already at the camera. Ground-frame telescopes keep their height. With
-// keep_telpos_height (obdeect stream to-simtel --keep-telpos-height) the TELPOS block is
-// written unchanged, for array runs where sim_telarray needs the real heights.
+// TELPOS (1201) heights of the camera-map telescopes (C and T photons) depend on the mode:
+// mode 3 keeps the real heights, modes 1 and 2 set z = 0. The reason is the height delay of
+// the photon times: in modes 1 and 2 sim_telarray adds it to the photon times itself, so a
+// non-zero z moves the pulses out of the readout window; in mode 3 the height changes the
+// central trigger time only, which the array trigger needs. Ground-frame telescopes keep their
+// height in every mode. The TELPOS block is written unchanged when the stream has no camera map.
 //
 // A telescope is either listed in the camera map (camera-frame or telescope-frame
 // photons) or ground-frame (not listed). Mixing ground frame with the others, or camera
 // with telescope frame, for one telescope is rejected, because the TELPOS height and the
-// Bypass_Optics value are per telescope for the whole run.
+// Bypass_Optics mode are per telescope for the whole run.
 //
 // Streams without CORSIKA blobs (e.g. from light sources) get the headers RUNH, INPUTCFG
 // (one line, NSHOW 0), TELPOS, EVTH, TELOFF, EVTE and RUNE synthesised from the run and event
@@ -650,7 +656,9 @@ struct SimtelOptions {
   std::ostream *warnings{nullptr};        // reports synthesised headers; null: silent
   std::set<std::string> allow_pending;    // efficiency_status factors accepted as they are
   std::set<std::string> scaled;   // efficiency_status factors whose camera table holds f/f_env
-  bool keep_telpos_height{false}; // TELPOS z of camera-map telescopes kept (not set to 0)
+  // sim_telarray Bypass_Optics mode of the receiving run (1, 2 or 3); required for camera-frame
+  // and telescope-frame photons, an error without them. See the file comment.
+  std::optional<int> bypass_optics;
 };
 
 // Writes a photon stream as sim_telarray input (EventIO, normal mode: one 1204
@@ -661,7 +669,10 @@ public:
   PsToSimtel(std::ostream &out, SimtelOptions options)
       : writer_{out}, camera_{std::move(options.camera)}, atmprof_{std::move(options.atmprof)},
         warnings_{options.warnings}, allow_pending_{std::move(options.allow_pending)},
-        scaled_{std::move(options.scaled)}, keep_telpos_height_{options.keep_telpos_height} {
+        scaled_{std::move(options.scaled)}, bypass_optics_{options.bypass_optics} {
+    if (bypass_optics_ && (*bypass_optics_ < 1 || *bypass_optics_ > 3)) {
+      throw std::invalid_argument("Bypass_Optics mode must be 1, 2 or 3");
+    }
     for (const auto &[id, telescope] : camera_) {
       if (id == 0) {
         throw std::invalid_argument("camera map telescope id must be at least 1");
@@ -719,9 +730,15 @@ public:
     }
   }
 
-  // Closes the open run and array container, and writes the stream's end.
+  // Closes the open run and array container, and writes the stream's end. A Bypass_Optics mode
+  // given for a stream without camera-frame or telescope-frame photons is an error.
   void finish() {
     end_run();
+    if (bypass_optics_ && !bypass_used_) {
+      throw std::runtime_error("--bypass-optics " + std::to_string(*bypass_optics_) +
+                               " given, but the stream has no camera-frame or telescope-frame "
+                               "photons; drop the option");
+    }
     writer_.finish();
   }
 
@@ -786,9 +803,10 @@ private:
     }
   }
 
-  // Remembers the frame of a camera-map telescope, rejects a second frame, and reports the
-  // Bypass_Optics value the first time.
+  // Checks the Bypass_Optics mode against the telescope (see the file comment), remembers the
+  // frame of a camera-map telescope, rejects a second frame, and reports the mode the first time.
   void note_frame(const PhotonChunk &chunk, const CameraTelescope &camera) {
+    check_bypass_mode(chunk.telescope_id, chunk.frame, camera.mirror_class);
     const auto [it, inserted] = frames_.emplace(chunk.telescope_id, chunk.frame);
     if (!inserted) {
       if (it->second != chunk.frame) {
@@ -802,12 +820,42 @@ private:
     }
     if (chunk.frame == Frame::telescope) {
       *warnings_ << "obdeect stream to-simtel: telescope " << chunk.telescope_id
-                 << ": telescope frame, mirror class 2, Bypass_Optics=1\n";
+                 << ": telescope frame, mirror class 2, Bypass_Optics=" << *bypass_optics_
+                 << "\n";
     } else {
       *warnings_ << "obdeect stream to-simtel: telescope " << chunk.telescope_id
                  << ": camera frame, mirror class " << camera.mirror_class
-                 << ", Bypass_Optics=" << bypass_optics_level(camera.mirror_class)
-                 << ", camera rotation " << camera.rotation_deg << " deg\n";
+                 << ", Bypass_Optics=" << *bypass_optics_ << ", camera rotation "
+                 << camera.rotation_deg << " deg\n";
+    }
+  }
+
+  // The mode must be the one the telescope's photons need: 1 for telescope frame, and for camera
+  // frame 1 (mirror class 1), 2 (mirror class 2) or 3 (mirror class 1).
+  void check_bypass_mode(std::uint32_t telescope_id, Frame frame, int mirror_class) {
+    const std::string where = "telescope " + std::to_string(telescope_id);
+    if (!bypass_optics_) {
+      throw std::runtime_error(where + " has " +
+                               (frame == Frame::telescope ? "telescope" : "camera") +
+                               "-frame photons: give --bypass-optics 1, 2 or 3 (the sim_telarray "
+                               "Bypass_Optics mode of the receiving run)");
+    }
+    const int mode = *bypass_optics_;
+    bypass_used_ = true;
+    if (frame == Frame::telescope) {
+      if (mode != 1) {
+        throw std::runtime_error(where + " has telescope-frame photons, which need "
+                                         "--bypass-optics 1 (not " + std::to_string(mode) + ")");
+      }
+      return;
+    }
+    const int needed = mode == 2 ? 2 : 1;
+    if (mirror_class != needed) {
+      throw std::runtime_error(where + " has camera-frame photons of mirror class " +
+                               std::to_string(mirror_class) + ", which need --bypass-optics " +
+                               (mirror_class == 2 ? std::string{"2"}
+                                                  : std::string{"1 or 3"}) +
+                               " (not " + std::to_string(mode) + ")");
     }
   }
 
@@ -826,11 +874,11 @@ private:
             throw std::runtime_error("camera map telescope " + std::to_string(entry.first) +
                                      " is not in the TELPOS block");
           }
-          if (!keep_telpos_height_) {
+          if (!keep_heights()) {
             pos.z[entry.first - 1] = 0.0;
           }
         }
-        if (!keep_telpos_height_) {
+        if (!keep_heights()) {
           Record zeroed = record;
           zeroed.blob = make_telpos_block(pos).raw();
           write_telpos(zeroed);
@@ -1137,7 +1185,7 @@ private:
         throw std::runtime_error("camera map telescope " + std::to_string(entry.first) +
                                  " is not in the run metadata");
       }
-      if (!keep_telpos_height_) {
+      if (!keep_heights()) {
         pos.z[entry.first - 1] = 0.0;
       }
     }
@@ -1203,6 +1251,9 @@ private:
     return make_block(iact::rune, 0, static_cast<std::uint32_t>(run), std::move(body));
   }
 
+  // TELPOS heights of the camera-map telescopes are kept in mode 3 only (see the file comment).
+  [[nodiscard]] bool keep_heights() const { return bypass_optics_ == 3; }
+
   SimtelWriter writer_;
   CameraMap camera_;
   std::map<std::uint32_t, Frame> frames_; // frame of each camera-map telescope, per run
@@ -1228,7 +1279,8 @@ private:
   bool have_evte_{};
   std::set<std::string> allow_pending_;
   std::set<std::string> scaled_;
-  bool keep_telpos_height_{};
+  std::optional<int> bypass_optics_;
+  bool bypass_used_{}; // a camera-frame or telescope-frame telescope was converted
   bool sphere_ground_{}; // the open run has ground_representation "sphere"
   std::vector<Metadata> run_efficiency_statuses_;
   std::vector<Metadata> telescope_efficiency_statuses_;

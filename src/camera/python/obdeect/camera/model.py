@@ -43,8 +43,10 @@ _TOP = {
     "trigger",
     "provenance",
     "variations",
+    "optics",
 }
-_TOP_OPTIONAL = frozenset({"variations"})
+_TOP_OPTIONAL = frozenset({"variations", "optics"})
+_OPTICS = {"focal_length", "effective_focal_length"}
 _DETECTION = {
     "quantum_efficiency",
     "filter",
@@ -66,6 +68,7 @@ _ELECTRONICS = {
     "fadc_ac_coupled",
     "disc_ac_coupled",
     "trigger_path_offset",
+    "photon_delay",
     "pixel_current",
     "nsb_autoscale_airmass",
 }
@@ -73,13 +76,14 @@ _ELECTRONICS_OPTIONAL = frozenset({
     "fadc_ac_coupled",
     "disc_ac_coupled",
     "trigger_path_offset",
+    "photon_delay",
     "pixel_current",
     "nsb_autoscale_airmass",
 })
 _PIXEL_CURRENT = {"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"}
 _GAIN = {"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"}
 _TRIGGER_ANALOG_PATH = {"pulse_shape", "amplitude"}
-# Optional sim_telarray parameters (defaults are inactive, docs/camera/model.md).
+# Optional parameters (defaults are inactive, docs/camera/model.md).
 _TRIGGER_SIM = {
     "threshold_scale",
     "time_over_threshold",
@@ -94,7 +98,7 @@ _TRIGGER_SIM = {
     "asum_shape",
     "asum_offset",
 }
-# Optional digital sum parameters (sim_telarray DSUM_*; defaults inactive, dsum_pedsub on).
+# Optional digital sum parameters (defaults inactive, dsum_pedsub on).
 _TRIGGER_DSUM = {
     "dsum_pedsub",
     "dsum_pre_clipping",
@@ -253,6 +257,8 @@ def check(model: dict) -> dict:
     _keys(model["provenance"], "model.provenance", _PROVENANCE, frozenset(_PROVENANCE_OPTIONAL))
     if model.get("variations") is not None:
         _variations(model["variations"])
+    if model.get("optics") is not None:
+        _keys(model["optics"], "model.optics", _OPTICS)
     return model
 
 

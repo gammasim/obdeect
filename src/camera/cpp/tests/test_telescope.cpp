@@ -76,18 +76,21 @@ int main() {
     }
 
     // 200 photons in pixel 0 (QE 0.3 -> about 60 photoelectrons, 2 mV each, threshold 20 mV).
-    // All PEs lie in [10, 10.06) ns, so the discriminator pulses start at the FADC bin 10 ns
-    // (sim_signal.c:1479-1487). The shape onset is 0.25 ns, so the 20 mV crossing falls on the
+    // All PEs lie in [10, 10.06) ns, so the discriminator pulses start at the FADC bin 10 ns.
+    // The shape onset is 0.25 ns, so the 20 mV crossing falls on the
     // sub-bin grid at 10.00 ns (trigger path, trace frame; no report offset here).
     // Times are on the event grid: the PE bin starts at the FADC bin of the grid that holds 10 ns
-    // (grid origin + floor(10 ns - origin)), and the origin carries the per-event FADC phase.
-    const double origin = fadc_grid_origin(camera.model(), key);
-    const double bin = origin + std::floor(10.0 - origin);
+    // (grid origin + floor(10 ns - origin)). The grid origin is the event's time origin (the
+    // median PE time minus fadc_delay) plus trace_start; the times are photon-frame times.
     const std::vector<PhotonChunk> one = {photons(200, 0.0, 0.0, 10.0, 0)};
     const Run lit = run(camera, one, key, false);
+    const double origin = lit.local.time_origin + camera.model().electronics.trace_start;
+    const double bin = origin + std::floor(10.0 - origin);
     CHECK(lit.local.trigger.triggered);
     CHECK(lit.local.primary_photoelectrons > 30);
     CHECK(lit.local.trigger.time >= bin && lit.local.trigger.time < bin + 0.25);
+    // The event's time origin is the median PE time minus fadc_delay .
+    CHECK(lit.local.time_origin < 10.0);
     // Trigger path and readout of one realization share the event grid: the trigger time lies on
     // the trigger grid of the origin, and the readout window on its FADC grid, inside the trace.
     {
@@ -101,7 +104,7 @@ int main() {
     }
     {
       // Discriminator frame: with trigger_path_offset = -2 ns the reported time is 2 ns later
-      // (sim_signal.c:3503, the trigger time is trace time + disc_start x interval).
+      // (the trigger time is trace time - trigger_path_offset).
       CameraModel shifted = camera_fixtures::hex7();
       shifted.electronics.trigger_path_offset = -2.0;
       const CompiledCamera disc_camera(shifted);
@@ -186,8 +189,8 @@ int main() {
       CHECK(throws_with([&] { const CompiledCamera c(wrong); }, "1 / sampling_rate"));
     }
 
-    // A readout window outside the trace is clamped into it, as sim_telarray does
-    // (sim_signal.c:2873-2877). Trace -20 to 100 ns at 1 GHz (120 samples), 40 samples read out,
+    // A readout window outside the trace is clamped into it.
+    // Trace -20 to 100 ns at 1 GHz (120 samples), 40 samples read out,
     // readout_offset -10 ns: before the trace the first window, after it the last one.
     {
       const Electronics &e = camera.model().electronics;
@@ -209,7 +212,7 @@ int main() {
       CHECK(ws.counts.rows == 4);
     }
 
-    // Trigger-path window (electronics.trigger_path_offset = sim_telarray disc_start in ns, here
+    // Trigger-path window (electronics.trigger_path_offset in ns, here
     // -3 ns). A photoelectron at -2.5 ns with a 100 mV triangle of half width 1 ns is 50 mV at -3
     // ns and above the 40 mV threshold from then on. The trigger is found at the window start, -3
     // ns, when the window is moved; with the window at the trace start (0 ns) there is no trigger.
@@ -223,25 +226,27 @@ int main() {
       m.trigger.amplitude = 100.0;
       m.trigger.threshold = 40.0;
       m.trigger.time_step = 0.25;
-      // Geometry in the event's grid frame: the PE sits 2.5 ns before the grid origin, whatever the
-      // per-event FADC phase (fadc_grid_origin) is, so the case is the same for every event key.
+      // Geometry in the event's grid frame: the PE sits 2.5 ns before the grid origin. The grid
+      // origin of a calibration event is -fadc_delay + trace_start (no photoelectron dependence),
+      // so the case is the same for every event key.
       const EventKey key{1, 1, 0, 0};
       const auto local_for = [&m, &key](double offset) {
         CameraModel c = m;
         c.electronics.trigger_path_offset = offset;
         const CompiledCamera camera(c);
-        const double origin = fadc_grid_origin(camera.model(), key);
+        const double origin =
+            -fadc_delay(camera.model(), key) + camera.model().electronics.trace_start;
         TelescopeWorkspace ws;
         begin_task(ws);
         ws.photoelectrons.pixel.push_back(0);
         ws.photoelectrons.time.push_back(origin - 2.5);
         ws.photoelectrons.photon.push_back(0);
-        return local_trigger(camera, key, false, ws);
+        return local_trigger(camera, key, false, ws, true);
       };
       // The PE (bin -3 ns) gives 50 mV at the window start -3 ns (grid frame). The reported time
-      // is in the discriminator frame, grid + disc_start x interval = -3 + 3 = 0 ns from the
-      // origin (sim_signal.c:3503).
-      const double origin = fadc_grid_origin(CompiledCamera(m).model(), key);
+      // is in the discriminator frame, grid - trigger_path_offset = -3 + 3 = 0 ns from the
+      // origin.
+      const double origin = -fadc_delay(m, key) + m.electronics.trace_start;
       const LocalTrigger shifted = local_for(-3.0);
       CHECK(shifted.trigger.triggered);
       CHECK_NEAR(shifted.trigger.time, origin, 1e-9);
@@ -254,8 +259,8 @@ int main() {
       CHECK(throws_with([&] { const CompiledCamera c(digital); }, "digital sums"));
     }
 
-    // Digital-sum pedestal with NSB (sim_signal.c:2644 subtracts pedestal_nsb = pedestal +
-    // fadc_ped_shift, sim_signal.c:1085, 986-988). Hand value: amplitude 4 counts per PE x rate
+    // Digital-sum pedestal with NSB (the pedestal plus the NSB baseline of the pixel). Hand value:
+    // amplitude 4 counts per PE x rate
     // 0.5 GHz x 10 ns pulse area = 20 counts per sample, so the DC-coupled pedestal is 100 + 20 =
     // 120. With AC coupling the baseline is removed from the samples and the pedestal stays 100.
     {
@@ -281,15 +286,14 @@ int main() {
       const std::size_t n = 1000;
 
       PixelPulses pulses;
-      build_pulses(m, dc.spe(), nullptr, nullptr, 0, k, true, pulses);
+      build_pulses(m, dc.spe(), nullptr, nullptr, 0, k, true, 0.0, pulses);
       std::vector<double> pedestal;
       digital_pedestal(m, pulses, pedestal);
       CHECK_NEAR(pedestal[0], 120.0, 1e-12);
       CHECK_NEAR(pedestal[6], 120.0, 1e-12);
 
       // Mean of (samples - pedestal) over the trace is ~0 with the per-pixel pedestal; with the
-      // common pedestal alone it is the 20-count baseline. Counts are truncated as sim_telarray
-      // does.
+      // common pedestal alone it is the 20-count baseline. Counts are truncated.
       std::vector<std::uint16_t> counts;
       digitize_samples(m, pulses, 0, 0, n, k, counts);
       std::vector<double> signal(counts.begin(), counts.end());
@@ -320,16 +324,110 @@ int main() {
       ac.electronics.fadc_ac_coupled = true;
       const CompiledCamera ac_camera(ac);
       PixelPulses ac_pulses;
-      build_pulses(ac, ac_camera.spe(), nullptr, nullptr, 0, k, true, ac_pulses);
+      build_pulses(ac, ac_camera.spe(), nullptr, nullptr, 0, k, true, 0.0, ac_pulses);
       std::vector<double> ac_pedestal;
       digital_pedestal(ac, ac_pulses, ac_pedestal);
       CHECK_NEAR(ac_pedestal[0], 100.0, 1e-12);
       // Without NSB in the signal there is no baseline in the pedestal either.
       PixelPulses no_nsb;
-      build_pulses(m, dc.spe(), nullptr, nullptr, 0, k, false, no_nsb);
+      build_pulses(m, dc.spe(), nullptr, nullptr, 0, k, false, 0.0, no_nsb);
       std::vector<double> dark;
       digital_pedestal(m, no_nsb, dark);
       CHECK_NEAR(dark[0], 100.0, 1e-12);
+    }
+
+    // Time origin (median photoelectron time minus fadc_delay). The median: odd n the
+    // middle value, even n the mean of the upper pair t[n/2], t[n/2 + 1] (n >= 4), n = 2 the mean.
+    {
+      std::vector<double> scratch;
+      const double odd[] = {3.0, 1.0, 2.0};
+      const double even4[] = {4.0, 1.0, 3.0, 2.0};
+      const double pair[] = {1.0, 3.0};
+      CHECK_NEAR(median_arrival_time(scratch, odd, 3), 2.0, 1e-12);
+      CHECK_NEAR(median_arrival_time(scratch, even4, 4), 3.5, 1e-12); // (t[2] + t[3]) / 2, sorted
+      CHECK_NEAR(median_arrival_time(scratch, pair, 2), 2.0, 1e-12);
+      CHECK_NEAR(median_arrival_time(scratch, odd, 1), 3.0, 1e-12);
+      // Ties do not matter for the value.
+      const double ties[] = {5.0, 5.0, 5.0, 5.0, 1.0};
+      CHECK_NEAR(median_arrival_time(scratch, ties, 5), 5.0, 1e-12);
+    }
+
+    // Time origin of the events: photoelectron events take median - fadc_delay (one PE: its own
+    // median); events without photoelectrons take 0 and draw no phase; calibration events take
+    // -fadc_delay whatever the photoelectrons.
+    {
+      const CompiledCamera camera(camera_fixtures::hex7());
+      const CameraModel &m = camera.model();
+      const EventKey key{5, 9, 2, 0};
+      const double delay = fadc_delay(m, key);
+      const double interval = 1.0 / m.electronics.sampling_rate;
+      const double bins = std::round(m.electronics.trace_length * m.electronics.sampling_rate);
+      CHECK_NEAR(delay, (0.2 * bins + 1.5) * interval + fadc_sampling_phase(key, interval), 1e-12);
+      TelescopeWorkspace ws;
+      begin_task(ws);
+      const LocalTrigger empty = local_trigger(camera, key, false, ws);
+      CHECK(empty.time_origin == 0.0);
+      begin_task(ws);
+      ws.photoelectrons.pixel.push_back(0);
+      ws.photoelectrons.time.push_back(40.0);
+      ws.photoelectrons.photon.push_back(0);
+      const LocalTrigger one = local_trigger(camera, key, false, ws);
+      CHECK_NEAR(one.time_origin, 40.0 - delay, 1e-12);
+      begin_task(ws);
+      ws.photoelectrons.pixel.push_back(0);
+      ws.photoelectrons.time.push_back(40.0);
+      ws.photoelectrons.photon.push_back(0);
+      const LocalTrigger calibration = local_trigger(camera, key, false, ws, true);
+      CHECK_NEAR(calibration.time_origin, -delay, 1e-12);
+    }
+
+    // Shift invariance: the same shower-like light at t and at t + 500 ns gives the same trigger,
+    // trigger time and readout in the event's ADC frame (time origin = median - fadc_delay), with
+    // NSB on. Photon-frame times differ by the shift.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.electronics.trace_start = 0.0;
+      m.electronics.photon_delay = 19.0;
+      m.electronics.trace_length = 75.0 / 1.0; // fadc_bins = 75 at 1 GHz
+      m.electronics.n_samples = 40;
+      m.electronics.gains[0].pedestal = 400.0;
+      m.electronics.gains[0].noise = 1.0;
+      m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
+      m.trigger.kind = TriggerKind::analog_sum;
+      m.trigger.time_step = 0.25;
+      m.trigger.threshold = 20.0;
+      m.trigger.pulse_shape = Curve{{-4.0, 0.0, 4.0}, {0.0, 1.0, 0.0}};
+      m.trigger.amplitude = 2.0;
+      m.electronics.trigger_path_offset = -2.0;
+      m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
+      const CompiledCamera camera(m);
+      const EventKey key{31, 4, 1, 0};
+      const auto shower = [](double t) {
+        std::vector<PhotonChunk> chunks;
+        chunks.push_back(photons(150, 0.0, 0.0, t, 0));
+        chunks.push_back(photons(90, 0.0, 0.0, t + 12.0, 150));
+        chunks.push_back(photons(60, 0.02, 0.01, t + 30.0, 240));
+        return chunks;
+      };
+      const Run base = run(camera, shower(0.0), key, true);
+      const Run late = run(camera, shower(500.0), key, true);
+      CHECK(base.local.trigger.triggered);
+      CHECK(late.local.trigger.triggered == base.local.trigger.triggered);
+      CHECK_NEAR(late.local.time_origin - base.local.time_origin, 500.0, 1e-9);
+      CHECK_NEAR(late.local.trigger.time - late.local.time_origin,
+                 base.local.trigger.time - base.local.time_origin, 1e-9);
+      CHECK(late.local.trigger.first_group == base.local.trigger.first_group);
+      CHECK(late.local.primary_photoelectrons == base.local.primary_photoelectrons);
+      CHECK(late.local.nsb_photoelectrons == base.local.nsb_photoelectrons);
+      CHECK(late.samples == base.samples);
+      // The readout window starts inside the trace, in the ADC frame of the event.
+      const double grid_base = base.local.time_origin + m.electronics.trace_start;
+      const double start_adc =
+          readout_start(m.electronics, grid_base, base.local.trigger.time) - base.local.time_origin;
+      CHECK(start_adc >= m.electronics.trace_start - 1e-9);
+      CHECK(start_adc +
+                static_cast<double>(m.electronics.n_samples) / m.electronics.sampling_rate <=
+            m.electronics.trace_start + m.electronics.trace_length + 1e-9);
     }
   });
 }

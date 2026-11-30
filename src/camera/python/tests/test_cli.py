@@ -102,6 +102,7 @@ def test_run_writes_npz(tmp_path, model, model_file):
             "reuse",
             "pedestal",
             "triggered",
+            "time_origin",
             "trigger_time",
             "first_group",
             "group_fired",
@@ -332,11 +333,18 @@ def test_run_variations_need_a_run_number(tmp_path, model, capsys):
 
 
 def _write_array_stream(path):
-    """Two events with positions (x_m, y_m, z_m) and pointing (20 deg zenith). Event 1: telescope 1
-    triggers, telescope 2 sees light in a gap. Event 2: telescope 2 triggers."""
+    """Two events with positions (x_m, y_m, z_m). The telescopes point at 20 deg zenith and 1.0 rad
+    azimuth (run keys); the shower direction of the events (CORSIKA: 0.5 rad) differs on purpose.
+    Event 1: telescope 1 triggers, telescope 2 sees light in a gap.
+    Event 2: telescope 2 triggers."""
     zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
     with obdeect_stream.Writer(str(path), "pytest") as writer:
-        writer.write("run", {"run_number": 7})
+        writer.write("run", run)
         writer.write("event", {"event_number": 1, **zenith})
         writer.write(
             "telescope", {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0}
@@ -419,8 +427,9 @@ def test_run_readout_all(tmp_path, model_file):
         # Rows: (event 1, tel 1) triggered, (1, 2) and (2, 1) untriggered, (2, 2) triggered.
         assert data["readout_index"].tolist() == [0, 1, 2, 3]
         assert data["readout_forced"].tolist() == [False, True, True, False]
-        # Trace start -20 ns; the event grid is shifted by the clock phase (|phase| <= 0.5 ns).
-        assert data["readout_start"][1] == pytest.approx(-20.0, abs=0.5)
+        # Trace start -20 ns from the time origin; the event grid is shifted by the clock phase
+        # (|phase| <= 0.5 ns). readout_start is in the photon frame (time origin added).
+        assert data["readout_start"][1] - data["time_origin"][1] == pytest.approx(-20.0, abs=0.5)
         assert data["pedestal"].tolist() == [False] * 4
 
 
@@ -504,8 +513,8 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
             str(simtel),
         ])
         == 1
-    )  # --focal-length is required
-    assert "focal-length" in capsys.readouterr().err
+    )  # the model has no optics section: a focal length is required
+    assert "focal length" in capsys.readouterr().err
     assert (
         cli.run([
             str(model_file),
@@ -547,13 +556,20 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
         np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"], atol=1e-7)
 
 
-def _write_stereo_stream(path):
-    """Pointing at zenith (no wavefront offset between telescopes 1 and 2 at x = 0 and 100 m).
-    Event 1: telescopes 1 and 2 both trigger. Event 2: only telescope 1 triggers."""
+def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0)):
+    """Telescopes pointing at zenith (run keys; no wavefront offset between telescopes 1 and 2 at
+    x = 0 and 100 m; None: no pointing in the run record). The shower direction of the events
+    (0.3 rad, 1.0 rad) is not the telescope pointing. Event 1: telescopes 1 and 2 both trigger.
+    Event 2: only telescope 1 triggers."""
+    run = {"run_number": 7}
+    if telescope_pointing is not None:
+        run["telescope_pointing_zenith_rad"], run["telescope_pointing_azimuth_rad"] = (
+            telescope_pointing
+        )
     with obdeect_stream.Writer(str(path), "pytest") as writer:
-        writer.write("run", {"run_number": 7})
+        writer.write("run", run)
         for event, w2 in ((1, 2000.0), (2, 100.0)):
-            writer.write("event", {"event_number": event, "zenith_rad": 0.0, "azimuth_rad": 0.0})
+            writer.write("event", {"event_number": event, "zenith_rad": 0.3, "azimuth_rad": 1.0})
             writer.write(
                 "telescope",
                 {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
@@ -631,6 +647,9 @@ def test_run_array_decision_fields(tmp_path, model_file):
         central = npz["array_central_time"]
         assert np.isfinite(central[:3]).all()
         assert np.isnan(central[3])
+        # Central times relative to the earliest triggered telescope of each array event.
+        assert min(central[:2]) == pytest.approx(0.0)
+        assert central[2] == pytest.approx(0.0)
         # Event 2 telescope 1 triggered but is not read out: its samples are dropped.
         np.testing.assert_array_equal(npz["readout_index"], [0, 1, -1, -1])
         assert npz["samples"].shape[0] == 2
@@ -693,6 +712,40 @@ def test_run_eventio_reads_out_the_array_decision_only(tmp_path, model_file):
     assert len(data["events"][1]["telescopes"]) == 0
 
 
+def test_run_eventio_time_frames_follow_sim_telarray(tmp_path, model_file):
+    """EventIO times in the frames of sim_telarray: readout_time is the photon-frame readout start
+    (t0 + the trace-grid readout start); the local trigger is relative_trigger_time after that
+    readout start, so readout_time - t0 + relative_trigger_time is the npz trigger time (ADC frame
+    from t0; sim_telarray has trace_start 0, where this is start_readout x sample interval plus
+    relative_trigger_time); the central event times are relative to the earliest triggered
+    telescope."""
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    simtel = tmp_path / "out.simtel"
+    code, output = _run_with_array(
+        tmp_path, model_file, stream, config, "--eventio", str(simtel), "--focal-length", "28"
+    )
+    assert code == 0
+    event = eventio.read(simtel)["events"][0]
+    central = event["central"]
+    trigger_times = dict(zip(central["triggered_telescopes"], central["trigger_times"]))
+    assert min(trigger_times.values()) == pytest.approx(0.0, abs=1e-6)
+    with np.load(output) as npz:
+        rows = {(int(e), int(t)): i for i, (e, t) in enumerate(zip(npz["event"], npz["telescope"]))}
+        for telescope in event["telescopes"]:
+            header = event["telescopes"][telescope]["header"]
+            row = rows[(1, telescope)]
+            local = (
+                header["readout_time"] - npz["time_origin"][row] + header["relative_trigger_time"]
+            )
+            assert local == pytest.approx(npz["trigger_time"][row], abs=1e-3)
+            assert header["readout_time"] == pytest.approx(npz["readout_start"][row], abs=1e-3)
+            assert trigger_times[telescope] == pytest.approx(
+                npz["array_central_time"][row], abs=1e-3
+            )
+
+
 def test_run_array_config_is_validated(tmp_path, model_file, capsys):
     stream = tmp_path / "stereo.pst"
     _write_stereo_stream(stream)
@@ -743,3 +796,150 @@ def test_load_array_config_accepts_pointing_and_delays(tmp_path):
     assert loaded.decide["wavefront_speed"] == 0.3
     assert loaded.decide["groups"][0]["min_separation"] == 0.0
     assert "delay" not in loaded.decide["telescopes"][0]
+
+
+def test_run_eventio_focal_length_from_the_model_optics(tmp_path, model, capsys):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    optics = {**model, "optics": {"focal_length": 28.0, "effective_focal_length": 29.237}}
+    model_path = tmp_path / "camera-optics.json"
+    model_path.write_text(json.dumps(optics), encoding="utf-8")
+    simtel = tmp_path / "optics.simtel"
+    code, _ = _run_with_array(tmp_path, model_path, stream, config, "--eventio", str(simtel))
+    assert code == 0
+    for telescope in eventio.read(simtel)["telescopes"].values():
+        assert telescope["camera"]["focal_length"] == pytest.approx(28.0)
+        assert telescope["camera"]["effective_focal_length"] == pytest.approx(29.237, abs=1e-6)
+    code, _ = _run_with_array(
+        tmp_path, model_path, stream, config, "--eventio", str(simtel), "--focal-length", "28"
+    )
+    assert code == 0
+    code, _ = _run_with_array(
+        tmp_path, model_path, stream, config, "--eventio", str(simtel), "--focal-length", "27"
+    )
+    assert code == 1
+    assert "disagrees" in capsys.readouterr().err
+
+
+def test_run_array_decision_needs_telescope_pointing(tmp_path, model_file, capsys):
+    """The shower direction (event records) is not the telescope pointing: without a pointing in
+    the run record, the command line or the array configuration, the array decision fails."""
+    stream = tmp_path / "no-pointing.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    code, _ = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 1
+    error = capsys.readouterr().err
+    assert "needs the telescope pointing" in error
+    assert "shower direction" in error
+    code, _ = _run_with_array(
+        tmp_path, model_file, stream, config, "--eventio", str(tmp_path / "x")
+    )
+    assert code == 1
+
+
+def test_run_pointing_from_command_line_equals_run_keys(tmp_path, model_file):
+    """--pointing-zenith-deg/--pointing-azimuth-deg give the same array decision as the run keys."""
+    keys = tmp_path / "keys.pst"
+    _write_stereo_stream(keys, telescope_pointing=(math.radians(30.0), math.radians(90.0)))
+    bare = tmp_path / "bare.pst"
+    _write_stereo_stream(bare, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    code, from_keys = _run_with_array(tmp_path, model_file, keys, config)
+    assert code == 0
+    code, from_flags = _run_with_array(
+        tmp_path,
+        model_file,
+        bare,
+        config,
+        "--pointing-zenith-deg",
+        "30",
+        "--pointing-azimuth-deg",
+        "90",
+    )
+    assert code == 0
+    with np.load(from_keys) as a, np.load(from_flags) as b:
+        np.testing.assert_array_equal(a["array_central_time"], b["array_central_time"])
+        np.testing.assert_array_equal(a["array_accepted"], b["array_accepted"])
+
+
+def test_run_pointing_azimuth_is_north_through_east(tmp_path, model_file):
+    """Telescope 2 is 100 m north of telescope 1 (x). With a pointing at 30 deg zenith the wavefront
+    term (s . r) / c is 100 sin(30 deg) cos(azimuth) / c: 166.8 ns at azimuth 0 (north), 0 at 90 deg
+    (east)."""
+    stream = tmp_path / "bare.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=1, window=1000.0))
+    times = {}
+    for azimuth in ("0", "90"):
+        code, output = _run_with_array(
+            tmp_path,
+            model_file,
+            stream,
+            config,
+            "--pointing-zenith-deg",
+            "30",
+            "--pointing-azimuth-deg",
+            azimuth,
+        )
+        assert code == 0
+        with np.load(output) as data:
+            # Event 1, telescope 2 (row 1); both telescopes triggered.
+            times[azimuth] = float(data["array_central_time"][1])
+    expected = 100.0 * math.sin(math.radians(30.0)) / 0.299792458
+    assert abs(abs(times["0"] - times["90"]) - expected) < 0.5
+    assert abs(times["90"] - times["0"]) > 100.0
+
+
+def test_run_pointing_sources_are_explicit(tmp_path, model_file, capsys):
+    stream = tmp_path / "bare.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    output = tmp_path / "out.npz"
+    base = [str(model_file), str(stream), "--seed", "5", "--output", str(output)]
+    assert cli.run([*base, "--pointing-zenith-deg", "10"]) == 1
+    assert "both --pointing-zenith-deg and --pointing-azimuth-deg" in capsys.readouterr().err
+    assert cli.run([*base, "--pointing-zenith-deg", "91", "--pointing-azimuth-deg", "0"]) == 1
+    assert "must be from 0 to 90" in capsys.readouterr().err
+    config = _write_config(
+        tmp_path,
+        _array_config(pointing_zenith=0.1, pointing_azimuth=0.2),
+    )
+    code, _ = _run_with_array(
+        tmp_path,
+        model_file,
+        stream,
+        config,
+        "--pointing-zenith-deg",
+        "10",
+        "--pointing-azimuth-deg",
+        "0",
+    )
+    assert code == 1
+    assert "not both" in capsys.readouterr().err
+
+
+def test_run_pointing_keys_must_come_in_pairs():
+    with pytest.raises(ValueError, match="telescope_pointing_azimuth_rad"):
+        cli._run_pointing({"telescope_pointing_zenith_rad": 0.1})
+    assert cli._run_pointing({}) is None
+    assert cli._run_pointing({
+        "telescope_pointing_zenith_rad": 0.1,
+        "telescope_pointing_azimuth_rad": 0.2,
+    }) == (0.1, 0.2)
+
+
+def test_explicit_pointing_converts_degrees(tmp_path):
+    """Command-line degrees become radians in the simtools convention used by the array decision;
+    the array configuration gives radians and is used when the command line does not."""
+    import types
+
+    args = types.SimpleNamespace(pointing_zenith_deg=40.0, pointing_azimuth_deg=180.0)
+    assert cli._explicit_pointing(args, None) == pytest.approx((
+        math.radians(40.0),
+        math.radians(180.0),
+    ))
+    none = types.SimpleNamespace(pointing_zenith_deg=None, pointing_azimuth_deg=None)
+    assert cli._explicit_pointing(none, None) is None
+    config = types.SimpleNamespace(pointing=(0.3, 1.0))
+    assert cli._explicit_pointing(none, config) == (0.3, 1.0)

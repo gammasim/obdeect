@@ -54,7 +54,7 @@ def test_digital_sum_needs_no_analog_pulse(model):
 
 
 def test_digital_sum_parameters_and_presum_are_read(model):
-    # sim_telarray DSUM_* keys of the FlashCam chain (docs/camera/model.md, "Digital sum").
+    # Digital-sum keys of the FlashCam chain (docs/camera/model.md, "Digital sum").
     model["trigger"].update(
         kind="digital_sum",
         dsum_pedsub=False,
@@ -107,7 +107,7 @@ def test_native_value_errors(model, change, message):
         _core.validate_model(bad)
 
 
-def test_optional_sim_telarray_trigger_keys(model):
+def test_optional_trigger_keys(model):
     # Optional keys default to inactive values; a model with them is accepted natively.
     camera_model.check(model)
     _core.validate_model(model)
@@ -140,7 +140,7 @@ def test_optional_sim_telarray_trigger_keys(model):
         (lambda m: m["trigger"].update(asum_shape=[1.0, float("nan")]), "asum_shape"),
     ],
 )
-def test_sim_telarray_trigger_value_errors(model, change, message):
+def test_trigger_value_errors(model, change, message):
     bad = copy.deepcopy(model)
     change(bad)
     with pytest.raises(ValueError, match=message):
@@ -189,4 +189,44 @@ def test_presum_by_trigger_kind(model):
     _core.validate_model(model)
     model["trigger"]["kind"] = "analog_sum"
     with pytest.raises(ValueError, match="pre-summation"):
+        _core.validate_model(model)
+
+
+def test_optics_section_is_optional_and_accepted(model):
+    camera_model.check(model)
+    model["optics"] = {"focal_length": 28.0, "effective_focal_length": 29.237}
+    assert camera_model.check(model) is model
+    assert _core.validate_model(model) == 7
+    model["optics"]["effective_focal_length"] = 0.0  # unknown
+    _core.validate_model(model)
+
+
+@pytest.mark.parametrize(
+    ("optics", "message"),
+    [
+        ({"focal_length": 28.0}, "missing effective_focal_length"),
+        ({"effective_focal_length": 29.0}, "missing focal_length"),
+        ({"focal_length": 28.0, "effective_focal_length": 0.0, "x": 1}, "unknown x"),
+    ],
+)
+def test_optics_structure_errors(model, optics, message):
+    model["optics"] = optics
+    with pytest.raises(camera_model.ModelError, match=message):
+        camera_model.check(model)
+
+
+@pytest.mark.parametrize(
+    ("focal", "effective"),
+    [
+        (0.0, 0.0),
+        (-28.0, 0.0),
+        (28.0, 1.3 * 28.0),
+        (28.0, 0.5 * 28.0),
+        (28.0, -1.0),
+    ],
+)
+def test_optics_value_errors(model, focal, effective):
+    model["optics"] = {"focal_length": focal, "effective_focal_length": effective}
+    camera_model.check(model)
+    with pytest.raises(ValueError, match="optics"):
         _core.validate_model(model)

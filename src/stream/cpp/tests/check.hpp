@@ -38,8 +38,11 @@ bool throws_with(Action &&action, std::string_view fragment = {}) {
   } catch (const Error &error) {
     if (std::string_view(error.what()).find(fragment) != std::string_view::npos)
       return true;
+    // An empty default fragment has a null data() pointer; GCC flags "%.*s" with a null
+    // argument as -Werror=format-overflow under -O1 sanitizer builds. Pass a valid pointer.
+    const char *text = fragment.data() ? fragment.data() : "";
     std::fprintf(stderr, "throws_with: message \"%s\" lacks \"%.*s\"\n", error.what(),
-                 static_cast<int>(fragment.size()), fragment.data());
+                 static_cast<int>(fragment.size()), text);
     return false;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "throws_with: unexpected exception type: %s\n", error.what());

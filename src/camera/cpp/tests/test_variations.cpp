@@ -107,6 +107,24 @@ int main() {
   return run_checks([] {
     const std::uint64_t seed = 20261129;
 
+    // Layout QE (camera config relative QE) is divided out of the gain when
+    // flatfielded: a pixel with QE 0.956 gets gain 1/0.956 with no variations,
+    // and the NSB rate and photon detection keep the layout factor once.
+    {
+      CameraModel nominal = grid_camera(4);
+      nominal.pixels.qe_scale[1] = 0.956;
+      nominal.pixels.nsb_rate[1] = 0.5;
+      const CameraModel r = realize_run(nominal, seed, 3, 2);
+      CHECK_NEAR(r.pixels.gain_scale[0], 1.0, 1e-12);
+      CHECK_NEAR(r.pixels.gain_scale[1], 1.0 / 0.956, 1e-12);
+      CHECK_NEAR(r.pixels.qe_scale[1], 0.956, 1e-12);
+      CHECK_NEAR(pixel_nsb_rate(r, 1), pixel_nsb_rate(nominal, 1), 1e-12);
+      // Flatfielding off: the layout factor is not divided out.
+      CameraModel off = nominal;
+      off.variations.flatfielding = false;
+      CHECK_NEAR(realize_run(off, seed, 3, 2).pixels.gain_scale[1], 1.0, 1e-12);
+    }
+
     // Zero variations: the realized model equals the nominal one, column by column.
     {
       const CameraModel nominal = grid_camera(50);
@@ -173,7 +191,7 @@ int main() {
       CHECK(std::abs(p.sd - 0.75) <= 5.0 * 0.75 / std::sqrt(2.0 * p.n));
     }
 
-    // Truncation as sim_telarray: values are redrawn until positive (rejection), not clipped.
+    // Truncation: values are redrawn until positive (rejection), not clipped.
     // For X ~ N(1, 1.5) restricted to X > 0 the mean is 1 + sigma lambda and the variance
     // sigma^2 (1 + alpha lambda - lambda^2), alpha = -mu/sigma, lambda = phi(alpha)/(1 -
     // Phi(alpha)). Clipping at zero would give E[max(X, 0)] = 1.227 instead, far outside the
@@ -213,7 +231,7 @@ int main() {
       CHECK(once.variations.pedestal_event_sigma == std::vector<double>({1.0, 1.0}));
     }
 
-    // Gain follows the QE when flatfielded (sim_signal.c:849-850): gain_scale * qe_scale is
+    // Gain follows the QE when flatfielded: gain_scale * qe_scale is
     // then the gain draw alone, while the QE still changes the photon detection probability.
     {
       CameraModel nominal = grid_camera(100);
@@ -230,7 +248,7 @@ int main() {
       }
     }
 
-    // Shared low-gain sensitivity (sim_signal.c:783-785, 819-820): both gains use the draw of
+    // Shared low-gain sensitivity: both gains use the draw of
     // gain 0, which is the same draw the separate model makes for gain 0.
     {
       const std::size_t n = 500;
@@ -254,7 +272,7 @@ int main() {
       CHECK(!shared.variations.sensitivity_shared_between_gains);
     }
 
-    // Transit-time error and electronic compensation (sim_signal.c:932-946). The draws are the
+    // Transit-time error and electronic compensation. The draws are the
     // run-level Philox draws of parameters 6 (error) and 7 (compensation error) of the pixel.
     {
       const std::size_t n = 2000;
@@ -297,7 +315,7 @@ int main() {
       CHECK(realize_run(no_error, seed, 13, 2).pixels.time_offset == std::vector<double>(4, 0.0));
     }
 
-    // Discriminator output amplitude (sim_signal.c:882-883): integer percent per pixel, realized as
+    // Discriminator output amplitude: integer percent per pixel, realized as
     // output_amplitude x percent / 100 for majority triggers only.
     {
       const std::size_t n = 2000;
@@ -329,7 +347,7 @@ int main() {
       CHECK(realize_run(analog, seed, 14, 1).trigger.pixel_output_amplitude.empty());
     }
 
-    // DC current limit (sim_signal.c:885-896): current = rate x gain x pm_gain x e x spe_norm.
+    // DC current limit: current = rate x gain x pm_gain x e x spe_norm.
     // With rate 0.5 GHz, pm_gain 1e4 and e = 1.609e-19 C, a unit gain pixel carries
     // 0.5e9 x 1e4 x 1.609e-19 x 1e6 uA x spe_norm = 0.8045 uA x spe_norm x (rate / 0.5 GHz).
     {
@@ -446,8 +464,7 @@ int main() {
         "pixels.sensitivity needs one value per pixel"));
 
     // AC coupling: subtracting the expected NSB baseline. The difference between DC and AC
-    // digitization equals rate x integral(readout pulse) x amplitude per sample (sim_signal.c:
-    // 969-972, 2104).
+    // digitization equals rate x integral(readout pulse) x amplitude per sample.
     {
       CameraModel m = grid_camera(2000);
       camera_fixtures::set_common(m); // fresh electronics and pulses
@@ -466,7 +483,7 @@ int main() {
       m.electronics.gains[0].max_signal = 65535.0;
       const SpeSampler spe(m.spe.amplitude_pdf);
       PixelPulses pulses;
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, true, pulses);
+      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, true, 0.0, pulses);
       CHECK(pulses.nsb_included);
 
       std::vector<std::uint16_t> dc;
@@ -483,7 +500,7 @@ int main() {
 
       // Without NSB in the pulses there is nothing to subtract.
       PixelPulses none;
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, false, none);
+      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, false, 0.0, none);
       std::vector<std::uint16_t> ac_none;
       digitize_samples(m, none, 0, 0, m.electronics.n_samples, EventKey{seed, 1, 0, 0}, ac_none);
       for (const std::uint16_t v : ac_none) {
@@ -503,10 +520,10 @@ int main() {
       const std::uint32_t pix[] = {0, 0, 0, 1};
       const double tm[] = {5.0, 6.0, 7.0, 5.0};
       PixelPulses nominal_pulses;
-      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, nominal_pulses);
+      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, 0.0, nominal_pulses);
       m.variations.transit_time_sigma = 0.5;
       PixelPulses shifted;
-      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, shifted);
+      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, 0.0, shifted);
       const double d0 = shifted.time[0] - nominal_pulses.time[0];
       CHECK(std::abs(d0) > 0.0);
       CHECK_NEAR(shifted.time[1] - nominal_pulses.time[1], d0, 1e-12);
@@ -526,7 +543,7 @@ int main() {
       m.variations.pedestal_event_sigma = {30.0, 30.0};
       PixelPulses none;
       const SpeSampler spe(m.spe.amplitude_pdf);
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 2, 0, 0}, false, none);
+      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 2, 0, 0}, false, 0.0, none);
       std::vector<std::uint16_t> s;
       digitize_samples(m, none, 0, 0, m.electronics.n_samples, EventKey{seed, 2, 0, 0}, s);
       const std::uint16_t first = s[0];

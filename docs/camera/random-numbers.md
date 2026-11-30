@@ -15,7 +15,7 @@ supported.
 | run-level channel variation | 6 | event = run, telescope as given, reuse 0; identity (pixel · 2^8 + parameter), Philox block = attempt of a truncated draw. Parameters: 0 QE, 1 gain, 2 voltage, 3 threshold, 4 gate length, 5 time over threshold, 6 transit-time error, 7 transit-time compensation error, 8 + gain sensitivity (shared draws use gain 0), 16 + gain pedestal, 24 discriminator output amplitude |
 | event pedestal offset | 7 | (pixel 0, draw = gain): one offset per event and gain, common to all pixels |
 | event transit-time spread | 8 | (pixel, draw 0): one draw per pixel and event, applied to its primary photoelectrons |
-| FADC clock phase | 9 | (pixel 0, draw 0): one draw per telescope event, `u` in (0, 1); phase = (u - 1/2) x sampling interval (sim_telarray `phase_delay`, sim_signal.c:1203) |
+| FADC clock phase | 9 | (pixel 0, draw 0): one draw per telescope event, `u` in (0, 1); phase = (u - 1/2) x sampling interval |
 
 A per-pixel identity is pixel · 2^24 + (draw mod 2^24), and draw / 2^24 is the Philox block.
 Run-level draws (stream 6) do not depend on the events of the run: `realize_run` keys them by
@@ -25,9 +25,9 @@ depend on chunking, task order or worker count. Noise is keyed on the absolute F
 event (sample k at the grid origin + k / sampling rate), so the trigger path and the readout see
 the same noise.
 
-The FADC clock phase (stream 9) shifts the event's FADC grid against the photons: grid origin =
-`trace_start` - phase, with phase uniform in [-1/2, 1/2) sampling interval. The trigger grid and the
-readout window use the same origin, so one realization gives both. sim_telarray draws the same
-phase per event and places its trace at median - fadc_delay, with fadc_delay = base + phase
-(sim_signal.c:1198-1208, sim_telarray.c:3582). The phase is always on; sim_telarray has no switch
-for it. The model has one FADC per channel (the exporter rejects `fadc_per_channel` > 1).
+The FADC clock phase (stream 9) enters the time origin of the event: t0 = median - fadc_delay with
+fadc_delay = base + phase, phase = (u - 1/2) I uniform in [-1/2, 1/2) sampling interval. The FADC
+grid, the trigger grid and the readout window
+all start at t0 + trace_start, so one realization gives all three. The phase is always on;
+There is no switch for it. The model has one FADC per channel (the exporter rejects
+`fadc_per_channel` > 1).
