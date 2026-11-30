@@ -126,6 +126,7 @@ def trace_stream(
         y west), as simtools' telescope phi. None takes it from the run keys
         telescope_pointing_zenith_rad and telescope_pointing_azimuth_rad [rad].
         Ground-frame photons need one of the two; the event header has no pointing.
+        The output run record gets the pointing used (the argument overrides the run keys).
     telescope_transmission: "full" or "angular"
         "full" applies the telescope transmission t(theta), including its on-axis
         value t0. "angular" applies t(theta) / t0 only; the efficiency status then leaves

@@ -79,6 +79,14 @@ Axes follow the telescope frame of the [optical models](optical-models.md#frames
 Chunks hold at most 2^16 rows; `first_index` counts the output rows of each telescope and event.
 Random numbers: [](../stream/random-numbers.md).
 
+The output `run` record carries the telescope pointing used, under the keys
+`telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (rad; zenith from the
+vertical, azimuth from north towards east, as the input keys). The value is the command-line
+pointing if one is given, which overrides the run keys of the input, else the input run keys
+(passed on unchanged). Without a pointing the keys are absent. The keys describe the run only;
+they do not change the photons. The camera stage reads them, so `obdeect camera run` takes the
+pointing of a traced stream without the `--pointing-*` options.
+
 ## Efficiency status
 
 The optical model applies `mirror_reflectivity` and, when present, `telescope_transmission` (or

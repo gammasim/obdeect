@@ -1098,7 +1098,8 @@ void test_no_warnings_with_corsika_headers() {
   std::istringstream stream_in(stream_bytes.str());
   std::ostringstream output;
   std::ostringstream warnings;
-  stream_to_simtel(stream_in, output, SimtelOptions{CameraMap{}, std::nullopt, &warnings, {}, {}, std::nullopt});
+  stream_to_simtel(stream_in, output,
+                   SimtelOptions{CameraMap{}, std::nullopt, &warnings, {}, {}, std::nullopt});
   CHECK(output.str() == input);
   CHECK(warnings.str().empty());
 }
@@ -1673,13 +1674,13 @@ void test_bypass_optics_modes() {
   const CameraMap single{{1, CameraTelescope{1, 0.0}}};
   const CameraMap dual{{1, CameraTelescope{2, 30.0}}};
   const std::vector<Record> camera = camera_records(1);
-  const std::vector<Record> telescope =
-      telescope_frame_records(1, telescope_chunk(1, {0.1}, {0.2}, {0.5}, {0.6}, {0.0}, {-0.8}, {3.0}));
+  const std::vector<Record> telescope = telescope_frame_records(
+      1, telescope_chunk(1, {0.1}, {0.2}, {0.5}, {0.6}, {0.0}, {-0.8}, {3.0}));
   const std::vector<Record> ground = {
       record_of(RecordType::run, light_source_run()),
       record_of(RecordType::event, Metadata{{"event_number", std::int64_t{1}}}),
-      record_of(RecordType::telescope, Metadata{{"telescope_id", std::int64_t{2}},
-                                                {"array_index", std::int64_t{0}}}),
+      record_of(RecordType::telescope,
+                Metadata{{"telescope_id", std::int64_t{2}}, {"array_index", std::int64_t{0}}}),
       photons_of(chunk_of(2, Frame::ground, {0.5}, {0.2}, {0.1}, {-0.2})),
       record_of(RecordType::telescope_end, Metadata{{"telescope_id", std::int64_t{2}}}),
       record_of(RecordType::event_end),
@@ -1737,8 +1738,9 @@ void test_bypass_optics_modes() {
   // Mode 3 reports the mode per telescope.
   std::ostringstream warnings;
   convert(camera, single, 3, &warnings);
-  CHECK(warnings.str().find("camera frame, mirror class 1, Bypass_Optics=3, camera rotation 0 deg") !=
-        std::string::npos);
+  CHECK(
+      warnings.str().find("camera frame, mirror class 1, Bypass_Optics=3, camera rotation 0 deg") !=
+      std::string::npos);
 }
 
 int main() {

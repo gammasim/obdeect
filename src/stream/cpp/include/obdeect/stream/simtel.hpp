@@ -655,7 +655,7 @@ struct SimtelOptions {
   std::optional<AtmosphereTable> atmprof; // atmospheric table (ATMPROF block), see the file comment
   std::ostream *warnings{nullptr};        // reports synthesised headers; null: silent
   std::set<std::string> allow_pending;    // efficiency_status factors accepted as they are
-  std::set<std::string> scaled;   // efficiency_status factors whose camera table holds f/f_env
+  std::set<std::string> scaled; // efficiency_status factors whose camera table holds f/f_env
   // sim_telarray Bypass_Optics mode of the receiving run (1, 2 or 3); required for camera-frame
   // and telescope-frame photons, an error without them. See the file comment.
   std::optional<int> bypass_optics;
@@ -820,8 +820,7 @@ private:
     }
     if (chunk.frame == Frame::telescope) {
       *warnings_ << "obdeect stream to-simtel: telescope " << chunk.telescope_id
-                 << ": telescope frame, mirror class 2, Bypass_Optics=" << *bypass_optics_
-                 << "\n";
+                 << ": telescope frame, mirror class 2, Bypass_Optics=" << *bypass_optics_ << "\n";
     } else {
       *warnings_ << "obdeect stream to-simtel: telescope " << chunk.telescope_id
                  << ": camera frame, mirror class " << camera.mirror_class
@@ -844,8 +843,10 @@ private:
     bypass_used_ = true;
     if (frame == Frame::telescope) {
       if (mode != 1) {
-        throw std::runtime_error(where + " has telescope-frame photons, which need "
-                                         "--bypass-optics 1 (not " + std::to_string(mode) + ")");
+        throw std::runtime_error(where +
+                                 " has telescope-frame photons, which need "
+                                 "--bypass-optics 1 (not " +
+                                 std::to_string(mode) + ")");
       }
       return;
     }
@@ -853,8 +854,7 @@ private:
     if (mirror_class != needed) {
       throw std::runtime_error(where + " has camera-frame photons of mirror class " +
                                std::to_string(mirror_class) + ", which need --bypass-optics " +
-                               (mirror_class == 2 ? std::string{"2"}
-                                                  : std::string{"1 or 3"}) +
+                               (mirror_class == 2 ? std::string{"2"} : std::string{"1 or 3"}) +
                                " (not " + std::to_string(mode) + ")");
     }
   }
@@ -1280,7 +1280,7 @@ private:
   std::set<std::string> allow_pending_;
   std::set<std::string> scaled_;
   std::optional<int> bypass_optics_;
-  bool bypass_used_{}; // a camera-frame or telescope-frame telescope was converted
+  bool bypass_used_{};   // a camera-frame or telescope-frame telescope was converted
   bool sphere_ground_{}; // the open run has ground_representation "sphere"
   std::vector<Metadata> run_efficiency_statuses_;
   std::vector<Metadata> telescope_efficiency_statuses_;

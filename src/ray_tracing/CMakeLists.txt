@@ -96,6 +96,14 @@ if(OBDEECT_RAY_TRACING_BUILD_TESTING)
   target_include_directories(test_replay_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp/bench)
   obdeect_enable_warnings(test_replay_compare)
   obdeect_add_test(replay_compare ray_tracing SOURCE test_replay_compare.cpp COMMAND test_replay_compare)
+  # The trace-stream run record (pointing keys); the synthetic optical-model fixture as test_trace.
+  add_executable(test_stream_trace cpp/tests/test_stream_trace.cpp)
+  target_link_libraries(test_stream_trace PRIVATE obdeect_ray_tracing_core)
+  target_include_directories(test_stream_trace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../stream/cpp/tests)
+  target_compile_definitions(test_stream_trace PRIVATE
+    OBDEECT_RAY_TRACING_TEST_MODELS="${CMAKE_CURRENT_SOURCE_DIR}/python/tests/data/optical-models")
+  obdeect_enable_warnings(test_stream_trace)
+  obdeect_add_test(stream_trace ray_tracing SOURCE test_stream_trace.cpp COMMAND test_stream_trace)
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
 endif()
 

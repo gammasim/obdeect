@@ -1023,7 +1023,14 @@ private:
       }
     }
     event_.reset();
-    writer_.write_metadata(obdeect::stream::RecordType::run, metadata);
+    // The output run record names the pointing used: the settings if given (they override the
+    // run keys, as for the ground frame), else the run keys already in the record.
+    obdeect::stream::Metadata written = metadata;
+    if (settings_.pointing) {
+      written["telescope_pointing_zenith_rad"] = settings_.pointing->first * (kPi / 180.0);
+      written["telescope_pointing_azimuth_rad"] = settings_.pointing->second * (kPi / 180.0);
+    }
+    writer_.write_metadata(obdeect::stream::RecordType::run, written);
     run_status_pending_ = !per_telescope();
   }
 

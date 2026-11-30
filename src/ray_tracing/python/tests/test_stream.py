@@ -230,6 +230,28 @@ def test_run_pointing_needs_both_keys(model, tmp_path, obdeect_stream):
         trace_stream(model, source, tmp_path / "out.pst", seed=SEED)
 
 
+def output_run_record(path, obdeect_stream):
+    return next(r["metadata"] for r in read_records(path, obdeect_stream) if r["type"] == "run")
+
+
+def test_output_run_record_names_the_pointing_used(model, tmp_path, obdeect_stream):
+    # The run keys are the pointing used: they pass through (rad).
+    run = dict(RUN, telescope_pointing_zenith_rad=0.3, telescope_pointing_azimuth_rad=1.1)
+    source = write_stream(tmp_path / "keys.in", {1: beam(10, (0.0, 0.0))}, run=run)
+    from_keys = tmp_path / "keys.out"
+    trace_stream(model, source, from_keys, seed=SEED)
+    record = output_run_record(from_keys, obdeect_stream)
+    assert record["telescope_pointing_zenith_rad"] == 0.3
+    assert record["telescope_pointing_azimuth_rad"] == 1.1
+    # The command line overrides the run keys: the output holds the value used, in rad.
+    from_args = tmp_path / "args.out"
+    trace_stream(model, source, from_args, seed=SEED, pointing=(20.0, 40.0))
+    record = output_run_record(from_args, obdeect_stream)
+    assert record["telescope_pointing_zenith_rad"] == pytest.approx(math.radians(20.0), abs=1e-12)
+    assert record["telescope_pointing_azimuth_rad"] == pytest.approx(math.radians(40.0), abs=1e-12)
+    assert record["run_number"] == RUN["run_number"]
+
+
 @pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
 def test_trace_stream_rejects_input_aliases(model, tmp_path, obdeect_stream, alias):
     source = write_stream(tmp_path / "input.pst", {1: beam(10, (0.0, 0.0))})
@@ -588,8 +610,13 @@ def test_records_pass_through(model, tmp_path, obdeect_stream):
     assert types.count("blob") == 1
     assert "pytest" in records[0]["metadata"]["producer"]
     assert any(r["type"] == "blob" and r["data"] == b"\x01\x02\x03" for r in records)
+    # The run record passes through, plus the pointing used (here the argument, 0 deg, in rad).
     run = next(r for r in records if r["type"] == "run")["metadata"]
-    assert run == RUN
+    assert run == {
+        **RUN,
+        "telescope_pointing_zenith_rad": 0.0,
+        "telescope_pointing_azimuth_rad": 0.0,
+    }
     event = next(r for r in records if r["type"] == "event")["metadata"]
     assert event["energy_gev"] == 1.5
 

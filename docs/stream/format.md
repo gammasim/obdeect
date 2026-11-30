@@ -88,6 +88,13 @@ any other value is rejected by readers and writers. It sets how the G-frame phot
 are represented (see "Ground frame" below). `from-corsika` writes `sphere` for runs with 1217 blocks; runs with 1205
 blocks have no key (plane), as before (docs/stream/command-line.md).
 
+Run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (float, rad; give
+both or neither): the telescope pointing, zenith from the vertical and azimuth from north towards
+east (the array frame, simtools' `phi`; not the CORSIKA shower azimuth). `trace-stream` reads them
+when it gets no pointing on its command line, and writes the pointing it used to its output run
+record under the same keys: the command-line value if one is given (it overrides the input keys),
+else the input keys. A stream without a pointing has neither key.
+
 Event keys (from CORSIKA EVTH and TELOFF): `event_number`,
 `primary_id` (CORSIKA particle code), `energy_gev`, `zenith_rad`,
 `azimuth_rad` (CORSIKA convention), `first_interaction_m`, `core_x_m`,

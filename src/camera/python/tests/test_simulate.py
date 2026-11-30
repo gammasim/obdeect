@@ -298,7 +298,7 @@ def test_decide_array_two_telescope_coincidence():
     assert decision["telescopes"] == [1, 2]
     assert decision["readout"] == [True, True]
     assert decision["in_coincidence"] == [True, True]
-    # Central times are relative to the earliest triggered telescope (sim_telarray 2009 frame).
+    # Central times are relative to the earliest triggered telescope (EventIO central event).
     assert decision["central_time"] == pytest.approx([0.0, 2.0])
     assert decision["missing"] == []
 

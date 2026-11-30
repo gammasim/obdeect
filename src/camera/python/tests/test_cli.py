@@ -712,13 +712,12 @@ def test_run_eventio_reads_out_the_array_decision_only(tmp_path, model_file):
     assert len(data["events"][1]["telescopes"]) == 0
 
 
-def test_run_eventio_time_frames_follow_sim_telarray(tmp_path, model_file):
-    """EventIO times in the frames of sim_telarray: readout_time is the photon-frame readout start
-    (t0 + the trace-grid readout start); the local trigger is relative_trigger_time after that
-    readout start, so readout_time - t0 + relative_trigger_time is the npz trigger time (ADC frame
-    from t0; sim_telarray has trace_start 0, where this is start_readout x sample interval plus
-    relative_trigger_time); the central event times are relative to the earliest triggered
-    telescope."""
+def test_run_eventio_time_frames(tmp_path, model_file):
+    """EventIO time frames: readout_time is the photon-frame readout start (t0 + the trace-grid
+    readout start); the local trigger is relative_trigger_time after that readout start, so
+    readout_time - t0 + relative_trigger_time is the npz trigger time (ADC frame from t0; with
+    trace_start 0 this is start_readout x sample interval plus relative_trigger_time); the central
+    event times are relative to the earliest triggered telescope."""
     stream = tmp_path / "stereo.pst"
     _write_stereo_stream(stream)
     config = _write_config(tmp_path, _array_config(multiplicity=2))

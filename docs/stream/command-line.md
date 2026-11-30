@@ -16,7 +16,7 @@ $ obdeect stream cat run1.pst run2.pst > all.pst
 $ obdeect stream cat --summary all.pst
 $ obdeect stream cat run.pst | obdeect stream tee copy.pst > out.pst
 $ obdeect stream from-corsika run.iact > run.pst
-$ obdeect stream to-simtel --camera-map cam.txt run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 run.pst > sim.simtel
 $ obdeect stream from-corsika < run.iact | obdeect stream to-simtel > sim.simtel
 ```
 
@@ -40,17 +40,40 @@ The camera map lists the camera-frame telescopes, one per line:
 ```
 
 Telescopes not listed are ground-frame (sim_telarray `Bypass_Optics=0`). Listed telescopes with
-camera-frame photons are converted to the bypass convention and need `Bypass_Optics=1` (class 1)
-or `2` (class 2). `obdeect stream to-simtel` prints the value for each telescope. Camera-frame
+camera-frame photons are converted to the bypass convention; the mode of the run is set with
+`--bypass-optics` (see below). `obdeect stream to-simtel` reports the mode for each telescope. Camera-frame
 photons without a `zem` column (e.g. from `obdeect sources run led`) get `zem` = observation level
 plus `z`.
 
-TELPOS z of the listed telescopes is set to 0, because their photons are already at the camera.
-For array runs, sim_telarray needs the real heights for the plane-wavefront delay between
-telescopes; `--keep-telpos-height` writes the TELPOS block unchanged. Default: off.
+## Bypass_Optics mode
+
+`--bypass-optics 1|2|3` sets the sim_telarray `Bypass_Optics` mode of the receiving run. It is
+required when the stream has camera-frame or telescope-frame photons, and an error when it has
+none (ground-frame streams need no option). The mode must match the telescopes:
+
+| Mode | Use | Camera map | Telescope frame |
+|---|---|---|---|
+| 1 | single mirror, camera entrance | mirror class 1 | allowed (class 2 telescopes) |
+| 2 | dual mirror, camera entrance | mirror class 2 | not allowed |
+| 3 | camera only (mode-3 sim_telarray) | mirror class 1 | not allowed |
+
+Mode 2 applies the camera rotation; modes 1 and 3 use the single-mirror convention. Each converted
+telescope is reported with its mode, for example
+`obdeect stream to-simtel: telescope 1: camera frame, mirror class 1, Bypass_Optics=1, camera rotation 0 deg`.
+Use the same value as `Bypass_Optics` in the sim_telarray run.
+
+TELPOS heights of the listed telescopes depend on the mode: mode 3 keeps the real heights (the
+array trigger of sim_telarray uses them for the nominal wavefront delay); modes 1 and 2 set z to 0.
+In modes 1 and 2 sim_telarray adds the height delay of the photon times itself, so a non-zero
+height would move the pulses out of the readout window. Ground-frame telescopes keep their height in
+every mode.
+
+`--keep-telpos-height` is a deprecated alias of `--bypass-optics 3`: it prints a warning and cannot
+be combined with `--bypass-optics 1` or `2`.
 
 ```console
-$ obdeect stream to-simtel --camera-map cam.txt --keep-telpos-height run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 3 run.pst > sim.simtel
 ```
 
 ## ATMPROF and synthesised headers
@@ -80,7 +103,7 @@ camera-frame photons, for example four flashers at the camera firing onto the se
 The T frame has its origin at the secondary centre and z along the optical axis towards the sky.
 Each photon is an emission point (`x`, `y`, `z`) with direction (`cx`, `cy`, `cz`) and emission
 time `t`. `obdeect stream to-simtel` writes one bunch per photon at the plane z = 0 of that frame,
-and sim_telarray needs `Bypass_Optics=1`:
+and needs `--bypass-optics 1`:
 
 ```text
 photon:  x, y, z = 0.1, 0.2, 0.5 m   c = (0.6, 0, -0.8)   t = 3 ns   observation level 2200 m
@@ -89,8 +112,8 @@ bunch:   x, y = 47.5, 20.0 cm   cx, cy = 0.6, 0   time = 5.085 ns   zem = 220050
 
 The bunch position is where the photon's line crosses z = 0 (path 0.625 m here). The time is `t`
 plus that path over the speed of light; `zem` is the observation level plus `z`. Without a `cz`
-column the photon moves downwards. The camera rotation is not used, and TELPOS z is set to 0 as for
-camera-frame telescopes (unless `--keep-telpos-height` is given).
+column the photon moves downwards. The camera rotation is not used. The TELPOS heights of the telescope
+follow the mode rule above (mode 1 sets z to 0).
 
 Ground- and telescope-frame photons must move downwards (`cz` < 0, or no `cz` column):
 sim_telarray does not store the sign of `cz`, and the bunch format has no sign either. An upward
@@ -104,7 +127,7 @@ $ cat cam.txt
 $ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
     --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    | obdeect stream to-simtel --camera-map cam.txt | sim_telarray -c <config> -C Bypass_Optics=1 -
+    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 | sim_telarray -c <config> -C Bypass_Optics=1 -
 obdeect stream to-simtel: telescope 1: telescope frame, mirror class 2, Bypass_Optics=1
 ```
 
@@ -195,9 +218,9 @@ for example by the camera module. If the QE envelope was applied upstream (state
 the sim_telarray QE table is divided by that envelope, declare it with `--scaled-factor`:
 
 ```console
-$ obdeect stream to-simtel --camera-map cam.txt --allow-pending telescope_transmission_constant run.pst > sim.simtel
-$ obdeect stream to-simtel --camera-map cam.txt --allow-pending-atmosphere run.pst > sim.simtel
-$ obdeect stream to-simtel --camera-map cam.txt --scaled-factor qe run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --allow-pending telescope_transmission_constant run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --allow-pending-atmosphere run.pst > sim.simtel
+$ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --scaled-factor qe run.pst > sim.simtel
 ```
 
 In Python: `allow_pending=[...]`, `allow_pending_atmosphere=True` and `scaled_factors=[...]` of

@@ -112,9 +112,8 @@ G and the pixel counts from the model):
   pe_nsb_pixel             uint32 (N, pixels), night-sky background photoelectrons per pixel
   pe_first_time            float32 (N, pixels), ns, photon frame: earliest primary photoelectron
                            after jitter; NaN where the pixel has none
-  readout_start            float64 (N), ns, photon frame: t0 + the readout window start (the
-                           readout time of sim_telarray, time_offset + bin x sample interval);
-                           NaN if not read out
+  readout_start            float64 (N), ns, photon frame: t0 + the readout window start
+                           (time origin + start bin x sample interval); NaN if not read out
   readout_forced           bool (N), True when read out at the forced time (not triggered, or a
                            pedestal event)
   readout_index            int64 (N), row of samples for this event, -1 if not read out
@@ -127,8 +126,8 @@ pedestal events have False and NaN):
   array_readout            bool (N), the telescope is in the readout mask (its samples are kept
                            only then)
   array_central_time       float64 (N), ns, central time of the telescope relative to the earliest
-                           triggered telescope of its array event (that one at 0; the central
-                           event time of sim_telarray); NaN if not triggered
+                           triggered telescope of its array event (that one at 0, as in the
+                           EventIO central event); NaN if not triggered
 """
 
 
@@ -370,7 +369,7 @@ def _simulate_stream(args, model, explicit):
     runs = set()
     results = []
     positions = {}
-    pointing = None
+    pointing = explicit
     seen = set()
     for block in _telescope_blocks(args.input, selected):
         runs.add(block["run"])
