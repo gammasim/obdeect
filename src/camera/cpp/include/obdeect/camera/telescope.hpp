@@ -247,16 +247,18 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
           t.amplitude, ws.pulses.grid_origin, 1.0 / m.electronics.sampling_rate, in.t0, in.dt,
           n_steps, ws.trigger_signal.data() + p * n_steps);
     }
-    // HOOK (channel variations): AC-coupled discriminators subtract the expected NSB baseline of
-    // each pixel, rate x integral of the trigger pulse per mean photoelectron. Only when the NSB
-    // background is part of the pulses.
+    // AC-coupled discriminators subtract the expected NSB baseline of each pixel: the trigger
+    // amplitude x spe_mean x gain_scale x rate x integral of the trigger pulse (see nsb_baseline,
+    // the same convention as the FADC baseline). Only when the NSB background is part of the
+    // pulses.
     if (m.electronics.disc_ac_coupled && ws.pulses.nsb_included) {
       const double area = pulse_area(t.pulse_shape);
       for (std::size_t p = 0; p < n_pix; ++p) {
         if (m.pixels.enabled[p] == 0 || !(pixel_nsb_rate(m, p) > 0.0)) {
           continue;
         }
-        const double shift = t.amplitude * m.pixels.gain_scale[p] * pixel_nsb_rate(m, p) * area;
+        const double shift = nsb_baseline(t.amplitude, area, m.pixels.gain_scale[p],
+                                          pixel_nsb_rate(m, p), ws.pulses.spe_mean);
         double *row = ws.trigger_signal.data() + p * n_steps;
         for (std::size_t k = 0; k < n_steps; ++k) {
           row[k] -= shift;

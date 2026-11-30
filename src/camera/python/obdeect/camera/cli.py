@@ -34,13 +34,26 @@ RUN_EPILOG = """\
 Input: a photon stream (.pst, or - for stdin) with photons in the camera frame (C, frame 3) and
 the columns x y cx cy cz t w wavelength (cz is required: without it the stream means downward
 photons, which the camera rejects). Other columns (z, zem, p, path) are not used by the camera.
-Each telescope block of the stream (telescope record up to its telescope_end) is one telescope
-event; its array_index is the reuse index. Without --array-config every telescope that triggers
-on its own is read out. With --array-config (ARRAY.json, schema obdeect.camera.array_trigger,
-version 0.1.0; documented in docs/camera/array-trigger.md) the telescope events of one stream
+The stream has one run record at most (more is an error, whatever the run numbers and the
+telescopes selected). Each telescope block of the stream (telescope record up to its telescope_end)
+is one telescope event; its array_index is the reuse index. Without --array-config every telescope
+that triggers on its own is read out. With --array-config (ARRAY.json, schema
+obdeect.camera.array_trigger, version 0.1.0; documented in docs/camera/array-trigger.md) the
+telescope events of one stream
 event with the same array index form one array event, decided with obdeect.camera.simulate.
 decide_array. Only the telescopes of the decision's readout mask are read out (their samples and
 readout window are kept; the others have readout_index -1). Pedestal events are not decided.
+
+Efficiency status: the efficiency_status records of the stream (run level, and telescope level,
+which overrides the run level per factor; docs/stream/efficiency-status.md) say which factors
+upstream modules applied. The camera applies qe and camera_filter itself: absent or pending, in
+full; envelope, divided by the bound of the record (the photon probability is factor / bound, so a
+probability above 1 or a wavelength outside the bound is an error); applied, rejected (the camera
+would apply the factor twice). The other factors of camera-frame photons (atmosphere,
+mirror_reflectivity, telescope_transmission, telescope_transmission_constant, wavelength,
+scattering, camera_transmission) must be applied when they are named, and atmosphere must be
+applied whenever the stream has an efficiency status. Other factor names are rejected. The camera
+writes no efficiency_status record: its output is not a stream.
 
 Channel variations: the run-level variations of the model (QE, gain, pedestal, threshold, ... and
 the pixel current limit) are realized for each telescope with realize_run. The key is --seed, the
@@ -69,7 +82,10 @@ Readout of untriggered telescopes:
                          the trace, model trace_start). Times of the readout are ADC-frame times.
   --pedestal-events N    simulate N events without photons for each telescope in --telescope
                          (calibration-like events: read out at the forced time, NSB as --nsb says).
-                         These rows are marked pedestal = True; their event is 0, 1, ... .
+                         Their cameras take the run number, the telescope pointing (NSB auto-scale)
+                         and the run-level efficiency status of the stream, as the stream
+                         telescopes do, also for a telescope without a block in the stream. These
+                         rows are marked pedestal = True; their event is 0, 1, ... .
 
 EventIO (--eventio OUT.simtel): run header, camera and telescope
 descriptions of each telescope of the stream, and one array event per stream event with the
@@ -175,28 +191,149 @@ def _position(metadata):
     return None
 
 
-def _telescope_blocks(path, selected):
+def _status_entries(metadata) -> dict[str, dict]:
+    """Factor -> {state, wavelength_nm, value} of an efficiency_status record (the reader has
+    checked the record; a factor without a state is pending)."""
+    names = [name.strip() for name in str(metadata.get("factors", "")).split(",") if name.strip()]
+    return {
+        name: {
+            "state": str(metadata.get(f"{name}.state", "pending")),
+            "wavelength_nm": metadata.get(f"{name}.wavelength_nm"),
+            "value": metadata.get(f"{name}.value"),
+        }
+        for name in names
+    }
+
+
+# Efficiency factors that the camera applies itself (docs/stream/efficiency-status.md): absent or
+# pending, the camera applies the factor in full; envelope, it applies the factor divided by its
+# bound; applied, it is rejected (the camera would apply the factor again).
+CAMERA_FACTORS = ("qe", "camera_filter")
+# Factors of camera-frame photons that the camera does not apply: they must be applied upstream
+# (absent is accepted, except for atmosphere, see _envelopes).
+UPSTREAM_FACTORS = (
+    "atmosphere",
+    "camera_transmission",
+    "mirror_reflectivity",
+    "scattering",
+    "telescope_transmission",
+    "telescope_transmission_constant",
+    "wavelength",
+)
+
+
+def _bound(where: str, name: str, entry: dict, wavelengths) -> tuple[list[float], list[float]]:
+    """The envelope (wavelength_nm, bound) of a camera factor in state envelope; ValueError unless
+    the table is valid and the photon wavelengths lie inside it."""
+    nodes, values = entry["wavelength_nm"], entry["value"]
+    if nodes is None or values is None:
+        raise ValueError(f"{where}: {name} is envelope but has no {name}.wavelength_nm and value")
+    nodes = np.atleast_1d(np.asarray(nodes, dtype=np.float64))
+    values = np.atleast_1d(np.asarray(values, dtype=np.float64))
+    valid = (
+        nodes.size == values.size > 0
+        and bool(np.all(np.isfinite(nodes)))
+        and bool(np.all(np.diff(nodes) > 0.0))
+        and bool(np.all(np.isfinite(values)))
+        and bool(np.all(values > 0.0))
+    )
+    if not valid:
+        raise ValueError(
+            f"{where}: the envelope of {name} needs increasing wavelengths and positive values "
+            "of the same length"
+        )
+    if wavelengths is not None and wavelengths.size:
+        low, high = float(wavelengths.min()), float(wavelengths.max())
+        if low < nodes[0] or high > nodes[-1]:
+            raise ValueError(
+                f"{where}: photon wavelengths [{low:g}, {high:g}] nm lie outside the envelope of "
+                f"{name} [{nodes[0]:g}, {nodes[-1]:g}] nm"
+            )
+    return nodes.tolist(), values.tolist()
+
+
+def _envelopes(status: dict, telescope: int, wavelengths=None) -> dict:
+    """Efficiency bounds of the camera factors of one telescope event.
+
+    ``status`` is the efficiency status of the event (run status overridden by the telescope
+    status). Returns {factor: (wavelength_nm, bound)} for the camera factors in state envelope;
+    absent and pending camera factors are applied in full. Raises ValueError for a status the
+    camera cannot apply: an unknown factor, a camera factor in state applied, an upstream factor
+    that is not applied, a status without atmosphere, or an invalid envelope or photon wavelengths
+    outside it (``wavelengths``, nm).
+    """
+    where = f"telescope {telescope}"
+    if status and "atmosphere" not in status:
+        raise ValueError(
+            f"{where}: the efficiency status lacks atmosphere, which must be applied upstream "
+            "for camera-frame photons"
+        )
+    envelopes = {}
+    for name, entry in status.items():
+        state = entry["state"]
+        if name in CAMERA_FACTORS:
+            if state == "applied":
+                raise ValueError(
+                    f"{where}: the efficiency status says {name} is applied; the camera applies "
+                    f"{name} itself and cannot apply it again"
+                )
+            if state == "envelope":
+                envelopes[name] = _bound(where, name, entry, wavelengths)
+        elif name in UPSTREAM_FACTORS:
+            if state != "applied":
+                raise ValueError(
+                    f"{where}: the efficiency status says {name} is {state}; the camera does not "
+                    f"apply {name}, so it must be applied upstream"
+                )
+        else:
+            raise ValueError(
+                f"{where}: unknown efficiency factor '{name}' (the camera accepts "
+                f"{', '.join(CAMERA_FACTORS + UPSTREAM_FACTORS)})"
+            )
+    return envelopes
+
+
+def _envelope_key(envelopes: dict) -> tuple:
+    """Hashable key of the envelopes of a camera (cameras are compiled per key)."""
+    return tuple(
+        sorted((name, tuple(nodes), tuple(values)) for name, (nodes, values) in envelopes.items())
+    )
+
+
+def _telescope_blocks(path, selected, info):
     """Yield the telescope blocks of a stream.
 
-    Each block is a dict with run (run_number of the run record, None if absent), event, telescope,
-    reuse, position (x, y, z in m, None if absent), run_pointing ((zenith, azimuth) rad of the run
-    record, None if absent) and the photon records of the block.
+    Each block is a dict with event, telescope, reuse, position (x, y, z in m, None if absent)
+    and status (efficiency status of the telescope: the run status overridden by the telescope
+    status, see ``_envelopes``), and the photon records of the block.
 
-    Blocks of telescopes not in ``selected`` (None: all) are skipped. Photon records must be in
-    the camera frame.
+    ``info`` receives the run: run (run_number of the run record, None if absent), run_pointing
+    ((zenith, azimuth) rad of the run record, None if absent) and run_status (the run-level
+    efficiency status). A stream has one run record at most; this is checked on all records,
+    before the telescopes are selected. Blocks of telescopes not in ``selected`` (None: all) are
+    skipped. Photon records must be in the camera frame.
     """
     event_index = -1
     event = None
     block = None
-    run = None
-    run_pointing = None
+    runs = 0
     with Reader(path) as reader:
         for record in reader:
             kind = record["type"]
             if kind == "run":
+                runs += 1
+                if runs > 1:
+                    raise ValueError(
+                        "the stream has more than one run record; obdeect camera reads one run"
+                    )
                 run = record["metadata"].get("run_number")
-                run = None if run is None else int(run)
-                run_pointing = _run_pointing(record["metadata"])
+                info["run"] = None if run is None else int(run)
+                info["run_pointing"] = _run_pointing(record["metadata"])
+            elif kind == "efficiency_status":
+                if event is None:
+                    info["run_status"].update(_status_entries(record["metadata"]))
+                elif block is not None:
+                    block["telescope_status"].update(_status_entries(record["metadata"]))
             elif kind == "event":
                 event_index += 1
                 event = int(record["metadata"].get("event_number", event_index))
@@ -209,12 +346,11 @@ def _telescope_blocks(path, selected):
                 telescope = int(metadata["telescope_id"])
                 if selected is None or telescope in selected:
                     block = {
-                        "run": run,
                         "event": event,
                         "telescope": telescope,
                         "reuse": int(metadata.get("array_index", 0)),
                         "position": _position(metadata),
-                        "run_pointing": run_pointing,
+                        "telescope_status": {},
                         "photons": [],
                     }
                 else:
@@ -231,6 +367,7 @@ def _telescope_blocks(path, selected):
                     raise ValueError("photon record of another telescope inside a telescope block")
                 block["photons"].append(record)
             elif kind == "telescope_end" and block is not None:
+                block["status"] = {**info["run_status"], **block.pop("telescope_status")}
                 yield block
                 block = None
 
@@ -333,15 +470,15 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         np.savez_compressed(file, **arrays)
 
 
-def _compiled_camera(model, args, run, telescope, zenith=None):
+def _compiled_camera(model, args, run, telescope, zenith=None, envelopes=None):
     """Compile the camera of one telescope: realized with the stream's run (see RUN_EPILOG). The
     NSB scale is --nsb-scale, or the auto-scale at the zenith (--zenith-deg, else ``zenith``, rad).
-    """
+    ``envelopes`` are the efficiency bounds of the camera factors (see ``_envelopes``)."""
     if args.zenith_deg is not None:
         zenith = math.radians(args.zenith_deg)
     if args.nsb_scale is not None:
         zenith = None
-    scale = {"nsb_scale": args.nsb_scale, "zenith": zenith}
+    scale = {"nsb_scale": args.nsb_scale, "zenith": zenith, "envelopes": envelopes or None}
     if args.nominal:
         return simulate.compile_camera(model, nominal=True, **scale)
     if run is None:
@@ -358,23 +495,24 @@ def _forced_readout_time(args, model) -> float:
     return float(model["electronics"]["trace_start"])
 
 
-def _simulate_stream(args, model, explicit):
-    """Simulate the telescope blocks of the stream: (results, cameras, runs, positions, pointing,
+def _pointing(explicit, info):
+    """(zenith, azimuth) rad of the telescopes: ``explicit`` (command line or array configuration),
+    else the run record's pointing, else None (see RUN_EPILOG)."""
+    return explicit if explicit is not None else info["run_pointing"]
+
+
+def _simulate_stream(args, model, explicit, info):
+    """Simulate the telescope blocks of the stream: (results, cameras, positions, pointing,
     selected). ``explicit`` is the telescope pointing given by the command line or the array
     configuration (rad), else the run record's pointing is used; ``pointing`` is None without
-    one."""
+    one. ``info`` is filled with the run record (see ``_telescope_blocks``)."""
     selected = set(args.telescope) if args.telescope else None
     forced = _forced_readout_time(args, model) if args.readout_all else None
     cameras = {}
-    runs = set()
     results = []
     positions = {}
-    pointing = explicit
     seen = set()
-    for block in _telescope_blocks(args.input, selected):
-        runs.add(block["run"])
-        if len(runs) > 1:
-            raise ValueError("the stream has more than one run record; one run is supported")
+    for block in _telescope_blocks(args.input, selected, info):
         key = (block["event"], block["telescope"], block["reuse"])
         if key in seen:
             raise ValueError(
@@ -384,21 +522,23 @@ def _simulate_stream(args, model, explicit):
         seen.add(key)
         if block["position"] is not None:
             positions.setdefault(block["telescope"], block["position"])
-        # One run record, so one telescope pointing for all events.
-        pointing = explicit if explicit is not None else block["run_pointing"]
-        telescope = block["telescope"]
+        pointing = _pointing(explicit, info)
         zenith = None if pointing is None else pointing[0]
-        if telescope not in cameras:
-            cameras[telescope] = _compiled_camera(model, args, block["run"], telescope, zenith)
-        camera = cameras[telescope]
-        first_index, arrays = _photon_arrays(block["telescope"], block["photons"])
+        telescope = block["telescope"]
+        first_index, arrays = _photon_arrays(telescope, block["photons"])
+        envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
+        camera_key = (telescope, _envelope_key(envelopes))
+        if camera_key not in cameras:
+            cameras[camera_key] = _compiled_camera(
+                model, args, info["run"], telescope, zenith, envelopes
+            )
         results.append(
             simulate.simulate_telescope(
-                camera,
+                cameras[camera_key],
                 arrays,
                 seed=args.seed,
                 event=block["event"],
-                telescope=block["telescope"],
+                telescope=telescope,
                 reuse=block["reuse"],
                 first_index=first_index,
                 include_nsb=args.nsb,
@@ -406,21 +546,27 @@ def _simulate_stream(args, model, explicit):
                 forced_readout_time=forced,
             )
         )
-    return results, cameras, runs, positions, pointing, selected
+    return results, cameras, positions, _pointing(explicit, info), selected
 
 
-def _simulate_pedestals(args, model, runs, cameras):
-    """Pedestal events of the telescopes in ``--telescope``: (results, flags)."""
+def _simulate_pedestals(args, model, info, pointing, cameras):
+    """Pedestal events of the telescopes in ``--telescope``: (results, flags). The cameras use the
+    run's pointing (zenith, for the NSB auto-scale), the run number and the run-level efficiency
+    status, as the stream telescopes do; they have no photons, so no telescope status applies."""
     results = []
-    run = next(iter(runs)) if runs else None
     forced = _forced_readout_time(args, model)
+    zenith = None if pointing is None else pointing[0]
     empty = {name: np.zeros(0, dtype=np.float32) for name in simulate.REQUIRED_PHOTON_COLUMNS}
     for telescope in sorted(set(args.telescope)):
-        if telescope not in cameras:
-            cameras[telescope] = _compiled_camera(model, args, run, telescope)
+        envelopes = _envelopes(info["run_status"], telescope)
+        camera_key = (telescope, _envelope_key(envelopes))
+        if camera_key not in cameras:
+            cameras[camera_key] = _compiled_camera(
+                model, args, info["run"], telescope, zenith, envelopes
+            )
         for number in range(args.pedestal_events):
             result = simulate.simulate_telescope(
-                cameras[telescope],
+                cameras[camera_key],
                 empty,
                 seed=args.seed,
                 event=PEDESTAL_EVENT_OFFSET + number,
@@ -745,13 +891,14 @@ def _run(args) -> int:
     model = camera_model.load(args.model)
     array = load_array_config(args.array_config) if args.array_config else None
     explicit = _explicit_pointing(args, array)
-    stream_results, cameras, runs, positions, pointing, selected = _simulate_stream(
-        args, model, explicit
+    info = {"run": None, "run_pointing": None, "run_status": {}}
+    stream_results, cameras, positions, pointing, selected = _simulate_stream(
+        args, model, explicit, info
     )
     results = list(stream_results)
     pedestal = [False] * len(stream_results)
     if args.pedestal_events:
-        pedestal_results, flags = _simulate_pedestals(args, model, runs, cameras)
+        pedestal_results, flags = _simulate_pedestals(args, model, info, pointing, cameras)
         results.extend(pedestal_results)
         pedestal.extend(flags)
     if selected and not args.pedestal_events:
@@ -760,7 +907,7 @@ def _run(args) -> int:
                 f"obdeect camera run: telescope {telescope} is not in the stream", file=sys.stderr
             )
     realized = bool(cameras) and all(camera.realized for camera in cameras.values())
-    run = next(iter(runs)) if runs else None
+    run = info["run"]
     if array is not None:
         _check_array_telescopes(array, stream_results)
     fields = None

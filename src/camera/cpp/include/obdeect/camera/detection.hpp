@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace obdeect::camera {
@@ -107,13 +108,27 @@ struct DetectionCounts {
   return cover;
 }
 
+// Efficiency bound of a factor at a wavelength (nm). The factor is applied divided by it, so the
+// bound must be positive there; a wavelength outside the bound throws std::out_of_range.
+[[nodiscard]] inline double bound_at(const Curve &bound, double wavelength_nm, const char *factor) {
+  const double b = bound.at(wavelength_nm);
+  if (!(b > 0.0)) {
+    throw std::out_of_range(std::string("obdeect::camera: photon wavelength is outside the "
+                                        "efficiency bound of the ") +
+                            factor);
+  }
+  return b;
+}
+
 // Detection probability of one photon of wavelength (nm) arriving at pixel i: qe(lambda) *
 // qe_scale[i] * filter(angle, lambda) * light_guide(theta_normal) * collection_efficiency, where
 // the filter angle is theta_normal (pixel_normal) or theta_axis (camera_axis; see
 // camera_filter_angle_axis). theta_normal is the angle between the direction and the pixel normal
 // (rad). An empty filter or light guide gives factor 1. Outside the tabulated ranges the curves are
-// zero. Throws std::out_of_range for a bad pixel, and std::invalid_argument when the camera-axis
-// filter is used without a finite theta_axis.
+// zero. A QE or filter factor with an efficiency bound (detection.*_bound) is divided by the bound
+// at the wavelength (the photons were thinned upstream by the bound). Throws std::out_of_range for
+// a bad pixel, and std::invalid_argument when the camera-axis filter is used without a finite
+// theta_axis.
 [[nodiscard]] inline double detection_probability(const CameraModel &m, std::size_t pixel,
                                                   double wavelength_nm, double theta_normal,
                                                   double theta_axis) {
@@ -122,6 +137,9 @@ struct DetectionCounts {
   }
   double p = m.detection.quantum_efficiency.at(wavelength_nm) * m.pixels.qe_scale[pixel] *
              m.detection.collection_efficiency;
+  if (!m.detection.quantum_efficiency_bound.x.empty()) {
+    p /= bound_at(m.detection.quantum_efficiency_bound, wavelength_nm, "quantum efficiency");
+  }
   if (!m.detection.filter.u.empty()) {
     double theta = theta_normal;
     if (m.detection.filter_angle == FilterAngle::camera_axis) {
@@ -135,6 +153,9 @@ struct DetectionCounts {
     const Table2D &f = m.detection.filter;
     p *= f.at(std::clamp(theta, f.u.front(), f.u.back()),
               std::clamp(wavelength_nm, f.v.front(), f.v.back()));
+    if (!m.detection.filter_bound.x.empty()) {
+      p /= bound_at(m.detection.filter_bound, wavelength_nm, "filter");
+    }
   }
   if (!m.detection.light_guide.x.empty()) {
     p *= m.detection.light_guide.at(theta_normal);

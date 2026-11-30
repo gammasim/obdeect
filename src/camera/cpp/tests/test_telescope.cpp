@@ -429,5 +429,59 @@ int main() {
                 static_cast<double>(m.electronics.n_samples) / m.electronics.sampling_rate <=
             m.electronics.trace_start + m.electronics.trace_length + 1e-9);
     }
+
+    // AC coupling removes the NSB baseline with the same mean amplitude as the NSB pulses have.
+    // The SPE table has mean 0.8 (not 1): the NSB amplitudes are 0.8 x gain on average, so the
+    // expected baseline is trigger amplitude x 0.8 x gain_scale x rate x pulse area. Without the
+    // spe_mean factor the discriminator input keeps a DC offset of -0.2 x rate x amplitude x area
+    // (-0.2 mV here) per pixel. Its time average must be zero within the shot noise (~0.02 mV).
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.spe.amplitude_pdf = Curve{{0.799999, 0.8, 0.800001}, {0.0, 1.0, 0.0}};
+      m.electronics.disc_ac_coupled = true;
+      m.electronics.fadc_ac_coupled = true;
+      m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
+      m.electronics.trace_start = 0.0;
+      m.electronics.trace_length = 2000.0;
+      m.electronics.n_samples = 40;
+      m.trigger.kind = TriggerKind::analog_sum;
+      m.trigger.threshold = 1e9; // no trigger: only the trigger-path signal is examined
+      for (double &rate : m.pixels.nsb_rate) {
+        rate = 0.2;
+      }
+      const CompiledCamera camera(m);
+      const EventKey k{71, 2, 0, 0};
+      TelescopeWorkspace ws;
+      begin_task(ws);
+      const LocalTrigger nsb_only = local_trigger(camera, k, true, ws);
+      CHECK(nsb_only.nsb_photoelectrons > 0);
+      // Time averages per pixel. The shot noise of a 2 us window at 0.2 /ns is about 0.02 mV per
+      // pixel (Campbell: sqrt(rate x integral of (amplitude x pulse)^2 / T)), so each pixel is
+      // within 5 sigma of zero and the pixel average within 6 sigma / sqrt(7). Without the spe_mean
+      // factor every pixel sits at -0.2 mV.
+      const std::size_t n_pix = m.pixels.size();
+      const std::size_t n_steps = camera.trigger_steps();
+      double total = 0.0;
+      for (std::size_t p = 0; p < n_pix; ++p) {
+        double mean = 0.0;
+        for (std::size_t j = 0; j < n_steps; ++j) {
+          mean += ws.trigger_signal[p * n_steps + j];
+        }
+        mean /= static_cast<double>(n_steps);
+        total += mean;
+        CHECK(std::abs(mean) < 0.1);
+      }
+      CHECK(std::abs(total / static_cast<double>(n_pix)) < 0.05);
+      // FADC path with the same NSB: AC-coupled samples average to the pedestal (400 counts).
+      PixelPulses pulses;
+      build_pulses(m, camera.spe(), nullptr, nullptr, 0, k, true, 0.0, pulses);
+      std::vector<std::uint16_t> samples;
+      digitize_samples(m, pulses, 0, 0, 1500, k, samples);
+      double sum = 0.0;
+      for (std::size_t j = 0; j < samples.size(); ++j) {
+        sum += static_cast<double>(samples[j]);
+      }
+      CHECK(std::abs(sum / static_cast<double>(samples.size()) - 400.0) < 0.5);
+    }
   });
 }

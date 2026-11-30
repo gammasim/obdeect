@@ -113,8 +113,16 @@ def compile_camera(
     nominal: bool = False,
     nsb_scale: float | None = None,
     zenith: float | None = None,
+    envelopes: Mapping[str, tuple[Sequence[float], Sequence[float]]] | None = None,
 ) -> _core.CompiledCamera:
     """Check a camera model dictionary and compile it for simulation.
+
+    ``envelopes`` are the efficiency bounds of the camera factors that the stream carries in state
+    ``envelope``: {factor: (wavelength_nm, bound)} with factor ``qe`` (the quantum efficiency
+    table) or ``camera_filter`` (the filter table; the model must have one). The camera then
+    applies each factor divided by its bound (the probability of a photon is factor / bound; a
+    result above 1 is an error when the photon is detected). Wavelengths outside a bound are an
+    error.
 
     With ``seed``, ``run`` and ``telescope`` (all three, or none) the model is realized with
     ``realize_run``: the run-level channel variations (QE, gain, pedestal, threshold, ...) and the
@@ -134,10 +142,17 @@ def compile_camera(
     Raises ValueError (``camera_model.ModelError`` for schema errors) for an invalid model.
     """
     checked = camera_model.check(dict(model))
+    bounds = None
+    if envelopes:
+        bounds = {
+            str(name): ([float(v) for v in nodes], [float(v) for v in values])
+            for name, (nodes, values) in envelopes.items()
+        }
     return _core.CompiledCamera(
         checked,
         **_realization_keys(seed, run, telescope, nominal),
         nsb_scale=_nsb_scale(checked, nsb_scale, zenith),
+        envelopes=bounds,
     )
 
 

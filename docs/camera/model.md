@@ -261,7 +261,10 @@ false. For the FlashCam model 7.0.0 (`MSTx-FlashCam`): `dsum_pedsub` false, `dsu
 `dsum_prescale` 2.0.0, other parameters version 1.0.0).
 
 AC coupling of the trigger path (`electronics.disc_ac_coupled`) subtracts the mean background
-baseline from the trigger-path signal in the telescope task, before every trigger kind. Not
+baseline from the trigger-path signal in the telescope task, before every trigger kind. The
+baseline is `amplitude x spe_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
+`spe_mean` the mean of the SPE table (the NSB amplitudes are drawn from it), the same convention as
+the FADC and digital-sum baselines. Not
 implemented: a shaping file with a centre of gravity (the exporter must pass `dsum_shape_offset` and
 `asum_offset`), and pixel trigger times. The analog and majority paths do not use `dsum_*`.
 
@@ -313,8 +316,8 @@ follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `q
 Event-level: the transit time is drawn once per pixel and applies to its primary photoelectrons.
 The pedestal offset is common to all pixels of an event and is applied to the digitized samples.
 
-AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x gain x
-rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
+AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x spe_mean x
+gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
 input with `disc_ac_coupled`. The decoupled default keeps the NSB baseline in the signal, which is
 the behaviour of the earlier schema. The default for both flags in the reference configuration is
 coupled.

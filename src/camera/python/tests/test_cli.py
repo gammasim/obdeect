@@ -942,3 +942,267 @@ def test_explicit_pointing_converts_degrees(tmp_path):
     assert cli._explicit_pointing(none, None) is None
     config = types.SimpleNamespace(pointing=(0.3, 1.0))
     assert cli._explicit_pointing(none, config) == (0.3, 1.0)
+
+
+def _write_runs(path, run_numbers):
+    """One run record per entry (None: no run_number), each with one event of telescope 1."""
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        for number in run_numbers:
+            writer.write("run", {} if number is None else {"run_number": number})
+            writer.write("event", {"event_number": 1})
+            writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+            writer.write_photons(1, "camera", 0, _columns(1))
+            writer.write("telescope_end", {"telescope_id": 1, "photons": 2000.0})
+            writer.write("event_end", {})
+            writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("run_numbers", [(7, 7), (None, None), (7, None)])
+def test_run_rejects_more_than_one_run_record(tmp_path, model_file, capsys, run_numbers):
+    stream = tmp_path / "runs.pst"
+    _write_runs(stream, run_numbers)
+    output = tmp_path / "out.npz"
+    base = [str(model_file), str(stream), "--seed", "1", "--output", str(output)]
+    # Counted in the stream, not among the selected telescopes: telescope 2 has no block here.
+    for extra in ([], ["--telescope", "2"]):
+        assert cli.run([*base, *extra]) == 1
+        assert "more than one run" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_run_pedestal_events_use_run_zenith_and_run_number(tmp_path, model, capsys):
+    lstn = copy.deepcopy(model)
+    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    model_path = tmp_path / "lstn.json"
+    model_path.write_text(json.dumps(lstn), encoding="utf-8")
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    output = tmp_path / "out.npz"
+    # Telescope 5 has no block in the stream: only its pedestal events are simulated. The zenith
+    # (20 deg) and the run number come from the stream's run record.
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb", "--output", str(output)]
+    pedestals = ["--telescope", "5", "--pedestal-events", "2"]
+    assert cli.run([*base, *pedestals]) == 0
+    with np.load(output) as data:
+        assert data["run"] == 7
+        assert data["pedestal"].tolist() == [True, True]
+        assert data["telescope"].tolist() == [5, 5]
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+    # The command line gives the same zenith and NSB scale.
+    explicit = ["--pointing-zenith-deg", "20", "--pointing-azimuth-deg", "1"]
+    assert (
+        cli.run([
+            str(model_path),
+            str(stream),
+            "--seed",
+            "3",
+            "--nsb",
+            *explicit,
+            *pedestals,
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+    with np.load(output) as data:
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+    # Without any pointing the auto-scale still fails, as it does for stream telescopes.
+    stream_free = tmp_path / "photons.pst"
+    _write_stream(stream_free)
+    assert (
+        cli.run([
+            str(model_path),
+            str(stream_free),
+            "--seed",
+            "3",
+            *pedestals,
+            "--output",
+            str(output),
+        ])
+        == 1
+    )
+    assert "auto-scale" in capsys.readouterr().err
+
+
+def _status(**factors):
+    """Efficiency status metadata. A factor is its state, or (state, wavelength_nm, bound)."""
+    metadata = {"factors": ",".join(factors)}
+    for name, entry in factors.items():
+        if isinstance(entry, str):
+            metadata[f"{name}.state"] = entry
+        else:
+            state, nodes, values = entry
+            metadata[f"{name}.state"] = state
+            metadata[f"{name}.wavelength_nm"] = nodes
+            metadata[f"{name}.value"] = values
+    return metadata
+
+
+ATMOSPHERE = ("atmosphere", "applied")
+QE_BOUND = ("envelope", [300.0, 600.0], [0.6, 0.6])  # QE at 400 nm is 0.3: the factor is 1 / 2
+
+
+def _write_efficiency_stream(path, run_status=None, telescope_status=None, weights=None):
+    """One event with telescopes 1 and 2: 50 photon rows at 400 nm on pixel 0 with the weights
+    (default 2000 each). ``run_status`` is written before the event; ``telescope_status`` maps a
+    telescope id to the status written after its telescope record."""
+    telescope_status = telescope_status or {}
+    columns = _columns(50, w=2000.0)
+    if weights is not None:
+        columns["w"] = np.asarray(weights, dtype=np.float32)
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 7})
+        if run_status is not None:
+            writer.write("efficiency_status", run_status)
+        writer.write("event", {"event_number": 1})
+        for telescope in (1, 2):
+            writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
+            if telescope in telescope_status:
+                writer.write("efficiency_status", telescope_status[telescope])
+            writer.write_photons(telescope, "camera", 0, columns)
+            writer.write(
+                "telescope_end", {"telescope_id": telescope, "photons": float(columns["w"].sum())}
+            )
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _photoelectrons(tmp_path, model_file, stream, capsys=None):
+    """Primary photoelectrons per telescope of ``obdeect camera run`` (seed 5), or None on error."""
+    output = tmp_path / "out.npz"
+    if output.exists():
+        output.unlink()
+    code = cli.run([str(model_file), str(stream), "--seed", "5", "--output", str(output)])
+    if code != 0:
+        return None
+    with np.load(output) as data:
+        return {int(t): int(n) for t, n in zip(data["telescope"], data["photoelectrons_primary"])}
+
+
+def test_run_efficiency_pending_and_absent_are_applied_in_full(tmp_path, model_file):
+    stream = tmp_path / "plain.pst"
+    _write_efficiency_stream(stream)
+    full = _photoelectrons(tmp_path, model_file, stream)
+    # Trials per telescope: 50 rows x 2000 photons, QE 0.3 at 400 nm: the mean is 30000.
+    for count in full.values():
+        assert abs(count - 30000) < 5 * math.sqrt(100000 * 0.3 * 0.7)
+    # Pending factors and upstream factors that are applied leave the camera unchanged; the
+    # random draws are keyed on the photons, so the counts are identical.
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe="pending", camera_filter="pending"),
+        telescope_status={1: _status(mirror_reflectivity="applied", atmosphere="applied")},
+    )
+    assert _photoelectrons(tmp_path, model_file, pending) == full
+
+
+def test_run_efficiency_envelope_gives_the_expected_mean(tmp_path, model_file):
+    # The photons are thinned upstream with the bound (0.6 at 400 nm): each unit photon survived
+    # with probability 0.6, so the row weights are Binomial(2000, 0.6). The camera applies
+    # QE / bound = 0.3 / 0.6 = 0.5, so the primary photoelectrons of a telescope are
+    # Binomial(W, 0.5), W the sum of the weights, and their mean equals the unthinned mean
+    # (QE 0.3, 30000 per telescope).
+    weights = np.random.default_rng(11).binomial(2000, 0.6, size=50)
+    total = float(weights.sum())
+    enveloped = tmp_path / "envelope.pst"
+    _write_efficiency_stream(
+        enveloped,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        weights=weights,
+    )
+    counts = _photoelectrons(tmp_path, model_file, enveloped)
+    sigma = math.sqrt(total * 0.5 * 0.5)
+    for telescope, count in counts.items():
+        assert abs(count - total * 0.5) < 5 * sigma, (telescope, count)
+        assert abs(count - 30000) < 5 * sigma + 5 * math.sqrt(100000 * 0.3 * 0.7)
+
+
+def test_run_efficiency_telescope_status_overrides_run_status(tmp_path, model_file):
+    # Run: QE envelope 0.6 (applied probability 0.5 at 400 nm, 50000 per telescope of unthinned
+    # photons). Telescope 1 has its own envelope 1.2 (probability 0.25); telescope 2 keeps the run.
+    stream = tmp_path / "override.pst"
+    wide = ("envelope", [300.0, 600.0], [1.2, 1.2])
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={1: _status(qe=wide)},
+    )
+    counts = _photoelectrons(tmp_path, model_file, stream)
+    assert abs(counts[1] - 100000 * 0.25) < 5 * math.sqrt(100000 * 0.25 * 0.75)
+    assert abs(counts[2] - 100000 * 0.5) < 5 * math.sqrt(100000 * 0.25)
+    # A telescope status of pending overrides the run envelope: the full QE (30000) again.
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={1: _status(qe="pending")},
+    )
+    counts = _photoelectrons(tmp_path, model_file, pending)
+    assert counts[1] == full[1]
+    assert abs(counts[2] - 100000 * 0.5) < 5 * math.sqrt(100000 * 0.25)
+
+
+def test_run_efficiency_applied_camera_factor_is_rejected(tmp_path, model_file, capsys):
+    for factor in ("qe", "camera_filter"):
+        stream = tmp_path / f"{factor}.pst"
+        _write_efficiency_stream(
+            stream, run_status=_status(atmosphere=ATMOSPHERE[1], **{factor: "applied"})
+        )
+        assert _photoelectrons(tmp_path, model_file, stream) is None
+        assert f"{factor} is applied" in capsys.readouterr().err
+    # Applied at telescope level is rejected as well, and the run status does not hide it.
+    stream = tmp_path / "telescope.pst"
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={2: _status(qe="applied")},
+    )
+    assert _photoelectrons(tmp_path, model_file, stream) is None
+    assert "telescope 2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (_status(atmosphere="applied", qe=("envelope", [300.0, 600.0], [0.2, 0.2])), "exceeds 1"),
+        (_status(atmosphere="applied", qe=("envelope", [500.0, 600.0], [0.6, 0.6])), "outside"),
+        (_status(atmosphere="applied", qe=("envelope", [300.0, 600.0], [0.6, -0.6])), "positive"),
+        (_status(atmosphere="applied", qe=("envelope", [600.0, 300.0], [0.6, 0.6])), "increasing"),
+        (_status(atmosphere="applied", qe="envelope"), "wavelength_nm"),
+        (_status(qe=QE_BOUND), "atmosphere"),
+        (_status(atmosphere="pending", qe=QE_BOUND), "atmosphere is pending"),
+        (_status(atmosphere="applied", mirror_reflectivity="pending"), "applied upstream"),
+        (_status(atmosphere="applied", camera_transmission="pending"), "applied upstream"),
+        (_status(atmosphere="applied", camera_filter=QE_BOUND), "no filter"),
+        (_status(atmosphere="applied", atmosphere_extra="applied"), "unknown efficiency factor"),
+        (_status(atmosphere="applied", wavelength=QE_BOUND), "applied upstream"),
+    ],
+)
+def test_run_efficiency_rejects_unsupported_status(tmp_path, model_file, capsys, status, message):
+    stream = tmp_path / "bad.pst"
+    _write_efficiency_stream(stream, run_status=status)
+    assert _photoelectrons(tmp_path, model_file, stream) is None
+    assert message in capsys.readouterr().err
+
+
+def test_run_efficiency_upstream_applied_factors_are_accepted(tmp_path, model_file):
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    stream = tmp_path / "upstream.pst"
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(
+            atmosphere="applied",
+            mirror_reflectivity="applied",
+            telescope_transmission="applied",
+            wavelength="applied",
+            scattering="applied",
+            camera_transmission="applied",
+        ),
+    )
+    assert _photoelectrons(tmp_path, model_file, stream) == full

@@ -56,4 +56,10 @@ table of the factor then holds f/f_env, e.g. the QE table divided by the QE enve
 upstream. Every `--scaled-factor` needs a matching efficiency status in state `envelope`; a
 missing status or any other state is an error.
 
+`obdeect camera run` reads the record for camera-frame photons and is the final consumer: it applies
+`qe` and `camera_filter` itself (absent or pending in full; `envelope` divided by the bound; `applied`
+is an error), requires the other factors that it reads to be applied upstream, and writes no record.
+The telescope-level status overrides the run-level status per factor, as here. See
+[](../camera/architecture.md).
+
 The commands that read and write this record: [](command-line.md#efficiency-checks), [](../propagation/propagation.md#efficiency-status), [](../ray-tracing/photon-stream.md#efficiency-status).

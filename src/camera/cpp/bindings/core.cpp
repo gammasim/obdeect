@@ -9,6 +9,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
+#include <nanobind/stl/vector.h>
 
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/eventio_input.hpp"
@@ -556,14 +557,54 @@ CameraModel model_to_compile(CameraModel m, std::optional<std::uint64_t> seed,
   return m;
 }
 
+// Efficiency bounds of the camera factors from the efficiency status ({factor: (wavelength_nm,
+// bound)}): factor "qe" bounds the QE table, "camera_filter" the filter table (the model must have
+// one). The bounds must be valid curves with positive values; they are not part of the model file.
+CameraModel with_bounds(CameraModel m, const std::optional<nb::dict> &envelopes) {
+  if (!envelopes) {
+    return m;
+  }
+  for (const auto item : *envelopes) {
+    const std::string name = nb::cast<std::string>(item.first);
+    const nb::tuple pair = nb::cast<nb::tuple>(item.second);
+    if (pair.size() != 2) {
+      throw nb::value_error(
+          ("efficiency bound of " + name + ": give (wavelength_nm, bound)").c_str());
+    }
+    Curve bound{nb::cast<std::vector<double>>(pair[0]), nb::cast<std::vector<double>>(pair[1])};
+    bound.validate("efficiency bound of " + name);
+    for (const double value : bound.y) {
+      if (!(value > 0.0)) {
+        throw nb::value_error(
+            ("efficiency bound of " + name + ": values must be positive").c_str());
+      }
+    }
+    if (name == "qe") {
+      m.detection.quantum_efficiency_bound = std::move(bound);
+    } else if (name == "camera_filter") {
+      if (m.detection.filter.u.empty()) {
+        throw nb::value_error("efficiency bound of camera_filter: the camera model has no filter");
+      }
+      m.detection.filter_bound = std::move(bound);
+    } else {
+      throw nb::value_error(
+          ("unsupported efficiency bound '" + name + "': the camera applies qe and camera_filter")
+              .c_str());
+    }
+  }
+  return m;
+}
+
 // The compiled camera: validated model, pixel index and SPE sampler, shared read-only. Realized
 // cameras carry the (seed, run, telescope) of their realization; nominal ones have none.
 class PyCompiledCamera {
 public:
   PyCompiledCamera(nb::dict model, std::optional<std::uint64_t> seed,
                    std::optional<std::uint32_t> run, std::optional<std::uint32_t> telescope,
-                   bool nominal, double nsb_scale)
-      : camera_(model_to_compile(to_model(model), seed, run, telescope, nominal, nsb_scale)),
+                   bool nominal, double nsb_scale, std::optional<nb::dict> envelopes)
+      : camera_(
+            with_bounds(model_to_compile(to_model(model), seed, run, telescope, nominal, nsb_scale),
+                        envelopes)),
         realized_(seed.has_value()), run_(run), telescope_(telescope), nsb_scale_(nsb_scale) {}
   [[nodiscard]] double nsb_scale() const { return nsb_scale_; }
   [[nodiscard]] const CompiledCamera &camera() const { return camera_; }
@@ -1332,12 +1373,14 @@ NB_MODULE(_core, mod) {
                                "Immutable compiled camera model, shared by all telescope tasks.")
       .def(
           nb::init<nb::dict, std::optional<std::uint64_t>, std::optional<std::uint32_t>,
-                   std::optional<std::uint32_t>, bool, double>(),
+                   std::optional<std::uint32_t>, bool, double, std::optional<nb::dict>>(),
           nb::arg("model"), nb::arg("seed") = nb::none(), nb::arg("run") = nb::none(),
           nb::arg("telescope") = nb::none(), nb::arg("nominal") = false, nb::arg("nsb_scale") = 1.0,
+          nb::arg("envelopes") = nb::none(),
           "Compile a checked model dictionary. With seed, run and telescope, the model is realized "
           "with realize_run; without them, only a model without active run-level variations can "
-          "be compiled, unless nominal is True. nsb_scale multiplies the nominal NSB rates.")
+          "be compiled, unless nominal is True. nsb_scale multiplies the nominal NSB rates. "
+          "envelopes: efficiency bounds {factor: (wavelength_nm, bound)} of qe and camera_filter.")
       .def_prop_ro("realized", [](const PyCompiledCamera &c) { return c.realized(); })
       .def_prop_ro("nsb_scale", [](const PyCompiledCamera &c) { return c.nsb_scale(); })
       .def_prop_ro("run", [](const PyCompiledCamera &c) { return c.run(); })

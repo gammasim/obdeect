@@ -447,5 +447,33 @@ int main() {
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.5), inside, 1e-12);
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.3 * (0.9 + (0.8 - 0.9) / 3.0), 1e-12);
     }
+
+    // Efficiency bounds (stream envelope): QE and filter are applied divided by their bound at
+    // the wavelength. A wavelength outside the bound throws; a probability above 1 is an error.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.detection.quantum_efficiency_bound = Curve{{300.0, 600.0}, {0.6, 0.6}};
+      CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.3 / 0.6, 1e-12);
+      m.detection.quantum_efficiency_bound = Curve{{300.0, 350.0}, {0.6, 0.6}};
+      CHECK(throws_with<std::out_of_range>([&] { (void)detection_probability(m, 0, 400.0, 0.0); }));
+
+      CameraModel f = camera_fixtures::hex7();
+      f.detection.filter = Table2D{{0.0, 1.0}, {300.0, 600.0}, {0.9, 0.7, 0.8, 0.6}};
+      f.validate();
+      const double plain = detection_probability(f, 0, 400.0, 0.5);
+      f.detection.filter_bound = Curve{{300.0, 600.0}, {0.5, 0.5}};
+      CHECK_NEAR(detection_probability(f, 0, 400.0, 0.5), plain / 0.5, 1e-12);
+
+      CameraModel above = camera_fixtures::hex7();
+      set_flat_qe(above, 0.3);
+      above.detection.quantum_efficiency_bound = Curve{{300.0, 600.0}, {0.2, 0.2}};
+      const auto lookup = disc_lookup(above, 0.024);
+      PhotoElectrons out;
+      DetectionCounts counts;
+      CHECK(throws_with<std::invalid_argument>([&] {
+        detect(above, lookup, make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 400.0}}), key, out,
+               counts);
+      }));
+    }
   });
 }

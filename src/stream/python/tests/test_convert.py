@@ -676,6 +676,50 @@ def test_bypass_optics_must_be_1_2_or_3(tmp_path):
             )
 
 
+@pytest.mark.parametrize("mode", [2.9, True, "3"])
+def test_bypass_optics_rejects_non_integer_values(tmp_path, mode):
+    # Truncation (2.9 -> 2), bool (True -> 1) and string coercion must not select a mode.
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    with pytest.raises(TypeError, match="bypass_optics must be an integer"):
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (2, 0.0)}, bypass_optics=mode
+        )
+    assert not (tmp_path / "bad.simtel").exists()
+
+
+@pytest.mark.parametrize("mode, camera_class", [(1, 1), (2, 2), (3, 1)])
+def test_bypass_optics_valid_integer_modes_accepted(tmp_path, mode, camera_class):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    simtel = tmp_path / "ok.simtel"
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (camera_class, 0.0)}, bypass_optics=mode)
+    assert simtel.stat().st_size > 0
+
+
+def test_bypass_optics_none_accepted_without_camera_frame_photons(tmp_path):
+    stream = tmp_path / "ground.pst"
+    _write_flasher_stream(stream, frame="ground", cz=-0.8)
+    obdeect_stream.stream_to_simtel(stream, tmp_path / "ok.simtel", bypass_optics=None)
+    assert (tmp_path / "ok.simtel").stat().st_size > 0
+
+
+@pytest.mark.parametrize(
+    "camera",
+    [
+        {2.9: (1, 0.0)},  # telescope id truncated to 2 would change the telescope
+        {2: (1.5, 0.0)},  # mirror class truncated to 1
+        {2: (1, True)},  # rotation: bool coerced to 1.0
+        {2: (1, "0.0")},  # rotation: string coerced to a float
+    ],
+)
+def test_camera_map_rejects_truncated_or_coerced_values(tmp_path, camera):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    with pytest.raises(TypeError):
+        obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", camera)
+
+
 def test_bypass_optics_mode_3_keeps_heights_modes_1_and_2_zero(tmp_path):
     # Telescope 2 (camera frame, in the camera map) is at 20 m; telescope 1 is ground frame.
     stream = tmp_path / "light.pst"

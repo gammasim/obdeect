@@ -23,6 +23,14 @@ standard library.
    `camera_axis`, the camera-axis angle of the photon (`docs/camera/model.md`, "Detection filter"). Photons are given on the focal surface of the optical model; the
    flight time z / (cz c) over the pixel's axial offset z from that surface is added together
    with the pixel time offset.
+
+   Efficiency status (`obdeect camera run`, [efficiency status](../stream/efficiency-status.md)):
+   the run-level and telescope-level status of each telescope event (telescope overrides run per
+   factor) sets the QE and filter factors. Absent or pending: applied in full. Envelope: the stream
+   photons were thinned by the bound f_env(λ), so the camera applies the factor divided by the bound
+   (QE / f_env, filter / f_env). The bound is a per-event table of `CameraModel.detection`, not part
+   of the model file. A probability above 1, or a wavelength outside the bound, is an error. Applied
+   is rejected, since the camera would apply the factor again.
 2. Photoelectron counts: a row with integer weight n ≤ 2048 is a bunch of n photons with one
    Bernoulli trial each (binomial). Other weights (efficiency-corrected) draw Poisson(w p). Compared
    with an unthinned control (`test_statistics.cpp`), unit photons and bunches reproduce the

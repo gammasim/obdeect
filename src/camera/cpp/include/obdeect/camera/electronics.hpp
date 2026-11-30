@@ -66,15 +66,25 @@ struct PixelPulses {
   return area;
 }
 
-// Expected NSB baseline per FADC sample of one pixel on one gain channel (counts): amplitude x
-// gain_scale x nsb_rate x integral of the readout pulse (ns), per mean photoelectron. This is the
-// baseline shift of the pixel including its background. AC coupling subtracts it from the samples;
-// DC coupling leaves it in them. `pulse_area_ns` is pulse_area of the gain's pulse shape;
-// `spe_mean` is SpeSampler::mean() (the amplitude factor of the SPE sampler).
+// Expected NSB baseline (mean signal of the background) of one pixel in a signal path: scale x
+// spe_mean x gain_scale x nsb_rate x integral of the path's pulse (ns). `scale` is the path's
+// amplitude per mean photoelectron (GainChannel::amplitude for the FADC, Trigger::amplitude for
+// the trigger path). The NSB amplitudes are drawn from the SPE sampler as sample(u) x gain_scale,
+// so their mean is spe_mean x gain_scale, and the baseline must carry spe_mean too. Every baseline
+// term (FADC and discriminator AC coupling, digital-sum pedestal) uses this helper.
+[[nodiscard]] inline double nsb_baseline(double scale, double pulse_area_ns, double gain_scale,
+                                         double nsb_rate, double spe_mean) {
+  return scale * spe_mean * gain_scale * nsb_rate * pulse_area_ns;
+}
+
+// Expected NSB baseline per FADC sample of one pixel on one gain channel (counts), see
+// nsb_baseline. This is the baseline shift of the pixel including its background. AC coupling
+// subtracts it from the samples; DC coupling leaves it in them. `pulse_area_ns` is pulse_area of
+// the gain's pulse shape; `spe_mean` is SpeSampler::mean() (PixelPulses::spe_mean).
 [[nodiscard]] inline double nsb_baseline_per_sample(const GainChannel &g, double pulse_area_ns,
                                                     double gain_scale, double nsb_rate,
                                                     double spe_mean) {
-  return g.amplitude * spe_mean * gain_scale * nsb_rate * pulse_area_ns;
+  return nsb_baseline(g.amplitude, pulse_area_ns, gain_scale, nsb_rate, spe_mean);
 }
 
 // Start of the trigger-path window (ns) on the event grid of origin grid_origin:

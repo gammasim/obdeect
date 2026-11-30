@@ -77,6 +77,11 @@ struct Detection {
   Curve light_guide;
   // Wavelength-independent collection efficiency (0..1), applied once.
   double collection_efficiency{1.0};
+  // Efficiency bounds f_env(lambda) (nm) of the QE table and of the filter, set per run from the
+  // efficiency status when the stream carries these factors as `envelope` (not part of the model
+  // file). The factor is then applied divided by its bound. Empty: no bound, the factor in full.
+  Curve quantum_efficiency_bound;
+  Curve filter_bound;
 };
 
 // Single-photoelectron amplitude distribution: probability density over amplitude in units of
