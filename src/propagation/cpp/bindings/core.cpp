@@ -7,6 +7,7 @@
 #include "obdeect/propagation/version.hpp"
 #include "profile_bindings.hpp"
 #include "propagator_bindings.hpp"
+#include "satellite_bindings.hpp"
 #include "scattering_bindings.hpp"
 #include "to_sky_bindings.hpp"
 
@@ -24,5 +25,6 @@ NB_MODULE(_core, module) {
   bind_profile(module);
   bind_propagator(module);
   bind_scattering(module);
+  bind_satellite_scattering(module);
   bind_to_sky(module);
 }

@@ -67,7 +67,7 @@ if(OBDEECT_PROPAGATION_BUILD_TESTING)
   set(OBDEECT_PROPAGATION_SLOW_TESTS curvature_modes dispersion scattering sphere
       curved_refraction propagator)
   foreach(test_name version transmission thinning pipeline profile refraction timing
-                    propagator scattering stream_contract physics curvature curvature_modes telescopes
+                    propagator scattering satellite_scattering stream_contract physics curvature curvature_modes telescopes
                     curved_refraction dispersion horizon to_sky upward sphere chord)
     add_executable(obdeect_propagation_test_${test_name} cpp/tests/test_${test_name}.cpp)
     target_link_libraries(obdeect_propagation_test_${test_name} PRIVATE obdeect_propagation_core)

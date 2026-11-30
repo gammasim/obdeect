@@ -15,7 +15,8 @@ function), straight lines, plane-parallel atmosphere (no Earth curvature), no re
 in vacuum, or with the air delay of the straight path when the stage passes an air profile (see
 Output). Scattering is rejected in the curved
 modes of the atmosphere stage ([](curvature.md)); a spherical treatment of the scattering geometry
-is not implemented.
+is available through the [satellite laser source](../sources/satellite.md), which
+uses a dedicated Earth-fixed transport path and can include a linear polarization axis.
 
 ## Scattering table
 
