@@ -15,6 +15,7 @@ obdeect --version                          # installed components and photon-str
 |---|---|---|---|
 | photon stream | `obdeect-stream` | `obdeect.stream` | `obdeect stream ...` |
 | atmospheric propagation | `obdeect-propagation` | `obdeect.propagation` | `obdeect propagation ...` |
+| gamma-ray showers | `obdeect-shower` | `obdeect.shower` | `obdeect shower ...` |
 | light sources | `obdeect-sources` | `obdeect.sources` | `obdeect sources ...` |
 | ray tracing | `obdeect-ray-tracing` | `obdeect.ray_tracing` | `obdeect ray-tracing ...` |
 
@@ -33,8 +34,8 @@ From a checkout, build and test all components:
 
 ```sh
 cmake --preset release && cmake --build --preset release && ctest --preset release
-python -m pip install -e ./src/stream -e ./src/propagation -e ./src/sources -e "./src/ray_tracing[dev]"
-for c in stream propagation sources ray_tracing; do python -m pytest src/$c/python/tests; done
+python -m pip install -e ./src/stream -e ./src/propagation -e ./src/sources -e ./src/shower -e "./src/ray_tracing[dev]"
+for c in stream propagation sources ray_tracing shower; do python -m pytest src/$c/python/tests; done
 ```
 
 Optional CMake switches:

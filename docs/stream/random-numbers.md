@@ -43,6 +43,7 @@ distinct. The values are fixed: changing one changes the random numbers.
 | `stage_sources` | `0x444C0001` | obdeect sources: photon and count draws, keyed on the emission seed |
 | `stage_programs` | `0x444C0002` | obdeect sources presets: random choices (pixels, core positions) |
 | `stage_ray_tracing` | `0x444C0003` | obdeect ray tracing |
+| `stage_shower` | `0x444C0004` | obdeect showers and first-interaction draws |
 | `stage_atmosphere` | `0x444C5546` | obdeect propagation: atmosphere |
 
 Presets draw their random choices with numpy's Philox generator, keyed on (run seed,
