@@ -111,6 +111,8 @@ public:
   [[nodiscard]] double min_altitude_m() const noexcept { return altitude_m_.front(); }
   [[nodiscard]] double max_altitude_m() const noexcept { return altitude_m_.back(); }
 
+  [[nodiscard]] std::span<const double> altitude_nodes_m() const noexcept { return altitude_m_; }
+
   // True if the table has a tabulated aerosol phase function (aerosol_phase()).
   [[nodiscard]] bool has_phase() const noexcept { return !phase_.empty(); }
 

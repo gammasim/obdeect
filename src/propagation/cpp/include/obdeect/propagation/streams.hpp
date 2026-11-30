@@ -29,4 +29,7 @@ inline constexpr std::uint32_t stream_scattering = 3;
 // Their keys use the index of the scattered photon in its telescope's list, not the primary index.
 inline constexpr std::uint32_t stream_scattered_thinning = 4;
 
+// Curved satellite molecular scattering and receiver aperture draws.
+inline constexpr std::uint32_t stream_satellite_scattering = 5;
+
 } // namespace obdeect::propagation
