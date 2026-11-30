@@ -67,6 +67,7 @@ Exact definitions, for implementers: run file, run records, sampling.
 :maxdepth: 1
 
 sources
+satellite
 cli
 presets
 ```
