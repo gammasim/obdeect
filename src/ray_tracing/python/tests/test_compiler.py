@@ -50,7 +50,7 @@ def test_camera_window_compilation_and_surface_id():
     assert window["outer_radius_m"] == pytest.approx(1.2517)
     assert window["radius_of_curvature_m"] == pytest.approx(3.5)
     assert window["refractive_index"]["values"][0] == [pytest.approx(1.5)]
-    assert "internal_transmittance" not in window
+    assert window["internal_transmittance"]["values"][0] == [pytest.approx(0.91)]
     assert "camera_window_internal_transmittance" in model["provenance"]["files_sha256"]
     assert "camera_window_parameters" in model["provenance"]["parameters"]
     surface_ids = [f["id"] for f in optics["primary"]["facets"]]
@@ -147,6 +147,31 @@ def test_camera_window_must_fit_between_mirrors_and_focal_surface():
         )
 
 
+@pytest.mark.parametrize("flange_offset_cm", [0.0, 0.3])
+def test_spherical_window_inner_edge_must_stay_in_front_of_focal_surface(flange_offset_cm):
+    # The outer edge is clear of the focal plane here; the inner edge (0.5 cm glass, sagging
+    # further than the outer surface) would cross it.
+    with pytest.raises(ModelError, match="cross the focal surface"):
+        build(window_records(flange_offset_cm=flange_offset_cm), camera_window="sphere")
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [
+        ("camera_window_refractive_index", "refractive_index", "1.5"),
+        ("camera_window_internal_transmittance", "transmittance", "0.91"),
+    ],
+)
+def test_camera_window_tables_must_not_vary_with_incidence_angle(table, column, value):
+    records, files = window_records()
+    files[table] = (
+        f"# %ECSV 1.0\n# ---\nwavelength incidence_angle {column}\n"
+        f"400 0 {value}\n400 30 {value}\n700 0 {value}\n700 30 {value}\n"
+    )
+    with pytest.raises(ModelError, match="must not vary with incidence angle"):
+        build((records, files), camera_window="sphere")
+
+
 @pytest.mark.parametrize(
     "missing",
     ["camera_window_refractive_index", "camera_window_internal_transmittance"],
@@ -224,12 +249,11 @@ def test_sphere_mode_needs_window_records():
 
 
 @pytest.mark.parametrize("value", ["some_filter.ecsv", "camera_filter-1.0.0.ecsv"])
-def test_traced_window_keeps_camera_filter_for_camera_stage(value):
+def test_traced_window_with_camera_filter_is_an_error(value):
     records, files = window_records()
     records["camera_filter"] = record("camera_filter", value, file=True)
-    model = build((records, files), camera_window="sphere")
-    assert "camera_window" in model["optics"]
-    assert "camera_filter" in model["provenance"]["parameters"]
+    with pytest.raises(ModelError, match="counted twice"):
+        build((records, files), camera_window="sphere")
 
 
 @pytest.mark.parametrize("value", ["none", "None", ""])

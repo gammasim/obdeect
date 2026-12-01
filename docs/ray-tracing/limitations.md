@@ -21,10 +21,9 @@ comparisons, see [Validation](VALIDATION.md).
 ## Curvature and refraction of the camera window (LST and others)
 
 A camera window is a transparent plate, flat or curved, in front of the pixels. The optical
-model can trace refraction at both surfaces and added flight time. Transmission remains in the
-camera stage through `camera_filter`; an optional constant `camera_transmission` is applied
-by the trace. The rim and flange absorb photons. See
-[Optical elements](optical-elements.md).
+model can trace refraction at both surfaces, Fresnel loss, bulk transmittance and added flight
+time. An optional constant `camera_transmission` is applied separately. The rim and flange absorb
+photons. See [Optical elements](optical-elements.md).
 
 **Size of the effects** for a flat plate of thickness t and refractive index n (PMMA n = 1.49
 as an example; take each camera window's thickness from the camera documentation):

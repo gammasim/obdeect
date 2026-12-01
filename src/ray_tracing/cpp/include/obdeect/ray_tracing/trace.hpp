@@ -484,7 +484,8 @@ struct TraceOptions {
   out.weight = weight;
   double path = 0.0;
   std::uint32_t reflections = 0;
-  // Extra optical path in the camera window glass: time of (n - n_group) per metre.
+  // Extra flight time in the camera window glass, as a path length: the glass path times
+  // (group index of the glass - propagation_group_index), added to the time in finish().
   double time_path_extra = 0.0;
   const auto finish = [&](Status status, const Vec3 &position, std::uint32_t surface) {
     out.status = status;
@@ -532,7 +533,7 @@ struct TraceOptions {
     if (radius > window.aperture_radius)
       return finish(Status::blocked_camera_window, outer->point, window.id);
     const auto refract = [](const Vec3 &direction, const Vec3 &surface_normal, double n_from,
-                            double n_to, Vec3 &out_direction) {
+                            double n_to, Vec3 &out_direction, double &transmission) {
       Vec3 normal = surface_normal;
       if (dot(direction, normal) > 0.0)
         normal = normal * -1.0;
@@ -542,6 +543,9 @@ struct TraceOptions {
       if (sin2_t >= 1.0)
         return false;
       const double cos_t = std::sqrt(1.0 - sin2_t);
+      const double rs = (n_from * cos_i - n_to * cos_t) / (n_from * cos_i + n_to * cos_t);
+      const double rp = (n_to * cos_i - n_from * cos_t) / (n_to * cos_i + n_from * cos_t);
+      transmission = 1.0 - 0.5 * (rs * rs + rp * rp);
       out_direction = normalized(direction * eta + normal * (eta * cos_i - cos_t));
       return true;
     };
@@ -550,8 +554,11 @@ struct TraceOptions {
         n -
         wavelength_nm * window.refractive_index.wavelength_derivative_per_nm(wavelength_nm, 0.0);
     Vec3 refracted;
-    if (!refract(ray.direction, outer->normal, 1.0, n, refracted))
+    double transmission = 1.0;
+    if (!refract(ray.direction, outer->normal, 1.0, n, refracted, transmission))
       return finish(Status::camera_window_total_reflection, outer->point, window.id);
+    if (apply_responses)
+      out.weight *= transmission;
     ray = {outer->point, refracted};
     const auto inner = intersect_window_surface(window, ray, true, kMinDistanceM);
     if (!inner)
@@ -566,9 +573,14 @@ struct TraceOptions {
     // Leaving through the non-spherical transition zone counts as a rim loss.
     if (std::hypot(inner->point.x, inner->point.y) > window.aperture_radius)
       return finish(Status::blocked_camera_window, inner->point, window.id);
+    if (apply_responses)
+      out.weight *= std::pow(window.internal_transmittance.at(wavelength_nm, 0.0),
+                             inner->t / window.thickness);
     Vec3 emerged;
-    if (!refract(ray.direction, inner->normal, n, 1.0, emerged))
+    if (!refract(ray.direction, inner->normal, n, 1.0, emerged, transmission))
       return finish(Status::camera_window_total_reflection, inner->point, window.id);
+    if (apply_responses)
+      out.weight *= transmission;
     ray = {inner->point, emerged};
     return std::nullopt;
   };

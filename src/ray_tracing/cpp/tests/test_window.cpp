@@ -14,7 +14,8 @@ namespace {
 
 Response constant(double value) { return {300.0, 1.0, 1, {0.0}, {value}}; }
 
-OpticalModel direct_model(double z = 0.0, double thickness = 0.1, double n = 1.5) {
+OpticalModel direct_model(double z = 0.0, double thickness = 0.1, double n = 1.5,
+                          double tau = 0.9) {
   OpticalModel model;
   model.focal_surface = {1, 1.0, std::nullopt};
   Window window;
@@ -24,6 +25,7 @@ OpticalModel direct_model(double z = 0.0, double thickness = 0.1, double n = 1.5
   window.aperture_radius = 1.0;
   window.outer_radius = 2.0;
   window.refractive_index = constant(n);
+  window.internal_transmittance = constant(tau);
   model.camera_window = window;
   return model;
 }
@@ -45,11 +47,20 @@ Obscurer screen(std::uint32_t id, double x, double z, double half_width = 0.002)
   return obscurer;
 }
 
-void flat_plate_shift_does_not_apply_transmission() {
+double fresnel_transmission(double n1, double n2, double cos_i) {
+  const double sin2_t = (n1 / n2) * (n1 / n2) * (1.0 - cos_i * cos_i);
+  const double cos_t = std::sqrt(1.0 - sin2_t);
+  const double rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
+  const double rp = (n2 * cos_i - n1 * cos_t) / (n2 * cos_i + n1 * cos_t);
+  return 1.0 - 0.5 * (rs * rs + rp * rp);
+}
+
+void flat_plate_shift_and_weight() {
   constexpr double theta = 0.3;
   constexpr double n = 1.5;
   constexpr double thickness = 0.1;
-  auto with_window = direct_model(0.0, thickness, n);
+  constexpr double tau = 0.9;
+  auto with_window = direct_model(0.0, thickness, n, tau);
   auto without_window = with_window;
   without_window.camera_window.reset();
   const Ray ray{{0.0, 0.0, -1.0}, {std::sin(theta), 0.0, std::cos(theta)}};
@@ -67,23 +78,29 @@ void flat_plate_shift_does_not_apply_transmission() {
 
   const auto normal = trace_photon(with_window, {{0, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
                                    {.apply_responses = true, .direct = true});
-  CHECK_NEAR(normal.weight, 1.0, 1e-12);
+  const double t0 = (1.0 - std::pow((n - 1.0) / (n + 1.0), 2));
+  CHECK_NEAR(normal.weight, t0 * t0 * tau, 1e-12);
   CHECK_NEAR(normal.time_ns - 2.0 / kSpeedOfLightMPerNs,
              (n - 1.0) * thickness / kSpeedOfLightMPerNs, 1e-12);
 }
 
-void refraction_preserves_weight_and_total_reflection() {
+void fresnel_at_sixty_degrees_and_total_reflection() {
   constexpr double theta = 1.04719755119659774615;
   constexpr double n = 1.5;
-  auto model = direct_model(0, 0.1, n);
+  constexpr double tau = 0.9;
+  auto model = direct_model(0, 0.1, n, tau);
   model.camera_window->aperture_radius = 10.0;
   model.camera_window->outer_radius = 11.0;
   const auto result = trace_photon(model, {{0, 0, -1}, {std::sin(theta), 0, std::cos(theta)}}, 400,
                                    0, 1, 0, 1, {.apply_responses = true, .direct = true});
+  const double sin_t = std::sin(theta) / n;
+  const double cos_t = std::sqrt(1.0 - sin_t * sin_t);
+  const double t0 = fresnel_transmission(1.0, n, std::cos(theta));
+  const double t1 = fresnel_transmission(n, 1.0, cos_t);
   CHECK(result.status == Status::detected);
-  CHECK_NEAR(result.weight, 1.0, 1e-12);
+  CHECK_NEAR(result.weight, t0 * t1 * std::pow(tau, 1.0 / cos_t), 1e-12);
 
-  auto tir = direct_model(0, 0.1, 0.5);
+  auto tir = direct_model(0, 0.1, 0.5, tau);
   tir.camera_window->aperture_radius = 10.0;
   tir.camera_window->outer_radius = 11.0;
   const auto lost = trace_photon(tir, {{0, 0, -1}, {std::sin(theta), 0, std::cos(theta)}}, 400, 0,
@@ -99,7 +116,7 @@ void negative_z_window_transport() {
                                    {.apply_responses = true, .direct = true});
   CHECK(result.status == Status::detected);
   CHECK_NEAR(result.position.z, 1.0, 1e-12);
-  CHECK_NEAR(result.weight, 1.0, 1e-12);
+  CHECK(result.weight > 0.0 && result.weight < 1.0);
 }
 
 void obscurers_are_retested_on_each_side_of_the_window() {
@@ -138,7 +155,7 @@ void dispersive_window_uses_group_index_for_timing() {
                                    1, {.apply_responses = true, .direct = true});
   const double group_index = 1.48 - 400.0 * (1.46 - 1.48) / 100.0;
   CHECK(result.status == Status::detected);
-  CHECK_NEAR(result.weight, 1.0, 1e-12);
+  CHECK(result.weight > 0.0 && result.weight < 1.0);
   CHECK_NEAR(result.time_ns, (2.0 + 0.1 * (group_index - 1.0)) / kSpeedOfLightMPerNs, 1e-12);
 }
 
@@ -196,11 +213,11 @@ void photon_behind_window_is_not_refracted() {
   CHECK_NEAR(behind.position.x, 0.1, 1e-12);
   CHECK_NEAR(behind.weight, 1.0, 1e-12);
 
-  // The same direction from in front of the window crosses it without applying transmission.
+  // The same direction from in front of the window crosses it and loses transmission.
   const auto front = trace_photon(model, {{0.1, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1,
                                   {.apply_responses = true, .direct = true});
   CHECK(front.status == Status::detected);
-  CHECK_NEAR(front.weight, 1.0, 1e-12);
+  CHECK(front.weight > 0.0 && front.weight < 1.0);
 }
 
 // Flat plate: a parallel plate keeps the direction and shifts the axial crossing of the
@@ -260,7 +277,7 @@ void curved_shell_focus_shift_lst_geometry() {
   CHECK(radial.status == Status::detected);
   CHECK_NEAR(radial.direction.x, direction.x, 1e-12);
   CHECK_NEAR(radial.direction.z, direction.z, 1e-12);
-  CHECK_NEAR(radial.weight, 1.0, 1e-12);
+  CHECK_NEAR(radial.weight, 0.9 * 0.96 * 0.96, 1e-12);
 }
 
 // The document with its sha256 entry set to the hash of its content (load_model checks it).
@@ -282,7 +299,7 @@ void json_window_round_trip() {
     "camera_window":{"id":2,"shape":"sphere","outer_apex_z_m":0,"axis_direction":"negative_z",
     "radius_of_curvature_m":3.5,"thickness_m":0.005,"aperture_radius_m":1.17575,
     "outer_radius_m":1.2517,"refractive_index":{"wavelength_min_nm":300,
-    "wavelength_step_nm":1,"incidence_deg":[0],"values":[[1.49],[1.5]]}},"obscurers":[]}})";
+    "wavelength_step_nm":1,"incidence_deg":[0],"values":[[1.49],[1.5]]},"internal_transmittance":{"wavelength_min_nm":300,"wavelength_step_nm":1,"incidence_deg":[0],"values":[[0.9],[0.9]]}},"obscurers":[]}})";
   const auto model = load_model(signed_document(doc));
   CHECK(model.camera_window.has_value());
   CHECK(model.camera_window->shape == Window::Shape::sphere);
@@ -350,6 +367,26 @@ void json_window_round_trip() {
     rejected = true;
   }
   CHECK(rejected);
+  // The tracer reads the window tables at normal incidence only; an angular table is rejected.
+  const auto angular_rejected = [&](std::string_view needle, std::string_view replacement) {
+    auto changed = doc;
+    const auto at = changed.find(needle);
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos)
+      return false;
+    changed.replace(at, needle.size(), replacement);
+    try {
+      (void)load_model(signed_document(changed));
+    } catch (const ModelError &error) {
+      return std::string_view(error.what()).find("must not vary with incidence angle") !=
+             std::string_view::npos;
+    }
+    return false;
+  };
+  CHECK(angular_rejected(R"("incidence_deg":[0],"values":[[1.49],[1.5]])",
+                         R"("incidence_deg":[0,30],"values":[[1.49,1.49],[1.5,1.5]])"));
+  CHECK(angular_rejected(R"("incidence_deg":[0],"values":[[0.9],[0.9]])",
+                         R"("incidence_deg":[0,30],"values":[[0.9,0.9],[0.9,0.9]])"));
   auto without_window = doc;
   const auto first = without_window.find("\"camera_window\":{");
   const auto preceding_comma = without_window.rfind(',', first);
@@ -366,8 +403,8 @@ void json_window_round_trip() {
 int main() {
   // run_checks reports CHECK failures in the exit status (and catches an escaping exception).
   return run_checks([] {
-    flat_plate_shift_does_not_apply_transmission();
-    refraction_preserves_weight_and_total_reflection();
+    flat_plate_shift_and_weight();
+    fresnel_at_sixty_degrees_and_total_reflection();
     negative_z_window_transport();
     obscurers_are_retested_on_each_side_of_the_window();
     dispersive_window_uses_group_index_for_timing();

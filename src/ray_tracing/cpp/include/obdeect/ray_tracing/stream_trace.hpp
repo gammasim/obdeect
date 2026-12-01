@@ -478,10 +478,10 @@ template <class Support>
 }
 
 // Name and distance [m] from the sphere centre (in the traced frame, -axes_offset) of every
-// mirror that exists, every obscurer (any leg) and the focal surface. The distance of a mirror,
-// an obscurer or an asphere focal surface is an upper bound (support box). The focal plane has no
-// lateral extent in the model: its entry is the distance of its height from the centre, so the
-// check requires the plane to reach the sphere.
+// mirror that exists, every obscurer (any leg), the camera window and the focal surface. The
+// distance of a mirror, an obscurer or an asphere focal surface is an upper bound (support box).
+// The focal plane has no lateral extent in the model: its entry is the distance of its height
+// from the centre, so the check requires the plane to reach the sphere.
 [[nodiscard]] inline std::vector<std::pair<std::string, double>>
 enclosure_distances(const StreamModel &model) {
   const Vec centre = minus({0.0, 0.0, 0.0}, model.axes_offset());
@@ -498,6 +498,24 @@ enclosure_distances(const StreamModel &model) {
     out.emplace_back(
         text(at(obscurer, "name")),
         support_box_distance([&](const Vec &d) { return obscurer_support(obscurer, d); }, centre));
+  // The window spans the axis from its outer apex to the inner edge of its outer radius; the
+  // distance of a point on it is at most the radius of the window plus its furthest height.
+  if (const auto &window = model.model.camera_window; window) {
+    const double inner_radius = window->shape == Window::Shape::sphere
+                                    ? window->radius_of_curvature - window->thickness
+                                    : 0.0;
+    const double inner_sag =
+        window->shape == Window::Shape::sphere
+            ? inner_radius - std::sqrt(inner_radius * inner_radius -
+                                       window->outer_radius * window->outer_radius)
+            : 0.0;
+    const double edge_z =
+        window->outer_apex_z + window->axis_direction * (window->thickness + inner_sag);
+    const double height =
+        std::max(std::abs(window->outer_apex_z - centre[2]), std::abs(edge_z - centre[2]));
+    out.emplace_back("camera window",
+                     std::sqrt(window->outer_radius * window->outer_radius + height * height));
+  }
   const Value &focal = at(model.optics(), "focal_surface");
   const Value *asphere = focal.find("asphere");
   if (asphere != nullptr && asphere->kind() != Value::Kind::null)
@@ -820,6 +838,8 @@ struct Optics {
     std::vector<std::string> names{"mirror_reflectivity"};
     if (model->has_structure || model->transmission_on_axis)
       names.emplace_back("telescope_transmission");
+    if (model->model.camera_window)
+      names.emplace_back("camera_window");
     if (model->model.camera_transmission)
       names.emplace_back(kCameraFactor);
     return names;

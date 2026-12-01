@@ -118,6 +118,15 @@ void bounds_camera_transmission() {
   check_model(m, 0.45, 15);
 }
 
+void bounds_window_and_camera_transmission() {
+  auto m = single_facet(10.0, 0.5);
+  Window window;
+  window.internal_transmittance = Response{300.0, 100.0, 1, {0.0}, {0.9}};
+  m.camera_window = window;
+  m.camera_transmission = 0.8;
+  CHECK_NEAR(response_bound(m, 400.0), 0.9 * 0.8, 1e-11);
+}
+
 void bounds_dual_mirror() {
   auto m = folded_paraboloid();
   m.primary.reflectivity = angle_response(5.0);
@@ -186,6 +195,7 @@ void all_tests() {
   bounds_exact_and_errors();
   bounds_single_mirror();
   bounds_camera_transmission();
+  bounds_window_and_camera_transmission();
   bounds_dual_mirror();
   bounds_cached_maxima();
 }
