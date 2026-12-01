@@ -25,10 +25,31 @@ design positions.
 
 ## Refracting elements
 
-Refracting elements, such as lenses and camera windows, are not traced. The optical path
-ends at the camera entrance; camera-window transmission belongs to the downstream camera
-simulation. Refraction in air is omitted. The model's `propagation_group_index` sets
-photon flight times; it does not bend rays. See [Scope and limitations](limitations.md).
+An optional camera window can be traced as a flat plate or spherical shell. The tracer refracts
+rays at both surfaces with Snell's law and uses the dispersive group index for flight time. It
+does not apply Fresnel or bulk transmission; `camera_filter` remains pending for the camera stage.
+The rim and flange absorb photons, recorded with `blocked_camera_window`; total internal
+reflection has the `camera_window_total_reflection` status.
+
+A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
+
+Configure the window with `camera_window_parameters`,
+`camera_window_refractive_index` and `camera_window_internal_transmittance`. The refractive-index
+table controls ray geometry and delay. The internal-transmittance table is validated and its file
+hash is recorded, but is not copied into the optical model or applied by this stage. A model with
+these records must state how the window is treated; there is no default. Choose with
+`obdeect ray-tracing compile --camera-window` (`camera_window` in `OpticalModel.from_records`
+and `from_simulation_models`):
+
+- `flat`: the window is not traced; the camera stage applies `camera_filter`. The compiler
+  records the choice in the provenance and a note.
+- `sphere`: the window geometry is traced from its records; transmission remains in
+  `camera_filter` for the camera stage. Traced windows are supported for single-mirror and
+  dual-mirror telescopes; their orientation follows the final ray direction through the optical
+  axis.
+
+Refraction in air is omitted. The model's `propagation_group_index` sets photon flight times
+outside the window; it does not bend rays. See [Scope and limitations](limitations.md).
 
 ## Obscuring elements
 

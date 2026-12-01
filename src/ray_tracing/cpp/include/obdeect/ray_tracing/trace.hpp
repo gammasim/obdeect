@@ -2,6 +2,7 @@
 
 #include "obdeect/ray_tracing/model.hpp"
 #include "obdeect/ray_tracing/random.hpp"
+#include "obdeect/ray_tracing/window.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -22,25 +23,27 @@
 namespace obdeect::ray_tracing {
 
 enum class Status : std::uint8_t {
-  detected,             // Reached the focal surface (the final leg, or an asphere from below).
-  missed_primary,       // Never met the primary mirror.
-  missed_secondary,     // Reflected on the primary of a dual mirror, then met nothing.
-  missed_focal_surface, // Met nothing after the last reflection (or from a flasher).
-  blocked,              // Absorbed by an obscurer or a back face (terminal_surface names it).
-  invalid_input,        // Non-finite input, wavelength <= 0 or non-unit direction.
-  numerical_failure,    // An intersection did not converge.
-  non_sequential,       // Retired: the reflecting face of the secondary is traced on (no longer
-                        // produced).
-  direct_focal,         // A plane focal surface (no extent) met from below before the last mirror.
-  bounce_limit,         // kMaxReflections reflections reached.
+  detected,              // Reached the focal surface (the final leg, or an asphere from below).
+  missed_primary,        // Never met the primary mirror.
+  missed_secondary,      // Reflected on the primary of a dual mirror, then met nothing.
+  missed_focal_surface,  // Met nothing after the last reflection (or from a flasher).
+  blocked,               // Absorbed by an obscurer or a back face (terminal_surface names it).
+  invalid_input,         // Non-finite input, wavelength <= 0 or non-unit direction.
+  numerical_failure,     // An intersection did not converge.
+  non_sequential,        // Retired: the reflecting face of the secondary is traced on (no longer
+                         // produced).
+  direct_focal,          // A plane focal surface (no extent) met from below before the last mirror.
+  bounce_limit,          // kMaxReflections reflections reached.
+  blocked_camera_window, // Lost at the rim or the outer ring of the camera window.
+  camera_window_total_reflection, // Total internal reflection at a camera window surface.
 };
-inline constexpr std::size_t kStatusCount = 10;
+inline constexpr std::size_t kStatusCount = 12;
 
 [[nodiscard]] constexpr std::string_view to_string(Status status) {
   constexpr std::string_view names[kStatusCount] = {
-      "detected",     "missed_primary", "missed_secondary",  "missed_focal_surface",
-      "blocked",      "invalid_input",  "numerical_failure", "non_sequential",
-      "direct_focal", "bounce_limit"};
+      "detected",     "missed_primary", "missed_secondary",      "missed_focal_surface",
+      "blocked",      "invalid_input",  "numerical_failure",     "non_sequential",
+      "direct_focal", "bounce_limit",   "blocked_camera_window", "camera_window_total_reflection"};
   return names[static_cast<std::size_t>(status)];
 }
 
@@ -77,46 +80,232 @@ inline double incidence_deg(const Vec3 &direction, const Vec3 &normal) {
 struct MirrorHit {
   SurfaceHit hit;
   std::uint32_t facet_index{};
+  std::uint32_t segment_index{std::numeric_limits<std::uint32_t>::max()};
 };
 
 // Nearest hit on a mirror (lowest id on exact ties). `failed` reports a
 // non-converged aspheric intersection.
 // With `any_side` a flat or curved facet is hit from its back too (photons from below).
-inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray, bool &failed,
-                                                 bool any_side = false) {
+inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, const Ray &ray,
+                                                       bool &failed, bool any_side = false) {
   failed = false;
   if (mirror.asphere) {
     const auto &a = *mirror.asphere;
-    if (!a.may_meet(ray, kMinDistanceM))
+    if (mirror.segment_grid.has_poses()) {
+      std::optional<MirrorHit> nearest;
+      for (std::size_t i = 0; i < mirror.segments.size(); ++i) {
+        const auto &segment = mirror.segments[i];
+        const bool figure_error =
+            segment.residual_map.has_value() ||
+            std::any_of(segment.figure_error_m.begin(), segment.figure_error_m.end(),
+                        [](double value) { return value != 0.0; });
+        const auto &pose = segment.pose;
+        const Vec3 pivot = segment.pose_pivot(a);
+        const auto local_point = [&](const Vec3 &p) {
+          return pose.enabled ? pivot + pose.inverse_rotate(p - pivot - pose.translation) : p;
+        };
+        const Ray local{local_point(ray.origin),
+                        pose.enabled ? pose.inverse_rotate(ray.direction) : ray.direction};
+        if (!figure_error && !a.may_meet(local, kMinDistanceM))
+          continue;
+        bool segment_failed = false;
+        const auto accept = [&](const Vec3 &p) {
+          return segment.contains(mirror.segment_frames[i], p, !figure_error);
+        };
+        const auto error = [&](const Vec3 &p) {
+          return figure_error ? segment.figure_error_at(mirror.segment_frames[i], p)
+                              : std::array<double, 4>{};
+        };
+        auto hit = a.intersect(local, kMinDistanceM, accept, segment_failed, error, figure_error,
+                               segment.figure_error_bound(), segment.figure_error_slope_bound());
+        failed = failed || segment_failed;
+        if (!hit)
+          continue;
+        if (pose.enabled) {
+          hit->point = pivot + pose.translation + pose.rotate(hit->point - pivot);
+          hit->normal = pose.rotate(hit->normal);
+        }
+        hit->id = segment.id;
+        if (!nearest || hit->t < nearest->hit.t ||
+            (hit->t == nearest->hit.t && hit->id < nearest->hit.id))
+          nearest = MirrorHit{*hit, 0, static_cast<std::uint32_t>(i)};
+      }
+      return nearest;
+    }
+    const bool figure_errors = mirror.has_segment_figure_error();
+    if (!figure_errors && !a.may_meet(ray, kMinDistanceM))
       return std::nullopt;
     // The lowest segment id at the accepted point: accept() is the last call
     // that returned true when intersect() returns, and it saw the hit point.
     std::uint32_t segment_id = a.id;
+    std::uint32_t segment_index = std::numeric_limits<std::uint32_t>::max();
     const auto accept = [&](const Vec3 &p) {
       if (mirror.segments.empty())
         return true;
-      const auto id = mirror.segment_grid.find(mirror.segments, mirror.segment_frames, p);
-      if (id)
-        segment_id = *id;
-      return id.has_value();
+      const auto index = mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p);
+      if (index) {
+        segment_index = *index;
+        segment_id = mirror.segments[*index].id;
+      }
+      return index.has_value();
     };
-    auto hit = a.intersect(ray, kMinDistanceM, accept, failed);
+    const auto figure_error = [&](const Vec3 &p) {
+      if (!figure_errors)
+        return std::array<double, 4>{};
+      const auto index = mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p);
+      if (!index)
+        return std::array<double, 4>{};
+      return mirror.segments[*index].figure_error_at(mirror.segment_frames[*index], p);
+    };
+    const auto stable_footprint = [&](double t_lo, double t_hi) {
+      if (mirror.segments.empty())
+        return -1;
+      const Vec3 p0 = ray.at(t_lo), p1 = ray.at(t_hi), pm = ray.at(0.5 * (t_lo + t_hi));
+      const auto selected =
+          mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, pm);
+      const double xmin = std::min(p0.x, p1.x), xmax = std::max(p0.x, p1.x),
+                   ymin = std::min(p0.y, p1.y), ymax = std::max(p0.y, p1.y);
+      const auto overlaps_path = [&](const Segment &segment, std::size_t i) {
+        double x0, x1, y0, y1;
+        if (segment.shape == Segment::Shape::annular_sector) {
+          constexpr double two_pi = 6.283185307179586476925;
+          constexpr double half_pi = 1.57079632679489661923;
+          if (segment.span >= two_pi) {
+            x0 = y0 = -segment.outer_radius;
+            x1 = y1 = segment.outer_radius;
+          } else {
+            const double start = segment.start - two_pi * std::floor(segment.start / two_pi);
+            const double end = start + segment.span;
+            const auto x_at = [&](double angle) { return segment.outer_radius * std::cos(angle); };
+            const auto y_at = [&](double angle) { return segment.outer_radius * std::sin(angle); };
+            x0 = std::min(x_at(start), x_at(end));
+            x1 = std::max(x_at(start), x_at(end));
+            y0 = std::min(y_at(start), y_at(end));
+            y1 = std::max(y_at(start), y_at(end));
+            for (long k = static_cast<long>(std::ceil(start / half_pi));
+                 k <= static_cast<long>(std::floor(end / half_pi)); ++k) {
+              x0 = std::min(x0, x_at(k * half_pi));
+              x1 = std::max(x1, x_at(k * half_pi));
+              y0 = std::min(y0, y_at(k * half_pi));
+              y1 = std::max(y1, y_at(k * half_pi));
+            }
+          }
+        } else if (segment.shape == Segment::Shape::polygon) {
+          if (segment.vertices.empty())
+            return true;
+          x0 = x1 = segment.vertices.front()[0];
+          y0 = y1 = segment.vertices.front()[1];
+          for (const auto &vertex : segment.vertices) {
+            x0 = std::min(x0, vertex[0]);
+            x1 = std::max(x1, vertex[0]);
+            y0 = std::min(y0, vertex[1]);
+            y1 = std::max(y1, vertex[1]);
+          }
+        } else {
+          const auto &frame = mirror.segment_frames[i];
+          // A vertical sag displacement shifts the projected tangent footprint.
+          const double reach = std::sqrt(frame.reach2) + mirror.segment_figure_error_bound() *
+                                                             std::abs(frame.sine / frame.cosine);
+          x0 = segment.centre_x - reach;
+          x1 = segment.centre_x + reach;
+          y0 = segment.centre_y - reach;
+          y1 = segment.centre_y + reach;
+        }
+        return x0 <= xmax && xmin <= x1 && y0 <= ymax && ymin <= y1;
+      };
+      if (!selected) {
+        for (std::size_t i = 0; i < mirror.segments.size(); ++i)
+          if (overlaps_path(mirror.segments[i], i))
+            return -1;
+        return 0;
+      }
+      const auto &segment = mirror.segments[*selected];
+      const auto &frame = mirror.segment_frames[*selected];
+      if (mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p0) != selected ||
+          mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p1) != selected ||
+          !segment.contains(frame, p0, false) || !segment.contains(frame, p1, false))
+        return -1;
+      if (segment.shape == Segment::Shape::polygon) {
+        double turn = 0.0;
+        for (std::size_t i = 0; i < segment.vertices.size(); ++i) {
+          const auto &a = segment.vertices[i],
+                     &b = segment.vertices[(i + 1) % segment.vertices.size()],
+                     &c = segment.vertices[(i + 2) % segment.vertices.size()];
+          const double cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+          if (cross != 0.0 && turn != 0.0 && (cross < 0.0) != (turn < 0.0))
+            return -1;
+          if (cross != 0.0)
+            turn = cross;
+        }
+        if (segment.vertices.size() < 3 || turn == 0.0)
+          return -1;
+      } else if (segment.shape == Segment::Shape::annular_sector) {
+        constexpr double two_pi = 6.283185307179586476925;
+        const double dx = p1.x - p0.x, dy = p1.y - p0.y;
+        const double length2 = dx * dx + dy * dy;
+        const double fraction =
+            length2 > 0.0 ? std::clamp(-(p0.x * dx + p0.y * dy) / length2, 0.0, 1.0) : 0.0;
+        const double closest_x = p0.x + fraction * dx, closest_y = p0.y + fraction * dy;
+        const double min_radius = std::hypot(closest_x, closest_y);
+        const double max_radius = std::max(std::hypot(p0.x, p0.y), std::hypot(p1.x, p1.y));
+        if (!(min_radius >= std::max(segment.inner_radius, segment.gap)) ||
+            !(max_radius < segment.outer_radius) || min_radius == 0.0)
+          return -1;
+        const double delta = std::atan2(p0.x * p1.y - p0.y * p1.x, p0.x * p1.x + p0.y * p1.y);
+        if (!(std::abs(delta) < 3.14159265358979323846))
+          return -1;
+        const auto relative_angle = [&](const Vec3 &p) {
+          double angle = std::atan2(p.y, p.x) - segment.start;
+          angle -= two_pi * std::floor(angle / two_pi);
+          return angle;
+        };
+        const double theta0 = relative_angle(p0), theta1 = theta0 + delta;
+        const double theta_min = std::min(theta0, theta1), theta_max = std::max(theta0, theta1);
+        const double edge_angle = segment.gap_at_start ? theta_min : segment.span - theta_max;
+        if (!(segment.span >= two_pi && segment.gap == 0.0) &&
+            (theta_min < 0.0 || theta_max >= segment.span || edge_angle * min_radius < segment.gap))
+          return -1;
+      }
+      for (std::size_t i = 0; i < mirror.segments.size(); ++i)
+        if (mirror.segments[i].id < segment.id && overlaps_path(mirror.segments[i], i))
+          return -1;
+      return 1;
+    };
+    auto hit = a.intersect(ray, kMinDistanceM, accept, failed, figure_error, figure_errors,
+                           mirror.segment_figure_error_bound(),
+                           mirror.segment_figure_error_slope_bound(), stable_footprint);
     if (!hit)
       return std::nullopt;
     hit->id = segment_id;
-    return MirrorHit{*hit, 0};
+    return MirrorHit{*hit, 0, segment_index};
   }
   std::optional<MirrorHit> nearest;
   mirror.grid.candidates(ray, mirror.facets.size(), [&](std::size_t i) {
     const auto &f = mirror.facets[i];
-    const auto hit =
-        any_side ? f.intersect_any_side(ray, kMinDistanceM) : f.intersect(ray, kMinDistanceM);
+    bool unresolved = false;
+    const auto hit = any_side ? f.intersect_any_side(ray, kMinDistanceM, unresolved)
+                              : f.intersect(ray, kMinDistanceM, unresolved);
+    failed = failed || unresolved;
     if (hit)
       if (!nearest || hit->t < nearest->hit.t ||
           (hit->t == nearest->hit.t && hit->id < nearest->hit.id))
         nearest = MirrorHit{*hit, static_cast<std::uint32_t>(i)};
   });
   return nearest;
+}
+
+inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray, bool &failed,
+                                                 bool any_side = false) {
+  if (!mirror.pose.enabled)
+    return intersect_mirror_local(mirror, ray, failed, any_side);
+  const Ray local{mirror.pose.inverse_rotate(ray.origin - mirror.pose.translation),
+                  mirror.pose.inverse_rotate(ray.direction)};
+  auto hit = intersect_mirror_local(mirror, local, failed, any_side);
+  if (hit) {
+    hit->hit.point = mirror.pose.translation + mirror.pose.rotate(hit->hit.point);
+    hit->hit.normal = mirror.pose.rotate(hit->hit.normal);
+  }
+  return hit;
 }
 
 // Rotation of v about the unit axis k by `angle` (Rodrigues).
@@ -130,9 +319,17 @@ inline Vec3 reflect_at(const Mirror &mirror, const MirrorHit &mh, const Vec3 &di
                        std::uint64_t photon_id, const RandomKey &seed, Stream stream,
                        std::uint32_t sub_photon = 0) {
   const Vec3 &n = mh.hit.normal;
-  if (!mirror.scatter)
+  const std::optional<Scatter> *element_scatter = nullptr;
+  if (!mirror.facets.empty())
+    element_scatter = &mirror.facets[mh.facet_index].optics.scatter;
+  else if (mh.segment_index != std::numeric_limits<std::uint32_t>::max())
+    element_scatter = &mirror.segments[mh.segment_index].optics.scatter;
+  const Scatter *scatter = element_scatter && *element_scatter
+                               ? &**element_scatter
+                               : (mirror.scatter ? &*mirror.scatter : nullptr);
+  if (scatter == nullptr)
     return reflect(direction, n);
-  const auto &s = *mirror.scatter;
+  const auto &s = *scatter;
   const auto u = uniform4(seed, photon_id, stream, sub_photon);
   const double sigma = u[0] < s.fraction2 ? s.sigma2_rad : s.sigma1_rad;
   if (sigma == 0.0)
@@ -154,7 +351,8 @@ inline Vec3 reflect_at(const Mirror &mirror, const MirrorHit &mh, const Vec3 &di
   // are orthonormal (the rotations need unit axes).
   Vec3 e1 = cross(std::abs(n.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, n);
   if (!mirror.facets.empty()) {
-    const Vec3 &u = mirror.facets[mh.facet_index].u;
+    const Vec3 u = mirror.pose.enabled ? mirror.pose.rotate(mirror.facets[mh.facet_index].u)
+                                       : mirror.facets[mh.facet_index].u;
     const Vec3 projected = u - n * dot(u, n);
     // Near a steep cap edge the normal can align with u; keep the generic axis then.
     if (dot(projected, projected) > 1e-12)
@@ -165,21 +363,45 @@ inline Vec3 reflect_at(const Mirror &mirror, const MirrorHit &mh, const Vec3 &di
   return normalized(rotate(rotate(reflect(direction, n), e2, a1), e1, a2));
 }
 
-// Does the mirror's reflectivity depend on the incidence angle?
-inline bool angle_matters(const Mirror &mirror) {
-  return mirror.reflectivity && mirror.reflectivity->incidence_deg.size() > 1;
+inline const Response *mirror_response_table(const Mirror &mirror, const MirrorHit &mh) {
+  const std::optional<Response> *element_response = nullptr;
+  if (!mirror.facets.empty())
+    element_response = &mirror.facets[mh.facet_index].optics.reflectivity;
+  else if (mh.segment_index != std::numeric_limits<std::uint32_t>::max())
+    element_response = &mirror.segments[mh.segment_index].optics.reflectivity;
+  return element_response && *element_response
+             ? &**element_response
+             : (mirror.reflectivity ? &*mirror.reflectivity : nullptr);
+}
+
+// Does this hit's reflectivity depend on the incidence angle?
+inline bool angle_matters(const Mirror &mirror, const MirrorHit &mh) {
+  const Response *response = mirror_response_table(mirror, mh);
+  return response && response->incidence_deg.size() > 1;
 }
 
 inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double wavelength_nm,
                               double incidence) {
-  double r = mirror.reflectivity ? mirror.reflectivity->at(wavelength_nm, incidence) : 1.0;
+  const Response *response = mirror_response_table(mirror, mh);
+  double r = response ? response->at(wavelength_nm, incidence) : 1.0;
   if (mirror.degradation) {
     const Vec3 &p = mh.hit.point;
+    const Vec3 local =
+        mirror.pose.enabled ? mirror.pose.inverse_rotate(p - mirror.pose.translation) : p;
     if (mirror.facets.empty()) {
-      r *= mirror.degradation->at(p.x, p.y);
+      Vec3 map_point = local;
+      if (mirror.segment_grid.has_poses() && mh.segment_index < mirror.segments.size()) {
+        const auto &segment = mirror.segments[mh.segment_index];
+        const auto &pose = segment.pose;
+        const auto &a = *mirror.asphere;
+        const Vec3 pivot = segment.pose_pivot(a);
+        if (pose.enabled)
+          map_point = pivot + pose.inverse_rotate(local - pivot - pose.translation);
+      }
+      r *= mirror.degradation->at(map_point.x, map_point.y);
     } else {
       const auto &f = mirror.facets[mh.facet_index];
-      r *= mirror.degradation->at(dot(p - f.centre, f.map_u), dot(p - f.centre, f.map_v));
+      r *= mirror.degradation->at(dot(local - f.centre, f.map_u), dot(local - f.centre, f.map_v));
     }
   }
   return r;
@@ -262,6 +484,8 @@ struct TraceOptions {
   out.weight = weight;
   double path = 0.0;
   std::uint32_t reflections = 0;
+  // Extra optical path in the camera window glass: time of (n - n_group) per metre.
+  double time_path_extra = 0.0;
   const auto finish = [&](Status status, const Vec3 &position, std::uint32_t surface) {
     out.status = status;
     out.position = position;
@@ -269,7 +493,8 @@ struct TraceOptions {
     out.terminal_surface = surface;
     out.path_length_m = path;
     out.reflections = reflections;
-    out.time_ns = time_ns + path * model.propagation_group_index / kSpeedOfLightMPerNs;
+    out.time_ns =
+        time_ns + (path * model.propagation_group_index + time_path_extra) / kSpeedOfLightMPerNs;
     if (status != Status::detected)
       out.weight = 0.0;
     return out;
@@ -285,22 +510,92 @@ struct TraceOptions {
     out.weight *= model.telescope_transmission->at(ray.direction);
 
   Leg leg = direct ? final_leg : Leg::incoming;
+  // Camera window (after the final mirror, before the focal surface): the photon refracts
+  // through the outer surface, crosses the glass and refracts out at the inner surface.
+  // Returns the terminal outcome when the photon is lost in the window. Otherwise it returns
+  // nullopt with `ray` set to the emerged direction (or, outside the footprint, unchanged).
+  // `t_max` is the distance to the focal surface on the current ray: a window hit beyond it
+  // (e.g. the far side of the sphere for a photon between window and focal surface) is ignored.
+  const auto through_window = [&](double t_max) -> std::optional<TraceResult> {
+    const Window &window = *model.camera_window;
+    const auto outer = intersect_window_surface(window, ray, false, kMinDistanceM);
+    if (!outer || !(outer->t < t_max))
+      return std::nullopt;
+    const double radius = std::hypot(outer->point.x, outer->point.y);
+    // Outside the modeled window footprint, the path remains in air.
+    if (radius > window.outer_radius)
+      return std::nullopt;
+    path += outer->t;
+    if (radius > window.aperture_radius)
+      return finish(Status::blocked_camera_window, outer->point, window.id);
+    const auto refract = [](const Vec3 &direction, const Vec3 &surface_normal, double n_from,
+                            double n_to, Vec3 &out_direction) {
+      Vec3 normal = surface_normal;
+      if (dot(direction, normal) > 0.0)
+        normal = normal * -1.0;
+      const double cos_i = -dot(direction, normal);
+      const double eta = n_from / n_to;
+      const double sin2_t = eta * eta * std::max(0.0, 1.0 - cos_i * cos_i);
+      if (sin2_t >= 1.0)
+        return false;
+      const double cos_t = std::sqrt(1.0 - sin2_t);
+      out_direction = normalized(direction * eta + normal * (eta * cos_i - cos_t));
+      return true;
+    };
+    const double n = window.refractive_index.at(wavelength_nm, 0.0);
+    const double group_index =
+        n -
+        wavelength_nm * window.refractive_index.wavelength_derivative_per_nm(wavelength_nm, 0.0);
+    Vec3 refracted;
+    if (!refract(ray.direction, outer->normal, 1.0, n, refracted))
+      return finish(Status::camera_window_total_reflection, outer->point, window.id);
+    ray = {outer->point, refracted};
+    const auto inner = intersect_window_surface(window, ray, true, kMinDistanceM);
+    if (!inner)
+      return finish(Status::missed_focal_surface, ray.origin, kNoSurface);
+    if (const auto b = model.obscurers.nearest(ray, leg, inner->t)) {
+      path += b->t;
+      time_path_extra += b->t * (group_index - model.propagation_group_index);
+      return finish(Status::blocked, ray.at(b->t), b->id);
+    }
+    path += inner->t;
+    time_path_extra += inner->t * (group_index - model.propagation_group_index);
+    // Leaving through the non-spherical transition zone counts as a rim loss.
+    if (std::hypot(inner->point.x, inner->point.y) > window.aperture_radius)
+      return finish(Status::blocked_camera_window, inner->point, window.id);
+    Vec3 emerged;
+    if (!refract(ray.direction, inner->normal, n, 1.0, emerged))
+      return finish(Status::camera_window_total_reflection, inner->point, window.id);
+    ray = {inner->point, emerged};
+    return std::nullopt;
+  };
   // The mirror that reflected the ray last (its surface holds the ray's origin).
   bool last_primary = false, last_secondary = false;
   // The focal surface: the first intersection along the ray (sets `failed`).
   const auto focal_hit = [&]() -> std::optional<SurfaceHit> {
     const auto &fs = model.focal_surface;
+    const double vertex_z = fs.asphere ? fs.asphere->vertex_z : fs.plane_z;
+    const Vec3 pivot{0.0, 0.0, vertex_z};
+    const auto to_local = [&](const Vec3 &p) {
+      return fs.pose.enabled ? pivot + fs.pose.inverse_rotate(p - pivot - fs.pose.translation) : p;
+    };
+    const Ray local{to_local(ray.origin),
+                    fs.pose.enabled ? fs.pose.inverse_rotate(ray.direction) : ray.direction};
+    std::optional<SurfaceHit> hit;
     if (fs.asphere) {
-      if (!fs.asphere->may_meet(ray, kMinDistanceM))
+      if (!fs.asphere->may_meet(local, kMinDistanceM))
         return std::nullopt;
-      return fs.asphere->intersect(ray, kMinDistanceM, [](const Vec3 &) { return true; }, failed);
-    }
-    if (ray.direction.z != 0.0) {
-      const double t = (fs.plane_z - ray.origin.z) / ray.direction.z;
+      hit = fs.asphere->intersect(local, kMinDistanceM, [](const Vec3 &) { return true; }, failed);
+    } else if (local.direction.z != 0.0) {
+      const double t = (fs.plane_z - local.origin.z) / local.direction.z;
       if (t > kMinDistanceM)
-        return SurfaceHit{t, ray.at(t), Vec3{0.0, 0.0, 1.0}, fs.id};
+        hit = SurfaceHit{t, local.at(t), Vec3{0.0, 0.0, 1.0}, fs.id};
     }
-    return std::nullopt;
+    if (hit && fs.pose.enabled) {
+      hit->point = pivot + fs.pose.translation + fs.pose.rotate(hit->point - pivot);
+      hit->normal = fs.pose.rotate(hit->normal);
+    }
+    return hit;
   };
 
   for (;;) {
@@ -310,6 +605,8 @@ struct TraceOptions {
     // (see Asphere::single_crossing): the ray starts on it and meets it nowhere else.
     if (!direct) {
       const bool skip_primary = last_primary && model.primary.asphere &&
+                                !model.primary.pose.enabled &&
+                                !model.primary.segment_grid.has_poses() &&
                                 model.primary.asphere->single_crossing(ray.direction);
       if (!skip_primary) {
         m1 = intersect_mirror(model.primary, ray, failed, true);
@@ -319,6 +616,8 @@ struct TraceOptions {
       if (!classify_losses && !from_below && leg == Leg::incoming && !m1)
         return finish(Status::missed_primary, ray.origin, kNoSurface);
       const bool skip_secondary = last_secondary && model.secondary && model.secondary->asphere &&
+                                  !model.secondary->pose.enabled &&
+                                  !model.secondary->segment_grid.has_poses() &&
                                   model.secondary->asphere->single_crossing(ray.direction);
       if (model.secondary && !skip_secondary &&
           (leg != Leg::incoming || model.secondary_blocks_incoming || from_below)) {
@@ -356,8 +655,16 @@ struct TraceOptions {
       next = Next::focal;
     }
     std::uint32_t obscurer_id = kNoSurface;
+    double obscurer_t_max = t_best;
+    // On the final leg, obstructions behind the window are tested after the ray is refracted.
+    if (leg == final_leg && focal && model.camera_window) {
+      const auto outer = intersect_window_surface(*model.camera_window, ray, false, kMinDistanceM);
+      if (outer && outer->t < focal->t &&
+          std::hypot(outer->point.x, outer->point.y) <= model.camera_window->outer_radius)
+        obscurer_t_max = std::min(obscurer_t_max, outer->t);
+    }
     const auto obscurers_on = [&](Leg l) {
-      if (const auto b = model.obscurers.nearest(ray, l, t_best)) {
+      if (const auto b = model.obscurers.nearest(ray, l, std::min(obscurer_t_max, t_best))) {
         t_best = b->t;
         obscurer_id = b->id;
         next = Next::obscurer;
@@ -397,7 +704,7 @@ struct TraceOptions {
         return finish(Status::blocked, m.hit.point, m.hit.id);
       if (reflections >= kMaxReflections)
         return finish(Status::bounce_limit, m.hit.point, m.hit.id);
-      const bool angles = incidence_angles || angle_matters(model.primary);
+      const bool angles = incidence_angles || angle_matters(model.primary, m);
       const double incidence = angles ? incidence_deg(ray.direction, m.hit.normal) : 0.0;
       if (first && angles)
         out.primary_incidence_deg = incidence;
@@ -426,7 +733,7 @@ struct TraceOptions {
         return finish(Status::blocked, m.hit.point, m.hit.id);
       if (reflections >= kMaxReflections)
         return finish(Status::bounce_limit, m.hit.point, m.hit.id);
-      const bool angles = incidence_angles || angle_matters(*model.secondary);
+      const bool angles = incidence_angles || angle_matters(*model.secondary, m);
       const double incidence = angles ? incidence_deg(ray.direction, m.hit.normal) : 0.0;
       if (first && angles)
         out.secondary_incidence_deg = incidence;
@@ -443,9 +750,25 @@ struct TraceOptions {
     }
     case Next::focal: {
       const auto &fs = model.focal_surface;
-      path += focal->t;
       if (leg != final_leg && !fs.asphere)
         return finish(Status::direct_focal, focal->point, fs.id);
+      if (leg == final_leg && model.camera_window) {
+        // The window lies between the last mirror and the focal surface. The focal surface
+        // is then met again on the photon's refracted ray (the nearest obscurer before the
+        // window was already taken above).
+        if (auto lost = through_window(focal->t))
+          return *lost;
+        focal = focal_hit();
+        if (failed)
+          return finish(Status::numerical_failure, ray.origin, kNoSurface);
+        if (!focal)
+          return finish(Status::missed_focal_surface, ray.origin, kNoSurface);
+        if (const auto b = model.obscurers.nearest(ray, leg, focal->t)) {
+          path += b->t;
+          return finish(Status::blocked, ray.at(b->t), b->id);
+        }
+      }
+      path += focal->t;
       if (incidence_angles)
         out.focal_incidence_deg = incidence_deg(ray.direction, focal->normal);
       return finish(Status::detected, focal->point, fs.id);
