@@ -1,12 +1,12 @@
-#include "obdeect/shower/run.hpp"
-#include "obdeect/stream/constants.hpp"
-#include "obdeect/stream/random.hpp"
-#include "obdeect/stream/stages.hpp"
-
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
+
+#include "obdeect/shower/run.hpp"
+#include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/random.hpp"
+#include "obdeect/stream/stages.hpp"
 
 #include <algorithm>
 #include <array>

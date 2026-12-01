@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
 project(obdeect_shower LANGUAGES CXX)
 
+if(NOT DEFINED OBDEECT_SHARED_CMAKE_DIR)
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/ObdeectCommon.cmake)
+    set(OBDEECT_SHARED_CMAKE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake)
+  else()
+    set(OBDEECT_SHARED_CMAKE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shared-cmake)
+  endif()
+endif()
+
 option(OBDEECT_SHOWER_BUILD_TESTING "Build the C++ tests" ON)
 if(DEFINED SKBUILD_PLATLIB_DIR)
   set(OBDEECT_SHOWER_BUILD_PYTHON_API_DEFAULT ON)

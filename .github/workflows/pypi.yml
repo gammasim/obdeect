@@ -81,7 +81,7 @@ jobs:
           python -m pip install --upgrade build
           # The shared CMake modules live at the repository root: each component sdist carries
           # a copy (shared-cmake/), as the stream sources are bundled below.
-          for component in stream propagation sources ray_tracing; do
+          for component in stream propagation sources ray_tracing shower; do
             cp -R cmake "src/${component}/shared-cmake"
           done
           python -m build --sdist --outdir dist src/stream

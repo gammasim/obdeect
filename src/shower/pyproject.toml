@@ -34,6 +34,7 @@ sdist.include = [
   "python/**",
   "models/**",
   "README.md",
+  "shared-cmake/**",
   "stream-src/**",
   "propagation-profile/**",
 ]
