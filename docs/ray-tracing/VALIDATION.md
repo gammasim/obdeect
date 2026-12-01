@@ -1,5 +1,9 @@
 # Validation
 
+Built-in star and point-source launch times use the optical model group index.
+For air this changes absolute times by roughly 0.03 ns over a 30 m start path;
+arrival times are independent of the chosen start plane.
+
 Checks run in three levels:
 
 1. **Kernels** (`cpp/tests`): random numbers (Philox known answers), tables, apertures, facet

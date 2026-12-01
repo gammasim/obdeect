@@ -139,6 +139,8 @@ void bounds_exact_and_errors() {
   CHECK_NEAR(response_bound(m, 350.0), 0.85, 1e-11);
   CHECK_NEAR(response_bound(m, 100.0), 0.9, 1e-11);
   CHECK_NEAR(response_bound(m, 900.0), 0.7, 1e-11);
+  m.primary.facets[0].optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.98}};
+  CHECK_NEAR(response_bound(m, 400.0), 0.98, 1e-11);
   // A transmission whose maximum is unknown is rejected.
   for (const auto &t : {TelescopeTransmission{1.0, -1.0, 0.1, 2.0, 1.0},
                         TelescopeTransmission{1.0, 1.0, 0.0, 2.0, 1.0},

@@ -2,16 +2,16 @@
 
 ## Scope
 
-`obdeect` is one project with five components, released together under one version
+`obdeect` is one project with six components, released together under one version
 (tags `vX.Y.Z`). Each component is a portable C++20 core with a thin Python interface:
 
 - `src/stream`: photon-stream format, EventIO to and from CORSIKA and sim_telarray.
 - `src/propagation`: photon propagation through the atmosphere.
+- `src/shower`: simulation of Cherenkov light from gamma-ray air showers.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
 - `src/camera`: camera response, electronics, local and array triggers, readout (development).
 
-Air-shower generation is out of scope.
 Read the relevant code and tests first. Use the component pages under `docs/<component>/`
 for architecture and science changes.
 
@@ -28,9 +28,9 @@ Per component `src/<c>/`:
 Documentation: the Sphinx sources of all components are the root `docs/` tree (one folder per
 component, plus `docs/user-guide/`); there are no per-component docs folders.
 
-Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.ray_tracing`, `.camera`.
-Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-ray-tracing`,
-`obdeect-camera`.
+Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.shower`, `.ray_tracing`, `.camera`.
+Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-shower`,
+`obdeect-ray-tracing`, `obdeect-camera`.
 `pip install obdeect` installs all. CLI: `obdeect <component> <command>`.
 Root `docs/changes/` is the Towncrier input for all components.
 
@@ -104,11 +104,11 @@ Root `docs/changes/` is the Towncrier input for all components.
 Run from the repository root. One combined build covers all components:
 
 ```bash
-# The root pyproject has no dev extra. Editable installs of the five components (-C
+# The root pyproject has no dev extra. Editable installs of the six components (-C
 # editable.rebuild=true rebuilds the C++ on import), then the dev tools:
 python -m pip install "scikit-build-core>=0.11" "setuptools-scm>=8" "nanobind>=3.1"
 python -m pip install --no-build-isolation -C editable.rebuild=true \
-  -e src/stream -e src/propagation -e src/sources -e "src/ray_tracing[plot]" -e src/camera
+  -e src/stream -e src/propagation -e src/sources -e src/shower -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
 cmake -S . -B build
 cmake --build build

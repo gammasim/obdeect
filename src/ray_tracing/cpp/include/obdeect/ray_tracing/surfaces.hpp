@@ -1,5 +1,6 @@
 #pragma once
 
+#include "obdeect/ray_tracing/optical_properties.hpp"
 #include "obdeect/ray_tracing/vec.hpp"
 
 #include <algorithm>
@@ -55,6 +56,93 @@ struct SurfaceHit {
   std::uint32_t id{};
 };
 
+struct AlwaysStableFootprint {
+  [[nodiscard]] int operator()(double, double) const { return 1; }
+};
+
+// Rotation and translation of a rigid part in the telescope frame. Rotations
+// use the active XYZ convention: Rz * Ry * Rx.
+struct RigidPose {
+  Vec3 translation{};
+  std::array<double, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  bool enabled{};
+
+  [[nodiscard]] Vec3 rotate(const Vec3 &v) const {
+    return {rotation[0] * v.x + rotation[1] * v.y + rotation[2] * v.z,
+            rotation[3] * v.x + rotation[4] * v.y + rotation[5] * v.z,
+            rotation[6] * v.x + rotation[7] * v.y + rotation[8] * v.z};
+  }
+  [[nodiscard]] Vec3 inverse_rotate(const Vec3 &v) const {
+    return {rotation[0] * v.x + rotation[3] * v.y + rotation[6] * v.z,
+            rotation[1] * v.x + rotation[4] * v.y + rotation[7] * v.z,
+            rotation[2] * v.x + rotation[5] * v.y + rotation[8] * v.z};
+  }
+};
+
+// Bicubic residual height map with clamped values outside its tabulated x-y domain.
+struct BicubicHeightMap {
+  std::vector<double> x_m, y_m, values_m; // Row-major y then x.
+
+  [[nodiscard]] std::array<double, 3> sample(double x, double y) const {
+    const auto location = [](const std::vector<double> &axis, double value) {
+      const double clamped = std::clamp(value, axis.front(), axis.back());
+      const auto upper = std::upper_bound(axis.begin(), axis.end(), clamped);
+      const std::size_t i =
+          std::min(axis.size() - 2, static_cast<std::size_t>(upper - axis.begin() - 1));
+      return std::array<double, 3>{static_cast<double>(i),
+                                   (clamped - axis[i]) / (axis[i + 1] - axis[i]),
+                                   value == clamped ? 1.0 : 0.0};
+    };
+    const auto ix = location(x_m, x), iy = location(y_m, y);
+    const auto at = [&](std::size_t row, std::size_t col) {
+      return values_m[row * x_m.size() + col];
+    };
+    const auto cubic = [](double p0, double p1, double p2, double p3, double t) {
+      return p1 +
+             0.5 * t *
+                 (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+    };
+    const auto cubic_derivative = [](double p0, double p1, double p2, double p3, double t) {
+      return 0.5 * (p2 - p0 + 2 * t * (2 * p0 - 5 * p1 + 4 * p2 - p3) +
+                    3 * t * t * (3 * (p1 - p2) + p3 - p0));
+    };
+    const auto clamp_index = [](long i, std::size_t n) {
+      return static_cast<std::size_t>(std::clamp(i, 0L, static_cast<long>(n) - 1));
+    };
+    const std::size_t cx = static_cast<std::size_t>(ix[0]), cy = static_cast<std::size_t>(iy[0]);
+    std::array<double, 4> rows{}, rows_dx{};
+    for (long j = -1; j <= 2; ++j) {
+      const long row_index = static_cast<long>(cy) + j;
+      const std::size_t row = clamp_index(row_index, y_m.size());
+      const std::size_t row_next = clamp_index(row_index < 0 ? 1 : row_index + 1, y_m.size());
+      const std::size_t row_previous = row_index >= static_cast<long>(y_m.size())
+                                           ? y_m.size() - 2
+                                           : clamp_index(row_index, y_m.size());
+      const auto extrapolated_at = [&](std::size_t col) {
+        if (row_index < 0)
+          return 2.0 * at(row, col) - at(row_next, col);
+        if (row_index >= static_cast<long>(y_m.size()))
+          return 2.0 * at(row, col) - at(row_previous, col);
+        return at(row, col);
+      };
+      const double p0 =
+          cx == 0 ? 2.0 * extrapolated_at(0) - extrapolated_at(1) : extrapolated_at(cx - 1);
+      const double p1 = extrapolated_at(cx), p2 = extrapolated_at(cx + 1);
+      const double p3 = cx + 2 >= x_m.size() ? 2.0 * extrapolated_at(x_m.size() - 1) -
+                                                   extrapolated_at(x_m.size() - 2)
+                                             : extrapolated_at(cx + 2);
+      const std::size_t out = static_cast<std::size_t>(j + 1);
+      rows[out] = cubic(p0, p1, p2, p3, ix[1]);
+      rows_dx[out] = cubic_derivative(p0, p1, p2, p3, ix[1]) / (x_m[cx + 1] - x_m[cx]);
+    }
+    const double value = cubic(rows[0], rows[1], rows[2], rows[3], iy[1]);
+    const double dx = cubic(rows_dx[0], rows_dx[1], rows_dx[2], rows_dx[3], iy[1]);
+    const double dy =
+        cubic_derivative(rows[0], rows[1], rows[2], rows[3], iy[1]) / (y_m[cy + 1] - y_m[cy]);
+    return {value, dx * ix[2], dy * iy[2]};
+  }
+};
+
 // A spherical (or flat, radius 0) mirror facet. `centre` is the vertex on the
 // optical surface, `normal` points from the vertex towards the centre of
 // curvature, and (u, v) span the aperture plane.
@@ -65,6 +153,9 @@ struct Facet {
   double half_width{};
   double radius{}; // Radius of curvature; 0 for a flat facet.
   Aperture shape{Aperture::circle};
+  std::array<double, 8> figure_error_m{};
+  std::optional<BicubicHeightMap> residual_map{};
+  ElementOptics optics{};
   // Radius of the circle around the vertex that encloses the aperture, and the
   // sag of the cap at that radius. reach == 0 (unset) disables the plane pre-test.
   double reach{}, sag{};
@@ -74,29 +165,228 @@ struct Facet {
     sag = radius > 0.0 ? radius - std::sqrt(std::max(0.0, radius * radius - reach * reach)) : 0.0;
   }
 
+  // Figure-error sag and its local derivatives at a point relative to the vertex.
+  // The aperture radius is the normalization radius; coefficients are surface heights [m].
+  [[nodiscard]] std::array<double, 3> figure_error(const Vec3 &offset) const {
+    const double x = dot(offset, u) / half_width, y = dot(offset, v) / half_width;
+    const double r2 = x * x + y * y;
+    const double r4 = r2 * r2;
+    const std::array<double, 8> z{std::sqrt(3.0) * (2.0 * r2 - 1.0),
+                                  std::sqrt(6.0) * 2.0 * x * y,
+                                  std::sqrt(6.0) * (x * x - y * y),
+                                  std::sqrt(8.0) * (3.0 * r2 - 2.0) * y,
+                                  std::sqrt(8.0) * (3.0 * r2 - 2.0) * x,
+                                  std::sqrt(8.0) * (3.0 * x * x * y - y * y * y),
+                                  std::sqrt(8.0) * (x * x * x - 3.0 * x * y * y),
+                                  std::sqrt(5.0) * (6.0 * r4 - 6.0 * r2 + 1.0)};
+    const std::array<double, 8> zx{std::sqrt(3.0) * 4.0 * x,
+                                   std::sqrt(6.0) * 2.0 * y,
+                                   std::sqrt(6.0) * 2.0 * x,
+                                   std::sqrt(8.0) * 6.0 * x * y,
+                                   std::sqrt(8.0) * (9.0 * x * x + 3.0 * y * y - 2.0),
+                                   std::sqrt(8.0) * 6.0 * x * y,
+                                   std::sqrt(8.0) * 3.0 * (x * x - y * y),
+                                   std::sqrt(5.0) * (24.0 * r2 - 12.0) * x};
+    const std::array<double, 8> zy{
+        std::sqrt(3.0) * 4.0 * y,      std::sqrt(6.0) * 2.0 * x,
+        -std::sqrt(6.0) * 2.0 * y,     std::sqrt(8.0) * (3.0 * x * x + 9.0 * y * y - 2.0),
+        std::sqrt(8.0) * 6.0 * x * y,  std::sqrt(8.0) * 3.0 * (x * x - y * y),
+        -std::sqrt(8.0) * 6.0 * x * y, std::sqrt(5.0) * (24.0 * r2 - 12.0) * y};
+    std::array<double, 3> result{};
+    for (std::size_t i = 0; i < figure_error_m.size(); ++i) {
+      result[0] += figure_error_m[i] * z[i];
+      result[1] += figure_error_m[i] * zx[i] / half_width;
+      result[2] += figure_error_m[i] * zy[i] / half_width;
+    }
+    if (residual_map) {
+      const auto map = residual_map->sample(dot(offset, u), dot(offset, v));
+      for (std::size_t i = 0; i < result.size(); ++i)
+        result[i] += map[i];
+    }
+    return result;
+  }
+
+  [[nodiscard]] bool has_figure_error() const {
+    return residual_map.has_value() || std::any_of(figure_error_m.begin(), figure_error_m.end(),
+                                                   [](double value) { return value != 0.0; });
+  }
+
+  [[nodiscard]] double figure_error_bound() const {
+    // Bound each polynomial on the aperture's enclosing circle, including square corners.
+    const double s = circumradius(shape, half_width) / half_width;
+    const double r2 = 2.0 * s * s, r4 = r2 * r2;
+    const std::array<double, 8> bounds{std::sqrt(3.0) * (2.0 * r2 + 1.0),
+                                       std::sqrt(6.0) * r2,
+                                       std::sqrt(6.0) * r2,
+                                       std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                       std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                       std::sqrt(8.0) * (4.0 * s * s * s),
+                                       std::sqrt(8.0) * (4.0 * s * s * s),
+                                       std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+    double bound = 0.0;
+    for (std::size_t i = 0; i < bounds.size(); ++i)
+      bound += std::abs(figure_error_m[i]) * bounds[i];
+    if (residual_map)
+      for (const double value : residual_map->values_m)
+        bound += 4.0 * std::abs(value); // Conservative Catmull-Rom overshoot envelope.
+    return bound;
+  }
+
+  [[nodiscard]] double figure_error_slope_bound() const {
+    const double s = circumradius(shape, half_width) / half_width;
+    const std::array<double, 8> bounds{4.0 * std::sqrt(3.0) * s,
+                                       2.0 * std::sqrt(6.0) * s,
+                                       2.0 * std::sqrt(6.0) * s,
+                                       std::sqrt(8.0) * (12.0 * s * s + 2.0),
+                                       std::sqrt(8.0) * (12.0 * s * s + 2.0),
+                                       6.0 * std::sqrt(8.0) * s * s,
+                                       6.0 * std::sqrt(8.0) * s * s,
+                                       std::sqrt(5.0) * (24.0 * s * s * s + 12.0 * s)};
+    double bound = 0.0;
+    for (std::size_t i = 0; i < bounds.size(); ++i)
+      bound += std::abs(figure_error_m[i]) * bounds[i] / half_width;
+    if (residual_map) {
+      const auto &map = *residual_map;
+      double maximum = 0.0, min_dx = std::numeric_limits<double>::infinity(),
+             min_dy = std::numeric_limits<double>::infinity();
+      for (const double value : map.values_m)
+        maximum = std::max(maximum, std::abs(value));
+      for (std::size_t i = 1; i < map.x_m.size(); ++i)
+        min_dx = std::min(min_dx, map.x_m[i] - map.x_m[i - 1]);
+      for (std::size_t i = 1; i < map.y_m.size(); ++i)
+        min_dy = std::min(min_dy, map.y_m[i] - map.y_m[i - 1]);
+      // Catmull-Rom value and derivative weights, including the linear edge
+      // extrapolation used by BicubicHeightMap, are bounded by these constants.
+      bound += 128.0 * maximum * std::hypot(1.0 / min_dx, 1.0 / min_dy);
+    }
+    return bound;
+  }
+
+  template <bool AnySide>
+  [[nodiscard]] std::optional<SurfaceHit>
+  refine_figure_error(const Ray &ray, double t_min, double initial_t, bool &unresolved) const {
+    const Vec3 initial_point = ray.at(initial_t);
+    double allowed_shift = std::numeric_limits<double>::infinity();
+    {
+      const Vec3 base_normal =
+          radius > 0.0 ? (centre + normal * radius - initial_point) * (1.0 / radius) : normal;
+      const double incidence = std::abs(dot(ray.direction, base_normal));
+      if (incidence <= 1e-12) {
+        unresolved = true;
+        return std::nullopt;
+      }
+      const double transverse_speed = std::hypot(dot(ray.direction, u), dot(ray.direction, v));
+      allowed_shift = 2.0 * figure_error_bound() / incidence + 1e-10;
+      const Vec3 local = initial_point - centre;
+      const double aperture_reach = reach > 0.0 ? reach : circumradius(shape, half_width);
+      if (std::hypot(dot(local, u), dot(local, v)) > aperture_reach + allowed_shift)
+        return std::nullopt;
+      if ((transverse_speed > 0.0 &&
+           figure_error_slope_bound() * transverse_speed >= 0.25 * incidence) ||
+          (radius > 0.0 && allowed_shift / radius >= 0.25 * incidence)) {
+        unresolved = true;
+        return std::nullopt;
+      }
+    }
+    double t = initial_t;
+    Vec3 point{};
+    Vec3 surface_gradient{};
+    bool converged = false;
+    for (int iteration = 0; iteration < 12; ++iteration) {
+      point = ray.at(t);
+      const Vec3 offset = point - centre;
+      const double x = dot(offset, u), y = dot(offset, v), r = std::hypot(x, y);
+      const double radicand = radius * radius - r * r;
+      if (radius > 0.0 && !(radicand > 0.0)) {
+        unresolved = true;
+        return std::nullopt;
+      }
+      const double base_sag = radius > 0.0 ? radius - std::sqrt(radicand) : 0.0;
+      const double base_slope_over_r = radius > 0.0 ? 1.0 / std::sqrt(radicand) : 0.0;
+      const auto error = figure_error(offset);
+      const double residual = dot(offset, normal) - base_sag - error[0];
+      surface_gradient =
+          normal - u * (base_slope_over_r * x + error[1]) - v * (base_slope_over_r * y + error[2]);
+      const double derivative = dot(ray.direction, surface_gradient);
+      if (std::abs(residual) <= 1e-13) {
+        converged = true;
+        break;
+      }
+      if (derivative == 0.0 || !std::isfinite(derivative)) {
+        unresolved = true;
+        return std::nullopt;
+      }
+      t -= residual / derivative;
+      if (!(t > t_min) || !std::isfinite(t)) {
+        unresolved = true;
+        return std::nullopt;
+      }
+    }
+    if (!converged) {
+      unresolved = true;
+      return std::nullopt;
+    }
+    if (std::abs(t - initial_t) > allowed_shift) {
+      unresolved = true;
+      return std::nullopt;
+    }
+    point = ray.at(t);
+    const Vec3 offset = point - centre;
+    if (!inside_aperture(shape, half_width, dot(offset, u), dot(offset, v)))
+      return std::nullopt;
+    const Vec3 hit_normal = normalized(surface_gradient);
+    if (!AnySide && dot(ray.direction, hit_normal) >= 0.0)
+      return std::nullopt;
+    return SurfaceHit{t, point, hit_normal, id};
+  }
+
   // The hit on the reflecting (front) side only: back-face crossings are not mirror hits.
   [[nodiscard]] std::optional<SurfaceHit> intersect(const Ray &ray, double t_min) const {
-    return intersect_sides<false>(ray, t_min);
+    return intersect_sides<false>(ray, t_min, nullptr);
+  }
+
+  [[nodiscard]] std::optional<SurfaceHit> intersect(const Ray &ray, double t_min,
+                                                    bool &unresolved) const {
+    return intersect_sides<false>(ray, t_min, &unresolved);
   }
 
   // The nearest hit on either side (a ray from below meets the back face too). The
   // normal of the hit is the facet normal (flat) or the normal on the concave cap, which
   // points to the reflecting side in both cases.
   [[nodiscard]] std::optional<SurfaceHit> intersect_any_side(const Ray &ray, double t_min) const {
-    return intersect_sides<true>(ray, t_min);
+    return intersect_sides<true>(ray, t_min, nullptr);
+  }
+
+  [[nodiscard]] std::optional<SurfaceHit> intersect_any_side(const Ray &ray, double t_min,
+                                                             bool &unresolved) const {
+    return intersect_sides<true>(ray, t_min, &unresolved);
   }
 
   template <bool AnySide>
-  [[nodiscard]] std::optional<SurfaceHit> intersect_sides(const Ray &ray, double t_min) const {
+  [[nodiscard]] std::optional<SurfaceHit> intersect_sides(const Ray &ray, double t_min,
+                                                          bool *unresolved) const {
+    if (unresolved)
+      *unresolved = false;
     if (radius == 0.0) {
       const double denominator = dot(ray.direction, normal);
       // Parallel, or reaching the back face (rejected unless both sides count).
-      if (AnySide ? denominator == 0.0 : denominator >= 0.0)
+      if (AnySide ? denominator == 0.0 : denominator >= 0.0) {
+        if (has_figure_error() && unresolved &&
+            std::abs(dot(centre - ray.origin, normal)) <= figure_error_bound())
+          *unresolved = true;
         return std::nullopt;
+      }
       const double t = dot(centre - ray.origin, normal) / denominator;
       if (!(t > t_min))
         return std::nullopt;
       const Vec3 p = ray.at(t), offset = p - centre;
+      if (has_figure_error()) {
+        bool failed = false;
+        auto hit = refine_figure_error<AnySide>(ray, t_min, t, failed);
+        if (unresolved)
+          *unresolved = failed;
+        return hit;
+      }
       if (!inside_aperture(shape, half_width, dot(offset, u), dot(offset, v)))
         return std::nullopt;
       return SurfaceHit{t, p, normal, id};
@@ -113,8 +403,10 @@ struct Facet {
         const double tq = dot(centre - ray.origin, normal) / dn;
         const Vec3 q = ray.origin + ray.direction * tq - centre;
         const double along = dot(q, normal);
+        const double figure = figure_error_bound();
         const double limit =
-            reach + sag * std::sqrt(std::max(0.0, 1.0 - dn * dn)) / std::abs(dn) + 1e-9;
+            reach + (sag + figure) * std::sqrt(std::max(0.0, 1.0 - dn * dn)) / std::abs(dn) +
+            figure + 1e-9;
         if (dot(q, q) - along * along > limit * limit)
           return std::nullopt;
       }
@@ -123,8 +415,16 @@ struct Facet {
     const Vec3 oc = ray.origin - sphere;
     const double b = dot(oc, ray.direction);
     const double discriminant = b * b - (dot(oc, oc) - radius * radius);
-    if (discriminant < 0.0)
+    if (discriminant < 0.0) {
+      if (has_figure_error()) {
+        // The nominal sphere has no crossing, so its roots cannot bound roots
+        // introduced by the height perturbation. A miss farther than the maximum
+        // normal displacement is proven; closer approaches are unresolved.
+        if (unresolved && std::sqrt(-discriminant) <= figure_error_bound())
+          *unresolved = true;
+      }
       return std::nullopt;
+    }
     const double root = std::sqrt(discriminant);
     for (const double t : {-b - root, -b + root}) {
       if (!(t > t_min))
@@ -133,11 +433,24 @@ struct Facet {
       const Vec3 inward = (sphere - p) * (1.0 / radius);
       // Only the concave cap around the vertex reflects, and only from its
       // front; back-face crossings are not mirror hits (unless AnySide).
-      if (dot(inward, normal) <= 0.0 || (!AnySide && dot(ray.direction, inward) >= 0.0))
+      if (dot(inward, normal) <= 0.0 ||
+          (!AnySide && !has_figure_error() && dot(ray.direction, inward) >= 0.0))
         continue;
+      if (has_figure_error()) {
+        bool failed = false;
+        if (auto hit = refine_figure_error<AnySide>(ray, t_min, t, failed))
+          return hit;
+        if (failed) {
+          if (unresolved)
+            *unresolved = true;
+          return std::nullopt;
+        }
+        continue;
+      }
       const Vec3 offset = p - centre;
-      if (inside_aperture(shape, half_width, dot(offset, u), dot(offset, v)))
+      if (inside_aperture(shape, half_width, dot(offset, u), dot(offset, v))) {
         return SurfaceHit{t, p, inward, id};
+      }
     }
     return std::nullopt;
   }
@@ -169,15 +482,16 @@ public:
       const double r = circumradius(f.shape, f.half_width);
       // The footprint lies within r of the centre in the plane perpendicular to the (unit)
       // normal: its height along z is at most r sqrt(1 - n_z^2). The cap adds its sag.
-      const double height =
-          r * std::sqrt(std::max(0.0, 1.0 - f.normal.z * f.normal.z)) + cap_sag(f.radius, r);
+      const double height = r * std::sqrt(std::max(0.0, 1.0 - f.normal.z * f.normal.z)) +
+                            cap_sag(f.radius, r) + f.figure_error_bound();
       z_low_ = std::min(z_low_, f.centre.z - height);
       z_high_ = std::max(z_high_, f.centre.z + height);
       diameters.push_back(2.0 * r);
-      x0_ = std::min(x0_, f.centre.x - r);
-      y0_ = std::min(y0_, f.centre.y - r);
-      x1 = std::max(x1, f.centre.x + r);
-      y1 = std::max(y1, f.centre.y + r);
+      const double margin = f.figure_error_bound();
+      x0_ = std::min(x0_, f.centre.x - r - margin);
+      y0_ = std::min(y0_, f.centre.y - r - margin);
+      x1 = std::max(x1, f.centre.x + r + margin);
+      y1 = std::max(y1, f.centre.y + r + margin);
     }
     // The median rather than the smallest facet: one tiny facet must not make the grid huge.
     const auto middle = diameters.begin() + static_cast<std::ptrdiff_t>(diameters.size() / 2);
@@ -411,6 +725,15 @@ struct Asphere {
   template <class Accept>
   [[nodiscard]] std::optional<SurfaceHit> intersect(const Ray &ray, double t_min, Accept accept,
                                                     bool &failed) const {
+    return intersect(ray, t_min, accept, failed,
+                     [](const Vec3 &) { return std::array<double, 4>{}; });
+  }
+
+  template <class Accept, class FigureError, class StableFootprint = AlwaysStableFootprint>
+  [[nodiscard]] std::optional<SurfaceHit>
+  intersect(const Ray &ray, double t_min, Accept accept, bool &failed, FigureError figure_error,
+            bool perturbed_surface = false, double figure_error_bound = 0.0,
+            double figure_error_slope_bound = 0.0, StableFootprint stable_footprint = {}) const {
     failed = false;
     // Work from a point near the vertex plane: distant sources otherwise
     // lose precision in every residual.
@@ -423,10 +746,14 @@ struct Asphere {
     const double inner2 = std::isnan(inner_radius2) ? inner_radius * inner_radius : inner_radius2;
     const double outer2 = std::isnan(outer_radius2) ? outer_radius * outer_radius : outer_radius2;
     // Residual and derivative at the point p = local.at(t) with rr = p.x^2 + p.y^2.
-    const auto residual_at = [&](const Vec3 &p, double rr) { return p.z - sag_q(rr * inv_s2); };
+    const auto residual_at = [&](const Vec3 &p, double rr) {
+      return p.z - sag_q(rr * inv_s2) - figure_error(p)[0];
+    };
     const auto derivative_at = [&](const Vec3 &p, double rr) {
       const Vec3 &d = local.direction;
-      return d.z - slope_over_r_q(rr * inv_s2) * (p.x * d.x + p.y * d.y);
+      const auto error = figure_error(p);
+      return d.z - slope_over_r_q(rr * inv_s2) * (p.x * d.x + p.y * d.y) - error[1] * d.x -
+             error[2] * d.y - error[3] * d.z;
     };
     const auto residual = [&](double t) {
       const Vec3 p = local.at(t);
@@ -443,7 +770,10 @@ struct Asphere {
         return std::nullopt;
       if (root.rr < inner2 || root.rr > outer2 || !accept(root.p))
         return std::nullopt;
-      return SurfaceHit{root.t + shift, root.p, normal_from_q(root.p, root.rr * inv_s2), id};
+      const auto error = figure_error(root.p);
+      const Vec3 normal =
+          normal_from_q(root.p, root.rr * inv_s2) - Vec3{error[1], error[2], error[3]};
+      return SurfaceHit{root.t + shift, root.p, normalized(normal), id};
     };
     const auto root_at = [&](double t) {
       const Vec3 p = local.at(t);
@@ -486,13 +816,107 @@ struct Asphere {
       return std::nullopt;
     }
 
+    if (perturbed_surface) {
+      const double transverse = std::sqrt(a2);
+      const double minimum_derivative = std::abs(d.z) - max_slope * transverse;
+      if (!(minimum_derivative > 0.0) || !std::isfinite(figure_error_bound) ||
+          !std::isfinite(figure_error_slope_bound)) {
+        failed = true;
+        return std::nullopt;
+      }
+      const auto base_residual = [&](double t) {
+        const Vec3 p = local.at(t);
+        return p.z - sag_q((p.x * p.x + p.y * p.y) * inv_s2);
+      };
+      double nominal_root{};
+      if (std::isfinite(hi)) {
+        double a = lo, b = hi, ga = base_residual(a), gb = base_residual(b);
+        if (!std::isfinite(ga) || !std::isfinite(gb)) {
+          failed = true;
+          return std::nullopt;
+        }
+        if (ga != 0.0 && gb != 0.0 && (ga < 0.0) == (gb < 0.0)) {
+          if (std::min(std::abs(ga), std::abs(gb)) > figure_error_bound)
+            return std::nullopt;
+          failed = true;
+          return std::nullopt;
+        }
+        for (int iteration = 0; iteration < 200 && b - a > 1e-13 * std::max(1.0, std::abs(b));
+             ++iteration) {
+          const double mid = 0.5 * (a + b), gm = base_residual(mid);
+          if (!std::isfinite(gm)) {
+            failed = true;
+            return std::nullopt;
+          }
+          if (gm == 0.0) {
+            a = b = mid;
+            break;
+          }
+          if ((gm < 0.0) == (ga < 0.0)) {
+            a = mid;
+            ga = gm;
+          } else {
+            b = mid;
+          }
+        }
+        nominal_root = 0.5 * (a + b);
+      } else {
+        if (transverse != 0.0 || d.z == 0.0) {
+          failed = true;
+          return std::nullopt;
+        }
+        nominal_root = lo - base_residual(lo) / d.z;
+      }
+      const double radius =
+          figure_error_bound / minimum_derivative +
+          64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(nominal_root));
+      const double root_lo = std::max(lo, nominal_root - radius);
+      const double root_hi = std::min(hi, nominal_root + radius);
+      if (!(root_hi >= root_lo))
+        return std::nullopt;
+      const int footprint = stable_footprint(root_lo + shift, root_hi + shift);
+      if (footprint == 0)
+        return std::nullopt;
+      if (footprint < 0 ||
+          figure_error_slope_bound * std::sqrt(dot(d, d)) >= 0.25 * minimum_derivative) {
+        failed = true;
+        return std::nullopt;
+      }
+      double a = root_lo, b = root_hi, ga = residual(a), gb = residual(b);
+      if (!std::isfinite(ga) || !std::isfinite(gb)) {
+        failed = true;
+        return std::nullopt;
+      }
+      if (ga != 0.0 && gb != 0.0 && (ga < 0.0) == (gb < 0.0))
+        return std::nullopt;
+      for (int iteration = 0; iteration < 200 && b - a > 1e-13 * std::max(1.0, std::abs(b));
+           ++iteration) {
+        const double mid = 0.5 * (a + b), gm = residual(mid);
+        if (!std::isfinite(gm)) {
+          failed = true;
+          return std::nullopt;
+        }
+        if (gm == 0.0) {
+          a = b = mid;
+          break;
+        }
+        if ((gm < 0.0) == (ga < 0.0)) {
+          a = mid;
+          ga = gm;
+        } else {
+          b = mid;
+        }
+      }
+      return accept_root(root_at(0.5 * (a + b)));
+    }
+
     // Along the ray the residual is g(t) = p_z(t) - sag(r(t)), with derivative
     // g'(t) = d_z - slope(r) (p_xy . d_xy) / r. As |p_xy . d_xy| / r <= |d_xy|,
     // g' has the sign of d_z whenever |d_z| > max_slope |d_xy|: g is strictly
     // monotone and the surface has at most one intersection, the only root.
     // A root that is not accepted then ends the search, and so does the same
     // sign of g at both ends of [lo, hi] when Newton found no root.
-    const bool single_root = std::abs(d.z) > max_slope * std::sqrt(a2);
+    const bool single_root = !perturbed_surface && std::abs(d.z) > max_slope * std::sqrt(a2);
 
     // First guess: the paraboloid through the vertex and the outer rim.
     const double z0 = std::isnan(guess_z0) ? sag(0.0) : guess_z0;
@@ -586,6 +1010,27 @@ struct Segment {
   double inner_radius{}, outer_radius{}, start{}, span{}, gap{}; // Annular sector.
   bool gap_at_start{};
   std::vector<std::array<double, 2>> vertices; // Convex polygon.
+  ElementOptics optics{};
+  std::array<double, 8> figure_error_m{}; // RMS-normalized Noll Z4-Z11 heights [m].
+  std::optional<BicubicHeightMap> residual_map{};
+  RigidPose pose; // Optional tip/tilt and displacement about the nominal segment centre.
+
+  [[nodiscard]] Vec3 pose_pivot(const Asphere &mirror) const {
+    double x = centre_x, y = centre_y;
+    if (shape == Shape::annular_sector) {
+      const double radius = 0.5 * (inner_radius + outer_radius);
+      const double angle = start + 0.5 * span;
+      x = radius * std::cos(angle);
+      y = radius * std::sin(angle);
+    } else if (shape == Shape::polygon && !vertices.empty()) {
+      x = y = 0.0;
+      for (const auto &vertex : vertices) {
+        x += vertex[0] / static_cast<double>(vertices.size());
+        y += vertex[1] / static_cast<double>(vertices.size());
+      }
+    }
+    return {x, y, mirror.sag(std::hypot(x, y))};
+  }
 
   // Tangent plane at the segment centre, in which hexagons, squares and circles
   // keep their physical flat-to-flat width. It depends only on the mirror and
@@ -611,11 +1056,118 @@ struct Segment {
             2.25 * half_width * half_width};
   }
 
+  [[nodiscard]] std::array<double, 4> figure_error_at(const TangentFrame &frame,
+                                                      const Vec3 &p) const {
+    const double dx = p.x - centre_x, dy = p.y - centre_y, dz = p.z - frame.centre_z;
+    const double radial = (dx * frame.cx + dy * frame.sx) * frame.cosine + dz * frame.sine;
+    const double azimuthal = -dx * frame.sx + dy * frame.cx;
+    const double x = radial * frame.cx - azimuthal * frame.sx;
+    const double y = radial * frame.sx + azimuthal * frame.cx;
+    const double c = std::cos(rotation), s = std::sin(rotation);
+    const double u = x * c + y * s, v = -x * s + y * c;
+    Facet basis;
+    basis.half_width = half_width;
+    basis.figure_error_m = figure_error_m;
+    basis.u = {1.0, 0.0, 0.0};
+    basis.v = {0.0, 1.0, 0.0};
+    basis.shape = shape == Shape::square    ? Aperture::square
+                  : shape == Shape::hexagon ? Aperture::hexagon_flat_x
+                                            : Aperture::circle;
+    std::array<double, 4> result{};
+    if (half_width > 0.0) {
+      const auto zernike = basis.figure_error({u, v, 0.0});
+      std::copy(zernike.begin(), zernike.end(), result.begin());
+    }
+    if (residual_map) {
+      const auto map = residual_map->sample(u, v);
+      for (std::size_t i = 0; i < 3; ++i)
+        result[i] += map[i];
+    }
+    const Vec3 radial_gradient{frame.cx * frame.cosine, frame.sx * frame.cosine, frame.sine};
+    const Vec3 azimuthal_gradient{-frame.sx, frame.cx, 0.0};
+    const Vec3 x_gradient = radial_gradient * frame.cx - azimuthal_gradient * frame.sx;
+    const Vec3 y_gradient = radial_gradient * frame.sx + azimuthal_gradient * frame.cx;
+    const Vec3 u_gradient = x_gradient * c + y_gradient * s;
+    const Vec3 v_gradient = x_gradient * -s + y_gradient * c;
+    const Vec3 gradient = u_gradient * result[1] + v_gradient * result[2];
+    result[1] = gradient.x;
+    result[2] = gradient.y;
+    result[3] = gradient.z;
+    return result;
+  }
+
+  [[nodiscard]] double figure_error_bound() const {
+    double bound = 0.0;
+    if (half_width > 0.0) {
+      const double s = figure_error_reach() / half_width;
+      const double r2 = 2.0 * s * s, r4 = r2 * r2;
+      const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
+                                        std::sqrt(6.0) * r2,
+                                        std::sqrt(6.0) * r2,
+                                        std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                        std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                        std::sqrt(8.0) * 4.0 * s * s * s,
+                                        std::sqrt(8.0) * 4.0 * s * s * s,
+                                        std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+      for (std::size_t i = 0; i < basis.size(); ++i)
+        bound += std::abs(figure_error_m[i]) * basis[i];
+    }
+    if (residual_map)
+      for (const double value : residual_map->values_m)
+        bound += 4.0 * std::abs(value);
+    return bound;
+  }
+
+  [[nodiscard]] double figure_error_slope_bound() const {
+    double bound = 0.0;
+    if (half_width > 0.0) {
+      const double s = figure_error_reach() / half_width;
+      const std::array<double, 8> basis{4.0 * std::sqrt(3.0) * s,
+                                        2.0 * std::sqrt(6.0) * s,
+                                        2.0 * std::sqrt(6.0) * s,
+                                        std::sqrt(8.0) * (12.0 * s * s + 2.0),
+                                        std::sqrt(8.0) * (12.0 * s * s + 2.0),
+                                        6.0 * std::sqrt(8.0) * s * s,
+                                        6.0 * std::sqrt(8.0) * s * s,
+                                        std::sqrt(5.0) * (24.0 * s * s * s + 12.0 * s)};
+      for (std::size_t i = 0; i < basis.size(); ++i)
+        bound += std::abs(figure_error_m[i]) * basis[i] / half_width;
+    }
+    if (residual_map) {
+      const auto &map = *residual_map;
+      double maximum = 0.0, min_dx = std::numeric_limits<double>::infinity(),
+             min_dy = std::numeric_limits<double>::infinity();
+      for (const double value : map.values_m)
+        maximum = std::max(maximum, std::abs(value));
+      for (std::size_t i = 1; i < map.x_m.size(); ++i)
+        min_dx = std::min(min_dx, map.x_m[i] - map.x_m[i - 1]);
+      for (std::size_t i = 1; i < map.y_m.size(); ++i)
+        min_dy = std::min(min_dy, map.y_m[i] - map.y_m[i - 1]);
+      bound += 128.0 * maximum * std::hypot(1.0 / min_dx, 1.0 / min_dy);
+    }
+    return bound;
+  }
+
+  [[nodiscard]] double figure_error_reach() const {
+    if (shape == Shape::annular_sector)
+      return outer_radius;
+    if (shape == Shape::polygon) {
+      double reach = 0.0;
+      for (const auto &vertex : vertices)
+        reach = std::max(reach, std::hypot(vertex[0] - centre_x, vertex[1] - centre_y));
+      return reach;
+    }
+    const Aperture aperture = shape == Shape::square    ? Aperture::square
+                              : shape == Shape::hexagon ? Aperture::hexagon_flat_x
+                                                        : Aperture::circle;
+    return circumradius(aperture, half_width);
+  }
+
   [[nodiscard]] bool contains(const Asphere &mirror, const Vec3 &p) const {
     return contains(tangent_frame(mirror), p);
   }
 
-  [[nodiscard]] bool contains(const TangentFrame &f, const Vec3 &p) const {
+  [[nodiscard]] bool contains(const TangentFrame &f, const Vec3 &p, bool use_reach = true) const {
     switch (shape) {
     case Shape::polygon: {
       double sign = 0.0;
@@ -640,7 +1192,7 @@ struct Segment {
     }
     default: {
       const double dx = p.x - centre_x, dy = p.y - centre_y, dz = p.z - f.centre_z;
-      if (dx * dx + dy * dy > f.reach2)
+      if (use_reach && dx * dx + dy * dy > f.reach2)
         return false;
       const double radial = (dx * f.cx + dy * f.sx) * f.cosine + dz * f.sine,
                    azimuthal = -dx * f.sx + dy * f.cx;
@@ -672,12 +1224,20 @@ public:
               const std::vector<Segment::TangentFrame> &frames, const Asphere &mirror)
       : outer_(mirror.outer_radius),
         inverse_cell_(static_cast<double>(kCells) / (2.0 * mirror.outer_radius)) {
+    has_poses_ = std::any_of(segments.begin(), segments.end(),
+                             [](const Segment &segment) { return segment.pose.enabled; });
     std::vector<std::uint32_t> by_id(segments.size());
     for (std::uint32_t i = 0; i < by_id.size(); ++i)
       by_id[i] = i;
     std::sort(by_id.begin(), by_id.end(), [&](std::uint32_t a, std::uint32_t b) {
       return segments[a].id < segments[b].id || (segments[a].id == segments[b].id && a < b);
     });
+    if (std::any_of(segments.begin(), segments.end(), [](const Segment &segment) {
+          return segment.residual_map.has_value() ||
+                 std::any_of(segment.figure_error_m.begin(), segment.figure_error_m.end(),
+                             [](double value) { return value != 0.0; });
+        }))
+      figure_error_order_ = by_id;
     std::vector<std::vector<std::uint32_t>> cells(kCells * kCells);
     for (const std::uint32_t i : by_id) {
       const auto box = bounding_box(segments[i], frames[i]);
@@ -712,11 +1272,29 @@ public:
                       [](const Verdict &v) { return v.kind != Kind::undecided; }));
   }
 
+  [[nodiscard]] bool has_poses() const { return has_poses_; }
+
   // Id of the lowest-id segment that contains p, or nullopt if none does or p
   // lies outside the grid.
   [[nodiscard]] std::optional<std::uint32_t> find(const std::vector<Segment> &segments,
                                                   const std::vector<Segment::TangentFrame> &frames,
                                                   const Vec3 &p) const {
+    const auto i = find_index(segments, frames, p);
+    return i ? std::optional<std::uint32_t>{segments[*i].id} : std::nullopt;
+  }
+
+  // Index of the lowest-id segment that contains p, or nullopt if none does.
+  [[nodiscard]] std::optional<std::uint32_t>
+  find_index(const std::vector<Segment> &segments, const std::vector<Segment::TangentFrame> &frames,
+             const Vec3 &p) const {
+    // Figure errors can move the tangent-plane footprint beyond nominal grid cells.
+    // Test every segment in id order, without the nominal radial reach shortcut.
+    if (!figure_error_order_.empty()) {
+      for (const std::uint32_t i : figure_error_order_)
+        if (segments[i].contains(frames[i], p, false))
+          return i;
+      return std::nullopt;
+    }
     if (members_.empty() || !(std::abs(p.x) <= outer_ && std::abs(p.y) <= outer_))
       return std::nullopt;
     const std::size_t cell = index(p.x) * kCells + index(p.y);
@@ -724,12 +1302,12 @@ public:
     if (verdict.kind != Kind::undecided && p.z >= verdict.z_low && p.z <= verdict.z_high) {
       if (verdict.kind == Kind::none)
         return std::nullopt;
-      return verdict.id;
+      return verdict.index;
     }
     for (std::uint32_t k = offsets_[cell]; k < offsets_[cell + 1]; ++k) {
       const std::uint32_t i = members_[k];
       if (segments[i].contains(frames[i], p))
-        return segments[i].id;
+        return i;
     }
     return std::nullopt;
   }
@@ -741,6 +1319,7 @@ private:
   struct Verdict {
     float z_low{}, z_high{}; // Rounded inwards: never wider than the range proven.
     std::uint32_t id{};
+    std::uint32_t index{};
     Kind kind{Kind::undecided};
   };
   enum class Cover { none, all, mixed }; // No / every / some point of a box is inside.
@@ -770,7 +1349,7 @@ private:
                      h = 0.5 * std::hypot(x1 - x0, y1 - y0), dz = mirror.max_slope * h + 1e-6,
                      zc = mirror.sag(rc);
         const double z0 = zc - dz, z1 = zc + dz;
-        Verdict v{inward_float(z0, true), inward_float(z1, false), 0, Kind::none};
+        Verdict v{inward_float(z0, true), inward_float(z1, false), 0, 0, Kind::none};
         for (std::uint32_t k = offsets_[c]; k < offsets_[c + 1]; ++k) {
           const std::uint32_t i = members_[k];
           const Cover cover = classify(segments[i], frames[i], x0, x1, y0, y1, z0, z1);
@@ -778,6 +1357,7 @@ private:
             continue;
           v.kind = cover == Cover::all ? Kind::sole : Kind::undecided;
           v.id = segments[i].id;
+          v.index = i;
           break;
         }
         verdicts_[c] = v;
@@ -960,8 +1540,10 @@ private:
   }
 
   double outer_{}, inverse_cell_{1.0};
+  bool has_poses_{};
   std::vector<std::uint32_t> offsets_, members_;
   std::vector<Verdict> verdicts_;
+  std::vector<std::uint32_t> figure_error_order_;
 };
 
 } // namespace obdeect::ray_tracing

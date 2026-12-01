@@ -92,7 +92,8 @@ pointing of a traced stream without the `--pointing-*` options.
 The optical model applies `mirror_reflectivity` and, when present, `telescope_transmission` (or
 structure shadowing). A model with a camera transmission other than 1 also applies the constant
 `camera_transmission` to every photon, direct ones included. Their states are carried in
-`efficiency_status` records. The stage reads
+`efficiency_status` records. A traced camera window changes ray geometry and delay only;
+`camera_filter` remains pending for the camera stage. The stage reads
 each factor's state from the run level or the telescope level; the telescope level overrides the
 run level.
 

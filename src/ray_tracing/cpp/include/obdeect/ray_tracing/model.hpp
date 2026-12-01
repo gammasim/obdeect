@@ -1,9 +1,11 @@
 #pragma once
 
 #include "obdeect/ray_tracing/obscurers.hpp"
+#include "obdeect/ray_tracing/optical_properties.hpp"
 #include "obdeect/ray_tracing/surfaces.hpp"
 #include "obdeect/ray_tracing/table.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -18,15 +20,8 @@ struct ModelError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-// Random reflection error: with probability fraction2 the Gaussian width is
-// sigma2, otherwise sigma1 (radians, per axis). `surface_slopes` perturbs the
-// surface slope by half the angle; otherwise the reflected direction is rotated.
-struct Scatter {
-  double sigma1_rad{}, fraction2{}, sigma2_rad{};
-  bool surface_slopes{};
-};
-
 struct Mirror {
+  RigidPose pose; // Optional placement of the complete optical surface in the telescope frame.
   std::vector<Facet> facets; // Segmented mirror, or ...
   FacetGrid grid;
   std::optional<Asphere> asphere; // ... a continuous asphere with optional segments.
@@ -36,12 +31,37 @@ struct Mirror {
   std::optional<Response> reflectivity;
   std::optional<Scatter> scatter;
   // Relative reflectivity map, in facet map coordinates (Facet::map_u,
-  // map_v) for facets and in telescope x-y for an asphere.
+  // map_v) for facets and in mirror x-y for an asphere.
   std::optional<Map2D> degradation;
   // Facet mirrors only: z of the dish vertex in the telescope frame [m] (the optical axis point of
   // the dish sphere, at -mirror_offset). Optional; used for the in-telescope path. Not used in
   // tracing.
   std::optional<double> vertex_z_m;
+
+  [[nodiscard]] bool has_segment_figure_error() const {
+    for (const auto &segment : segments) {
+      if (segment.residual_map)
+        return true;
+      for (const double value : segment.figure_error_m)
+        if (value != 0.0)
+          return true;
+    }
+    return false;
+  }
+
+  [[nodiscard]] double segment_figure_error_bound() const {
+    double bound = 0.0;
+    for (const auto &segment : segments)
+      bound = std::max(bound, segment.figure_error_bound());
+    return bound;
+  }
+
+  [[nodiscard]] double segment_figure_error_slope_bound() const {
+    double bound = 0.0;
+    for (const auto &segment : segments)
+      bound = std::max(bound, segment.figure_error_slope_bound());
+    return bound;
+  }
 };
 
 // Direction-dependent transmission T = on_axis / (1 + amplitude (sin(theta) /
@@ -65,6 +85,28 @@ struct FocalSurface {
   std::uint32_t id{};
   double plane_z{};
   std::optional<Asphere> asphere;
+  RigidPose pose;
+
+  FocalSurface() = default;
+  FocalSurface(std::uint32_t surface_id, double z, std::optional<Asphere> shape,
+               RigidPose placement = {})
+      : id(surface_id), plane_z(z), asphere(shape), pose(placement) {}
+};
+
+// Optional refractive camera window. Spherical radii are measured from the
+// common centre; the outer sphere's vertex is at outer_apex_z.
+struct Window {
+  enum class Shape : std::uint8_t { flat, sphere };
+  std::uint32_t id{};
+  Shape shape{Shape::flat};
+  double outer_apex_z{};
+  // Photon travel direction along the optical axis: +1 for positive z, -1 for negative z.
+  int axis_direction{1};
+  double radius_of_curvature{};
+  double thickness{};
+  double aperture_radius{};
+  double outer_radius{};
+  Response refractive_index;
 };
 
 struct OpticalModel {
@@ -74,6 +116,7 @@ struct OpticalModel {
   // secondary mirror is absorbed there.
   bool secondary_blocks_incoming{};
   FocalSurface focal_surface;
+  std::optional<Window> camera_window;
   Obscurers obscurers;
   std::optional<TelescopeTransmission> telescope_transmission;
   // Constant camera transmission in (0, 1] (sim_telarray camera_transmission), applied to every

@@ -49,6 +49,25 @@ struct Response {
     };
     return row(w) * (1 - fw) + row(w1) * fw;
   }
+
+  // Slope of the piecewise-linear wavelength interpolation. At an interior knot this uses the
+  // interval to the right, matching `at`; the last knot uses the final interval. Outside the
+  // table the response is clamped, so its slope is zero.
+  [[nodiscard]] double wavelength_derivative_per_nm(double wavelength_nm,
+                                                    double incidence_deg_value) const {
+    if (wavelength_count < 2 || wavelength_nm < wavelength_min_nm ||
+        wavelength_nm > wavelength_min_nm + wavelength_step_nm * (wavelength_count - 1))
+      return 0.0;
+    const double position = (wavelength_nm - wavelength_min_nm) / wavelength_step_nm;
+    const auto w = std::min(static_cast<std::size_t>(position), wavelength_count - 2);
+    const std::size_t na = incidence_deg.size();
+    const auto a = detail::bracket(incidence_deg, incidence_deg_value);
+    const std::size_t a1 = std::min(a.index + 1, na - 1);
+    const auto row = [&](std::size_t i) {
+      return values[i * na + a.index] * (1 - a.fraction) + values[i * na + a1] * a.fraction;
+    };
+    return (row(w + 1) - row(w)) / wavelength_step_nm;
+  }
 };
 
 // Relative response map on a rectangular grid of surface coordinates.

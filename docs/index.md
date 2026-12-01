@@ -145,6 +145,7 @@ user-guide/pipelines
 stream/index
 propagation/index
 sources/index
+shower/index
 ray-tracing/index
 camera/index
 ```

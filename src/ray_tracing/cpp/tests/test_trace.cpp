@@ -378,6 +378,76 @@ void camera_transmission_factor() {
 }
 
 // RMS deviation of reflected rays from a flat mirror per axis equals sigma.
+void per_element_optics() {
+  OpticalModel m = single_facet(10.0, 1.0);
+  m.primary.scatter = Scatter{0.0, 0.0, 0.0, false};
+  m.primary.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.9}};
+  m.primary.facets[0].optics.scatter = Scatter{0.002, 0.0, 0.0, false};
+  m.primary.facets[0].optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+  bool failed = false;
+  const auto hit = detail::intersect_mirror(m.primary, Ray{{0, 0, 10}, {0, 0, -1}}, failed);
+  CHECK(hit.has_value() && !failed);
+  if (!hit)
+    return;
+  const auto reflected = detail::reflect_at(m.primary, *hit, {0, 0, -1}, 42, RandomKey{1, 2, 3},
+                                            Stream::primary_scatter);
+  m.primary.scatter = m.primary.facets[0].optics.scatter;
+  m.primary.facets[0].optics.scatter.reset();
+  const auto inherited = detail::reflect_at(m.primary, *hit, {0, 0, -1}, 42, RandomKey{1, 2, 3},
+                                            Stream::primary_scatter);
+  CHECK(reflected.x == inherited.x && reflected.y == inherited.y && reflected.z == inherited.z);
+  CHECK(detail::mirror_response(m.primary, *hit, 400.0, 0.0) == 0.4);
+  Mirror segmented;
+  segmented.asphere = prepared(Asphere{3, 0.0, 0.0, 5.0, 1.0, {0.0}});
+  Segment sector;
+  sector.shape = Segment::Shape::annular_sector;
+  sector.inner_radius = 1.0;
+  sector.outer_radius = 3.0;
+  sector.start = 0.0;
+  sector.span = obdeect::stream::pi;
+  const Vec3 sector_pivot = sector.pose_pivot(*segmented.asphere);
+  CHECK_NEAR(sector_pivot.x, 0.0, 1e-14);
+  CHECK_NEAR(sector_pivot.y, 2.0, 1e-14);
+  for (int i = 0; i < 2; ++i) {
+    Segment segment;
+    segment.id = static_cast<std::uint32_t>(10 - i);
+    segment.shape = Segment::Shape::circle;
+    segment.centre_x = i == 0 ? -1.0 : 1.0;
+    segment.half_width = 0.5;
+    if (i == 0)
+      segment.figure_error_m[0] = 1e-6;
+    segment.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.2 + 0.5 * i}};
+    segmented.segments.push_back(segment);
+    segmented.segment_frames.push_back(segment.tangent_frame(*segmented.asphere));
+  }
+  segmented.segment_grid =
+      SegmentGrid(segmented.segments, segmented.segment_frames, *segmented.asphere);
+  for (int i = 0; i < 2; ++i) {
+    const auto segment_hit = detail::intersect_mirror(
+        segmented, Ray{{i == 0 ? -1.0 : 1.0, 0.0, 5.0}, {0, 0, -1}}, failed);
+    CHECK(segment_hit.has_value() && !failed);
+    if (segment_hit) {
+      CHECK_NEAR(detail::mirror_response(segmented, *segment_hit, 400.0, 0.0), 0.2 + 0.5 * i,
+                 1e-14);
+      CHECK_NEAR(segment_hit->hit.point.z, i == 0 ? -std::sqrt(3.0) * 1e-6 : 0.0, 1e-12);
+    }
+  }
+  segmented.segments[0].pose.enabled = true;
+  segmented.segments[0].pose.translation = {0.0, 0.0, 0.1};
+  segmented.segment_grid =
+      SegmentGrid(segmented.segments, segmented.segment_frames, *segmented.asphere);
+  for (int i = 0; i < 2; ++i) {
+    const auto segment_hit = detail::intersect_mirror(
+        segmented, Ray{{i == 0 ? -1.0 : 1.0, 0.0, 5.0}, {0, 0, -1}}, failed);
+    CHECK(segment_hit.has_value() && !failed);
+    if (segment_hit) {
+      CHECK_NEAR(detail::mirror_response(segmented, *segment_hit, 400.0, 0.0), 0.2 + 0.5 * i,
+                 1e-14);
+      CHECK_NEAR(segment_hit->hit.point.z, i == 0 ? 0.1 - std::sqrt(3.0) * 1e-6 : 0.0, 1e-12);
+    }
+  }
+}
+
 void scatter_widths() {
   for (const bool slopes : {false, true}) {
     OpticalModel m;
@@ -1055,7 +1125,7 @@ void from_below_obscurers() {
   CHECK(to_string(Status::non_sequential) == "non_sequential");
   CHECK(to_string(Status::direct_focal) == "direct_focal");
   CHECK(to_string(Status::bounce_limit) == "bounce_limit");
-  CHECK(kStatusCount == 10);
+  CHECK(kStatusCount == 12);
 }
 
 // Bunches moving up and down in one block: the downward bunches give the same photons as without
@@ -1635,6 +1705,195 @@ void asphere_prefilter() {
   CHECK(hits > 1000 && skipped > 1000 && crossings > 1000);
 }
 
+void rigid_segment_pose() {
+  Mirror mirror;
+  mirror.asphere = prepared(Asphere{10, 0.0, 0.0, 2.0, 1.0, {0.0}});
+  Segment segment;
+  segment.id = 11;
+  segment.shape = Segment::Shape::circle;
+  segment.half_width = 0.5;
+  segment.pose.translation = {1.0, 0.0, 0.0};
+  segment.pose.enabled = true;
+  mirror.segments.push_back(segment);
+  mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
+  mirror.segment_grid = SegmentGrid(mirror.segments, mirror.segment_frames, *mirror.asphere);
+  bool failed = false;
+  const Ray ray{{1.4, 0.0, 2.0}, {0.0, 0.0, -1.0}};
+  const auto hit = detail::intersect_mirror(mirror, ray, failed);
+  CHECK(!failed && hit.has_value());
+  if (hit) {
+    CHECK(hit->hit.id == 11);
+    CHECK_NEAR(hit->hit.t, 2.0, 1e-12);
+    CHECK_NEAR(hit->hit.point.x, 1.4, 1e-12);
+    CHECK_NEAR(hit->hit.point.z, 0.0, 1e-12);
+    CHECK_NEAR(hit->hit.normal.z, 1.0, 1e-12);
+  }
+  const double angle = 0.1;
+  mirror.segments[0].pose.rotation = {std::cos(angle),  0.0, std::sin(angle), 0.0, 1.0, 0.0,
+                                      -std::sin(angle), 0.0, std::cos(angle)};
+  const auto tilted = detail::intersect_mirror(mirror, ray, failed);
+  CHECK(!failed && tilted.has_value());
+  if (tilted) {
+    CHECK_NEAR(tilted->hit.normal.x, std::sin(angle), 1e-12);
+    CHECK_NEAR(tilted->hit.normal.z, std::cos(angle), 1e-12);
+    CHECK(tilted->hit.point.z < 0.0);
+  }
+
+  OpticalModel moved_mirror = single_facet(10.0, 0.5);
+  moved_mirror.primary.pose.translation = {1.0, 0.0, 0.0};
+  moved_mirror.primary.pose.enabled = true;
+  const auto mirror_hit = shoot(moved_mirror, {1.0, 0.0, 2.0}, {0, 0, -1});
+  CHECK(mirror_hit.status == Status::detected);
+
+  OpticalModel moved_focal;
+  moved_focal.focal_surface = {2, 0.0, std::nullopt};
+  moved_focal.focal_surface.pose.translation = {0.0, 0.0, 1.0};
+  moved_focal.focal_surface.pose.enabled = true;
+  const auto focal_hit =
+      trace_photon(moved_focal, {{0, 0, 2}, {0, 0, -1}}, 400.0, 0.0, 1.0, 0, 1, {.direct = true});
+  CHECK(focal_hit.status == Status::detected);
+  CHECK_NEAR(focal_hit.position.z, 1.0, 1e-12);
+
+  Mirror mapped_mirror;
+  mapped_mirror.asphere = prepared(Asphere{12, 0.0, 0.0, 2.0, 1.0, {0.0}});
+  mapped_mirror.pose.translation = {1.0, 0.0, 0.0};
+  mapped_mirror.pose.enabled = true;
+  mapped_mirror.degradation = Map2D{{-2.0, 2.0}, {-1.0, 1.0}, {0.0, 0.0, 1.0, 1.0}, false};
+  const Ray map_ray{{1.5, 0.0, 2.0}, {0.0, 0.0, -1.0}};
+  const auto mapped_hit = detail::intersect_mirror(mapped_mirror, map_ray, failed);
+  CHECK(mapped_hit.has_value());
+  if (mapped_hit)
+    CHECK_NEAR(detail::mirror_response(mapped_mirror, *mapped_hit, 400.0, 0.0), 0.625, 1e-12);
+}
+
+void segment_figure_error_root_isolation() {
+  const auto make_mirror = [](std::vector<Segment> segments, std::vector<double> coefficients) {
+    Mirror mirror;
+    mirror.asphere = prepared(Asphere{1, 0.0, 0.0, 1.0, 1.0, std::move(coefficients)});
+    mirror.segments = std::move(segments);
+    for (const auto &segment : mirror.segments)
+      mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
+    mirror.segment_grid = SegmentGrid(mirror.segments, mirror.segment_frames, *mirror.asphere);
+    return mirror;
+  };
+
+  Segment circle;
+  circle.id = 1;
+  circle.shape = Segment::Shape::circle;
+  circle.half_width = 0.5;
+  circle.figure_error_m[0] = 1e-6;
+  circle.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+  Mirror mirror = make_mirror({circle}, {0.0});
+  bool failed = false;
+  const Ray axial{{0.1, 0.1, 1.0}, {0.0, 0.0, -1.0}};
+  const auto hit = detail::intersect_mirror(mirror, axial, failed);
+  CHECK(!failed && hit && hit->hit.id == circle.id);
+  if (hit) {
+    const auto error = mirror.segments[0].figure_error_at(mirror.segment_frames[0], hit->hit.point);
+    CHECK_NEAR(hit->hit.point.z, error[0], 1e-12);
+    CHECK_NEAR(detail::mirror_response(mirror, *hit, 400.0, 0.0), 0.4, 1e-14);
+  }
+  const Ray oblique{{0.1, 0.1, 1.0}, normalized({0.01, 0.0, -1.0})};
+  const auto oblique_hit = detail::intersect_mirror(mirror, oblique, failed);
+  CHECK(!failed && oblique_hit.has_value());
+  if (oblique_hit) {
+    const auto error =
+        mirror.segments[0].figure_error_at(mirror.segment_frames[0], oblique_hit->hit.point);
+    CHECK_NEAR(oblique_hit->hit.point.z, error[0], 1e-12);
+  }
+  CHECK(!detail::intersect_mirror(mirror, Ray{{0.8, 0.0, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!failed);
+
+  mirror.segments[0].figure_error_m = {};
+  mirror.segments[0].residual_map =
+      BicubicHeightMap{{-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                       {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                       {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6, 2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6,
+                        3.5e-6, 4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
+  const auto mapped_hit = detail::intersect_mirror(mirror, axial, failed);
+  CHECK(!failed && mapped_hit.has_value());
+  if (mapped_hit) {
+    const auto error =
+        mirror.segments[0].figure_error_at(mirror.segment_frames[0], mapped_hit->hit.point);
+    CHECK_NEAR(mapped_hit->hit.point.z, error[0], 1e-12);
+  }
+
+  Segment left = circle, right = circle;
+  left.id = 2;
+  left.centre_x = -0.5;
+  left.figure_error_m[0] = 2e-6;
+  left.residual_map.reset();
+  right.id = 3;
+  right.centre_x = 0.5;
+  right.figure_error_m[0] = -2e-6;
+  right.residual_map.reset();
+  Mirror seam = make_mirror({left, right}, {0.0});
+  CHECK(!detail::intersect_mirror(seam, Ray{{-0.01, 0.0, 1.0}, normalized({0.01, 0.0, -1.0})},
+                                  failed));
+  CHECK(failed);
+
+  Segment polygon;
+  polygon.id = 4;
+  polygon.shape = Segment::Shape::polygon;
+  polygon.half_width = 0.5;
+  polygon.vertices = {{{-0.5, -0.5}}, {{0.5, -0.5}}, {{0.5, 0.5}}, {{-0.5, 0.5}}};
+  polygon.figure_error_m[0] = 1e-6;
+  Mirror polygon_mirror = make_mirror({polygon}, {0.0});
+  const auto polygon_hit =
+      detail::intersect_mirror(polygon_mirror, Ray{{0.1, 0.1, 1.0}, {0, 0, -1}}, failed);
+  CHECK(!failed && polygon_hit.has_value());
+  CHECK(!detail::intersect_mirror(polygon_mirror, Ray{{0.8, 0.1, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!failed);
+  CHECK(!detail::intersect_mirror(polygon_mirror, Ray{{0.49, 0.1, 1.0}, normalized({0.01, 0, -1})},
+                                  failed));
+  CHECK(failed);
+
+  Segment sector;
+  sector.id = 5;
+  sector.shape = Segment::Shape::annular_sector;
+  sector.half_width = 0.5;
+  sector.inner_radius = 0.2;
+  sector.outer_radius = 0.5;
+  sector.span = 1.5707963267948966;
+  sector.figure_error_m[0] = 1e-6;
+  Mirror sector_mirror = make_mirror({sector}, {0.0});
+  const auto sector_hit =
+      detail::intersect_mirror(sector_mirror, Ray{{0.3, 0.1, 1.0}, {0, 0, -1}}, failed);
+  CHECK(!failed && sector_hit.has_value());
+  CHECK(!detail::intersect_mirror(sector_mirror, Ray{{-0.3, 0.1, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!failed);
+  CHECK(!detail::intersect_mirror(sector_mirror, Ray{{0.3, -0.2, 1.0}, normalized({0, 0.2, -1})},
+                                  failed));
+  CHECK(failed);
+
+  Mirror folded = make_mirror({circle}, {0.0, 0.2});
+  CHECK(!detail::intersect_mirror(folded, Ray{{0.1, 0.0, 1.0}, normalized({1.0, 0.0, -0.01})},
+                                  failed));
+  CHECK(failed);
+}
+
+void posed_facet_figure_error_and_element_response() {
+  OpticalModel model = single_facet(10.0, 0.5);
+  model.primary.pose.translation = {0.4, -0.2, 0.03};
+  model.primary.pose.enabled = true;
+  auto &facet = model.primary.facets[0];
+  facet.figure_error_m[0] = 2e-6;
+  facet.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+
+  bool failed = false;
+  const Ray ray{{0.6, -0.2, 1.03}, {0.0, 0.0, -1.0}};
+  const auto hit = detail::intersect_mirror(model.primary, ray, failed);
+  CHECK(!failed && hit.has_value());
+  if (!hit)
+    return;
+  const auto local_error = facet.figure_error({0.2, 0.0, 0.0});
+  CHECK_NEAR(hit->hit.point.x, 0.6, 1e-12);
+  CHECK_NEAR(hit->hit.point.y, -0.2, 1e-12);
+  const double nominal_sag = facet.radius - std::sqrt(facet.radius * facet.radius - 0.2 * 0.2);
+  CHECK_NEAR(hit->hit.point.z, 0.03 + nominal_sag + local_error[0], 1e-12);
+  CHECK_NEAR(detail::mirror_response(model.primary, *hit, 400.0, 0.0), 0.4, 1e-14);
+}
+
 // The bunch roulette is unbiased for photons whose weight exceeds the response bound. The model:
 // a dish of radius 0.5 with reflectivity 0.5 (the bound), and a focal asphere of extent 1 m. Upward
 // bunches between r = 0.5 and 1 reach the focal asphere from below without a reflection (weight 1,
@@ -1720,6 +1979,7 @@ void all_tests() {
   direct_photons();
   camera_transmission_factor();
   responses_and_timing();
+  per_element_optics();
   scatter_widths();
   scatter_shape();
   scatter_on_curved_facet();
@@ -1744,6 +2004,9 @@ void all_tests() {
   sequential_regression();
   multi_bounce_invariance();
   asphere_prefilter();
+  segment_figure_error_root_isolation();
+  rigid_segment_pose();
+  posed_facet_figure_error_and_element_response();
   bunch_roulette_unbiased();
 }
 

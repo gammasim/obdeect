@@ -50,6 +50,9 @@ checked.
 | `telescope_transmission_constant` | not applied by sim_telarray: error | not applied by sim_telarray: error |
 | any other name | error | error |
 
+A traced camera window changes ray geometry and delay only. Its transmission remains in
+`camera_filter`, which sim_telarray applies at the camera stage.
+
 Any other factor (or unknown name) raises an error that names it, unless it is given to
 `obdeect stream to-simtel --allow-pending FACTOR` or `allow_pending=` in Python. Where sim_telarray
 is meant to apply the atmosphere in the camera or telescope frame, use

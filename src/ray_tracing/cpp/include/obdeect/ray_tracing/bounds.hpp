@@ -40,6 +40,22 @@ inline double response_bound(const Mirror &mirror, double wavelength_nm, double 
   double bound = 1.0;
   if (mirror.reflectivity)
     bound *= response_bound(*mirror.reflectivity, wavelength_nm);
+  double element_bound = 0.0;
+  const auto include = [&](const ElementOptics &optics) {
+    element_bound = std::max(
+        element_bound, optics.reflectivity ? response_bound(*optics.reflectivity, wavelength_nm)
+                                           : (mirror.reflectivity ? 0.0 : 1.0));
+  };
+  for (const auto &facet : mirror.facets)
+    include(facet.optics);
+  for (const auto &segment : mirror.segments)
+    include(segment.optics);
+  if (element_bound > 0.0) {
+    if (mirror.reflectivity)
+      bound = std::max(bound, element_bound);
+    else
+      bound = element_bound;
+  }
   if (mirror.degradation)
     bound *= degradation_max;
   return bound;

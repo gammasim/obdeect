@@ -19,6 +19,7 @@ DISTRIBUTIONS = {
     "stream": "obdeect-stream",
     "propagation": "obdeect-propagation",
     "sources": "obdeect-sources",
+    "shower": "obdeect-shower",
     "ray-tracing": "obdeect-ray-tracing",
     "camera": "obdeect-camera",
 }
