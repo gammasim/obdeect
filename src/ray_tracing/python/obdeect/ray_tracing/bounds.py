@@ -138,9 +138,164 @@ def mirror_support(
             radius = float(facet.get("radius_of_curvature_m", 0.0))
             reach = circumradius(facet["shape"], facet["diameter_m"])
             sag = radius - math.sqrt(max(0.0, radius * radius - reach * reach)) if radius else 0.0
-            best = max(best, float(np.dot(facet["centre_m"], direction)) + reach + sag)
-        return best
-    return asphere_support(mirror["asphere"], direction, margin=margin)
+            best = max(
+                best,
+                float(np.dot(facet["centre_m"], direction))
+                + reach
+                + sag
+                + _facet_figure_error_bound(facet) * float(np.linalg.norm(direction)),
+            )
+        direct = best
+    else:
+        direct = asphere_support(mirror["asphere"], direction, margin=margin) + max(
+            (_segment_figure_error_bound(segment) for segment in mirror.get("segments", [])),
+            default=0.0,
+        ) * float(np.linalg.norm(direction))
+
+    # A rigid placement can rotate any point to the direction of interest. Bound the
+    # unposed mirror by the diagonal of its support box, then add the pose translation.
+    # For segment poses, rotation is about the segment pivot; twice its distance from the
+    # origin bounds the displacement caused by any rotation about that pivot.
+    # Do not recurse through this function to compute the box: use the unposed primitive
+    # support above, with poses removed from a shallow copy.
+    unposed = dict(mirror)
+    unposed.pop("pose", None)
+    segments = unposed.get("segments", [])
+    unposed["segments"] = [dict(segment) for segment in segments]
+    has_segment_pose = any("pose" in segment for segment in unposed["segments"])
+    for segment in unposed["segments"]:
+        segment.pop("pose", None)
+    if "pose" not in mirror and not has_segment_pose:
+        return direct
+
+    if "facets" in unposed:
+
+        def facet_support(d: np.ndarray) -> float:
+            best = -math.inf
+            for facet in unposed["facets"]:
+                reach = circumradius(facet["shape"], facet["diameter_m"])
+                curve = float(facet.get("radius_of_curvature_m", 0.0))
+                sag = curve - math.sqrt(max(0.0, curve * curve - reach * reach)) if curve else 0.0
+                best = max(
+                    best,
+                    float(np.dot(facet["centre_m"], d))
+                    + reach
+                    + sag
+                    + _facet_figure_error_bound(facet) * float(np.linalg.norm(d)),
+                )
+            return best
+
+        base_support = facet_support
+    else:
+
+        def base_support(d: np.ndarray) -> float:
+            figure = max(
+                (_segment_figure_error_bound(segment) for segment in unposed.get("segments", [])),
+                default=0.0,
+            )
+            return asphere_support(unposed["asphere"], d, margin=margin) + figure * float(
+                np.linalg.norm(d)
+            )
+
+    axes = np.eye(3)
+    base_radius = math.sqrt(
+        sum(max(abs(base_support(axis)), abs(base_support(-axis))) ** 2 for axis in axes)
+    )
+    radius = base_radius
+    for segment in segments:
+        pose = segment.get("pose")
+        if not pose:
+            continue
+        pivot = _segment_pivot(segment, unposed["asphere"])
+        radius = max(
+            radius,
+            base_radius
+            + 2.0 * float(np.linalg.norm(pivot))
+            + float(np.linalg.norm(pose["translation_m"])),
+        )
+    pose = mirror.get("pose")
+    if pose:
+        return float(np.dot(pose["translation_m"], direction)) + radius
+    return radius
+
+
+def _facet_figure_error_bound(facet: Mapping[str, Any]) -> float:
+    """Bound the absolute sag perturbation over a facet's enclosing disk."""
+    coefficients = facet.get("zernike_noll_4_11_m", ())
+    bound = 0.0
+    if coefficients:
+        half = 0.5 * float(facet["diameter_m"])
+        reach = circumradius(facet["shape"], facet["diameter_m"])
+        s = reach / half
+        r2, r4 = 2.0 * s * s, (2.0 * s * s) ** 2
+        limits = (
+            math.sqrt(3.0) * (2.0 * r2 + 1.0),
+            math.sqrt(6.0) * r2,
+            math.sqrt(6.0) * r2,
+            math.sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+            math.sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+            math.sqrt(8.0) * 4.0 * s**3,
+            math.sqrt(8.0) * 4.0 * s**3,
+            math.sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0),
+        )
+        bound += sum(abs(float(c)) * b for c, b in zip(coefficients, limits, strict=True))
+    residual = facet.get("residual_map")
+    if residual is not None:
+        bound += 4.0 * max(abs(float(value)) for row in residual["values_m"] for value in row)
+    return bound
+
+
+def _segment_figure_error_bound(segment: Mapping[str, Any]) -> float:
+    """Bound the absolute figure error over a segment's footprint enclosure."""
+    coefficients = segment.get("zernike_noll_4_11_m", ())
+    bound = 0.0
+    if coefficients:
+        half = 0.5 * float(segment["diameter_m"])
+        shape = segment["shape"]
+        if shape == "annular_sector":
+            reach = float(segment["outer_radius_m"])
+        elif shape == "polygon":
+            reach = float(np.max(np.linalg.norm(np.asarray(segment["vertices_xy_m"]), axis=1)))
+        elif shape == "hexagon":
+            reach = half * 2.0 / math.sqrt(3.0)
+        else:
+            reach = circumradius(shape, 2.0 * half)
+        s = reach / half
+        r2, r4 = 2.0 * s * s, (2.0 * s * s) ** 2
+        limits = (
+            math.sqrt(3.0) * (2.0 * r2 + 1.0),
+            math.sqrt(6.0) * r2,
+            math.sqrt(6.0) * r2,
+            math.sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+            math.sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+            math.sqrt(8.0) * 4.0 * s**3,
+            math.sqrt(8.0) * 4.0 * s**3,
+            math.sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0),
+        )
+        bound += sum(abs(float(c)) * b for c, b in zip(coefficients, limits, strict=True))
+    residual = segment.get("residual_map")
+    if residual is not None:
+        bound += 4.0 * max(abs(float(value)) for row in residual["values_m"] for value in row)
+    return bound
+
+
+def _segment_pivot(segment: Mapping[str, Any], asphere: Mapping[str, Any]) -> np.ndarray:
+    """Position of an asphere segment's pose pivot in the telescope frame."""
+    shape = segment["shape"]
+    if shape == "annular_sector":
+        radius = 0.5 * (float(segment["inner_radius_m"]) + float(segment["outer_radius_m"]))
+        angle = math.radians(float(segment["start_deg"]) + 0.5 * float(segment["span_deg"]))
+        x, y = radius * math.cos(angle), radius * math.sin(angle)
+    elif shape == "polygon":
+        vertices = np.asarray(segment["vertices_xy_m"], dtype=float)
+        x, y = np.mean(vertices, axis=0)
+    else:
+        x, y = map(float, segment["centre_xy_m"])
+    scale = float(asphere["radial_scale_m"])
+    z = float(asphere["vertex_z_m"])
+    for i, coefficient in enumerate(asphere["coefficients_m"]):
+        z += float(coefficient) * (math.hypot(x, y) / scale) ** (2 * i)
+    return np.array([x, y, z])
 
 
 def optics_top_z_m(optics: Mapping[str, Any], *, margin: bool = True) -> float:

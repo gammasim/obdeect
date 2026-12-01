@@ -7,7 +7,8 @@ import pytest
 from obdeect.ray_tracing.compiler import compile_model, convex_hull, response_grid
 from obdeect.ray_tracing.formats import ModelError
 from obdeect.ray_tracing.hashing import model_hash
-from telescopes import STRUCTURE, dual, record, segmented
+from obdeect.ray_tracing.importers.simulation_models import _sampling
+from telescopes import STRUCTURE, dual, record, segmented, window_records
 
 
 def build(records_files, **options):
@@ -34,6 +35,207 @@ def test_davies_cotton_chief_rays_meet_at_the_focus():
 def test_segmented_telescope_without_mirror_offset_has_no_offset():
     optics = build(segmented(mirror_offset=None))["optics"]
     assert optics["focal_surface"]["plane_z_m"] == pytest.approx(8.0)
+
+
+def test_camera_window_compilation_and_surface_id():
+    model = build(window_records(), camera_window="sphere")
+    optics = model["optics"]
+    window = optics["camera_window"]
+    focal_z = optics["focal_surface"]["plane_z_m"]
+    sag = 3.5 - math.sqrt(3.5**2 - 1.2517**2)
+    assert window["outer_apex_z_m"] == pytest.approx(focal_z - 0.02 - sag)
+    assert window["id"] == optics["focal_surface"]["id"] + 1
+    assert window["thickness_m"] == pytest.approx(0.005)
+    assert window["aperture_radius_m"] == pytest.approx(1.17575)
+    assert window["outer_radius_m"] == pytest.approx(1.2517)
+    assert window["radius_of_curvature_m"] == pytest.approx(3.5)
+    assert window["refractive_index"]["values"][0] == [pytest.approx(1.5)]
+    assert "internal_transmittance" not in window
+    assert "camera_window_internal_transmittance" in model["provenance"]["files_sha256"]
+    assert "camera_window_parameters" in model["provenance"]["parameters"]
+    surface_ids = [f["id"] for f in optics["primary"]["facets"]]
+    surface_ids += [optics["focal_surface"]["id"], window["id"]]
+    assert len(surface_ids) == len(set(surface_ids))
+
+
+def test_camera_window_compiles_for_dual_mirror_focus_and_axis():
+    records, files = dual()
+    window, window_files = window_records()
+    for name in (
+        "camera_window_parameters",
+        "camera_window_refractive_index",
+        "camera_window_internal_transmittance",
+    ):
+        records[name] = window[name]
+        files.update(window_files)
+
+    model = build((records, files), camera_window="sphere")
+    optics = model["optics"]
+    compiled = optics["camera_window"]
+    focal_z = optics["focal_surface"]["asphere"]["vertex_z_m"]
+    sag = 3.5 - math.sqrt(3.5**2 - 1.2517**2)
+    assert compiled["axis_direction"] == "negative_z"
+    assert compiled["outer_apex_z_m"] == pytest.approx(focal_z + 0.02 + sag)
+    assert compiled["id"] > max(optics["primary"]["asphere_id"], optics["secondary"]["asphere_id"])
+
+
+def test_dual_camera_window_uses_focused_surface_position():
+    records, files = dual()
+    window, window_files = window_records()
+    records.update({name: window[name] for name in window if name.startswith("camera_window_")})
+    files.update(window_files)
+    focus = record("focus_offset", [2.0, 20.0, 0.0, 0.0], ["cm", "deg", "null", "null"])
+    records["focus_offset"] = focus
+    model = build((records, files), camera_window="sphere")
+    window = model["optics"]["camera_window"]
+    focal_z = model["optics"]["focal_surface"]["asphere"]["vertex_z_m"]
+    sag = 3.5 - math.sqrt(3.5**2 - 1.2517**2)
+    assert window["outer_apex_z_m"] == pytest.approx(focal_z + 0.02 + sag)
+
+
+def test_spherical_window_sampling_bounds_include_outer_radius():
+    window = build(window_records(), camera_window="sphere")["optics"]["camera_window"].copy()
+    window["outer_apex_z_m"] = 0.0
+    radius = window["radius_of_curvature_m"]
+    inner_radius = radius - window["thickness_m"]
+    outer_radius = window["outer_radius_m"]
+    centre_z = radius
+    inner_edge_z = centre_z - math.sqrt(inner_radius**2 - outer_radius**2)
+    optics = {
+        "primary": {
+            "facets": [{"centre_m": [0.0, 0.0, -10.0], "shape": "circle", "diameter_m": 0.1}]
+        },
+        "secondary": None,
+        "focal_surface": {"plane_z_m": -5.0},
+        "obscurers": [],
+        "camera_window": window,
+    }
+    assert _sampling({}, optics)["start_z_m"] == pytest.approx(inner_edge_z + 1.0)
+
+
+def test_flat_camera_window_has_zero_sag_and_no_curvature_key():
+    model = build(window_records(shape="flat", radius_of_curvature_cm=None), camera_window="sphere")
+    window = model["optics"]["camera_window"]
+    assert window["shape"] == "flat"
+    assert window["outer_apex_z_m"] == pytest.approx(
+        model["optics"]["focal_surface"]["plane_z_m"] - 0.02
+    )
+    assert "radius_of_curvature_m" not in window
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"shape": "cylinder"}, "unsupported shape"),
+        ({"radius_of_curvature_cm": None}, "requires radius_of_curvature_cm"),
+        ({"aperture_diameter_cm": 260.0}, "exceeds outer diameter"),
+        ({"outer_diameter_cm": 700.0}, "outer diameter exceeds the inner surface radius"),
+        ({"thickness_cm": 0.0}, "thickness_cm must be positive"),
+        ({"flange_offset_cm": 900.0}, "distance budget"),
+    ],
+)
+def test_camera_window_invalid_geometry_is_rejected(changes, message):
+    with pytest.raises(ModelError, match=message):
+        build(window_records(**changes), camera_window="sphere")
+
+
+def test_camera_window_must_fit_between_mirrors_and_focal_surface():
+    with pytest.raises(ModelError, match="cross the focal surface"):
+        build(
+            window_records(shape="flat", radius_of_curvature_cm=None, flange_offset_cm=0.0),
+            camera_window="sphere",
+        )
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["camera_window_refractive_index", "camera_window_internal_transmittance"],
+)
+def test_camera_window_requires_response_tables(missing):
+    records, files = window_records()
+    records.pop(missing)
+    files.pop(missing)
+    with pytest.raises(ModelError, match=f"requires {missing} table"):
+        build((records, files), camera_window="sphere")
+
+
+def test_camera_window_is_supported_for_dual_mirror_telescopes():
+    window, files = window_records()
+    window_changes = {name: window[name] for name in window if name.startswith("camera_window")}
+    records, _ = dual(**window_changes)
+    model = build((records, files), zenith_deg=20.0, camera_window="sphere")
+    assert model["optics"]["camera_window"]["axis_direction"] == "negative_z"
+
+
+def test_camera_window_tables_need_window_parameters():
+    records, files = window_records()
+    records.pop("camera_window_parameters")
+    with pytest.raises(ModelError, match="without camera_window_parameters"):
+        build((records, files))
+
+
+def test_dual_mirror_window_in_flat_mode_compiles_without_tracing_it():
+    window, files = window_records()
+    window_changes = {name: window[name] for name in window if name.startswith("camera_window")}
+    records, _ = dual(**window_changes)
+    model = build((records, files), zenith_deg=20.0, camera_window="flat")
+    assert "camera_window" not in model["optics"]
+    assert model["provenance"]["camera_window"] == "flat"
+
+
+def test_camera_window_records_need_an_explicit_treatment():
+    with pytest.raises(ModelError, match="choose its treatment"):
+        build(window_records())
+    with pytest.raises(ModelError, match="must be one of"):
+        build(window_records(), camera_window="curved")
+
+
+def test_flat_window_approximation_does_not_trace_the_window():
+    records, files = window_records()
+    records["camera_filter"] = record("camera_filter", "some_filter.ecsv", file=True)
+    model = build((records, files), camera_window="flat")
+    assert "camera_window" not in model["optics"]
+    assert model["provenance"]["camera_window"] == "flat"
+    # The window records are reported (their versions in the provenance), never dropped silently.
+    assert "camera_window_parameters" in model["provenance"]["parameters"]
+    assert any("flat-window approximation" in note for note in model["notes"])
+    # Same optics as the model without the window records.
+    bare = build(segmented())
+    assert model["optics"] == bare["optics"]
+
+
+def test_sphere_mode_needs_window_records():
+    with pytest.raises(ModelError, match="needs camera_window_parameters"):
+        build(segmented(), camera_window="sphere")
+    # Flat mode without a window is the plain model (same hash).
+    assert build(segmented(), camera_window="flat")["sha256"] == build(segmented())["sha256"]
+
+
+@pytest.mark.parametrize("value", ["some_filter.ecsv", "camera_filter-1.0.0.ecsv"])
+def test_traced_window_keeps_camera_filter_for_camera_stage(value):
+    records, files = window_records()
+    records["camera_filter"] = record("camera_filter", value, file=True)
+    model = build((records, files), camera_window="sphere")
+    assert "camera_window" in model["optics"]
+    assert "camera_filter" in model["provenance"]["parameters"]
+
+
+@pytest.mark.parametrize("value", ["none", "None", ""])
+def test_traced_window_with_camera_filter_none_compiles(value):
+    records, files = window_records()
+    records["camera_filter"] = record("camera_filter", value, file=True)
+    model = build((records, files), camera_window="sphere")
+    assert "camera_window" in model["optics"]
+    assert model["provenance"]["camera_window"] == "sphere"
+
+
+def test_no_camera_window_preserves_model_hash():
+    # Without window parameters the model is the one of the compiler on main (hash of this
+    # fixture since main e3ec3fe, which changed how test fixtures compile; production models kept
+    # their hashes there).
+    model = build(segmented())
+    assert "camera_window" not in model["optics"]
+    assert model["sha256"] == "3d8036d24c6c6a9dd74812c9db8e5cb9ef78bc95190b9ce013a266c1615f6d6d"
 
 
 def test_random_errors_follow_the_seed():

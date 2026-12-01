@@ -463,21 +463,40 @@ obdeect::ray_tracing::Vec3 vec3(const In1<double> &v, const char *name) {
 
 nb::dict sample_source(In1<double> towards_source, double distance_m, double disk_radius_m,
                        double disk_z_m, double start_z_m, double wavelength_nm,
-                       std::uint64_t first_id, std::size_t count, std::uint64_t seed) {
+                       double propagation_group_index, std::uint64_t first_id, std::size_t count,
+                       std::uint64_t seed) {
   if (towards_source.shape(0) != 3)
     throw nb::value_error("towards_source must have three components");
   const obdeect::ray_tracing::Vec3 towards{towards_source(0), towards_source(1), towards_source(2)};
   if (std::abs(obdeect::ray_tracing::norm(towards) - 1.0) > 1e-9 || towards.z == 0.0)
     throw nb::value_error("towards_source must be a unit vector with a nonzero z component");
+  if (!(propagation_group_index > 0.0) || !std::isfinite(propagation_group_index))
+    throw nb::value_error("propagation_group_index must be finite and positive");
   if (!(distance_m > 0.0) || !(disk_radius_m > 0.0) || !(wavelength_nm > 0.0) ||
       !std::isfinite(disk_z_m) || !std::isfinite(start_z_m))
     throw nb::value_error("distance, disk radius and wavelength must be positive; heights finite");
-  const obdeect::ray_tracing::PointSource source{towards,  distance_m, disk_radius_m,
-                                                 disk_z_m, start_z_m,  wavelength_nm};
+  const obdeect::ray_tracing::PointSource source{
+      towards,   distance_m,    disk_radius_m,          disk_z_m,
+      start_z_m, wavelength_nm, propagation_group_index};
   return photon_arrays(count, first_id, wavelength_nm, [&](std::uint64_t id) {
     const auto photon = obdeect::ray_tracing::sample_source(source, id, seed);
     return std::tuple{photon.ray, photon.time_ns, 1.0};
   });
+}
+
+nb::object sample_spectrum(In1<double> x, In1<double> y, std::uint64_t first_id, std::size_t count,
+                           std::uint64_t seed) {
+  obdeect::ray_tracing::check_photon_ids(first_id, count);
+  if (x.shape(0) < 2 || x.shape(0) != y.shape(0) || !(x(0) > 0.0))
+    throw nb::value_error("spectrum needs matching positive wavelength nodes and densities");
+  const obdeect::ray_tracing::LinearDensity density({x.data(), x.data() + x.shape(0)},
+                                                    {y.data(), y.data() + y.shape(0)});
+  auto result = owned_array<double>(count);
+  auto *out = data_of<double>(result);
+  for (std::size_t i = 0; i < count; ++i)
+    out[i] = density.sample(obdeect::ray_tracing::uniform4(
+        seed, first_id + i, obdeect::ray_tracing::Stream::source_spectrum)[0]);
+  return result;
 }
 
 // A point emitter (see obdeect::ray_tracing::Emitter).
@@ -713,8 +732,11 @@ NB_MODULE(_core, module) {
       .def("candidates_per_photon", &Emitter::candidates_per_photon)
       .def("candidate_count", &Emitter::candidate_count, "emitted"_a, "first_id"_a, "seed"_a)
       .def("sample", &Emitter::sample, "first_id"_a, "count"_a, "seed"_a);
+  module.def("sample_spectrum", &sample_spectrum, "wavelength_nm"_a, "density"_a, "first_id"_a,
+             "count"_a, "seed"_a);
   module.def("sample_source", &sample_source, "towards_source"_a, "distance_m"_a, "disk_radius_m"_a,
-             "disk_z_m"_a, "start_z_m"_a, "wavelength_nm"_a, "first_id"_a, "count"_a, "seed"_a);
+             "disk_z_m"_a, "start_z_m"_a, "wavelength_nm"_a, "propagation_group_index"_a,
+             "first_id"_a, "count"_a, "seed"_a);
   nb::list names;
   for (std::size_t i = 0; i < obdeect::ray_tracing::kStatusCount; ++i)
     names.append(nb::str(

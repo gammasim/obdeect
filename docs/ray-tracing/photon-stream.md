@@ -82,7 +82,9 @@ Random numbers: [](../stream/random-numbers.md).
 ## Efficiency status
 
 The optical model applies `mirror_reflectivity` and, when present, `telescope_transmission` (or
-structure shadowing). Their states are carried in `efficiency_status` records. The stage reads
+structure shadowing). Their states are carried in `efficiency_status` records. A traced camera
+window changes ray geometry and delay only; `camera_filter` remains pending for the camera stage.
+The stage reads
 each factor's state from the run level or the telescope level; the telescope level overrides the
 run level.
 

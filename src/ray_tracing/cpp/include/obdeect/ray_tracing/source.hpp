@@ -28,6 +28,7 @@ struct PointSource {
   double disk_z_m{};
   double start_z_m{};
   double wavelength_nm{400.0};
+  double propagation_group_index{1.0};
 };
 
 struct SourcePhoton {
@@ -46,7 +47,8 @@ struct SourcePhoton {
   if (std::isinf(source.distance_m)) {
     const Vec3 direction = -source.towards_source;
     const Vec3 start = target + direction * ((source.start_z_m - target.z) / direction.z);
-    return {{start, direction}, dot(start - centre, direction) / kSpeedOfLightMPerNs};
+    return {{start, direction},
+            dot(start - centre, direction) * source.propagation_group_index / kSpeedOfLightMPerNs};
   }
   // A source below the start plane emits from its own position.
   const Vec3 position = centre + source.towards_source * source.distance_m;
@@ -54,7 +56,8 @@ struct SourcePhoton {
   const Vec3 start = position.z <= source.start_z_m
                          ? position
                          : target + direction * ((source.start_z_m - target.z) / direction.z);
-  const double time = (norm(start - position) - source.distance_m) / kSpeedOfLightMPerNs;
+  const double time = (norm(start - position) - source.distance_m) *
+                      source.propagation_group_index / kSpeedOfLightMPerNs;
   return {{start, direction}, time};
 }
 

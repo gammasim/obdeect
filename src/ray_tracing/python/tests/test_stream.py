@@ -19,7 +19,7 @@ from obdeect.ray_tracing.stream import (
     minimum_input_plane_height_m,
     trace_stream,
 )
-from telescopes import dual, segmented
+from telescopes import dual, segmented, window_records
 
 FOCAL_LENGTH_M = 8.0  # focal length of segmented()
 RUN = {"run_number": 7, "wavelength_min_nm": 300.0, "wavelength_max_nm": 600.0}
@@ -675,6 +675,44 @@ def test_angular_efficiency_status_marks_telescope_level_transmission(
     assert run_efficiency_status["telescope_transmission.part"] == "angular"
     assert telescope_efficiency_status["telescope_transmission.part"] == "angular"
     assert telescope_efficiency_status[f"{CONSTANT_FACTOR}.state"] == "pending"
+
+
+@pytest.fixture
+def window_model():
+    records, files = window_records()
+    return OpticalModel.from_records(
+        records,
+        files.__getitem__,
+        configuration_seed=1,
+        propagation_group_index=1.0,
+        camera_window="sphere",
+    )
+
+
+def test_traced_camera_window_leaves_transmission_in_camera_stage(
+    window_model, tmp_path, obdeect_stream
+):
+    camera_filter = {"factors": "camera_filter", "camera_filter.state": "pending"}
+    _, _, out = focus(
+        window_model,
+        tmp_path,
+        obdeect_stream,
+        beam(10, (0, 0)),
+        pointing=(0, 0),
+        name="win",
+        run_efficiency_statuses=[camera_filter],
+    )
+    statuses = efficiency_status_of(out, obdeect_stream)
+    assert all("camera_window" not in status["factors"] for status in statuses)
+    assert any(
+        "camera_filter" in status["factors"].split(",")
+        and status["camera_filter.state"] == "pending"
+        for status in statuses
+    )
+    assert any(
+        {"mirror_reflectivity", "telescope_transmission"} <= set(status["factors"].split(","))
+        for status in statuses
+    )
 
 
 def test_angular_transmission_needs_a_model_with_transmission(model, tmp_path, obdeect_stream):

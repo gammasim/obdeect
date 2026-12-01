@@ -24,16 +24,36 @@ An optical model (`obdeect.optical-model.v2`) is one JSON document:
   `structure`, `parameters` and `files_sha256` belong to the compiler), `notes`;
 - `sampling`: the star-light disk (`disk_radius_m` > 0, `disk_z_m`, `start_z_m`);
 - `optics`: `primary`, optional `secondary` (each `facets` or an `asphere` with
-  `segments`, a `reflectivity` table, `scatter`, optional `degradation` map; facets may store the
+  `segments`, a `reflectivity` table, `scatter`, optional `degradation` map; a facet or segment may
+  include `reflectivity` and `scatter` objects using the same formats as the mirror. Each omitted
+  field inherits the mirror value; facets may store the
   dish vertex `vertex_z_m` = -`mirror_offset` in metres, written by the compiler for segmented
   primaries and used for the in-telescope path, see [](../propagation/propagation.md)),
   `focal_surface` (plane or asphere), `obscurers` (cylinder, polyhedron, plate, frustum;
   acting on the legs `incoming`, `after_primary`, `after_secondary`),
   `telescope_transmission`, `propagation_group_index`, and optional `axes_offset_m`.
 
+An optical mirror or focal surface may include the same `pose` object. A mirror pose moves all its
+facets, or its asphere and segments, together. A focal pose moves its plane or asphere. An asphere
+segment may include `pose`: `{"translation_m": [dx, dy, dz],
+"rotation_xyz_deg": [rx, ry, rz]}`. The rotation is active XYZ (applied x, then y, then z)
+in the telescope frame. It is about the telescope origin for a mirror, the nominal plane centre or
+asphere vertex for a focal surface, and the nominal segment centre for a segment. Translation is in
+telescope-frame metres. Both fields are required when `pose` is present. A segment pose moves the
+segment surface and its aperture together.
+
 The C++ loader accepts either a structured JSON-compatible Python object or JSON text. It accepts
 only known keys, checks every value and reports the path of the first error. Surface and obscurer
 ids are unique. The `sampling`, `provenance` and `notes` blocks are validated too.
+
+Facets and segments may include `zernike_noll_4_11_m`: eight RMS-normalized surface-height
+coefficients in metres, ordered Noll Z4 through Z11 in the element's local tangent frame.
+Polygon and annular-sector segments require `diameter_m` for Zernike normalization.
+Facets and segments may also include `residual_map` with uniformly spaced increasing `x_m` and `y_m` axes and a
+`values_m` table (rows by y, columns by x); the clamped bicubic height and its analytic gradient
+perturb the nominal surface.
+Intersections and normals use the same perturbed sag; omitted terms are zero. An intersection
+that cannot be resolved safely reports numerical failure, including some near segment boundaries.
 
 Text is checked against `sha256`: `load_model(text)` compares the entry with the canonical hash
 (see `obdeect/ray_tracing/model_hash.hpp`), and so does the Python loader (`OpticalModel`, through
