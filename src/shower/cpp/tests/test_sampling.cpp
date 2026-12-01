@@ -2,10 +2,12 @@
 
 #include "obdeect/shower/sampling.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -50,12 +52,37 @@ double standard_error(const WeightedSum &result, std::size_t candidates) {
   return std::sqrt(n * variance);
 }
 
+void target_geometry_boundaries() {
+  using obdeect::shower::detail::target_geometry;
+  const Vec3 source{3.0, -4.0, 5.0};
+  for (const auto &[centre, radius, margin] : std::array<std::tuple<Vec3, double, double>, 5>{
+           std::tuple{Vec3{3.0, -4.0, 5.0}, 2.0, 0.1}, std::tuple{Vec3{5.0, -4.0, 5.0}, 2.0, 0.0},
+           std::tuple{Vec3{5.0, -4.0, 5.0}, 2.0, 0.2}, std::tuple{Vec3{6.0, -4.0, 5.0}, 2.0, 0.0},
+           std::tuple{Vec3{6.0, -4.0, 5.0}, 2.0, 1.0}}) {
+    const TelescopeTarget target{centre, radius, 1};
+    const Vec3 vector = target.centre_m - source;
+    const double distance = obdeect::stream::norm(vector);
+    const double half_angle = distance <= radius
+                                  ? obdeect::stream::pi
+                                  : std::asin(std::clamp(radius / distance, 0.0, 1.0));
+    const double expanded = std::min(obdeect::stream::pi, half_angle + margin);
+    const double expected_omega = 2.0 * obdeect::stream::pi * (1.0 - std::cos(expanded));
+    const auto geometry = target_geometry(source, target, margin);
+    CHECK_NEAR(geometry.to_target.x, vector.x, 0.0);
+    CHECK_NEAR(geometry.to_target.y, vector.y, 0.0);
+    CHECK_NEAR(geometry.to_target.z, vector.z, 0.0);
+    CHECK_NEAR(geometry.distance, distance, 0.0);
+    CHECK_NEAR(geometry.solid_angle, expected_omega, 0.0);
+  }
+}
+
 } // namespace
 
 int main() {
   return run_checks([] {
     using namespace obdeect::shower;
     using obdeect::propagation::AtmosphereProfile;
+    target_geometry_boundaries();
     const AtmosphereProfile profile(atmosphere_text());
 
     CHECK(std::isinf(cherenkov_threshold_kinetic_energy_mev(1.0)));
@@ -122,6 +149,15 @@ int main() {
       CHECK(photon.weight_photons > 0.0);
       CHECK(photon.wavelength_nm >= 300.0 && photon.wavelength_nm <= 600.0);
       CHECK_NEAR(obdeect::stream::norm(photon.direction), 1.0, 1e-12);
+    }
+    std::vector<CherenkovPhoton> targeted_replay;
+    sample_targeted(input, profile, telescope,
+                    [&](const CherenkovPhoton &photon) { targeted_replay.push_back(photon); });
+    CHECK(targeted_replay.size() == targeted.size());
+    for (std::size_t i = 0; i < targeted.size(); ++i) {
+      CHECK_NEAR(targeted_replay[i].position_m.x, targeted[i].position_m.x, 0.0);
+      CHECK_NEAR(targeted_replay[i].direction.z, targeted[i].direction.z, 0.0);
+      CHECK_NEAR(targeted_replay[i].weight_photons, targeted[i].weight_photons, 0.0);
     }
 
     // Independent forward and targeted estimates of the photons whose straight rays

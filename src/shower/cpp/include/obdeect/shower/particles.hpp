@@ -275,9 +275,10 @@ inline double sample_particle_angle(double primary_energy_mev, double kinetic_en
 class ParticleAngleDistribution {
 public:
   ParticleAngleDistribution(double primary_energy_mev, double kinetic_energy_mev, double age,
-                            double min_log10_u = -12.0)
+                            double min_log10_u = -12.0, bool build_inverse_cdf = true)
       : kinetic_energy_mev_(kinetic_energy_mev),
-        mean_w_(mean_reduced_angle(kinetic_energy_mev, age)), min_log10_u_(min_log10_u) {
+        mean_w_(mean_reduced_angle(kinetic_energy_mev, age)), min_log10_u_(min_log10_u),
+        has_inverse_cdf_(build_inverse_cdf) {
     detail::require_positive_finite(primary_energy_mev,
                                     "primary energy must be positive and finite");
     lo_ = detail::angle_log_lower(mean_w_, min_log10_u_);
@@ -287,26 +288,35 @@ public:
     constexpr int steps = 4096;
     q_.reserve(steps + 1);
     density_.reserve(steps + 1);
-    cdf_.reserve(steps + 1);
+    if (build_inverse_cdf)
+      cdf_.reserve(steps + 1);
     const auto law = detail::angle_law(kinetic_energy_mev_);
     const double dq = (hi_ - lo_) / steps;
+    q_step_ = dq;
     for (int i = 0; i <= steps; ++i) {
       const double q = lo_ + i * dq;
       q_.push_back(q);
       density_.push_back(detail::angle_unnormalized(q, law));
     }
-    cdf_.push_back(0.0);
-    for (int i = 1; i <= steps; ++i)
-      cdf_.push_back(cdf_.back() + 0.5 * (density_[i - 1] + density_[i]) * dq);
-    const double norm = cdf_.back();
+    double norm = 0.0;
+    if (build_inverse_cdf)
+      cdf_.push_back(norm);
+    for (int i = 1; i <= steps; ++i) {
+      norm += 0.5 * (density_[i - 1] + density_[i]) * dq;
+      if (build_inverse_cdf)
+        cdf_.push_back(norm);
+    }
     detail::require_positive_finite(norm, "angle density has zero integral over physical support");
     for (double &p : density_)
       p /= norm;
-    for (double &p : cdf_)
-      p /= norm;
+    if (build_inverse_cdf)
+      for (double &p : cdf_)
+        p /= norm;
   }
 
   [[nodiscard]] double sample(double uniform) const {
+    if (!has_inverse_cdf_)
+      throw std::logic_error("angle distribution was built for density evaluation only");
     if (!(uniform >= 0.0 && uniform <= 1.0) || !std::isfinite(uniform))
       throw std::invalid_argument("uniform variate must be in [0,1]");
     const auto it = std::upper_bound(cdf_.begin(), cdf_.end(), uniform);
@@ -335,8 +345,17 @@ public:
     const double q = std::log10(w / mean_w_);
     if (q < lo_ || q > hi_)
       return 0.0;
-    const auto it = std::upper_bound(q_.begin(), q_.end(), q);
-    const auto i = it == q_.begin() ? 0U : static_cast<std::size_t>(it - q_.begin() - 1);
+    if (q == hi_)
+      return density_.back() /
+             (2.0 * std::acos(-1.0) * std::log(10.0) * (1.0 - std::cos(theta_rad)));
+    const auto last_cell = q_.size() - 2;
+    std::size_t i = std::min(static_cast<std::size_t>((q - lo_) / q_step_), last_cell);
+    // Correct the arithmetic estimate against stored knots. This keeps the
+    // binary-search bracket semantics even when q rounds onto a grid boundary.
+    while (i > 0 && q < q_[i])
+      --i;
+    while (i < last_cell && q >= q_[i + 1])
+      ++i;
     const double f = i + 1 < q_.size() ? (q - q_[i]) / (q_[i + 1] - q_[i]) : 0.0;
     const double p_q =
         i + 1 < q_.size() ? std::lerp(density_[i], density_[i + 1], f) : density_.back();
@@ -349,7 +368,8 @@ private:
     const double cos_theta = 1.0 - 0.5 * w * std::pow(21.0 / kinetic_energy_mev_, 2.0);
     return std::acos(std::clamp(cos_theta, -1.0, 1.0));
   }
-  double kinetic_energy_mev_, mean_w_, min_log10_u_, lo_{}, hi_{};
+  double kinetic_energy_mev_, mean_w_, min_log10_u_, lo_{}, hi_{}, q_step_{};
+  bool has_inverse_cdf_;
   std::vector<double> q_, density_, cdf_;
 };
 

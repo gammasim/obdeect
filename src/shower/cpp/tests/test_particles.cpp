@@ -2,14 +2,53 @@
 
 #include "obdeect/shower/particles.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
+#include <vector>
 
 using namespace obdeect::shower;
 
 namespace {
+
+double legacy_angle_density(double energy, double age, double theta, double min_log10_u) {
+  constexpr std::size_t steps = 4096;
+  const double mean_w = mean_reduced_angle(energy, age);
+  const double hi = detail::angle_log_upper(energy, mean_w);
+  const double dq = (hi - min_log10_u) / steps;
+  const auto law = detail::angle_law(energy);
+  std::vector<double> q_values, density;
+  q_values.reserve(steps + 1);
+  density.reserve(steps + 1);
+  for (std::size_t i = 0; i <= steps; ++i) {
+    const double q = min_log10_u + i * dq;
+    q_values.push_back(q);
+    density.push_back(detail::angle_unnormalized(q, law));
+  }
+  double norm = 0.0;
+  for (std::size_t i = 1; i <= steps; ++i)
+    norm += 0.5 * (density[i - 1] + density[i]) * dq;
+  for (double &p : density)
+    p /= norm;
+
+  const double w = reduced_angle(energy, theta);
+  if (!(w > 0.0))
+    return 0.0;
+  const double q = std::log10(w / mean_w);
+  if (q < min_log10_u || q > hi)
+    return 0.0;
+  const auto upper = std::upper_bound(q_values.begin(), q_values.end(), q);
+  const auto i =
+      upper == q_values.begin() ? 0U : static_cast<std::size_t>(upper - q_values.begin() - 1);
+  const double f =
+      i + 1 < q_values.size() ? (q - q_values[i]) / (q_values[i + 1] - q_values[i]) : 0.0;
+  const double p_q =
+      i + 1 < q_values.size() ? std::lerp(density[i], density[i + 1], f) : density.back();
+  return p_q / (2.0 * std::acos(-1.0) * std::log(10.0) * (1.0 - std::cos(theta)));
+}
 
 void longitudinal_profiles() {
   constexpr double primary = 1000000.0; // 1 TeV
@@ -51,11 +90,48 @@ void angular_distribution() {
   constexpr double energy = 150.0;
   constexpr double age = 0.8;
   const ParticleAngleDistribution law(primary, energy, age, -10.0);
+  const ParticleAngleDistribution density_law(primary, energy, age, -10.0, false);
   const double theta_min = law.sample(0.0);
   CHECK(theta_min > 0.0);
   CHECK(law.sample(0.01) < law.sample(0.5));
   CHECK(law.sample(0.5) < law.sample(0.99));
   CHECK(law.sample(1.0) <= std::acos(-1.0));
+  for (double theta : {0.01, 0.1, 0.5, 1.0})
+    CHECK_NEAR(density_law.density_per_solid_angle(theta), law.density_per_solid_angle(theta), 0.0);
+
+  // Keep the density interpolation identical to the former binary search at
+  // grid knots and their neighboring representable q values.
+  const double mean_w_grid = mean_reduced_angle(energy, age);
+  const double q_lo_grid = -10.0;
+  const double q_hi_grid = detail::angle_log_upper(energy, mean_w_grid);
+  constexpr std::size_t q_steps = 4096;
+  const double q_step = (q_hi_grid - q_lo_grid) / q_steps;
+  for (std::size_t index :
+       {std::size_t{1}, std::size_t{1024}, std::size_t{2048}, std::size_t{4095}}) {
+    const double knot = q_lo_grid + index * q_step;
+    for (double q : {std::nextafter(knot, -std::numeric_limits<double>::infinity()), knot,
+                     std::nextafter(knot, std::numeric_limits<double>::infinity())}) {
+      const double w = mean_w_grid * std::pow(10.0, q);
+      const double cos_theta = 1.0 - 0.5 * w * std::pow(21.0 / energy, 2.0);
+      const double theta = std::acos(std::clamp(cos_theta, -1.0, 1.0));
+      CHECK_NEAR(density_law.density_per_solid_angle(theta),
+                 legacy_angle_density(energy, age, theta, q_lo_grid), 0.0);
+    }
+  }
+  for (double q : {q_lo_grid, q_hi_grid}) {
+    const double w = mean_w_grid * std::pow(10.0, q);
+    const double cos_theta = 1.0 - 0.5 * w * std::pow(21.0 / energy, 2.0);
+    const double theta = std::acos(std::clamp(cos_theta, -1.0, 1.0));
+    CHECK_NEAR(density_law.density_per_solid_angle(theta),
+               legacy_angle_density(energy, age, theta, q_lo_grid), 1e-20);
+  }
+  bool sampling_rejected = false;
+  try {
+    (void)density_law.sample(0.5);
+  } catch (const std::logic_error &) {
+    sampling_rejected = true;
+  }
+  CHECK(sampling_rejected);
 
   // Integrate the per-solid-angle density using q=log10(u), where the physical
   // Jacobian is dtheta/dq = ln(10) w / ((E/21)^2 sin(theta)).
