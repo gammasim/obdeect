@@ -51,6 +51,8 @@ struct Pixels {
   // [gain][pixel]. Pedestal offset in counts and relative FADC sensitivity. Empty = none.
   std::vector<std::vector<double>> pedestal_offset;
   std::vector<std::vector<double>> sensitivity;
+  // Signal-only readout correction relative to the trigger-path gain.
+  std::vector<std::vector<double>> readout_gain_correction;
 
   [[nodiscard]] std::size_t size() const { return x.size(); }
 };
@@ -425,6 +427,20 @@ inline void CameraModel::validate() const {
     for (const double v : column) {
       if (!(v > 0.0) || !std::isfinite(v)) {
         fail("pixels.sensitivity must be finite and > 0");
+      }
+    }
+  }
+  if (!pixels.readout_gain_correction.empty() &&
+      pixels.readout_gain_correction.size() != e.gains.size()) {
+    fail("pixels.readout_gain_correction needs one list per gain channel or none");
+  }
+  for (const auto &column : pixels.readout_gain_correction) {
+    if (!column.empty() && column.size() != n) {
+      fail("pixels.readout_gain_correction needs one value per pixel");
+    }
+    for (const double value : column) {
+      if (!(value > 0.0) || !std::isfinite(value)) {
+        fail("pixels.readout_gain_correction must be finite and > 0");
       }
     }
   }

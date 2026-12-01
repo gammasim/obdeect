@@ -266,6 +266,13 @@ int main() {
         CHECK(shared.pixels.sensitivity[0][p] == separate.pixels.sensitivity[0][p]);
       }
       CHECK(separate.pixels.sensitivity[1] != separate.pixels.sensitivity[0]);
+      for (std::size_t p = 0; p < n; ++p) {
+        for (std::size_t k = 0; k < 2; ++k) {
+          CHECK_NEAR(separate.pixels.gain_scale[p] * separate.pixels.sensitivity[k][p] *
+                         separate.pixels.readout_gain_correction[k][p],
+                     1.0, 1e-12);
+        }
+      }
       const Moments sh = moments(shared.pixels.sensitivity[0]);
       CHECK(within5(sh.mean, 1.0, 0.02, sh.n));
       CHECK(std::abs(sh.sd - 0.02) <= 5.0 * 0.02 / std::sqrt(2.0 * sh.n));
@@ -360,6 +367,10 @@ int main() {
       // Pixel 0: 0.8045 uA >= 0.8 (off). Pixel 1: 0.161 uA. Pixel 2: 0.9654 uA >= 0.8 (off).
       // Pixel 3 is off.
       CHECK(r.trigger.pixel_trigger_disabled == std::vector<std::uint8_t>({1, 0, 1, 1}));
+      m.trigger.pixel_trigger_disabled = {0, 1, 0, 0};
+      CHECK(realize_run(m, seed, 15, 0).trigger.pixel_trigger_disabled ==
+            std::vector<std::uint8_t>({1, 1, 1, 1}));
+      m.trigger.pixel_trigger_disabled.clear();
       // Above the pixel-0 current, pixel 0 stays enabled.
       m.electronics.pixel_current.limit_ua = 0.81;
       CHECK(realize_run(m, seed, 15, 0).trigger.pixel_trigger_disabled ==

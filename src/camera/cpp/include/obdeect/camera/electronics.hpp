@@ -606,6 +606,10 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
     const bool has_sensitivity =
         gain < m.pixels.sensitivity.size() && !m.pixels.sensitivity[gain].empty();
     const double sensitivity = has_sensitivity ? m.pixels.sensitivity[gain][p] : 1.0;
+    const double correction = gain < m.pixels.readout_gain_correction.size() &&
+                                      !m.pixels.readout_gain_correction[gain].empty()
+                                  ? m.pixels.readout_gain_correction[gain][p]
+                                  : 1.0;
     double baseline_shift = 0.0;
     if (m.pixels.enabled[p] != 0) {
       accumulate_fadc_pulses(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0,
@@ -623,7 +627,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
     }
     std::uint16_t *row = samples.data() + p * n;
     for (std::size_t k = 0; k < n; ++k) {
-      double raw = signal[k] - baseline_shift;
+      double raw = (signal[k] - baseline_shift) * correction;
       if (g.noise > 0.0) {
         const std::uint64_t draw = gain_draw + first_sample + static_cast<std::uint64_t>(k);
         raw += g.noise * detail::gaussian(pixel_uniforms(key, Stream::noise, pixel, draw));

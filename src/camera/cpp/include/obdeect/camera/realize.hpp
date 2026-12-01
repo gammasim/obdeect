@@ -116,6 +116,14 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
       m.pixels.sensitivity[k].assign(n, 1.0);
     }
   }
+  if (sensitivity_on) {
+    m.pixels.readout_gain_correction.resize(n_gains);
+    for (auto &column : m.pixels.readout_gain_correction) {
+      if (column.empty()) {
+        column.assign(n, 1.0);
+      }
+    }
+  }
   for (std::size_t k = 0; k < n_gains; ++k) {
     if (k < v.pedestal_sigma.size() && v.pedestal_sigma[k] > 0.0) {
       m.pixels.pedestal_offset.resize(n_gains);
@@ -177,6 +185,13 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
         if (k == 0) {
           sensitivity0 = s;
         }
+      }
+    }
+
+    if (sensitivity_on) {
+      for (std::size_t k = 0; k < n_gains; ++k) {
+        const double sensitivity = sensitivity_sigma[k] > 0.0 ? m.pixels.sensitivity[k][p] : 1.0;
+        m.pixels.readout_gain_correction[k][p] *= sensitivity0 / sensitivity;
       }
     }
 
@@ -277,7 +292,9 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
   if (nominal.electronics.pixel_current.active) {
     const PixelCurrentLimit &c = nominal.electronics.pixel_current;
     const double per_unit_rate = 1e9 * c.pm_gain * c.elementary_charge_c * 1e6 * c.spe_norm;
-    t.pixel_trigger_disabled.assign(n, 0);
+    if (t.pixel_trigger_disabled.empty()) {
+      t.pixel_trigger_disabled.assign(n, 0);
+    }
     for (std::size_t p = 0; p < n; ++p) {
       const double current = pixel_nsb_rate(m, p) * m.pixels.gain_scale[p] * per_unit_rate;
       if (m.pixels.enabled[p] == 0 || current >= c.limit_ua) {

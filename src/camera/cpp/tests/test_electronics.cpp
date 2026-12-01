@@ -160,6 +160,28 @@ int main() {
     build_pulses(scaled, delta_sampler, pe_pixel, pe_time, 1, key, false, 0.0, scaled_pulses);
     CHECK_NEAR(scaled_pulses.amplitude[0], 2.0 * amp, 1e-12);
 
+    // Independent readout sensitivities cancel for PE signals in each gain channel.
+    {
+      CameraModel varying = m;
+      varying.variations.sensitivity_relative_sigma = {0.2, 0.3};
+      varying = realize_run(varying, 42, 1, 3);
+      std::vector<std::uint32_t> pixels(50, 0);
+      std::vector<double> times(50, grid0);
+      PixelPulses nominal_pulses;
+      PixelPulses varying_pulses;
+      build_pulses(m, delta_sampler, pixels.data(), times.data(), pixels.size(), key, false, 0.0,
+                   nominal_pulses);
+      build_pulses(varying, delta_sampler, pixels.data(), times.data(), pixels.size(), key, false,
+                   0.0, varying_pulses);
+      for (std::size_t gain = 0; gain < 2; ++gain) {
+        std::vector<std::uint16_t> expected;
+        std::vector<std::uint16_t> actual;
+        digitize(m, nominal_pulses, gain, grid0, key, expected);
+        digitize(varying, varying_pulses, gain, grid0, key, actual);
+        CHECK(actual == expected);
+      }
+    }
+
     // Saturation: 1000 PEs at the same time in one pixel.
     std::vector<std::uint32_t> many_pixel(1000, 0);
     std::vector<double> many_time(1000, grid0);

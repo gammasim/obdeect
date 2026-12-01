@@ -37,7 +37,7 @@ template <std::size_t N> constexpr bool all_distinct(const std::array<std::uint3
 } // namespace detail
 
 inline constexpr std::array stage_ids{stage_sources, stage_programs, stage_ray_tracing,
-                                      stage_camera, stage_shower, stage_atmosphere};
+                                      stage_camera,  stage_shower,   stage_atmosphere};
 static_assert(detail::all_distinct(stage_ids), "obdeect stream: stage ids must be distinct");
 
 } // namespace obdeect::stream

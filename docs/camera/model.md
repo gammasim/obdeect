@@ -343,8 +343,8 @@ Each draw is Gaussian with mean 1 (relative) or 0 (offsets). Relative QE, gain, 
 sensitivity factors are truncated to positive values by rejection (the draws are repeated until
 positive); the pedestal and threshold offsets are not truncated. The gain is divided by the QE
 factor when flatfielded and by the sensitivity factor in both cases, so the digitized amplitude per
-photoelectron is `gain / QE` (sensitivity cancels for one FADC per channel), while the trigger
-amplitude keeps `1 / sensitivity`. The voltage follows the gain ratio through the gain index and
+photoelectron is `gain / QE` (sensitivity cancels separately for each FADC channel), while the trigger
+amplitude keeps the gain-0 `1 / sensitivity` factor. Readout noise retains each channel’s sensitivity. The voltage follows the gain ratio through the gain index and
 sets the transit time `(transit_time - transit_time_first_dynode) (1/sqrt(v) - 1)`. The NSB rate
 follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `qe_scale` only.
 
