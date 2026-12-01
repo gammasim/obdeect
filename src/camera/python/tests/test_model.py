@@ -230,3 +230,33 @@ def test_optics_value_errors(model, focal, effective):
     camera_model.check(model)
     with pytest.raises(ValueError, match="optics"):
         _core.validate_model(model)
+
+
+def test_nsb_spectrum_and_skip_cut_are_optional(model):
+    # Absent = the NSB uses amplitude_pdf and no telescope is skipped.
+    camera_model.check(model)
+    model["spe"]["amplitude_pdf_nsb"] = {"x": [0.0, 0.5, 1.0], "y": [0.0, 1.0, 0.0]}
+    model["trigger"].update(min_photons=250.0, min_photoelectrons=3)
+    camera_model.check(model)
+    assert _core.validate_model(model) == 7
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda m: m["spe"].update(amplitude_pdf_nsb={"x": [1.0, 0.5], "y": [0.0, 1.0]}),
+            "amplitude_pdf_nsb",
+        ),
+        (lambda m: m["spe"].update(amplitude_pdf_nsb=[0.0, 1.0]), "model.spe.amplitude_pdf_nsb"),
+        (lambda m: m["trigger"].update(min_photons=-1.0), "min_photons"),
+        (lambda m: m["trigger"].update(min_photoelectrons=-1), "min_photoelectrons"),
+        (lambda m: m["trigger"].update(min_photoelectrons=1.5), "min_photoelectrons"),
+    ],
+)
+def test_nsb_spectrum_and_skip_cut_value_errors(model, change, message):
+    bad = copy.deepcopy(model)
+    change(bad)
+    with pytest.raises((ValueError, camera_model.ModelError), match=message):
+        camera_model.check(bad)
+        _core.validate_model(bad)

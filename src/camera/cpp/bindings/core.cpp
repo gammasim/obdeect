@@ -221,6 +221,9 @@ CameraModel to_model(nb::handle h) {
 
   const Section spe = top.section("spe");
   m.spe.amplitude_pdf = spe.curve("amplitude_pdf");
+  // Optional NSB amplitude distribution (absent = the NSB uses amplitude_pdf).
+  if (spe.has_value("amplitude_pdf_nsb"))
+    m.spe.amplitude_pdf_nsb = spe.curve("amplitude_pdf_nsb");
   m.spe.time_jitter = spe.real("time_jitter");
 
   const Section el = top.section("electronics");
@@ -305,6 +308,15 @@ CameraModel to_model(nb::handle h) {
       }
     }
     t.groups.push_back(std::move(group));
+  }
+  // Optional telescope skip cut (absent or 0 = off; docs/camera/model.md).
+  if (tr.has_value("min_photons"))
+    t.min_photons = tr.real("min_photons");
+  if (tr.has_value("min_photoelectrons")) {
+    const std::int64_t n = tr.integer("min_photoelectrons");
+    if (n < 0)
+      bad(tr.where("min_photoelectrons"), "expected an integer >= 0");
+    t.min_photoelectrons = static_cast<std::uint64_t>(n);
   }
   if (tr.has_value("pulse_shape"))
     t.pulse_shape = tr.curve("pulse_shape");
@@ -651,6 +663,37 @@ PixelTruth pixel_truth(const CompiledCamera &cam, const TelescopeWorkspace &ws) 
   return out;
 }
 
+// Sum of the photon weights (the photons entering the camera, before detection). Throws
+// std::invalid_argument for a negative or NaN weight, as detection does.
+double photon_weight_sum(const PhotonColumns &cols) {
+  double total = 0.0;
+  for (const auto &item : cols.arrays) {
+    if (item.first != obdeect::stream::Column::w) {
+      continue;
+    }
+    const float *w = item.second.data();
+    for (std::size_t i = 0; i < cols.rows; ++i) {
+      if (!(w[i] >= 0.0F)) {
+        throw std::invalid_argument("photon weight must be >= 0");
+      }
+      total += static_cast<double>(w[i]);
+    }
+  }
+  return total;
+}
+
+// Per-pixel truth of a skipped event: the primary photoelectrons of the detection (none when the
+// photons were not detected); no NSB photoelectrons and no pulse times.
+PixelTruth detected_truth(const CompiledCamera &cam, const TelescopeWorkspace &ws) {
+  const std::size_t n_pix = cam.model().pixels.size();
+  PixelTruth out{std::vector<std::uint32_t>(n_pix), std::vector<std::uint32_t>(n_pix),
+                 std::vector<double>(n_pix, std::numeric_limits<double>::quiet_NaN())};
+  for (const std::uint32_t pixel : ws.photoelectrons.pixel) {
+    ++out.primary[pixel];
+  }
+  return out;
+}
+
 nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, std::uint64_t seed,
                             std::uint32_t event, std::uint32_t telescope, std::uint32_t reuse,
                             std::uint64_t first_index, bool include_nsb, bool with_readout,
@@ -677,28 +720,53 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   PixelTruth truth;
   std::vector<std::uint16_t> samples;
   bool read = false;
+  bool skipped = false;
   double start = std::numeric_limits<double>::quiet_NaN();
   {
     nb::gil_scoped_release release;
     begin_task(ws);
-    for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
-      const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
-      const auto chunk = photon_chunk(cols, begin, rows, first_index + begin, telescope);
-      add_photons(cam, chunk, key, ws, allow_weighted);
+    // Skip cut (trigger.min_photons, trigger.min_photoelectrons): a skipped event has no
+    // electronics, no NSB, no trigger and no readout. The photons are checked, but not detected,
+    // when the photon count is below the minimum. Calibration events are never skipped.
+    const Trigger &trig = cam.model().trigger;
+    const bool cut = !calibration;
+    const double photons_in = photon_weight_sum(cols);
+    if (cut && below_min_photons(trig, photons_in)) {
+      for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
+        const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
+        check_photons(photon_chunk(cols, begin, rows, first_index + begin, telescope));
+      }
+      ws.counts.rows = cols.rows;
+      ws.counts.weight_in = photons_in;
+      skipped = true;
+    } else {
+      for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
+        const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
+        const auto chunk = photon_chunk(cols, begin, rows, first_index + begin, telescope);
+        add_photons(cam, chunk, key, ws, allow_weighted);
+      }
+      skipped = cut && below_min_photoelectrons(trig, ws.photoelectrons.size());
     }
-    local = local_trigger(cam, key, include_nsb, ws, calibration);
-    truth = pixel_truth(cam, ws);
-    // A forced readout (untriggered telescope, or every event of a calibration run) is read out at
-    // forced_readout_time (ADC frame); a triggered telescope otherwise at its trigger time. The
-    // readout works in the photon frame, where the time origin is local.time_origin.
-    const bool forced =
-        forced_readout_time.has_value() && (calibration || !local.trigger.triggered);
-    if (with_readout && (local.trigger.triggered || forced)) {
-      const double trigger_time =
-          forced ? local.time_origin + *forced_readout_time : local.trigger.time;
-      start = readout_start(cam.model().electronics, ws.pulses.grid_origin, trigger_time);
-      obdeect::camera::readout(cam, key, trigger_time, ws, samples);
-      read = true;
+    if (skipped) {
+      local.primary_photoelectrons = ws.photoelectrons.size();
+      local.trigger.group_fired.assign(trig.groups.size(), 0);
+      local.trigger.group_time.assign(trig.groups.size(), std::numeric_limits<double>::quiet_NaN());
+      truth = detected_truth(cam, ws);
+    } else {
+      local = local_trigger(cam, key, include_nsb, ws, calibration);
+      truth = pixel_truth(cam, ws);
+      // A forced readout (untriggered telescope, or every event of a calibration run) is read out
+      // at forced_readout_time (ADC frame); a triggered telescope otherwise at its trigger time.
+      // The readout works in the photon frame, where the time origin is local.time_origin.
+      const bool forced =
+          forced_readout_time.has_value() && (calibration || !local.trigger.triggered);
+      if (with_readout && (local.trigger.triggered || forced)) {
+        const double trigger_time =
+            forced ? local.time_origin + *forced_readout_time : local.trigger.time;
+        start = readout_start(cam.model().electronics, ws.pulses.grid_origin, trigger_time);
+        obdeect::camera::readout(cam, key, trigger_time, ws, samples);
+        read = true;
+      }
     }
   }
 
@@ -737,6 +805,7 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   // Frame of the reported times: t0 (time_origin) is photon frame; the FADC grid origin, the
   // readout start and the trigger times are relative to t0 (trace_start is the grid origin).
   out["time_origin"] = nb::float_(origin);
+  out["skipped"] = nb::bool_(skipped);
   out["grid_origin"] = nb::float_(ws.pulses.grid_origin - origin);
   if (read) {
     const Electronics &e = cam.model().electronics;
@@ -998,6 +1067,11 @@ nb::dict camera_dict(ei::CameraSettings c) {
   d["n_mirrors"] = nb::cast(c.n_mirrors);
   d["mirror_area"] = nb::cast(c.mirror_area);
   d["camera_rotation"] = nb::cast(c.camera_rotation);
+  d["curved_surface"] = nb::cast(c.curved_surface);
+  d["pixels_parallel"] = nb::cast(c.pixels_parallel);
+  d["pixel_z"] = vector_array(std::move(c.pixel_z));
+  d["pixel_nx"] = vector_array(std::move(c.pixel_nx));
+  d["pixel_ny"] = vector_array(std::move(c.pixel_ny));
   return d;
 }
 
@@ -1260,6 +1334,21 @@ nb::dict event_dict(ei::ArrayEvent e) {
   return d;
 }
 
+// Name of a calibration type (hessio extract_hess.c): 0 dark, 1 pedestal, 2 LED, 2 + n flat-field
+// laser or LED source n.
+std::string calibration_name(std::uint32_t type) {
+  if (type == 0) {
+    return "dark";
+  }
+  if (type == 1) {
+    return "pedestal";
+  }
+  if (type == 2) {
+    return "led";
+  }
+  return "flatfield_laser_" + std::to_string(type - 2);
+}
+
 nb::dict file_dict(ei::InstrumentFile f) {
   nb::dict out;
   out["run"] = f.run ? nb::object(run_dict(*f.run)) : nb::none();
@@ -1288,6 +1377,14 @@ nb::dict file_dict(ei::InstrumentFile f) {
     events.append(event_dict(std::move(e)));
   }
   out["events"] = events;
+  nb::list calibration;
+  for (ei::CalibrationEvent &c : f.calibration_events) {
+    nb::dict d = event_dict(std::move(c.event));
+    d["calibration_type"] = nb::cast(c.calibration_type);
+    d["calibration_name"] = nb::cast(calibration_name(c.calibration_type));
+    calibration.append(d);
+  }
+  out["calibration_events"] = calibration;
   nb::dict mc_orphans;
   for (auto &[id, m] : f.mc_without_event) {
     mc_orphans[nb::cast(id)] = mc_dict(std::move(m));

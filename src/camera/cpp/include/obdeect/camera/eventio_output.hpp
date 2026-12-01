@@ -54,6 +54,7 @@ inline constexpr std::uint32_t camera_settings_type = 2002;
 inline constexpr std::uint32_t camera_organisation_type = 2003;
 inline constexpr std::uint32_t trigger_information_type = 2009;
 inline constexpr std::uint32_t array_event_type = 2010;
+inline constexpr std::uint32_t calibration_event_type = 2028;
 inline constexpr std::uint32_t telescope_event_header_type = 2011;
 inline constexpr std::uint32_t adc_sums_type = 2012;
 inline constexpr std::uint32_t adc_samples_type = 2013;
@@ -818,6 +819,29 @@ inline void write_array_event(std::ostream &out, std::uint32_t event_id,
                               const std::vector<TelescopeReadout> &readouts) {
   obdeect::stream::write_block(out,
                                make_array_event(event_id, config, decision, summaries, readouts));
+}
+
+// Calibration event (2028, v0, hessio `write_simtel_calib_event`): the array event (2010) of a
+// calibration run, wrapped in a container whose identifier is the calibration type (0 dark, 1
+// pedestal, 2 LED in the lid, 2 + n flat-field source n; see docs/camera/eventio.md). The payload
+// is the same array event as write_array_event writes.
+inline EventioBlock make_calibration_event(std::uint32_t calibration_type, std::uint32_t event_id,
+                                           const ArrayTriggerConfig &config,
+                                           const ArrayDecision &decision,
+                                           const std::vector<TelescopeSummary> &summaries,
+                                           const std::vector<TelescopeReadout> &readouts) {
+  return obdeect::stream::make_container(
+      calibration_event_type, 0, calibration_type,
+      {make_array_event(event_id, config, decision, summaries, readouts)});
+}
+
+inline void write_calibration_event(std::ostream &out, std::uint32_t calibration_type,
+                                    std::uint32_t event_id, const ArrayTriggerConfig &config,
+                                    const ArrayDecision &decision,
+                                    const std::vector<TelescopeSummary> &summaries,
+                                    const std::vector<TelescopeReadout> &readouts) {
+  obdeect::stream::write_block(out, make_calibration_event(calibration_type, event_id, config,
+                                                           decision, summaries, readouts));
 }
 
 } // namespace obdeect::camera::eventio_output

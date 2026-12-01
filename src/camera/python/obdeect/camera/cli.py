@@ -109,6 +109,9 @@ G and the pixel counts from the model):
   reuse                    int64 (N), array_index of the telescope record (0 if absent)
   pedestal                 bool (N), True for pedestal events (--pedestal-events)
   triggered                bool (N)
+  skipped                  bool (N), True for a telescope event below the skip cut
+                           (trigger.min_photons, trigger.min_photoelectrons): no electronics,
+                           NSB, trigger or readout; calibration events are never skipped
   time_origin              float64 (N), ns, photon frame: the event's time origin t0, the median
                            primary photoelectron arrival minus fadc_delay;
                            0 without photoelectrons, minus fadc_delay for calibration events
@@ -428,6 +431,7 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         "reuse": np.array([r.reuse for r in results], dtype=np.int64),
         "pedestal": np.array(pedestal, dtype=bool),
         "triggered": np.array([r.triggered for r in results], dtype=bool),
+        "skipped": np.array([r.skipped for r in results], dtype=bool),
         "time_origin": np.array([r.time_origin for r in results], dtype=np.float64),
         "trigger_time": np.array([r.time for r in results], dtype=np.float64),
         "first_group": np.array([r.first_group for r in results], dtype=np.int64),
@@ -781,6 +785,7 @@ def _summaries(results, delays: dict) -> list:
     for result in results:
         summary = {
             "telescope": result.telescope,
+            "status": "skipped" if result.skipped else "completed",
             "triggered": bool(result.triggered),
             "trigger_bits": 1 if result.triggered else 0,
             "time_origin": float(result.time_origin),
@@ -922,10 +927,11 @@ def _run(args) -> int:
         results = _apply_readout_mask(results, len(stream_results), fields)
     _write_npz(args.output, results, model, args.seed, realized, run, pedestal, fields)
     triggered = sum(result.triggered for result in results)
+    skipped = sum(result.skipped for result in results)
     read_out = sum(result.samples is not None for result in results)
     print(
         f"obdeect camera run: {len(results)} telescope events, {triggered} triggered, "
-        f"{read_out} read out, written to {args.output}"
+        f"{skipped} skipped, {read_out} read out, written to {args.output}"
     )
     if args.eventio:
         events = _write_eventio(

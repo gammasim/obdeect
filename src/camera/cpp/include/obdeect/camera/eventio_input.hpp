@@ -3,8 +3,9 @@
 // Reader of the EventIO instrument objects in the hessio layout (docs/camera/eventio.md):
 // run header, telescope descriptions (2002-2008), array events (2010) with the central event
 // (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples (2013),
-// tracking positions (2100 + id), and the MC truth of an event: telescope data (1204) with the
-// photo-electron lists (1208) and the photo-electron sum (2026). Framing comes from the stream
+// calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping one array
+// event), tracking positions (2100 + id), and the MC truth of an event: telescope data (1204) with
+// the photo-electron lists (1208) and the photo-electron sum (2026). Framing comes from the stream
 // component (EventioReader, parse_item_header, ByteReader, require_payload_end in
 // obdeect/stream/eventio.hpp); the payload decoders and the EventIO varint are here.
 // Little-endian data, standard library only.
@@ -49,6 +50,10 @@ using obdeect::stream::EventioReader;
 // written ones are in eventio_output.hpp). Pixel settings v3, camera settings v4 and v5, telescope
 // header v4 etc. are listed where they are checked (add_description and read_instrument).
 inline constexpr std::uint32_t array_event_version = 0;
+// Calibration event container (hessio IO_TYPE_SIMTEL_CALIBEVENT, 2028, v0): the identifier is the
+// calibration type, the payload one array event (2010).
+inline constexpr std::uint32_t calibration_event_type = 2028;
+inline constexpr std::uint32_t calibration_event_version = 0;
 inline constexpr std::uint32_t disabled_pixels_version = 0;
 inline constexpr std::uint32_t software_settings_version = 0;
 inline constexpr std::uint32_t pointing_correction_version = 0;
@@ -108,6 +113,10 @@ struct CameraSettings {
   std::int32_t n_mirrors{};
   float mirror_area{};
   float camera_rotation{}; // cam_rot (rad): the pixel positions are rotated by -camera_rotation
+  std::int32_t curved_surface{};   // 1: pixels on a curved focal surface
+  std::int32_t pixels_parallel{1}; // 0: pixel normals given (pixel_nx, pixel_ny)
+  std::vector<float> pixel_z;      // m, height of each pixel on a curved surface (0 otherwise)
+  std::vector<float> pixel_nx, pixel_ny; // pixel normal slopes when not parallel (else empty)
 };
 
 // Camera organisation (2003, v1): electronics mapping and trigger sectors.
@@ -315,6 +324,14 @@ struct ArrayEvent {
   std::optional<McEvent> mc; // MC truth with the same event id, if the file has it
 };
 
+// Calibration event (2028): an array event of a calibration run. calibration_type is the hessio
+// type: 0 dark (lid closed), 1 pedestal (lid open), 2 LED in the lid, 2 + n flat-field laser or
+// LED source n (hessio extract_hess.c, `--dark`, `--pedestal`, `--led`, `--laser n`).
+struct CalibrationEvent {
+  std::uint32_t calibration_type{};
+  ArrayEvent event; // no MC truth: calibration photo-electron lists (2034) are skipped
+};
+
 // Description blocks of one telescope (2002-2008).
 struct TelescopeDescription {
   std::uint32_t telescope{};
@@ -331,6 +348,7 @@ struct InstrumentFile {
   std::optional<RunHeader> run;
   std::map<std::uint32_t, TelescopeDescription> telescopes; // by telescope id
   std::vector<ArrayEvent> events;
+  std::vector<CalibrationEvent> calibration_events;  // in file order
   std::map<std::uint32_t, McEvent> mc_without_event; // MC truth without an array event
   std::map<std::uint32_t, std::uint64_t> skipped;    // object type -> count
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t>
@@ -567,12 +585,28 @@ CameraSettings decode_camera_settings(const Object &o) {
   for (std::size_t i = 0; i < n; ++i) {
     c.pixel_y.push_back(in.f32());
   }
+  // hessio: curved surface and parallel-pixel flags (nonzero: parallel), then pixel heights on a
+  // curved surface and pixel normal slopes for tilted pixels (eventio layout, simtel camera 2002).
   const std::int64_t curved = read_svarint(in);
   const std::int64_t parallel = read_svarint(in);
-  const std::int64_t common_shape = read_svarint(in);
-  if (curved != 0 || parallel != 1) {
-    unsupported_layout("camera settings with a curved focal surface or tilted pixels");
+  c.curved_surface = curved != 0 ? 1 : 0;
+  c.pixels_parallel = parallel != 0 ? 1 : 0;
+  if (curved != 0) {
+    for (std::size_t i = 0; i < n; ++i) {
+      c.pixel_z.push_back(in.f32());
+    }
+  } else {
+    c.pixel_z.assign(n, 0.0F);
   }
+  if (parallel == 0) {
+    for (std::size_t i = 0; i < n; ++i) {
+      c.pixel_nx.push_back(in.f32());
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      c.pixel_ny.push_back(in.f32());
+    }
+  }
+  const std::int64_t common_shape = read_svarint(in);
   if (common_shape == 1) {
     // One shape, area and size for all pixels (hessio io_hess.c: one value each).
     const auto shape = static_cast<std::int32_t>(read_svarint(in));
@@ -805,9 +839,13 @@ CentralEvent decode_central_event(const Object &o) {
     }
     e.type_trigger_times.push_back(std::move(times));
   }
-  e.azimuth = in.f32();
-  e.altitude = in.f32();
-  e.wavefront_speed = in.f32();
+  // Version 3 adds the wavefront compensation (azimuth, altitude, speed); version 2 does not, and
+  // hessio reads it as zero (io_hess.c read_simtel_centralevent).
+  if (o.version >= 3) {
+    e.azimuth = in.f32();
+    e.altitude = in.f32();
+    e.wavefront_speed = in.f32();
+  }
   require_end(in, "central event");
   return e;
 }
@@ -1112,7 +1150,7 @@ ArrayEvent decode_array_event(const Object &container, const ReadOptions &option
   e.event_id = container.ident;
   for (const Object &o : items_of(container)) {
     if (o.type == eventio_output::trigger_information_type) {
-      if (!version_ok(o, eventio_output::trigger_information_version, options, file)) {
+      if (!version_in(o, {2, 3}, options, file)) {
         continue;
       }
       if (e.central) {
@@ -1136,6 +1174,39 @@ ArrayEvent decode_array_event(const Object &container, const ReadOptions &option
     }
   }
   return e;
+}
+
+// Calibration event (2028). The payload holds one array event (2010); other sub-objects are
+// skipped. Returns nothing when that array event has a version that is not read (counted with
+// ReadOptions::skip_unsupported).
+std::optional<CalibrationEvent> decode_calibration_event(const Object &container,
+                                                         const ReadOptions &options,
+                                                         InstrumentFile &file) {
+  CalibrationEvent c;
+  c.calibration_type = container.ident;
+  std::optional<ArrayEvent> event;
+  for (const Object &o : items_of(container)) {
+    if (o.type == eventio_output::array_event_type) {
+      if (event) {
+        fail("calibration event with more than one array event");
+      }
+      if (!version_ok(o, array_event_version, options, file)) {
+        continue;
+      }
+      event = decode_array_event(o, options, file);
+    } else {
+      skip(o, file);
+    }
+  }
+  if (!event) {
+    if (!options.skip_unsupported) {
+      fail("calibration event of type " + std::to_string(c.calibration_type) +
+           " without a readable array event");
+    }
+    return std::nullopt;
+  }
+  c.event = std::move(*event);
+  return c;
 }
 
 template <class T>
@@ -1248,6 +1319,13 @@ inline InstrumentFile read_instrument(std::istream &in, const ReadOptions &optio
         continue;
       }
       file.events.push_back(decode_array_event(o, options, file));
+    } else if (o.type == calibration_event_type) {
+      if (!version_ok(o, calibration_event_version, options, file)) {
+        continue;
+      }
+      if (std::optional<CalibrationEvent> c = decode_calibration_event(o, options, file)) {
+        file.calibration_events.push_back(std::move(*c));
+      }
     } else if (o.type == telescope_data_type) {
       if (!version_ok(o, telescope_data_version, options, file)) {
         continue;

@@ -8,7 +8,8 @@
 // an option of the conversion (bypass_optics, obdeect stream to-simtel --bypass-optics 1, 2 or 3):
 //   - 1 (single mirror): camera-frame telescopes of mirror class 1, and telescope-frame telescopes;
 //   - 2 (dual mirror): camera-frame telescopes of mirror class 2;
-//   - 3 (camera only): camera-frame telescopes of mirror class 1.
+//   - 3 (camera only): camera-frame telescopes of mirror class 1 and 2 (both mirrors bypassed,
+//     sim_telarray uses the mode-2 geometry for class 2; mode 3 keeps the telescope heights).
 // A mode is required when the stream has camera-frame or telescope-frame photons, and is an error
 // when the stream has none. Each converted telescope is reported with its mode.
 // Camera-frame (C) photons are converted per telescope to the Bypass_Optics convention:
@@ -850,11 +851,12 @@ private:
       }
       return;
     }
-    const int needed = mode == 2 ? 2 : 1;
-    if (mirror_class != needed) {
+    // Class 1 (single mirror) takes modes 1 and 3; class 2 (dual mirror) takes modes 2 and 3.
+    const bool allowed = mirror_class == 2 ? (mode == 2 || mode == 3) : (mode == 1 || mode == 3);
+    if (!allowed) {
       throw std::runtime_error(where + " has camera-frame photons of mirror class " +
                                std::to_string(mirror_class) + ", which need --bypass-optics " +
-                               (mirror_class == 2 ? std::string{"2"} : std::string{"1 or 3"}) +
+                               (mirror_class == 2 ? std::string{"2 or 3"} : std::string{"1 or 3"}) +
                                " (not " + std::to_string(mode) + ")");
     }
   }

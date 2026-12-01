@@ -99,5 +99,20 @@ int main() {
         [] { (void)photon_uniforms(EventKey{1, 1, 1, max_reuse + 1}, Stream::detection, 0); }));
     CHECK(throws_with<std::out_of_range>(
         [] { (void)pixel_uniforms(EventKey{}, Stream::nsb, max_pixel + 1, 0); }));
+
+    // Optional NSB amplitude distribution and telescope skip cut: validated when given.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.spe.amplitude_pdf_nsb = Curve{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      m.validate();
+      m.spe.amplitude_pdf_nsb = Curve{{1.0, 0.5}, {0.0, 1.0}};
+      CHECK(throws_with([&] { m.validate(); }, "amplitude_pdf_nsb"));
+      m = camera_fixtures::hex7();
+      m.trigger.min_photons = -1.0;
+      CHECK(throws_with([&] { m.validate(); }, "min_photons"));
+      m.trigger.min_photons = 250.0;
+      m.trigger.min_photoelectrons = 3;
+      m.validate();
+    }
   });
 }

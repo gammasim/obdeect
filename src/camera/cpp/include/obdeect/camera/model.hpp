@@ -88,6 +88,9 @@ struct Detection {
 // the mean single-photoelectron amplitude. Sampled by inverse CDF.
 struct SinglePe {
   Curve amplitude_pdf;
+  // Amplitude distribution of the night-sky photoelectrons (same units). Empty = the NSB uses
+  // amplitude_pdf. Signal photoelectrons always use amplitude_pdf.
+  Curve amplitude_pdf_nsb;
   // Gaussian transit-time jitter (ns, sigma).
   double time_jitter{0.0};
 };
@@ -185,6 +188,11 @@ struct Trigger {
   double time_step{};
   // Delay added to the local trigger time (ns).
   double delay{};
+  // Telescope skip cut (0 = off): an event with fewer photons entering the camera (sum of the
+  // photon weights before detection) than min_photons, or with fewer primary photoelectrons than
+  // min_photoelectrons, is skipped (see telescope.hpp, docs/camera/model.md).
+  double min_photons{0.0};
+  std::uint64_t min_photoelectrons{0};
 
   // Optional parameters. Defaults are inactive; see docs/camera/model.md.
   // Majority discriminator threshold = threshold * threshold_scale.
@@ -331,6 +339,9 @@ inline void CameraModel::validate() const {
     fail("detection.collection_efficiency must be in [0, 1]");
   }
   spe.amplitude_pdf.validate("spe.amplitude_pdf");
+  if (!spe.amplitude_pdf_nsb.x.empty()) {
+    spe.amplitude_pdf_nsb.validate("spe.amplitude_pdf_nsb");
+  }
   if (!(spe.time_jitter >= 0.0)) {
     fail("spe.time_jitter must be >= 0");
   }
@@ -441,6 +452,9 @@ inline void CameraModel::validate() const {
         (group.multiplicity == 0 || group.multiplicity > group.pixels.size())) {
       fail("majority group " + std::to_string(g) + " needs 1 <= multiplicity <= members");
     }
+  }
+  if (!(t.min_photons >= 0.0) || !std::isfinite(t.min_photons)) {
+    fail("trigger.min_photons must be finite and >= 0 (0 = no skip)");
   }
   if (!(t.time_step > 0.0) || !std::isfinite(t.threshold) || !(t.clipping >= 0.0) ||
       !(t.gate_length >= 0.0) || !(t.hysteresis >= 0.0) || !std::isfinite(t.delay)) {

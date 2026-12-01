@@ -56,7 +56,8 @@ _DETECTION = {
 }
 _DETECTION_OPTIONAL = {"filter", "filter_angle", "light_guide"}
 FILTER_ANGLES = ("pixel_normal", "camera_axis")
-_SPE = {"amplitude_pdf", "time_jitter"}
+_SPE = {"amplitude_pdf", "time_jitter", "amplitude_pdf_nsb"}
+_SPE_OPTIONAL = frozenset({"amplitude_pdf_nsb"})
 _ELECTRONICS = {
     "sampling_rate",
     "n_samples",
@@ -83,6 +84,8 @@ _ELECTRONICS_OPTIONAL = frozenset({
 _PIXEL_CURRENT = {"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"}
 _GAIN = {"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"}
 _TRIGGER_ANALOG_PATH = {"pulse_shape", "amplitude"}
+# Telescope skip cut (0 = off, docs/camera/model.md).
+_TRIGGER_SKIP = {"min_photons", "min_photoelectrons"}
 # Optional parameters (defaults are inactive, docs/camera/model.md).
 _TRIGGER_SIM = {
     "threshold_scale",
@@ -123,8 +126,9 @@ _TRIGGER = {
     *_TRIGGER_ANALOG_PATH,
     *_TRIGGER_SIM,
     *_TRIGGER_DSUM,
+    *_TRIGGER_SKIP,
 }
-_TRIGGER_OPTIONAL = _TRIGGER_ANALOG_PATH | _TRIGGER_SIM | _TRIGGER_DSUM
+_TRIGGER_OPTIONAL = _TRIGGER_ANALOG_PATH | _TRIGGER_SIM | _TRIGGER_DSUM | _TRIGGER_SKIP
 _GROUP = {"pixels", "required", "multiplicity"}
 _GROUP_OPTIONAL = frozenset({"presum_from"})
 _VARIATIONS = {
@@ -223,8 +227,10 @@ def check(model: dict) -> dict:
             raise ModelError("model.detection.filter_angle needs a detection filter table")
     if detection.get("light_guide") is not None:
         _curve(detection["light_guide"], "model.detection.light_guide")
-    _keys(model["spe"], "model.spe", _SPE)
+    _keys(model["spe"], "model.spe", _SPE, _SPE_OPTIONAL)
     _curve(model["spe"]["amplitude_pdf"], "model.spe.amplitude_pdf")
+    if model["spe"].get("amplitude_pdf_nsb") is not None:
+        _curve(model["spe"]["amplitude_pdf_nsb"], "model.spe.amplitude_pdf_nsb")
     electronics = model["electronics"]
     _keys(electronics, "model.electronics", _ELECTRONICS, _ELECTRONICS_OPTIONAL)
     if not isinstance(electronics["gains"], list) or not electronics["gains"]:

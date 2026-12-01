@@ -38,9 +38,16 @@ pyeventio. :func:`read` returns the objects of the file as nested dictionaries:
   ``pe_pixel`` and ``pe_time`` (ns, one per photo-electron), ``pe_amplitude`` (or None),
   ``photon_count`` (dense or None)) and ``pe_sum`` (2026: ``num_pe``, ``num_pixels``,
   ``pixel_ids``, ``pixel_pe`` per telescope index, and ``photons`` arrays).
+- ``calibration_events``: calibration events (2028) in file order, each with the keys of an event
+  above (``event_id``, ``central``, ``telescopes`` with ``header``, ``adc_sums`` and
+  ``adc_samples``, ``tracking``, ``mc`` None) and ``calibration_type`` (0 dark with the lid closed,
+  1 pedestal with the lid open, 2 LED in the lid, 2 + n flat-field laser or LED source n) and
+  ``calibration_name`` (``dark``, ``pedestal``, ``led``, ``flatfield_laser_<n>``). They are not in
+  ``events``.
 - ``mc_without_event``: MC truth whose event id has no array event (event id -> ``mc`` as above).
 - ``skipped``: object type -> number of objects of a type that is not read (for example the MC
-  objects 2001, 2020 and 2021 of the hessio layout, or 2014).
+  objects 2001, 2020 and 2021 of the hessio layout, 2014, or the photo-electron lists of
+  calibration events, 2034).
 - ``unsupported``: (type, version) -> number of objects whose version or layout is not read; only
   filled with ``skip_unsupported=True``.
 

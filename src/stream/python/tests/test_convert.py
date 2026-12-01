@@ -656,7 +656,7 @@ def test_bypass_optics_rejected_without_camera_or_telescope_photons(tmp_path):
     assert (tmp_path / "ok.simtel").stat().st_size > 0
 
 
-@pytest.mark.parametrize("mode, camera_class", [(1, 2), (2, 1), (3, 2)])
+@pytest.mark.parametrize("mode, camera_class", [(1, 2), (2, 1)])
 def test_bypass_optics_mode_must_match_mirror_class(tmp_path, mode, camera_class):
     stream = tmp_path / "light.pst"
     _write_light_source_stream(stream)
@@ -688,7 +688,7 @@ def test_bypass_optics_rejects_non_integer_values(tmp_path, mode):
     assert not (tmp_path / "bad.simtel").exists()
 
 
-@pytest.mark.parametrize("mode, camera_class", [(1, 1), (2, 2), (3, 1)])
+@pytest.mark.parametrize("mode, camera_class", [(1, 1), (2, 2), (3, 1), (3, 2)])
 def test_bypass_optics_valid_integer_modes_accepted(tmp_path, mode, camera_class):
     stream = tmp_path / "light.pst"
     _write_light_source_stream(stream)
@@ -718,6 +718,17 @@ def test_camera_map_rejects_truncated_or_coerced_values(tmp_path, camera):
     _write_light_source_stream(stream)
     with pytest.raises(TypeError):
         obdeect_stream.stream_to_simtel(stream, tmp_path / "bad.simtel", camera)
+
+
+def test_bypass_optics_mode_3_dual_mirror_keeps_heights(tmp_path):
+    # Dual-mirror camera-frame telescopes in mode 3 (both mirrors bypassed) keep their heights too.
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream, z_m=(0.0, 20.0))
+    simtel = tmp_path / "mode3-class2.simtel"
+    back = tmp_path / "back.pst"
+    obdeect_stream.stream_to_simtel(stream, simtel, {2: (2, 0.0)}, bypass_optics=3)
+    obdeect_stream.corsika_to_stream(simtel, back)
+    assert list(_run_metadata(back)["telescope_z_m"]) == pytest.approx([0.0, 20.0])
 
 
 def test_bypass_optics_mode_3_keeps_heights_modes_1_and_2_zero(tmp_path):

@@ -32,11 +32,16 @@
 namespace obdeect::camera {
 
 // Immutable per-camera state shared by all tasks of that camera: the validated model, its pixel
-// index and single-photoelectron sampler.
+// index and the single-photoelectron samplers of the signal and of the NSB (the NSB sampler is the
+// signal sampler when the model has no spe.amplitude_pdf_nsb).
 class CompiledCamera {
 public:
   explicit CompiledCamera(CameraModel model)
-      : model_(validated(std::move(model))), index_(model_), spe_(model_.spe.amplitude_pdf) {
+      : model_(validated(std::move(model))), index_(model_),
+        spe_(model_.spe.amplitude_pdf, "spe.amplitude_pdf"),
+        nsb_spe_(model_.spe.amplitude_pdf_nsb.x.empty()
+                     ? spe_
+                     : SpeSampler(model_.spe.amplitude_pdf_nsb, "spe.amplitude_pdf_nsb")) {
     const Trigger &t = model_.trigger;
     n_trigger_steps_ = steps(model_.electronics.trace_length, t.time_step, "trigger.time_step");
     if (t.kind == TriggerKind::digital_sum) {
@@ -47,18 +52,21 @@ public:
             "must equal 1 / sampling_rate");
       }
     } else {
-      // Discriminator paths: the pulse shape is read from its onset on the sub-bin
-      // grid of one FADC sample.
+      // Discriminator paths: the pulse shape (clamped cubic spline) is read from its onset on the
+      // sub-bin grid of one FADC sample.
+      disc_shape_ = SplineCurve(t.pulse_shape);
       disc_onset_ = discriminator_shape_onset(
-          t.pulse_shape, 1.0 / (model_.electronics.sampling_rate * disc_bits_per_bin));
+          disc_shape_, 1.0 / (model_.electronics.sampling_rate * disc_bits_per_bin));
     }
   }
 
   [[nodiscard]] const CameraModel &model() const { return model_; }
   [[nodiscard]] const PixelIndex &index() const { return index_; }
   [[nodiscard]] const SpeSampler &spe() const { return spe_; }
+  [[nodiscard]] const SpeSampler &nsb_spe() const { return nsb_spe_; }
   [[nodiscard]] std::size_t trigger_steps() const { return n_trigger_steps_; }
   [[nodiscard]] double discriminator_onset() const { return disc_onset_; }
+  [[nodiscard]] const SplineCurve &discriminator_shape() const { return disc_shape_; }
 
 private:
   static CameraModel validated(CameraModel m) {
@@ -78,7 +86,9 @@ private:
   CameraModel model_;
   PixelIndex index_;
   SpeSampler spe_;
+  SpeSampler nsb_spe_;
   std::size_t n_trigger_steps_{};
+  SplineCurve disc_shape_;
   double disc_onset_{};
 };
 
@@ -95,6 +105,18 @@ struct TelescopeWorkspace {
   std::vector<double> sorted_time;
   std::vector<double> median_scratch;
 };
+
+// Skip cut of a telescope event (trigger.min_photons, trigger.min_photoelectrons;
+// docs/camera/model.md). The photons entering the camera (sum of the weights before detection) and
+// the primary photoelectrons are compared with the minima. A minimum of 0 never skips, since the
+// weights and the counts are not negative.
+[[nodiscard]] inline bool below_min_photons(const Trigger &t, double photons) {
+  return photons < t.min_photons;
+}
+
+[[nodiscard]] inline bool below_min_photoelectrons(const Trigger &t, std::uint64_t photoelectrons) {
+  return photoelectrons < t.min_photoelectrons;
+}
 
 // Digital-sum pedestal per pixel (counts): the gain-0 pedestal with the realized per-pixel
 // offset, plus the mean NSB baseline of the pixel when the FADC is DC coupled and the NSB is
@@ -115,7 +137,7 @@ inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
     }
     if (dc_nsb && m.pixels.enabled[p] != 0) {
       out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p], pixel_nsb_rate(m, p),
-                                        pulses.spe_mean);
+                                        pulses.signal_spe_mean);
     }
   }
 }
@@ -216,8 +238,8 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
     origin = event_time_origin(m, key,
                                median_arrival_time(ws.median_scratch, ws.sorted_time.data(), n_pe));
   }
-  build_pulses(m, camera.spe(), ws.sorted_pixel.data(), ws.sorted_time.data(), n_pe, key,
-               include_nsb, origin, ws.pulses);
+  build_pulses(m, camera.spe(), camera.nsb_spe(), ws.sorted_pixel.data(), ws.sorted_time.data(),
+               n_pe, key, include_nsb, origin, ws.pulses);
 
   const std::size_t n_pix = m.pixels.size();
   const std::size_t n_steps = camera.trigger_steps();
@@ -242,23 +264,25 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
     in.pedestal = m.electronics.gains[0].pedestal;
   } else {
     for (std::size_t p = 0; p < n_pix; ++p) {
-      accumulate_discriminator_pulses(
-          ws.pulses, static_cast<std::uint32_t>(p), t.pulse_shape, camera.discriminator_onset(),
-          t.amplitude, ws.pulses.grid_origin, 1.0 / m.electronics.sampling_rate, in.t0, in.dt,
-          n_steps, ws.trigger_signal.data() + p * n_steps);
+      accumulate_discriminator_pulses(ws.pulses, static_cast<std::uint32_t>(p),
+                                      camera.discriminator_shape(), camera.discriminator_onset(),
+                                      t.amplitude, ws.pulses.grid_origin,
+                                      1.0 / m.electronics.sampling_rate, in.t0, in.dt, n_steps,
+                                      ws.trigger_signal.data() + p * n_steps);
     }
     // AC-coupled discriminators subtract the expected NSB baseline of each pixel: the trigger
-    // amplitude x spe_mean x gain_scale x rate x integral of the trigger pulse (see nsb_baseline,
-    // the same convention as the FADC baseline). Only when the NSB background is part of the
-    // pulses.
+    // amplitude x signal_spe_mean x gain_scale x rate x integral of the trigger pulse (see
+    // nsb_baseline, the same convention as the FADC baseline). Only when the NSB background is part
+    // of the pulses.
     if (m.electronics.disc_ac_coupled && ws.pulses.nsb_included) {
-      const double area = pulse_area(t.pulse_shape);
+      // The integral of the spline the discriminator reads (the reference uses the spline area).
+      const double area = camera.discriminator_shape().area();
       for (std::size_t p = 0; p < n_pix; ++p) {
         if (m.pixels.enabled[p] == 0 || !(pixel_nsb_rate(m, p) > 0.0)) {
           continue;
         }
         const double shift = nsb_baseline(t.amplitude, area, m.pixels.gain_scale[p],
-                                          pixel_nsb_rate(m, p), ws.pulses.spe_mean);
+                                          pixel_nsb_rate(m, p), ws.pulses.signal_spe_mean);
         double *row = ws.trigger_signal.data() + p * n_steps;
         for (std::size_t k = 0; k < n_steps; ++k) {
           row[k] -= shift;

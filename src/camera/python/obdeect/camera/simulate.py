@@ -42,6 +42,11 @@ class TelescopeResult:
     photon-frame time of an ADC time t is t + time_origin. ``grid_origin`` (ns, ADC frame) is the
     FADC grid origin, trace_start. Sample k of the grid lies at grid_origin + k / sampling_rate.
 
+    ``skipped`` is True for a telescope event below the skip cut (``trigger.min_photons`` or
+    ``trigger.min_photoelectrons``): it has no electronics, NSB, trigger or readout. Its counts
+    hold the photons (``rows``, ``weight_in``) and, when the photoelectrons were detected before the
+    cut, ``photoelectrons_primary``. Calibration events are never skipped.
+
     ``pixel_photoelectrons`` and ``pixel_nsb_photoelectrons`` (uint32, pixels) count the primary
     and NSB photoelectrons per pixel; their sums equal ``photoelectrons_primary`` and
     ``photoelectrons_nsb``. ``pixel_first_time`` (float64, pixels, ns, photon frame) is the
@@ -71,6 +76,7 @@ class TelescopeResult:
     nsb_scale: float
     grid_origin: float
     time_origin: float
+    skipped: bool = False
 
 
 def _realization_keys(seed, run, telescope, nominal: bool) -> dict[str, Any]:
@@ -310,6 +316,7 @@ def simulate_telescope(
         nsb_scale=float(camera.nsb_scale),
         grid_origin=float(raw["grid_origin"]),
         time_origin=float(raw["time_origin"]),
+        skipped=bool(raw["skipped"]),
     )
 
 

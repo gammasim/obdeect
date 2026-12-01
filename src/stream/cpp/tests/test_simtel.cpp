@@ -1714,11 +1714,11 @@ void test_bypass_optics_modes() {
     CHECK_NEAR(zero_dual[0], 0.0, 1e-9);
   }
 
-  // The mode must match the photons: class 2 camera frame needs 2, class 1 needs 1 or 3,
+  // The mode must match the photons: class 2 camera frame needs 2 or 3, class 1 needs 1 or 3,
   // telescope frame needs 1.
   CHECK(throws_error([&] { convert(camera, single, std::nullopt); }));
   CHECK(throws_error([&] { convert(camera, dual, 1); }));
-  CHECK(throws_error([&] { convert(camera, dual, 3); }));
+  CHECK(!throws_error([&] { convert(camera, dual, 3); }));
   CHECK(throws_error([&] { convert(camera, single, 2); }));
   CHECK(throws_error([&] { convert(telescope, dual, 2); }));
   CHECK(throws_error([&] { convert(telescope, dual, 3); }));

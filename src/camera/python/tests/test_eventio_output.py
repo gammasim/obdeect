@@ -7,6 +7,8 @@ is an external reference and is skipped when pyeventio is not importable, also u
 OBDEECT_REQUIRE_TOOLS=1.
 """
 
+import struct
+
 import numpy as np
 import pytest
 from obdeect.camera import _core, eventio
@@ -189,6 +191,90 @@ def test_event_without_trigger(data):
     assert len(event["central"]["triggered_telescopes"]) == 0
     assert event["telescopes"] == {}
     assert event["tracking"] == {}
+
+
+EVENTIO_SYNC = b"\x37\x8a\x1f\xd4"  # sync tag of a top-level block, little-endian 0xD41F8A37
+CALIBRATION_TYPE = 2028
+ARRAY_EVENT_TYPE = 2010
+
+
+def _array_event_item(data: bytes) -> bytes:
+    """The first array event (2010) of a file, as a sub-item: header and body, without sync tag."""
+    pos = 0
+    while pos < len(data):
+        assert data[pos : pos + 4] == EVENTIO_SYNC, "top-level block without sync tag"
+        type_version, _, length_word = struct.unpack_from("<III", data, pos + 4)
+        extended = bool(length_word & 0x80000000)
+        header = 16 if extended else 12
+        length = (length_word & 0x3FFFFFFF) | (
+            (struct.unpack_from("<I", data, pos + 16)[0] << 30) if extended else 0
+        )
+        if type_version & 0xFFFF == ARRAY_EVENT_TYPE:
+            return data[pos + 4 : pos + 4 + header + length]
+        pos += 4 + header + length
+    raise AssertionError("no array event in the file")
+
+
+def _calibration_block(calibration_type: int, version: int, item: bytes) -> bytes:
+    """Top-level calibration event (2028): header with the calibration type as identifier, then the
+    array event item (hessio write_simtel_calib_event; the sub-object bit 30 of the length word)."""
+    assert len(item) % 4 == 0 and len(item) < 2**30
+    return (
+        EVENTIO_SYNC
+        + struct.pack("<I", CALIBRATION_TYPE | (version << 20))
+        + struct.pack("<I", calibration_type)
+        + struct.pack("<I", len(item) | 0x40000000)
+        + item
+    )
+
+
+def test_calibration_events_are_read_as_calibration_events(written, data, tmp_path):
+    """A calibration event (2028) wraps an array event; it is read into calibration_events."""
+    raw = written.read_bytes()
+    item = _array_event_item(raw)
+    # Pedestal (type 1) and dark (type 0) runs, each wrapping the same array event.
+    extra = _calibration_block(1, 0, item) + _calibration_block(0, 0, item)
+    path = tmp_path / "with_calibration.simtel"
+    path.write_bytes(raw + extra)
+
+    result = eventio.read(path)
+    assert result["skipped"] == {}
+    assert result["unsupported"] == {}
+    assert [e["event_id"] for e in result["events"]] == [
+        1,
+        2,
+    ]  # unchanged by the calibration events
+    assert [c["calibration_type"] for c in result["calibration_events"]] == [1, 0]
+    assert [c["calibration_name"] for c in result["calibration_events"]] == ["pedestal", "dark"]
+
+    pedestal = result["calibration_events"][0]
+    reference = data["events"][0]
+    assert pedestal["event_id"] == reference["event_id"] == 1
+    assert pedestal["mc"] is None
+    np.testing.assert_allclose(
+        pedestal["central"]["trigger_times"], reference["central"]["trigger_times"]
+    )
+    for telescope in (1, 2):
+        tel = pedestal["telescopes"][telescope]
+        np.testing.assert_array_equal(
+            tel["adc_samples"]["samples"],
+            reference["telescopes"][telescope]["adc_samples"]["samples"],
+        )
+        np.testing.assert_array_equal(
+            tel["adc_sums"]["sums"], reference["telescopes"][telescope]["adc_sums"]["sums"]
+        )
+        assert tel["header"]["start_readout"] == START_BIN[telescope]
+
+
+def test_calibration_event_with_unsupported_version_is_rejected(written, tmp_path):
+    raw = written.read_bytes()
+    bad = tmp_path / "bad_version.simtel"
+    bad.write_bytes(raw + _calibration_block(1, 1, _array_event_item(raw)))
+    with pytest.raises(RuntimeError, match="2028"):
+        eventio.read(bad)
+    skipped = eventio.read(bad, skip_unsupported=True)
+    assert skipped["calibration_events"] == []
+    assert skipped["unsupported"] == {(2028, 1): 1}
 
 
 def test_not_an_eventio_file_is_rejected(tmp_path):

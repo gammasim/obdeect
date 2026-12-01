@@ -205,24 +205,16 @@ inline std::uint64_t poisson_inversion(double mu, double u) {
 
 } // namespace detail
 
-// Photon chunk in the C frame -> primary photoelectrons appended to `out`; loss accounting added
-// to `counts`. Throws std::invalid_argument for a chunk outside the camera frame, a chunk without
-// the wavelength column (when rows > 0), a photon with cz <= 0, a negative weight, a detection
-// probability below 0 or above 1, or a mean above max_photoelectron_mean. Input checks run before
-// any output is written, so `out` and `counts` change only for valid chunks.
-//
-// All PEs of one photon share its arrival time: t + (z_pixel / cz) / c + time_offset[pixel].
-// Photons are given on the focal surface; z_pixel is the axial offset of the sensitive surface
-// from it, and the photon propagates over that offset.
-template <class Lookup>
-void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::PhotonChunk &chunk,
-            const EventKey &key, PhotoElectrons &out, DetectionCounts &counts) {
+// Input checks of a photon chunk for detection (camera frame, required columns, valid values,
+// cz > 0, weights >= 0). Throws std::invalid_argument before any output is written. Used by detect
+// and, for events skipped by the skip cut, before the event is skipped.
+inline void check_photons(const obdeect::stream::PhotonChunk &chunk) {
   using obdeect::stream::Column;
+  const std::size_t n = chunk.rows();
   if (chunk.frame != obdeect::stream::Frame::camera) {
     throw std::invalid_argument(
         "obdeect::camera::detect: photon chunk must be in the camera frame");
   }
-  const std::size_t n = chunk.rows();
   if (n > 0 && !chunk.has(Column::wavelength)) {
     throw std::invalid_argument(
         "obdeect::camera::detect: photon chunk lacks the wavelength column");
@@ -244,7 +236,23 @@ void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::P
                                   "the camera");
     }
   }
+}
 
+// Photon chunk in the C frame -> primary photoelectrons appended to `out`; loss accounting added
+// to `counts`. Throws std::invalid_argument for a chunk outside the camera frame, a chunk without
+// the wavelength column (when rows > 0), a photon with cz <= 0, a negative weight, a detection
+// probability below 0 or above 1, or a mean above max_photoelectron_mean. Input checks run before
+// any output is written, so `out` and `counts` change only for valid chunks.
+//
+// All PEs of one photon share its arrival time: t + (z_pixel / cz) / c + time_offset[pixel].
+// Photons are given on the focal surface; z_pixel is the axial offset of the sensitive surface
+// from it, and the photon propagates over that offset.
+template <class Lookup>
+void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::PhotonChunk &chunk,
+            const EventKey &key, PhotoElectrons &out, DetectionCounts &counts) {
+  using obdeect::stream::Column;
+  check_photons(chunk);
+  const std::size_t n = chunk.rows();
   const std::size_t n_pixels = m.pixels.size();
   for (std::size_t i = 0; i < n; ++i) {
     const double w = chunk[Column::w][i];

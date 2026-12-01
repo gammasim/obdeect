@@ -17,6 +17,11 @@ standard library.
 
 ## Telescope task
 
+0. Skip cut (`trigger.min_photons`, `trigger.min_photoelectrons`; `docs/camera/model.md`, "Telescope
+   skip cut"): the photon weights of the event are summed before detection and compared with
+   `min_photons`; below it the photons are checked but not detected. Otherwise the primary
+   photoelectrons are compared with `min_photoelectrons` after detection. A skipped event runs no
+   electronics, NSB, trigger or readout (also not a forced readout), and reports `skipped`.
 1. `add_photons`: for each chunk, find the pixel, compute the incidence angle on the pixel
    normal, and the detection probability QE(λ) · qe_scale · filter(θ, λ) · light_guide(θ) ·
    collection efficiency. The filter angle θ is the pixel-normal angle or, with `filter_angle`
@@ -41,6 +46,8 @@ standard library.
    (`obdeect camera run --allow-weighted`).
 3. `local_trigger`: photoelectrons are sorted by photon index, then single-photoelectron
    amplitudes, transit-time jitter and NSB (Poisson process from the per-pixel rates) are drawn.
+   Signal amplitudes come from `spe.amplitude_pdf`; NSB amplitudes come from `spe.amplitude_pdf_nsb`
+   when the model has one, else from `spe.amplitude_pdf`.
    The trigger path is evaluated on the model's trigger grid over the simulated trace. A digital
    sum uses the FADC samples of the first gain, so trigger and readout share the same noise.
    Majority and analog sum groups use the discriminator and group logic on discriminator
@@ -67,9 +74,12 @@ sample. The rules below are fixed conventions of the camera model, not model fie
 - Discriminator and analog sum input: a PE's pulse starts at the FADC
   bin that holds it, `o = floor(t / I) I`, and the sub-bin at time tau takes the shape at
   `tau - o + onset`. `onset` (discriminator part of the shape) is the first point, walking
-  down from the peak in I/4 steps, with |shape| >= 1e-3 of the peak, plus I/4. For the LSTN-01
-  discriminator table it is 4.36 ns, so the pulse is placed 4.36 ns before its bin start, not
-  at file time 0. Implemented as `discriminator_shape_onset` and `accumulate_discriminator_pulses`.
+  down from the peak in I/4 steps, with |shape| >= 1e-3 of the peak, plus I/4. The discriminator
+  shape is the clamped cubic spline through the table nodes (`SplineCurve`, zero end slopes), not
+  the linear curve, both for the onset and for the sub-bin samples; a table with fewer than four
+  nodes stays linear. The onset of a 0.5 ns table (SST) is one sub-bin later with the spline than
+  with the linear curve, which moves the trigger time by that sub-bin. Implemented as
+  `discriminator_shape_onset` and `accumulate_discriminator_pulses`.
 - Time origin t0. Each telescope event has one time origin in the photon frame:
   `t0 = median - fadc_delay`, where `median` is the median of the primary photoelectron arrival
   times (photon frame, before transit-time jitter and transit delay) and

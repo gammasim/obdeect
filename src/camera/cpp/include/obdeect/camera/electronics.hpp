@@ -44,9 +44,11 @@ struct PixelPulses {
   // True when the NSB background was generated (build_pulses include_nsb). AC coupling subtracts
   // the expected NSB baseline only then.
   bool nsb_included{false};
-  // Mean of the SPE sampler the amplitudes were drawn from. The NSB
-  // baseline is the expected sum of the same amplitudes, so it carries this factor too.
-  double spe_mean{1.0};
+  // Mean of the signal amplitude sampler (spe.amplitude_pdf, the prompt spectrum). Every NSB
+  // baseline (FADC and discriminator AC coupling, digital-sum pedestal) carries this factor, as the
+  // reference does (spe_norm). The NSB amplitudes themselves are drawn from the NSB sampler
+  // (spe.amplitude_pdf_nsb), so their mean can differ from this one.
+  double signal_spe_mean{1.0};
   // ns, time origin of the event (photon frame, see telescope.hpp). The FADC grid
   // starts at time_origin + trace_start. Set by build_pulses.
   double time_origin{0.0};
@@ -67,24 +69,26 @@ struct PixelPulses {
 }
 
 // Expected NSB baseline (mean signal of the background) of one pixel in a signal path: scale x
-// spe_mean x gain_scale x nsb_rate x integral of the path's pulse (ns). `scale` is the path's
-// amplitude per mean photoelectron (GainChannel::amplitude for the FADC, Trigger::amplitude for
-// the trigger path). The NSB amplitudes are drawn from the SPE sampler as sample(u) x gain_scale,
-// so their mean is spe_mean x gain_scale, and the baseline must carry spe_mean too. Every baseline
-// term (FADC and discriminator AC coupling, digital-sum pedestal) uses this helper.
+// signal_spe_mean x gain_scale x nsb_rate x integral of the path's pulse (ns). `scale` is the
+// path's amplitude per mean photoelectron (GainChannel::amplitude for the FADC, Trigger::amplitude
+// for the trigger path). The baseline uses the mean of the signal (prompt) spectrum, as the
+// reference does, although the NSB amplitudes are drawn from the NSB sampler. Every baseline term
+// (FADC and discriminator AC coupling, digital-sum pedestal) uses this helper. The NSB pulses then
+// leave a residual of (nsb mean - signal mean) x scale x rate x area in the AC-coupled signal.
 [[nodiscard]] inline double nsb_baseline(double scale, double pulse_area_ns, double gain_scale,
-                                         double nsb_rate, double spe_mean) {
-  return scale * spe_mean * gain_scale * nsb_rate * pulse_area_ns;
+                                         double nsb_rate, double signal_spe_mean) {
+  return scale * signal_spe_mean * gain_scale * nsb_rate * pulse_area_ns;
 }
 
 // Expected NSB baseline per FADC sample of one pixel on one gain channel (counts), see
 // nsb_baseline. This is the baseline shift of the pixel including its background. AC coupling
 // subtracts it from the samples; DC coupling leaves it in them. `pulse_area_ns` is pulse_area of
-// the gain's pulse shape; `spe_mean` is SpeSampler::mean() (PixelPulses::spe_mean).
+// the gain's pulse shape; `signal_spe_mean` is the mean of the signal sampler
+// (PixelPulses::signal_spe_mean).
 [[nodiscard]] inline double nsb_baseline_per_sample(const GainChannel &g, double pulse_area_ns,
                                                     double gain_scale, double nsb_rate,
-                                                    double spe_mean) {
-  return nsb_baseline(g.amplitude, pulse_area_ns, gain_scale, nsb_rate, spe_mean);
+                                                    double signal_spe_mean) {
+  return nsb_baseline(g.amplitude, pulse_area_ns, gain_scale, nsb_rate, signal_spe_mean);
 }
 
 // Start of the trigger-path window (ns) on the event grid of origin grid_origin:
@@ -168,7 +172,7 @@ inline constexpr std::uint64_t nsb_offset = std::uint64_t{1} << 23;
 class SpeSampler {
 public:
   // Throws std::invalid_argument for an invalid, negative or zero-integral pdf.
-  explicit SpeSampler(const Curve &pdf);
+  explicit SpeSampler(const Curve &pdf, const std::string &name = "spe.amplitude_pdf");
 
   // Amplitude for a uniform deviate u in [0, 1] (values outside are clamped).
   [[nodiscard]] double sample(double u) const;
@@ -183,8 +187,8 @@ private:
   double mean_{1.0};
 };
 
-inline SpeSampler::SpeSampler(const Curve &pdf) {
-  pdf.validate("spe.amplitude_pdf");
+inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
+  pdf.validate(name);
   // Negative values are read as 0 when they are negligible (|y| <= 1e-9 of the peak, e.g. the
   // -1e-64 tails of measured tables): such values change the distribution by nothing, and the
   // CDF below must stay monotone. Clearly negative
@@ -195,8 +199,8 @@ inline SpeSampler::SpeSampler(const Curve &pdf) {
   }
   for (const double y : pdf.y) {
     if (y < 0.0 && !(-y <= 1e-9 * peak)) {
-      throw std::invalid_argument("spe.amplitude_pdf must not be negative (values below -1e-9 of "
-                                  "the peak are rejected)");
+      throw std::invalid_argument(name + " must not be negative (values below -1e-9 of the peak "
+                                         "are rejected)");
     }
   }
   // Trailing rows of zeros are dropped.
@@ -208,7 +212,7 @@ inline SpeSampler::SpeSampler(const Curve &pdf) {
     n = i;
   }
   if (n < 2) {
-    throw std::invalid_argument("spe.amplitude_pdf needs at least two nodes");
+    throw std::invalid_argument(name + " needs at least two nodes");
   }
   std::vector<double> x(pdf.x.begin(), pdf.x.begin() + static_cast<std::ptrdiff_t>(n));
   std::vector<double> y(n);
@@ -217,7 +221,7 @@ inline SpeSampler::SpeSampler(const Curve &pdf) {
   }
   const double dx = x[1] - x[0];
   if (!(dx > 0.0)) {
-    throw std::invalid_argument("spe.amplitude_pdf nodes must be increasing");
+    throw std::invalid_argument(name + " nodes must be increasing");
   }
   // Cumulative table over the node bins, extended by half a bin at both ends.
   const double xlow = x[0] - 0.5 * dx;
@@ -229,7 +233,7 @@ inline SpeSampler::SpeSampler(const Curve &pdf) {
     cum[i + 1] = cum[i] + y[i] * 0.5 * (right - x[i - 1]) / dx;
   }
   if (!(cum[n] > 0.0)) {
-    throw std::invalid_argument("spe.amplitude_pdf must have a positive integral");
+    throw std::invalid_argument(name + " must have a positive integral");
   }
   cdf_.resize(n + 1);
   for (std::size_t i = 0; i < n; ++i) {
@@ -264,14 +268,17 @@ inline double SpeSampler::sample(double u) const {
 // Build the pulses of one event. Primary PEs (pe_pixel[i], pe_time[i]) for i in [0, n_pe) plus,
 // when include_nsb, NSB as a Poisson point process per enabled pixel with rate nsb_rate[p] (GHz)
 // over nsb_window (the trace and trigger windows, extended by nsb_prehistory). Primary PE
-// times already include the pixel time offset (detect()); the offset is added to NSB pulses here.
-// The event's time origin (photon frame, telescope.hpp) is time_origin; the FADC grid starts at
-// time_origin + trace_start. PEs in disabled pixels produce no pulses. Throws
-// std::invalid_argument for a pixel index out of range and std::out_of_range for more than 2^23
-// primary PEs or NSB pulses in one pixel. `out` is overwritten; it is sized once per call.
-inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std::uint32_t *pe_pixel,
-                         const double *pe_time, std::size_t n_pe, const EventKey &key,
-                         bool include_nsb, double time_origin, PixelPulses &out);
+// amplitudes are drawn from `spe`, NSB amplitudes from `nsb_spe` (spe.amplitude_pdf_nsb, see
+// CompiledCamera). Primary PE times already include the pixel time offset (detect()); the offset
+// is added to NSB pulses here. The event's time origin (photon frame, telescope.hpp) is
+// time_origin; the FADC grid starts at time_origin + trace_start. PEs in disabled pixels produce
+// no pulses. Throws std::invalid_argument for a pixel index out of range and std::out_of_range for
+// more than 2^23 primary PEs or NSB pulses in one pixel. `out` is overwritten; it is sized once
+// per call.
+inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeSampler &nsb_spe,
+                         const std::uint32_t *pe_pixel, const double *pe_time, std::size_t n_pe,
+                         const EventKey &key, bool include_nsb, double time_origin,
+                         PixelPulses &out);
 
 // Analog signal of one pixel on a uniform grid: sample k at time t0 + k*dt gets
 // sum_j amplitude_j * scale * shape(t0 + k*dt - time_j). Point sampling of the pulse shape; the
@@ -311,26 +318,28 @@ inline constexpr int disc_bits_per_bin = 4;
 
 // Onset of the discriminator pulse shape: walking down from the peak in sub_step steps, the last
 // point with |shape| >= 1e-3 of the peak, plus one sub_step. Returns the first tabulated time if no
-// point qualifies. The shape is read from this onset (a shape time, not the file's zero). Linear
-// interpolation is used, not a cubic spline.
-[[nodiscard]] inline double discriminator_shape_onset(const Curve &shape, double sub_step) {
-  if (shape.x.empty() || shape.x.size() != shape.y.size() || !(sub_step > 0.0)) {
+// point qualifies. The shape is read from this onset (a shape time, not the file's zero). The
+// shape is the clamped cubic spline through its nodes (see SplineCurve), so that the onset and the
+// sub-bin samples follow the same curve.
+[[nodiscard]] inline double discriminator_shape_onset(const SplineCurve &shape, double sub_step) {
+  const Curve &nodes = shape.nodes;
+  if (nodes.x.empty() || !(sub_step > 0.0)) {
     throw std::invalid_argument("discriminator_shape_onset: needs a shape and sub_step > 0");
   }
-  double peak = shape.y.front();
-  double tpeak = shape.x.front();
-  for (std::size_t i = 1; i < shape.x.size(); ++i) {
-    if (shape.y[i] > peak) {
-      peak = shape.y[i];
-      tpeak = shape.x[i];
+  double peak = nodes.y.front();
+  double tpeak = nodes.x.front();
+  for (std::size_t i = 1; i < nodes.x.size(); ++i) {
+    if (nodes.y[i] > peak) {
+      peak = nodes.y[i];
+      tpeak = nodes.x[i];
     }
   }
   if (!(peak > 0.0)) {
     throw std::invalid_argument("discriminator_shape_onset: shape needs a positive peak");
   }
   const double threshold = 1e-3 * peak;
-  double onset = shape.x.front();
-  for (double t = tpeak; t >= shape.x.front(); t -= sub_step) {
+  double onset = nodes.x.front();
+  for (double t = tpeak; t >= nodes.x.front(); t -= sub_step) {
     if (std::abs(shape.at(t)) >= threshold) {
       onset = t + sub_step;
     }
@@ -373,7 +382,7 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
 // is overwritten. Throws std::invalid_argument for a pixel outside the pulses or non-positive
 // steps.
 inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint32_t pixel,
-                                            const Curve &shape, double onset, double scale,
+                                            const SplineCurve &shape, double onset, double scale,
                                             double origin, double interval, double t0, double dt,
                                             std::size_t n, double *out) {
   if (!(interval > 0.0) || !(dt > 0.0)) {
@@ -439,9 +448,10 @@ inline void digitize(const CameraModel &m, const PixelPulses &pulses, std::size_
   return sum - static_cast<double>(width) * pedestal;
 }
 
-inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std::uint32_t *pe_pixel,
-                         const double *pe_time, std::size_t n_pe, const EventKey &key,
-                         bool include_nsb, double time_origin, PixelPulses &out) {
+inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeSampler &nsb_spe,
+                         const std::uint32_t *pe_pixel, const double *pe_time, std::size_t n_pe,
+                         const EventKey &key, bool include_nsb, double time_origin,
+                         PixelPulses &out) {
   const std::size_t n_pix = m.pixels.size();
   if (n_pe > 0 && (pe_pixel == nullptr || pe_time == nullptr)) {
     throw std::invalid_argument("build_pulses: primary PE arrays missing");
@@ -469,7 +479,7 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std:
 
   out.offsets.assign(n_pix + 1, 0);
   out.nsb_included = include_nsb;
-  out.spe_mean = spe.mean();
+  out.signal_spe_mean = spe.mean();
   out.time_origin = time_origin;
   out.grid_origin = time_origin + m.electronics.trace_start;
   out.time.clear();
@@ -530,7 +540,7 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std:
         }
         const std::uint64_t draw = detail::nsb_offset + j;
         const double a =
-            spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, draw)[0]) * gain;
+            nsb_spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, draw)[0]) * gain;
         double t = t_arrival + offset;
         if (sigma > 0.0) {
           t += sigma * detail::gaussian(pixel_uniforms(key, Stream::jitter, pixel, draw));
@@ -540,6 +550,19 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std:
     }
   }
   out.offsets[n_pix] = static_cast<std::uint32_t>(out.time.size());
+}
+
+// Build the pulses with the signal amplitudes from `spe` and the NSB amplitudes from the same
+// sampler (no spe.amplitude_pdf_nsb). A model with an NSB spectrum must use the overload with the
+// NSB sampler, so that its NSB amplitudes are never taken from the signal spectrum by mistake.
+inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std::uint32_t *pe_pixel,
+                         const double *pe_time, std::size_t n_pe, const EventKey &key,
+                         bool include_nsb, double time_origin, PixelPulses &out) {
+  if (!m.spe.amplitude_pdf_nsb.x.empty()) {
+    throw std::invalid_argument("build_pulses: the model has spe.amplitude_pdf_nsb; pass the NSB "
+                                "sampler to the overload with nsb_spe");
+  }
+  build_pulses(m, spe, spe, pe_pixel, pe_time, n_pe, key, include_nsb, time_origin, out);
 }
 
 inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
@@ -589,7 +612,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
                              n, signal.data());
       if (m.electronics.fadc_ac_coupled && pulses.nsb_included) {
         baseline_shift = nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p],
-                                                 pixel_nsb_rate(m, p), pulses.spe_mean);
+                                                 pixel_nsb_rate(m, p), pulses.signal_spe_mean);
       }
     } else {
       std::fill(signal.begin(), signal.end(), 0.0);

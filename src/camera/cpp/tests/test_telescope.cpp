@@ -483,5 +483,113 @@ int main() {
       }
       CHECK(std::abs(sum / static_cast<double>(samples.size()) - 400.0) < 0.5);
     }
+
+    // NSB spectrum in the baselines: signal amplitudes have mean 1, NSB amplitudes
+    // (spe.amplitude_pdf_nsb) mean 0.8. The baselines use the signal (prompt) mean, as the
+    // reference does, so the AC-coupled trigger input keeps the residual (0.8 - 1.0) x amplitude x
+    // gain x rate x area per pixel, and the AC-coupled FADC samples keep the same residual in
+    // counts.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.spe.amplitude_pdf = Curve{{0.999999, 1.0, 1.000001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf_nsb = Curve{{0.799999, 0.8, 0.800001}, {0.0, 1.0, 0.0}};
+      m.electronics.disc_ac_coupled = true;
+      m.electronics.fadc_ac_coupled = true;
+      m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
+      m.electronics.trace_start = 0.0;
+      m.electronics.trace_length = 2000.0;
+      m.electronics.n_samples = 40;
+      m.trigger.kind = TriggerKind::analog_sum;
+      m.trigger.threshold = 1e9; // no trigger: only the trigger-path signal is examined
+      for (double &rate : m.pixels.nsb_rate) {
+        rate = 0.2;
+      }
+      const CompiledCamera camera(m);
+      const EventKey k{72, 2, 0, 0};
+      TelescopeWorkspace ws;
+      begin_task(ws);
+      const LocalTrigger nsb_only = local_trigger(camera, k, true, ws);
+      CHECK(nsb_only.nsb_photoelectrons > 0);
+      CHECK_NEAR(ws.pulses.signal_spe_mean, 1.0, 1e-3);
+      CHECK_NEAR(camera.nsb_spe().mean(), 0.8, 1e-3);
+      // Residual per pixel: (NSB mean - signal mean) x trigger amplitude x gain x rate x area of
+      // the discriminator shape. With amplitude 2 mV, rate 0.2 /ns and gain 1 it is about -0.2 mV.
+      const double residual_factor = 0.8 - 1.0;
+      const std::size_t n_pix = m.pixels.size();
+      const std::size_t n_steps = camera.trigger_steps();
+      const double trigger_area = camera.discriminator_shape().area();
+      double total = 0.0;
+      double total_expected = 0.0;
+      for (std::size_t p = 0; p < n_pix; ++p) {
+        double mean = 0.0;
+        for (std::size_t j = 0; j < n_steps; ++j) {
+          mean += ws.trigger_signal[p * n_steps + j];
+        }
+        mean /= static_cast<double>(n_steps);
+        const double expected = residual_factor * m.trigger.amplitude * m.pixels.gain_scale[p] *
+                                pixel_nsb_rate(m, p) * trigger_area;
+        total += mean;
+        total_expected += expected;
+        CHECK(std::abs(mean - expected) < 0.1);
+      }
+      CHECK(std::abs((total - total_expected) / static_cast<double>(n_pix)) < 0.05);
+      // FADC path with the same NSB: AC-coupled samples average to the pedestal plus the residual
+      // (NSB mean - signal mean) x amplitude x rate x pulse area (400 counts + about -1 count).
+      PixelPulses pulses;
+      build_pulses(m, camera.spe(), camera.nsb_spe(), nullptr, nullptr, 0, k, true, 0.0, pulses);
+      std::vector<std::uint16_t> samples;
+      digitize_samples(m, pulses, 0, 0, 1500, k, samples);
+      double sum = 0.0;
+      for (const std::uint16_t v : samples) {
+        sum += static_cast<double>(v);
+      }
+      const GainChannel &g = m.electronics.gains[0];
+      const double fadc_residual =
+          residual_factor * g.amplitude * 1.0 * 0.2 * pulse_area(g.pulse_shape);
+      CHECK(std::abs(sum / static_cast<double>(samples.size()) - (g.pedestal + fadc_residual)) <
+            0.5);
+    }
+
+    // Digital-sum pedestal (DC coupled) with an NSB spectrum: the NSB baseline carries the signal
+    // mean (1.0), not the NSB mean (0.5).
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf_nsb = Curve{{0.499, 0.5, 0.501}, {0.0, 1.0, 0.0}};
+      m.electronics.fadc_ac_coupled = false;
+      m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
+      for (double &rate : m.pixels.nsb_rate) {
+        rate = 0.3;
+      }
+      const CompiledCamera camera(m);
+      const EventKey k{73, 1, 0, 0};
+      PixelPulses pulses;
+      build_pulses(m, camera.spe(), camera.nsb_spe(), nullptr, nullptr, 0, k, true, 0.0, pulses);
+      std::vector<double> pedestal;
+      digital_pedestal(m, pulses, pedestal);
+      const GainChannel &g0 = m.electronics.gains[0];
+      const double expected = g0.pedestal + nsb_baseline_per_sample(g0, pulse_area(g0.pulse_shape),
+                                                                    1.0, 0.3, camera.spe().mean());
+      CHECK_NEAR(camera.spe().mean(), 1.0, 1e-3);
+      CHECK_NEAR(camera.nsb_spe().mean(), 0.5, 1e-3);
+      CHECK_NEAR(pedestal[0], expected, 1e-9);
+    }
+
+    // Skip cut (trigger.min_photons, trigger.min_photoelectrons): strict below the minimum; 0 is
+    // off.
+    {
+      Trigger t;
+      t.min_photons = 100.0;
+      t.min_photoelectrons = 5;
+      CHECK(below_min_photons(t, 99.999));
+      CHECK(!below_min_photons(t, 100.0));
+      CHECK(!below_min_photons(t, 100.001));
+      CHECK(below_min_photoelectrons(t, 4));
+      CHECK(!below_min_photoelectrons(t, 5));
+      CHECK(!below_min_photoelectrons(t, 6));
+      const Trigger off;
+      CHECK(!below_min_photons(off, 0.0));
+      CHECK(!below_min_photoelectrons(off, 0));
+    }
   });
 }

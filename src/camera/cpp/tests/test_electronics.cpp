@@ -32,11 +32,25 @@ int main() {
     CHECK_NEAR(fadc_phase_time(0.33, 0.0, 1.0), 0.3375, 1e-12); // floor(13.2) = 13
     // Origin -1, sample 2 ns: (-0.5 + 1) / 2 * 40 = 10 -> phase bin 10 -> -1 + 10.5 * 2 / 40.
     CHECK_NEAR(fadc_phase_time(-0.5, -1.0, 2.0), -0.475, 1e-12);
-    // Discriminator onset (discriminator_shape_onset): peak 1 at 4 ns; walking down in 0.25
-    // ns steps the lowest point with |S| >= 1e-3 is 1.25 ns (S = 0.01), so the onset is 1.5 ns.
+    // Discriminator onset (discriminator_shape_onset) on the clamped cubic spline through the
+    // nodes: peak 1 at 4 ns; walking down in 0.25 ns steps the lowest point with |S| >= 1e-3 is
+    // 0.25 ns (S = 0.001125, scipy CubicSpline with zero end slopes gives the same), so the onset
+    // is 0.5 ns. The linear curve would give 1.5 ns (linear S(1.25) = 0.01 and S(1.0) = 0).
     const Curve bump{{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, {0.0, 0.0, 0.04, 0.5, 1.0, 0.5, 0.0}};
-    CHECK_NEAR(discriminator_shape_onset(bump, 0.25), 1.5, 1e-12);
-    CHECK(throws_with([&] { (void)discriminator_shape_onset(bump, 0.0); }, "sub_step"));
+    const SplineCurve bump_spline(bump);
+    CHECK_NEAR(bump_spline.at(0.25), 0.001125, 1e-12);
+    CHECK_NEAR(bump_spline.at(1.0), 0.0, 1e-12);
+    CHECK_NEAR(bump_spline.at(2.0), 0.04, 1e-12);
+    CHECK_NEAR(bump_spline.at(5.0), 0.5, 1e-12);
+    CHECK_NEAR(bump_spline.at(6.0), 0.0, 1e-12);
+    CHECK_NEAR(bump_spline.at(6.5), 0.0, 1e-12);
+    CHECK_NEAR(discriminator_shape_onset(bump_spline, 0.25), 0.5, 1e-12);
+    // Fewer than four nodes: linear. Triangle peak 1 at 1 ns; S(0.25) = 0.25 is the lowest
+    // qualifying point, so the onset is 0.5 ns.
+    CHECK_NEAR(
+        discriminator_shape_onset(SplineCurve(Curve{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}}), 0.25), 0.5,
+        1e-12);
+    CHECK(throws_with([&] { (void)discriminator_shape_onset(bump_spline, 0.0); }, "sub_step"));
     // Discriminator input: a PE at 1.6 ns sits in bin [1, 2), so the pulse starts at 1 ns and is
     // identical to one at 1.0 ns. Triangle shape (peak 1 at 1 ns), amplitude 2 x scale 1.5 = 3.
     PixelPulses one_pe;
@@ -46,8 +60,8 @@ int main() {
     one_pe.is_nsb = {0};
     const Curve tri_step{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}};
     std::vector<double> disc(12, 0.0);
-    accumulate_discriminator_pulses(one_pe, 0, tri_step, 0.0, 1.5, 0.0, 1.0, 0.0, 0.25, 12,
-                                    disc.data());
+    accumulate_discriminator_pulses(one_pe, 0, SplineCurve(tri_step), 0.0, 1.5, 0.0, 1.0, 0.0, 0.25,
+                                    12, disc.data());
     CHECK_NEAR(disc[4], 0.0, 1e-12);  // 1.00 ns: shape(0)
     CHECK_NEAR(disc[5], 0.75, 1e-12); // 1.25 ns: shape(0.25) = 0.25 -> 3 x 0.25
     CHECK_NEAR(disc[6], 1.5, 1e-12);  // 1.50 ns: shape(0.5) = 0.5
@@ -55,8 +69,8 @@ int main() {
     CHECK_NEAR(disc[10], 1.5, 1e-12); // 2.50 ns: shape(1.5) = 0.5
     one_pe.time[0] = 1.0;
     std::vector<double> disc_shifted(12, 0.0);
-    accumulate_discriminator_pulses(one_pe, 0, tri_step, 0.0, 1.5, 0.0, 1.0, 0.0, 0.25, 12,
-                                    disc_shifted.data());
+    accumulate_discriminator_pulses(one_pe, 0, SplineCurve(tri_step), 0.0, 1.5, 0.0, 1.0, 0.0, 0.25,
+                                    12, disc_shifted.data());
     CHECK(disc == disc_shifted);
 
     // SpeSampler: triangle pdf on [0, 2] has mean 1 and median 1.
@@ -274,6 +288,131 @@ int main() {
           }
         }
         const double expected = ac ? high.pedestal : high.pedestal + baseline;
+        for (std::size_t i = 0; i < n; ++i) {
+          CHECK(std::abs(mean[i] - expected) < 1.0);
+        }
+      }
+    }
+
+    // NSB spectrum (spe.amplitude_pdf_nsb): NSB photoelectrons draw their amplitudes from it,
+    // signal photoelectrons keep spe.amplitude_pdf. Signal: delta at 1. NSB: triangle on [0, 1],
+    // mean 0.5.
+    {
+      CameraModel plain = camera_fixtures::hex7();
+      plain.spe.amplitude_pdf = delta;
+      for (double &r : plain.pixels.nsb_rate) {
+        r = 0.5;
+      }
+      const Curve nsb_pdf{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      CameraModel split = plain;
+      split.spe.amplitude_pdf_nsb = nsb_pdf;
+      const SpeSampler signal(plain.spe.amplitude_pdf);
+      const SpeSampler nsb_sampler(nsb_pdf, "spe.amplitude_pdf_nsb");
+      CHECK_NEAR(nsb_sampler.mean(), 0.5, 1e-3);
+      // A model with an NSB spectrum needs the NSB sampler: the signal-only overload refuses it.
+      const std::uint32_t none_pixel[] = {0};
+      const double none_time[] = {0.0};
+      PixelPulses refused;
+      CHECK(throws_with(
+          [&] {
+            build_pulses(split, signal, none_pixel, none_time, 1, EventKey{61, 0, 3, 0}, true, 0.0,
+                         refused);
+          },
+          "amplitude_pdf_nsb"));
+      CHECK(throws_with(
+          [&] { (void)SpeSampler(Curve{{0.0, 1.0}, {-1.0, 1.0}}, "spe.amplitude_pdf_nsb"); },
+          "spe.amplitude_pdf_nsb must not be negative"));
+
+      const std::uint32_t pe_pixel[] = {0, 0};
+      const double pe_time[] = {0.0, 0.5};
+      PixelPulses a;
+      PixelPulses b;
+      double nsb_sum = 0.0;
+      double nsb_square = 0.0;
+      std::size_t nsb_n = 0;
+      bool signal_same = true;
+      for (std::uint32_t e = 0; e < 400; ++e) {
+        const EventKey k{61, e, 3, 0};
+        build_pulses(plain, signal, pe_pixel, pe_time, 2, k, true, 0.0, a);
+        build_pulses(split, signal, nsb_sampler, pe_pixel, pe_time, 2, k, true, 0.0, b);
+        // Same arrival times and the same primary draws; only the NSB amplitudes change.
+        CHECK(a.time == b.time);
+        for (std::size_t j = 0; j < a.time.size(); ++j) {
+          if (a.is_nsb[j] == 0) {
+            signal_same = signal_same && a.amplitude[j] == b.amplitude[j];
+          } else {
+            nsb_sum += b.amplitude[j];
+            nsb_square += b.amplitude[j] * b.amplitude[j];
+            ++nsb_n;
+          }
+        }
+      }
+      CHECK(signal_same);
+      CHECK(nsb_n > 10000);
+      const double nsb_mean = nsb_sum / static_cast<double>(nsb_n);
+      const double nsb_var = nsb_square / static_cast<double>(nsb_n) - nsb_mean * nsb_mean;
+      // Moments of the NSB sampler itself (quadrature over the uniform deviate): the NSB amplitudes
+      // follow it, and a delta spectrum would give zero variance.
+      double quad_mean = 0.0;
+      double quad_square = 0.0;
+      constexpr int quad_steps = 100000;
+      for (int q = 0; q < quad_steps; ++q) {
+        const double v = nsb_sampler.sample((q + 0.5) / quad_steps);
+        quad_mean += v / quad_steps;
+        quad_square += v * v / quad_steps;
+      }
+      CHECK_NEAR(nsb_mean, quad_mean, 0.01);
+      CHECK_NEAR(nsb_mean, 0.5, 0.01);
+      CHECK_NEAR(nsb_var, quad_square - quad_mean * quad_mean, 0.003);
+      CHECK(nsb_var > 0.01);
+      // Without the spectrum the NSB amplitudes are the signal amplitudes (delta at 1).
+      bool nsb_plain_is_one = true;
+      for (std::uint32_t e = 0; e < 20; ++e) {
+        build_pulses(plain, signal, pe_pixel, pe_time, 2, EventKey{61, e, 3, 0}, true, 0.0, a);
+        for (std::size_t j = 0; j < a.time.size(); ++j) {
+          if (a.is_nsb[j] != 0) {
+            nsb_plain_is_one = nsb_plain_is_one && std::abs(a.amplitude[j] - 1.0) < 1e-3;
+          }
+        }
+      }
+      CHECK(nsb_plain_is_one);
+    }
+
+    // Baseline with an NSB spectrum: the FADC AC baseline uses the signal mean (1.0), so AC-coupled
+    // samples keep (NSB mean - signal mean) x amplitude x rate x area; DC-coupled samples carry the
+    // NSB pulses with the NSB mean (0.5). Rate 0.5 GHz.
+    {
+      CameraModel base = camera_fixtures::hex7();
+      base.spe.amplitude_pdf = delta;
+      base.spe.amplitude_pdf_nsb = Curve{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      for (double &r : base.pixels.nsb_rate) {
+        r = 0.5;
+      }
+      base.electronics.gains[0].noise = 0.0;
+      const SpeSampler base_signal(base.spe.amplitude_pdf);
+      const SpeSampler base_nsb(base.spe.amplitude_pdf_nsb, "spe.amplitude_pdf_nsb");
+      const GainChannel &high = base.electronics.gains[0];
+      const double area = pulse_area(high.pulse_shape);
+      const double baseline = nsb_baseline_per_sample(high, area, 1.0, 0.5, base_signal.mean());
+      const double nsb_part = nsb_baseline_per_sample(high, area, 1.0, 0.5, base_nsb.mean());
+      CHECK_NEAR(baseline, high.amplitude * base_signal.mean() * 0.5 * area, 1e-9);
+      CHECK_NEAR(nsb_part, high.amplitude * base_nsb.mean() * 0.5 * area, 1e-9);
+      constexpr std::uint32_t n_stat = 4000;
+      const std::size_t n = base.electronics.n_samples;
+      for (const bool ac : {true, false}) {
+        base.electronics.fadc_ac_coupled = ac;
+        std::vector<double> mean(n, 0.0);
+        PixelPulses pulses;
+        std::vector<std::uint16_t> samples;
+        for (std::uint32_t e = 0; e < n_stat; ++e) {
+          const EventKey k{44, e, 3, 0};
+          build_pulses(base, base_signal, base_nsb, nullptr, nullptr, 0, k, true, 0.0, pulses);
+          digitize(base, pulses, 0, pulses.grid_origin, k, samples);
+          for (std::size_t i = 0; i < n; ++i) {
+            mean[i] += static_cast<double>(samples[i]) / n_stat; // pixel 0
+          }
+        }
+        const double expected = ac ? high.pedestal + nsb_part - baseline : high.pedestal + nsb_part;
         for (std::size_t i = 0; i < n; ++i) {
           CHECK(std::abs(mean[i] - expected) < 1.0);
         }

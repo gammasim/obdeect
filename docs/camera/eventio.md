@@ -28,26 +28,61 @@ counts of skipped and unsupported objects. Keys and units are described in the m
 Objects read (version, hessio reference): run header 2000 v2; camera settings 2002 v4 and v5; camera
 organisation 2003 v1 (with sector tables); pixel settings 2004 v1 and v3; disabled pixels 2005 v0;
 camera software settings 2006 v0; pointing correction 2007 v0; tracking setup 2008 v0; central event
-2009 v3; array event 2010 v0; telescope event container 2200+id v1; telescope event header 2011 v4;
+2009 v2 and v3; array event 2010 v0; telescope event container 2200+id v1; telescope event header 2011 v4;
 ADC sums 2012 v3; ADC samples 2013 v3; tracking position 2100+id v0; telescope data 1204 v0 with
-photo-electron lists 1208 v2 and v3; photo-electron sum 2026 v2. Layouts are in "Object layouts read"
-below.
+photo-electron lists 1208 v2 and v3; photo-electron sum 2026 v2; calibration event 2028 v0 (dark,
+pedestal, LED and flat-field runs, with the array event 2010 it wraps). Layouts are in "Object layouts
+read" below.
 
 Rules:
 
 - A top-level object or sub-object of a type that is not read (the MC run header 2001, MC
-  shower and event 2020 and 2021, image parameters 2014, pixel lists 2027, monitoring 2022, 2023,
-  2033, and others) is skipped and counted in `skipped`.
+  shower and event 2020 and 2021, image parameters 2014, pixel lists 2027, calibration photo-electron
+  lists 2034, monitoring 2022, 2023, 2033, and others) is skipped and counted in `skipped`.
 - An object of a read type with a version that is not read is rejected (RuntimeError) with
   `skip_unsupported=False`, otherwise counted in `unsupported`. So is an object whose layout the
-  reader does not decode: a curved focal surface or tilted pixels, zero-suppressed or reduced ADC
-  data, a pointing correction other than none, zero-suppression thresholds in the software settings.
+  reader does not decode: zero-suppressed or reduced ADC data, a pointing correction other than
+  none, zero-suppression thresholds in the software settings. Camera settings with a curved focal
+  surface (`curved_surface`, per-pixel `pixel_z`) or tilted pixels (`pixel_nx`, `pixel_ny`, when
+  `pixels_parallel` is 0) are read and their heights and normals returned.
 - Payloads that do not match their layout (counts beyond the payload, trailing bytes, per-pixel
   photo-electron counts that do not add up to the total, a pixel index out of range) are always
   errors.
+- A calibration event (2028) is returned in `calibration_events`, not in `events`. Its payload must
+  hold exactly one array event (2010).
 - Files with more than one run header are rejected.
 - MC truth (1204, 2026) is attached to the array event with the same event id (`mc`). MC truth
   without such an event is kept in `mc_without_event`.
+
+## Calibration events (2028)
+
+Calibration runs (dark with the lid closed, pedestal with the lid open, LED in the lid, flat-field laser
+or LED sources) store their events in a calibration container, hessio's `IO_TYPE_SIMTEL_CALIBEVENT`
+(2028, `hess/io_hess.c`, `write_simtel_calib_event`). Version 0, identifier = calibration type, payload
+= one array event (2010 v0, `write_simtel_event`) with the same objects as an array event: the central
+event (2009), the telescope containers (2200 + id, header 2011, ADC sums 2012 if written, ADC samples
+2013) and the tracking positions (2100 + id).
+
+Calibration types (hessio `extract_hess.c`, options `--dark`, `--pedestal`, `--led`, `--laser n`):
+
+| Type | Name in `calibration_name` | Meaning |
+| ---: | --- | --- |
+| 0 | `dark` | pedestals, lid closed |
+| 1 | `pedestal` | pedestals, lid open (night-sky background in the signal) |
+| 2 | `led` | LED in the lid |
+| 2 + n | `flatfield_laser_<n>` | flat-field laser or LED source n |
+
+The reader decodes the array event of each calibration container with the array event reader and
+returns it in `calibration_events` (per event: `calibration_type`, `calibration_name` and the keys of an
+array event; `mc` is None). Calibration photo-electron lists (2034, a container of 1204 with the 1208
+lists) are skipped and counted in `skipped`. The native writer `write_calibration_event`
+(`eventio_output.hpp`) writes the container from the same inputs as `write_array_event`; the CLI does
+not write calibration events (see Command line). A test writes a calibration event by the writer, compares
+its bytes with the bytes built by hand from the layout above, and reads it back; another test reads a
+type-0 and a type-3 event and a 2028 of an unsupported version (rejected, or counted with
+`skip_unsupported`).
+
+Reference check (not a test fixture): see "Calibration events in reference runs" below.
 
 Checked on a reference EventIO file (LSTN-01, not a test fixture; provenance in the project notes;
 200 events,
@@ -352,6 +387,10 @@ writer uses `put_scount32` or `put_count32` (`eventio_basic/eventio.c`).
   DAC int32 per drawer, ADC start and count int16 per drawer (`put_vector_of_int`). v2 adds scount
   nref, scount length, float32 step and sfloat (IEEE half, `dbl_from_sfloat`) reference samples; v3
   adds an int32 sum offset.
+- Central event v2 (`write_simtel_centralevent`, read only): the v3 layout without the wavefront
+  trailer (azimuth, altitude, speed); hessio reads the trailer of v2 as zero.
+- Calibration event 2028 v0 (`write_simtel_calib_event`, read only; see "Calibration events (2028)"):
+  identifier = calibration type; payload = one array event 2010 v0.
 - Central event v3 (`write_simtel_centralevent`): masks (`put_count32`) for all triggered telescopes
   first; then, for each telescope with more than one of bits 0-3, one float32 per set bit. The
   version 3 reader moves mask bits 4-7 to 8-11. Wavefront: float32 az, alt, speed.
@@ -370,6 +409,26 @@ writer uses `put_scount32` or `put_count32` (`eventio_basic/eventio.c`).
 - Telescope data 1204: container with the 1208 objects of one event (SIMTEL base types in
   `io_hess.h`, `corsika/mc_tel.h` for IO_TYPE_MC_PE = 1208).
 - Telescope event header and the other types unchanged from the writer section.
+
+## Calibration events in reference runs
+
+Three simulated files of the reference runs were read with `eventio.read` and compared with pyeventio
+2.2.0 (`SimTelFile`, reference only; not a test fixture, and not a dependency). Each file has 200
+calibration events of one telescope, read out by the calibration run; the telescope events have ADC
+samples only (the runs did not request ADC sums, so `adc_sums` is None, as in pyeventio).
+
+| File | Calibration type | Telescope, shape (gains, pixels, samples) | Samples equal (events) | Headers equal (events) | Per-pixel mean and RMS, max difference | Median per-pixel mean, RMS (ADC), gain 0 / gain 1 |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| MSTN-02, pedestal, lid open, NSB on | 1 | 1, (2, 1855, 60) | 200 of 200 | 200 of 200 | 0.0 | 250.03 / 14.53; 250.03 / 3.75 |
+| MSTS-02, pedestal, lid open, NSB on | 1 | 1, (1, 1764, 24) | 200 of 200 | 200 of 200 | 0.0 | 243.74 / 17.74 |
+| LSTN-01, dark, lid closed | 0 | 1, (2, 1855, 40) | 200 of 200 | 200 of 200 | 0.0 | 399.98 / 6.72; 399.98 / 5.72 |
+
+The samples are the uint16 ADC values of the file; the header fields compared are the local and global
+counts, the trigger source, the readout time, the relative trigger time and the start sample. The
+per-pixel statistics are the mean and the RMS over events and samples of each pixel and gain. The
+LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 file: 2001 (1), 2020
+(200), 2021 (200), 2027 (200), 2022 (1), 2023 (1), 2033 (1), 1212 (1), 1216 (1), 70 (1), 75 (2), 100
+(1); the calibration events are read, not skipped.
 
 ## Limits and open items
 

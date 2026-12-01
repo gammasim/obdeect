@@ -594,3 +594,158 @@ def test_photon_delay_moves_the_time_origin(model):
     assert a.time_origin - b.time_origin == pytest.approx(19.0, abs=1e-9)
     # The light sits at fadc_delay in the ADC frame, so the ADC trigger moves with photon_delay.
     assert b.time - a.time == pytest.approx(19.0, abs=1e-9)
+
+
+def _with_trigger(model, **keys):
+    changed = copy.deepcopy(model)
+    changed["trigger"].update(keys)
+    return simulate.compile_camera(changed)
+
+
+def test_skip_cut_on_photons_boundary(model):
+    # Ten photons of weight 1 and 2.5 (sum 10, exact in float32) on the camera.
+    ph = photons(10, w=1.0)
+    kept = run(_with_trigger(model, min_photons=10.0), ph)
+    assert not kept.skipped
+    assert kept.rows == 10
+    skipped = run(_with_trigger(model, min_photons=10.0000001), ph)
+    assert skipped.skipped
+    assert skipped.rows == 10
+    assert skipped.weight_in == pytest.approx(10.0)
+    assert skipped.photoelectrons_primary == 0
+    assert not skipped.triggered
+    assert math.isnan(skipped.time)
+    assert skipped.readout_start is None
+    assert skipped.samples is None
+    assert skipped.pixel_photoelectrons.sum() == 0
+
+
+def test_skip_cut_on_photons_uses_weights(model):
+    ph = photons(4, w=2.5)
+    assert not run(_with_trigger(model, min_photons=10.0), ph).skipped
+    assert run(_with_trigger(model, min_photons=10.5), ph).skipped
+
+
+def test_skip_cut_on_photoelectrons_boundary(model):
+    # The cut compares the primary photoelectrons detected before electronics; the detection does
+    # not depend on the cut, so the count of an uncut run gives the boundary.
+    model_nsb = copy.deepcopy(model)
+    for index in range(len(model_nsb["pixels"]["nsb_rate"])):
+        model_nsb["pixels"]["nsb_rate"][index] = 0.5
+    ph = photons(4, w=2000.0)
+    n = run(simulate.compile_camera(model_nsb), ph).photoelectrons_primary
+    assert n > 100
+    kept = run(_with_trigger(model_nsb, min_photoelectrons=n), ph, include_nsb=True)
+    assert not kept.skipped
+    assert kept.photoelectrons_primary == n
+    assert kept.photoelectrons_nsb > 0
+    skipped = run(
+        _with_trigger(model_nsb, min_photoelectrons=n + 1),
+        ph,
+        include_nsb=True,
+        forced_readout_time=0.0,
+    )
+    assert skipped.skipped
+    # Counts of the photoelectrons detected before the cut; no NSB, trigger or readout.
+    assert skipped.photoelectrons_primary == n
+    assert skipped.pixel_photoelectrons.sum() == n
+    assert skipped.photoelectrons_nsb == 0
+    assert skipped.pixel_nsb_photoelectrons.sum() == 0
+    assert not skipped.triggered
+    assert math.isnan(skipped.time)
+    assert skipped.readout_start is None
+    assert skipped.samples is None
+    assert np.isnan(skipped.pixel_first_time).all()
+
+
+def test_skip_cut_is_off_by_default_and_for_calibration(model):
+    ph = photons(4, w=2000.0)
+    camera = _with_trigger(model, min_photoelectrons=10**9, min_photons=0.0)
+    off = run(simulate.compile_camera(model), ph)
+    assert not off.skipped
+    assert off.photoelectrons_primary > 0
+    assert run(camera, ph).skipped
+    # Calibration events have no photons and are never skipped by the cut.
+    calibration = run(camera, photons(0), calibration=True, forced_readout_time=0.0)
+    assert not calibration.skipped
+    assert calibration.samples is not None
+
+
+def test_skipped_telescope_is_not_read_out_even_when_forced(model):
+    camera = _with_trigger(model, min_photons=1000.0)
+    result = run(camera, photons(4, w=100.0), forced_readout_time=5.0)
+    assert result.skipped
+    assert result.samples is None
+
+
+def test_nsb_spectrum_changes_nsb_only_and_not_signal(model):
+    base = copy.deepcopy(model)
+    for index in range(len(base["pixels"]["nsb_rate"])):
+        base["pixels"]["nsb_rate"][index] = 0.5
+    with_nsb = copy.deepcopy(base)
+    # NSB amplitudes half as large on average (mean 0.5 against the signal mean 1).
+    with_nsb["spe"]["amplitude_pdf_nsb"] = {"x": [0.0, 0.5, 1.0], "y": [0.0, 1.0, 0.0]}
+    ph = photons(4, w=2000.0)
+    same = run(simulate.compile_camera(base), ph, include_nsb=False, forced_readout_time=0.0)
+    other = run(simulate.compile_camera(with_nsb), ph, include_nsb=False, forced_readout_time=0.0)
+    assert same.photoelectrons_primary == other.photoelectrons_primary
+    np.testing.assert_array_equal(same.samples, other.samples)
+    # Night-sky background on: the DC-coupled samples carry the NSB pulses, drawn from the NSB mean.
+    base["electronics"]["fadc_ac_coupled"] = False
+    with_nsb["electronics"]["fadc_ac_coupled"] = False
+    nsb_base = run(
+        simulate.compile_camera(base), photons(0), include_nsb=True, forced_readout_time=0.0, seed=3
+    )
+    nsb_half = run(
+        simulate.compile_camera(with_nsb),
+        photons(0),
+        include_nsb=True,
+        forced_readout_time=0.0,
+        seed=3,
+    )
+    assert nsb_base.photoelectrons_nsb > 0
+    assert nsb_half.photoelectrons_nsb == nsb_base.photoelectrons_nsb
+    mean_base = nsb_base.samples[0, 0].astype(float).mean()
+    mean_half = nsb_half.samples[0, 0].astype(float).mean()
+    assert mean_half < mean_base
+
+
+def test_skipped_status_in_array_decision():
+    config = {
+        "telescopes": [
+            {"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0},
+            {"telescope": 2, "x": 100.0, "y": 0.0, "z": 0.0},
+        ],
+        "groups": [
+            {
+                "telescopes": [1, 2],
+                "multiplicity": 1,
+                "window": 10.0,
+                "hard_stereo": False,
+                "min_separation": 0.0,
+            }
+        ],
+        "pointing_zenith": 0.0,
+        "pointing_azimuth": 0.0,
+    }
+    triggered = {
+        "telescope": 1,
+        "triggered": True,
+        "trigger_time": 5.0,
+        "time_origin": 0.0,
+        "delay": 0.0,
+    }
+    skipped = {
+        "telescope": 2,
+        "status": "skipped",
+        "triggered": False,
+        "time_origin": 0.0,
+        "trigger_bits": 0,
+    }
+    decision = simulate.decide_array(config, [triggered, skipped])
+    # A skipped telescope is a configured skip: not missing, not in coincidence, not read out.
+    assert decision["missing"] == []
+    assert decision["in_coincidence"] == [True, False]
+    assert decision["readout"] == [True, False]
+    failed = dict(skipped, status="failed")
+    assert simulate.decide_array(config, [triggered, failed])["missing"] == [2]

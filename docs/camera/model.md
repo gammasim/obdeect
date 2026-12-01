@@ -57,7 +57,15 @@ spe
   amplitude_pdf   curve over amplitude in units of the mean single-photoelectron amplitude.
                   Negative values that are negligible (|y| <= 1e-9 of the peak, e.g. the -1e-64
                   tails of measured tables) are read as 0, with no visible effect on the
-                  distribution. Clearly negative values are rejected.
+                  distribution. Clearly negative values are rejected. Signal photoelectrons draw
+                  their amplitudes from it.
+  amplitude_pdf_nsb  optional curve, same units and checks: the amplitude distribution of the
+                  night-sky photoelectrons. Absent = the NSB uses amplitude_pdf (the earlier
+                  behaviour). The NSB amplitudes are drawn from this table. The NSB baselines (FADC
+                  and discriminator AC coupling, digital-sum pedestal) use the mean of
+                  `amplitude_pdf` (the signal, prompt spectrum), as the reference does. With AC
+                  coupling the NSB pulses then leave a residual of (NSB mean - signal mean) in the
+                  signal.
   time_jitter     ns (Gaussian sigma)
 electronics
   sampling_rate   GHz
@@ -113,6 +121,10 @@ trigger
   time_step       ns, step of the trigger evaluation. Majority and analog sum: one
                   discriminator sub-bin, (1 / sampling_rate) / 4
   delay           ns, added to the local trigger time
+  min_photons     optional, default 0 = off: telescope skip cut on the photons entering the camera
+                  (sum of the photon weights before detection, see "Telescope skip cut")
+  min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
+                  photoelectrons (after detection, before the electronics)
   optional parameters (the default is inactive; absent keys mean the default):
   threshold_scale         1; majority: discriminator threshold = threshold x threshold_scale
   time_over_threshold     0 ns; majority: a discriminator must stay over threshold this long
@@ -221,6 +233,18 @@ discriminators.
 - Trigger-disabled pixels (`pixel_trigger_disabled`, realized) never fire a discriminator but still
   contribute to analog and digital sums (the sums do not check the flag).
 
+### Telescope skip cut
+
+A telescope event below `min_photons` or `min_photoelectrons` is skipped, following the
+reference's order of work: the photon count is compared before detection (no detection is run),
+the photoelectron count after detection and before the electronics. A skipped event has no
+electronics, no NSB, no trigger and no readout, not even a forced readout (`--readout-all`,
+`forced_readout_time`). Its counts keep the photons (`rows`, `weight_in`) and, for a
+photoelectron skip, the detected photoelectrons. The comparison is strict: an event with exactly
+the minimum is kept. A minimum of 0 is off. Calibration (pedestal) events are never skipped,
+since they have no photons. The array decision reads a skipped telescope as `skipped`: it is
+neither missing nor in coincidence (`docs/camera/architecture.md`).
+
 ### Digital sum
 
 For each pixel, in this order (masked and trigger-disabled pixels give 0):
@@ -228,7 +252,8 @@ For each pixel, in this order (masked and trigger-disabled pixels give 0):
 1. `z = counts - (dsum_pedsub ? (int) pedestal_p : 0)`; `pedestal_p` is the gain-0 pedestal of
    pixel p, truncated. It is the calibrated per-pixel pedestal, `pedestal` + the realized
    `pixels.pedestal_offset[0][p]`, plus the mean NSB baseline of the pixel,
-   `amplitude x gain_scale x nsb_rate x integral(pulse shape)`, when the FADC is DC coupled
+   `amplitude x signal_mean x gain_scale x nsb_rate x integral(pulse shape)` (signal_mean: the mean
+   of `amplitude_pdf`, the signal spectrum, also when `amplitude_pdf_nsb` is set), when the FADC is DC coupled
    (`fadc_ac_coupled` false) and the NSB is in the signal. With AC coupling the baseline is removed
    from the samples instead, so the pedestal is the plain one. The event-level pedestal offset
    (`pedestal_event_sigma`) and the calibration error of the pedestal are not subtracted here.
@@ -262,9 +287,9 @@ false. For the FlashCam model 7.0.0 (`MSTx-FlashCam`): `dsum_pedsub` false, `dsu
 
 AC coupling of the trigger path (`electronics.disc_ac_coupled`) subtracts the mean background
 baseline from the trigger-path signal in the telescope task, before every trigger kind. The
-baseline is `amplitude x spe_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
-`spe_mean` the mean of the SPE table (the NSB amplitudes are drawn from it), the same convention as
-the FADC and digital-sum baselines. Not
+baseline is `amplitude x signal_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
+`signal_mean` the mean of `amplitude_pdf` (the signal spectrum), the same convention as the FADC and
+digital-sum baselines. Not
 implemented: a shaping file with a centre of gravity (the exporter must pass `dsum_shape_offset` and
 `asum_offset`), and pixel trigger times. The analog and majority paths do not use `dsum_*`.
 
@@ -316,9 +341,10 @@ follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `q
 Event-level: the transit time is drawn once per pixel and applies to its primary photoelectrons.
 The pedestal offset is common to all pixels of an event and is applied to the digitized samples.
 
-AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x spe_mean x
+AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x signal_mean x
 gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
-input with `disc_ac_coupled`. The decoupled default keeps the NSB baseline in the signal, which is
+input with `disc_ac_coupled`. With an NSB spectrum the subtracted mean is the signal mean, so AC-coupled
+samples keep (NSB mean - signal mean) x amplitude x gain x rate x integral. The decoupled default keeps the NSB baseline in the signal, which is
 the behaviour of the earlier schema. The default for both flags in the reference configuration is
 coupled.
 

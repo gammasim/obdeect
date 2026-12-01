@@ -102,6 +102,7 @@ def test_run_writes_npz(tmp_path, model, model_file):
             "reuse",
             "pedestal",
             "triggered",
+            "skipped",
             "time_origin",
             "trigger_time",
             "first_group",
@@ -1206,3 +1207,27 @@ def test_run_efficiency_upstream_applied_factors_are_accepted(tmp_path, model_fi
         ),
     )
     assert _photoelectrons(tmp_path, model_file, stream) == full
+
+
+def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, capsys):
+    # Telescope events with fewer than 5 primary photoelectrons are skipped: telescope 2 of event 1
+    # (one photon in the gap) and nothing else. Telescope 1 (bright) and telescope 2 of event 2
+    # (bright) are kept. Multiplicity 1: each kept telescope is a satisfied group.
+    model["trigger"]["min_photoelectrons"] = 5
+    model_path = tmp_path / "skip.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "stereo.pst"
+    _write_array_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    code, output = _run_with_array(tmp_path, model_path, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        # Rows: event 1 telescope 1, event 1 telescope 2, event 2 telescope 2.
+        np.testing.assert_array_equal(npz["skipped"], [False, True, False])
+        np.testing.assert_array_equal(npz["triggered"], [True, False, True])
+        np.testing.assert_array_equal(npz["array_readout"], [True, False, True])
+        np.testing.assert_array_equal(npz["readout_forced"], [False, False, False])
+        np.testing.assert_array_equal(npz["readout_index"], [0, -1, 1])
+        assert np.isnan(npz["array_central_time"][1])
+        assert npz["photoelectrons_primary"][1] < 5
+    assert "1 skipped" in capsys.readouterr().out

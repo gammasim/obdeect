@@ -55,7 +55,7 @@ none (ground-frame streams need no option). The mode must match the telescopes:
 |---|---|---|---|
 | 1 | single mirror, camera entrance | mirror class 1 | allowed (class 2 telescopes) |
 | 2 | dual mirror, camera entrance | mirror class 2 | not allowed |
-| 3 | camera only (mode-3 sim_telarray) | mirror class 1 | not allowed |
+| 3 | camera only (mode-3 sim_telarray) | mirror class 1 or 2 | not allowed |
 
 Mode 2 applies the camera rotation; modes 1 and 3 use the single-mirror convention. Each converted
 telescope is reported with its mode, for example

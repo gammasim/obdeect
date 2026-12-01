@@ -677,6 +677,45 @@ int main() {
       CHECK(f.telescopes.empty()); // nothing decoded from the unknown version
     }
 
+    // Camera settings v5 on a curved focal surface with tilted pixels: the reader decodes the
+    // pixel heights and normal slopes (hessio layout: flags, heights, slopes, common shape).
+    {
+      std::vector<std::uint8_t> body;
+      obdeect::stream::ByteWriter w{body};
+      w.i32(2);
+      w.f32(0.215F);
+      w.f32(0.215F);
+      w.f32(0.1F);
+      w.f32(-0.2F);
+      w.f32(0.0F);
+      w.f32(0.3F);
+      out::encoding::put_svarint(w, 1); // curved_surface
+      out::encoding::put_svarint(w, 0); // pixels_parallel = 0: normals follow
+      w.f32(0.01F);
+      w.f32(-0.02F);
+      w.f32(0.1F);
+      w.f32(0.2F);
+      w.f32(0.3F);
+      w.f32(0.4F);
+      out::encoding::put_svarint(w, 1); // common_pixel_shape
+      out::encoding::put_svarint(w, 2); // square
+      w.f32(0.0036F);
+      w.f32(0.006F);
+      w.i32(0);
+      w.f32(0.0F);
+      w.f32(0.0F);
+      std::istringstream curved_in(
+          bytes_of({make_block(out::camera_settings_type, 5, tel_a, body)}));
+      const InstrumentFile f = read_instrument(curved_in);
+      const CameraSettings &c = *f.telescopes.at(tel_a).camera;
+      CHECK(c.curved_surface == 1 && c.pixels_parallel == 0);
+      CHECK(c.pixel_z.size() == 2 && c.pixel_z[0] == 0.01F && c.pixel_z[1] == -0.02F);
+      CHECK(c.pixel_nx.size() == 2 && c.pixel_nx[1] == 0.2F);
+      CHECK(c.pixel_ny.size() == 2 && c.pixel_ny[0] == 0.3F && c.pixel_ny[1] == 0.4F);
+      CHECK(c.pixel_x.size() == 2 && c.pixel_y[1] == 0.3F);
+      CHECK(c.pixel_shape.size() == 2 && c.pixel_shape[0] == 2);
+    }
+
     // Camera organisation v1 with a sector table, bytes as hessio io_hess.c writes them:
     // 7 pixels, 1 drawer, 2 gains, 1 sector; pixel 2 in sector 2; sector 0: type 1, threshold
     // 30.5, pixel threshold 0.25. A missing sector table is rejected.
@@ -788,6 +827,112 @@ int main() {
       // Telescope 2 is read out by the decision but has no readout.
       CHECK(rejected(
           [&] { (void)make_array_event(3, config, decision1, summaries1, {a1.readout}); }));
+    }
+
+    // Calibration event (2028, v0; hessio write_simtel_calib_event): the array event (2010) in a
+    // container whose identifier is the calibration type. The container is written by
+    // write_calibration_event and read back as a calibration event (not as an array event). The
+    // expected bytes are built by hand: sync tag, the 2028 header (type | version << 20, the
+    // identifier, the length with the sub-object bit 30) and the 2010 item without its sync tag.
+    {
+      std::ostringstream cal_out;
+      write_calibration_event(cal_out, 1, 7, config, decision1, summaries1, readouts1);
+      const std::string cal_bytes = cal_out.str();
+
+      const std::string array_bytes =
+          bytes_of({make_array_event(7, config, decision1, summaries1, readouts1)});
+      const std::string item = array_bytes.substr(4); // 2010 item: header and body, no sync tag
+      auto le32 = [](std::string &out, std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+          out.push_back(static_cast<char>((v >> (8 * i)) & 0xFFU));
+        }
+      };
+      std::string hand;
+      le32(hand, 0xD41F8A37U);        // sync tag
+      le32(hand, 2028U | (0U << 20)); // type 2028, version 0
+      le32(hand, 1U);                 // identifier: calibration type 1 (pedestal)
+      le32(hand, static_cast<std::uint32_t>(item.size()) | 0x40000000U); // length, sub-objects
+      hand += item;
+      CHECK(cal_bytes == hand);
+
+      std::istringstream cal_in(cal_bytes);
+      const InstrumentFile cal = read_instrument(cal_in);
+      CHECK(cal.events.empty());
+      CHECK(cal.skipped.empty() && cal.unsupported.empty());
+      CHECK(cal.calibration_events.size() == 1);
+      if (cal.calibration_events.size() == 1) {
+        const CalibrationEvent &c = cal.calibration_events[0];
+        CHECK(c.calibration_type == 1);
+        CHECK(c.event.event_id == 7);
+        CHECK(c.event.central.has_value() && c.event.telescopes.size() == readouts1.size());
+        for (std::size_t i = 0; i < c.event.telescopes.size() && i < readouts1.size(); ++i) {
+          const TelescopeEvent &t = c.event.telescopes[i];
+          const TelescopeReadout &r = readouts1[i];
+          CHECK(t.telescope == r.telescope);
+          CHECK(t.adc_samples.has_value() && t.adc_sums.has_value());
+          if (t.adc_samples && t.adc_sums) {
+            CHECK(t.adc_samples->samples == r.samples);
+            CHECK(t.adc_samples->n_gains == r.n_gains && t.adc_samples->n_pixels == r.n_pixels);
+            CHECK(t.adc_sums->sums == sums_of(r));
+          }
+        }
+      }
+
+      // A dark event (type 0) of the same array event, and a flat-field source (type 3).
+      std::ostringstream dark_out;
+      write_calibration_event(dark_out, 0, 8, config, decision2, summaries2, {});
+      std::ostringstream laser_out;
+      write_calibration_event(laser_out, 3, 9, config, decision1, summaries1, readouts1);
+      std::istringstream multi_in(dark_out.str() + laser_out.str());
+      const InstrumentFile multi = read_instrument(multi_in);
+      CHECK(multi.calibration_events.size() == 2);
+      if (multi.calibration_events.size() == 2) {
+        CHECK(multi.calibration_events[0].calibration_type == 0);
+        CHECK(multi.calibration_events[0].event.event_id == 8);
+        CHECK(multi.calibration_events[0].event.telescopes.empty());
+        CHECK(multi.calibration_events[1].calibration_type == 3);
+        CHECK(multi.calibration_events[1].event.telescopes.size() == readouts1.size());
+      }
+
+      // A central event of version 2 (the layout of version 3 without the wavefront trailer, as
+      // the hessio writers of some simulation runs write it) is read; the trailer is zero.
+      {
+        EventioBlock array = make_array_event(4, config, decision1, summaries1, readouts1);
+        std::vector<EventioBlock> children;
+        for (EventioBlock child : obdeect::stream::subblocks(array)) {
+          if (child.type == trigger_information_type) {
+            child.body.resize(child.body.size() - 12); // azimuth, altitude, wavefront speed
+            child = make_block(trigger_information_type, 2, child.ident, child.body);
+          }
+          children.push_back(child);
+        }
+        std::ostringstream v2_out;
+        write_block(v2_out, make_container(array_event_type, 0, 4, children));
+        std::istringstream v2_in(v2_out.str());
+        const InstrumentFile v2 = read_instrument(v2_in);
+        CHECK(v2.events.size() == 1 && v2.events[0].central.has_value());
+        if (v2.events.size() == 1 && v2.events[0].central) {
+          const CentralEvent &c = *v2.events[0].central;
+          CHECK((c.triggered_telescopes == std::vector<std::uint32_t>{tel_a, tel_b}));
+          CHECK(c.trigger_times.size() == 2 &&
+                c.trigger_times[1] == static_cast<float>(decision1.central_time[1]));
+          CHECK((c.teltrg_type_mask == std::vector<std::uint32_t>{2, 2}));
+          CHECK(c.azimuth == 0.0F && c.altitude == 0.0F && c.wavefront_speed == 0.0F);
+        }
+      }
+
+      // A calibration event whose version is not read is rejected; with skip_unsupported it is
+      // counted and the file reads on.
+      std::string wrong_version = hand;
+      wrong_version[6] = static_cast<char>(0x10); // version 1 (bit 20) in the type/version word
+      std::istringstream wrong_in(wrong_version);
+      CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(wrong_in); }, "version"));
+      std::istringstream skip_in(wrong_version);
+      ReadOptions skip;
+      skip.skip_unsupported = true;
+      const InstrumentFile skipped_file = read_instrument(skip_in, skip);
+      CHECK(skipped_file.calibration_events.empty());
+      CHECK(skipped_file.unsupported.at({2028U, 1U}) == 1);
     }
   });
 }
