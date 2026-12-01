@@ -484,7 +484,8 @@ struct TraceOptions {
   out.weight = weight;
   double path = 0.0;
   std::uint32_t reflections = 0;
-  // Extra optical path in the camera window glass: time of (n - n_group) per metre.
+  // Extra flight time in the camera window glass, as a path length: the glass path times
+  // (group index of the glass - propagation_group_index), added to the time in finish().
   double time_path_extra = 0.0;
   const auto finish = [&](Status status, const Vec3 &position, std::uint32_t surface) {
     out.status = status;

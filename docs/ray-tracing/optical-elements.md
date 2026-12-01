@@ -28,7 +28,9 @@ design positions.
 An optional camera window can be traced as a flat plate or spherical shell. The tracer
 refracts rays at both surfaces with Snell's law, applies Fresnel transmission at each
 surface, and counts reflected photons as lost. Bulk transmittance is
-`tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness;
+`tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness
+(`thickness_cm`); `tau` is `camera_window_internal_transmittance`, the internal transmittance
+at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
 flight time through the window uses its dispersive group index. The rim and flange absorb
 photons, recorded with `blocked_camera_window`; total internal reflection has the
 `camera_window_total_reflection` status.
@@ -43,9 +45,12 @@ these records must state how the window is treated; there is no default. Choose 
 `obdeect ray-tracing compile --camera-window` (`camera_window` in `OpticalModel.from_records`
 and `from_simulation_models`):
 
-- `flat`: the flat-window approximation. The window is not traced; `camera_filter`, measured
-  at normal incidence, holds its transmission downstream. The compiler records the choice in
-  the provenance and a note.
+- `flat`: the flat-window approximation. The window is not traced; `camera_filter` holds its
+  transmission downstream, applied by the camera as a function of wavelength and incidence
+  angle (on the pixel normal or the camera axis). Refraction, the focus and lateral shifts and
+  the extra flight time are not modelled, and for a curved window the angle to the camera axis
+  is not the incidence angle on the glass. The compiler records the choice in the provenance
+  and a note.
 - `sphere`: the window is traced from its records. `camera_filter` must then be `none`,
   otherwise compiling fails, because the window transmission would be counted twice. Traced
   windows support single- and dual-mirror telescopes.

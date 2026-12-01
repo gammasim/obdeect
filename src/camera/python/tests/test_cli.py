@@ -1177,6 +1177,7 @@ def test_run_efficiency_applied_camera_factor_is_rejected(tmp_path, model_file, 
         (_status(qe=QE_BOUND), "atmosphere"),
         (_status(atmosphere="pending", qe=QE_BOUND), "atmosphere is pending"),
         (_status(atmosphere="applied", mirror_reflectivity="pending"), "applied upstream"),
+        (_status(atmosphere="applied", camera_window="pending"), "applied upstream"),
         (
             _status(atmosphere="applied", camera_transmission=QE_BOUND),
             "camera_transmission has an envelope",
@@ -1202,6 +1203,7 @@ def test_run_efficiency_upstream_applied_factors_are_accepted(tmp_path, model_fi
         stream,
         run_status=_status(
             atmosphere="applied",
+            camera_window="applied",
             mirror_reflectivity="applied",
             telescope_transmission="applied",
             wavelength="applied",

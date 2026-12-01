@@ -810,6 +810,26 @@ def test_traced_camera_window_is_recorded_as_applied(model, window_model, tmp_pa
     assert status["camera_window.source"].endswith(window_model.sha256)
 
 
+def test_window_and_camera_transmission_are_both_recorded(tmp_path, obdeect_stream):
+    records, files = window_records()
+    records["camera_transmission"] = telescope_record("camera_transmission", 0.8)
+    model = OpticalModel.from_records(
+        records,
+        files.__getitem__,
+        configuration_seed=1,
+        propagation_group_index=1.0,
+        camera_window="sphere",
+    )
+    _, _, output = focus(
+        model, tmp_path, obdeect_stream, beam(10, (0, 0)), pointing=(0, 0), name="both"
+    )
+    status = efficiency_status_of(output, obdeect_stream)[0]
+    assert {"camera_window", "camera_transmission"} <= set(status["factors"].split(","))
+    assert status["camera_window.state"] == "applied"
+    assert status["camera_transmission.state"] == "applied"
+    assert status["camera_transmission.value"] == pytest.approx(0.8)
+
+
 def test_camera_window_already_applied_is_rejected(window_model, tmp_path, obdeect_stream):
     applied = {"factors": "camera_window", "camera_window.state": "applied"}
     with pytest.raises(ModelError, match="camera_window is already applied"):
