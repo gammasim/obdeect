@@ -384,7 +384,8 @@ NB_MODULE(_core, module) {
   module.def(
       "stream_to_simtel",
       [](const std::string &input, const std::string &output, const CameraEntries &camera,
-         const std::vector<std::string> &allow_pending, const std::vector<std::string> &scaled) {
+         const std::vector<std::string> &allow_pending, const std::vector<std::string> &scaled,
+         const std::vector<std::string> &unity, std::optional<int> bypass_optics) {
         obdeect::stream::CameraMap map;
         for (const auto &[id, mirror_class, rotation] : camera) {
           static_cast<void>(obdeect::stream::bypass_optics_level(mirror_class)); // validates
@@ -401,6 +402,8 @@ NB_MODULE(_core, module) {
         options.camera = std::move(map);
         options.allow_pending = std::set<std::string>(allow_pending.begin(), allow_pending.end());
         options.scaled = std::set<std::string>(scaled.begin(), scaled.end());
+        options.unity = std::set<std::string>(unity.begin(), unity.end());
+        options.bypass_optics = bypass_optics;
         obdeect::stream::stream_to_simtel(in.get(), out, std::move(options));
         out.close();
         if (out.fail()) {
@@ -408,7 +411,7 @@ NB_MODULE(_core, module) {
         }
       },
       nb::arg("input_path"), nb::arg("output_path"), nb::arg("camera"), nb::arg("allow_pending"),
-      nb::arg("scaled_factors"));
+      nb::arg("scaled_factors"), nb::arg("unity_factors"), nb::arg("bypass_optics").none());
   module.def(
       "stream_to_grisu",
       [](const std::string &input, const std::string &output, const std::string &telescope_config,

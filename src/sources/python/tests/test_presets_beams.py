@@ -272,8 +272,49 @@ def test_max_tilt_must_be_below_90():
 
 
 def test_laser_below_the_observation_level_is_rejected():
-    with pytest.raises(ValueError, match="above the observation level"):
-        build_laser(LASER.replace("--laser-position 1000,0,4000", "--laser-position 1000,0,0"))
+    with pytest.raises(ValueError, match="below the observation level"):
+        build_laser(LASER.replace("--laser-position 1000,0,4000", "--laser-position 1000,0,-1"))
+    with pytest.raises(ValueError, match="below the observation level"):
+        build_laser(
+            LASER.replace("--beam-zenith 180", "--beam-zenith 20").replace(
+                "--laser-position 1000,0,4000", "--laser-position 1000,0,-0.5"
+            )
+        )
+
+
+@pytest.mark.parametrize("zenith", ["0", "20", "55"])
+def test_upward_laser_on_the_observation_level_is_accepted(zenith):
+    # A laser on the ground (z = 0 above the observation level) pointing up: valid primary photons
+    # that start at the observation level.
+    text = LASER.replace("--laser-position 1000,0,4000", "--laser-position 1000,0,0")
+    description = build_laser(replaced(text, "--beam-zenith", zenith))
+    point = emission(description)
+    assert point["position_m"] == pytest.approx([1000.0, 0.0, 0.0], abs=1e-12)
+    assert point["axis"][2] > 0.0
+    assert point["time_offset_ns"] == 0.0
+    metadata = description["run"]["metadata"]
+    assert metadata["laser_z_m"] == 0.0
+    assert metadata["start_height_m"] == 0.0
+
+
+def test_laser_on_the_observation_level_starts_on_an_upward_beam():
+    text = LASER.replace("--laser-position 1000,0,4000", "--laser-position 1000,0,0").replace(
+        "--beam-zenith 180", "--beam-zenith 0"
+    )
+    point = emission(build_laser(text + " --start-height 1000"))
+    assert point["position_m"] == pytest.approx([1000.0, 0.0, 1000.0], abs=1e-9)
+    assert point["time_offset_ns"] == pytest.approx(1000.0 / C_M_NS, rel=1e-12)
+    with pytest.raises(ValueError, match="start-height"):
+        build_laser(text + " --start-height -1")
+
+
+@pytest.mark.parametrize(
+    "zenith, kind", [("180", "downward"), ("120", "downward"), ("90", "horizontal")]
+)
+def test_laser_on_the_observation_level_needs_an_upward_beam(zenith, kind):
+    text = LASER.replace("--laser-position 1000,0,4000", "--laser-position 1000,0,0")
+    with pytest.raises(ValueError, match=f"needs an upward beam.*{kind}"):
+        build_laser(replaced(text, "--beam-zenith", zenith))
 
 
 def test_divergence_must_be_below_180():

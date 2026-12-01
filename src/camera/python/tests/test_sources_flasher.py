@@ -1,0 +1,74 @@
+"""Sources-to-camera: a dish flasher stream goes into ``obdeect camera run`` unchanged.
+
+Camera-frame photons travel towards the camera plane (cz > 0 at z = 0). The dish of
+``obdeect sources run flasher --type dish`` sits at z < 0 and emits along +z, so the camera
+accepts its stream; a stream whose photons travel away from the camera is rejected."""
+
+import argparse
+import os
+
+import numpy as np
+import obdeect.stream as obdeect_stream
+import pytest
+from obdeect.camera import cli
+from test_cli import model_file  # noqa: F401  (fixture: the hex7 camera model file)
+
+
+def _dish_stream(tmp_path, position):
+    try:
+        from obdeect.sources.presets import flasher
+        from obdeect.sources.run import write
+    except ImportError:
+        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
+            raise
+        pytest.skip("obdeect sources is not installed")
+    parser = argparse.ArgumentParser()
+    flasher.add_arguments(parser)
+    argv = [
+        "--observation-level", "2150",
+        "--spectrum", "fixed:wavelength_nm=400",
+        "--type", "dish",
+        "--photons", "2e4",
+        "--events", "2",
+        "--position", position,
+        "--camera-radius", "0.3",
+    ]  # fmt: skip
+    description = flasher.build(parser.parse_args(argv))
+    output = tmp_path / "dish.pst"
+    write(description, output, seed=11)
+    return output
+
+
+def test_dish_stream_runs_in_the_camera(tmp_path, model_file):  # noqa: F811
+    stream = _dish_stream(tmp_path, "0,0,-1.6")
+    output = tmp_path / "out.npz"
+    assert cli.run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 0
+    with np.load(output) as data:
+        # Light from the dish reaches the central pixels: primary photoelectrons are produced.
+        assert int(np.sum(data["photoelectrons_primary"])) > 0
+
+
+def test_camera_rejects_photons_travelling_away(tmp_path, model_file, capsys):  # noqa: F811
+    # The old dish sign (dish at z > 0 emitting along -z, cz < 0) is not accepted by the camera.
+    columns = {
+        "x": np.zeros(4, np.float32),
+        "y": np.zeros(4, np.float32),
+        "cx": np.zeros(4, np.float32),
+        "cy": np.zeros(4, np.float32),
+        "cz": np.full(4, -1.0, np.float32),
+        "t": np.zeros(4, np.float32),
+        "w": np.full(4, 2000.0, np.float32),
+        "wavelength": np.full(4, 400.0, np.float32),
+    }
+    stream = tmp_path / "away.pst"
+    with obdeect_stream.Writer(str(stream), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": 3})
+        writer.write_photons(1, "camera", 0, columns)
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    output = tmp_path / "out.npz"
+    assert cli.run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 1
+    assert "cz" in capsys.readouterr().err

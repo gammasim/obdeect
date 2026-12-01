@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numbers
 import os
 import warnings
 from collections.abc import Iterable, Mapping
@@ -9,6 +10,30 @@ from collections.abc import Iterable, Mapping
 from obdeect.stream import _core
 
 MIRROR_CLASSES = {1: "single mirror (Bypass_Optics=1)", 2: "dual mirror (Bypass_Optics=2)"}
+
+
+def _integer_argument(value, name: str) -> int:
+    """Return an integer argument; bools, floats and strings are rejected, not truncated."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise TypeError(f"{name} must be an integer, not {type(value).__name__}")
+    return int(value)
+
+
+def _real_argument(value, name: str) -> float:
+    """Return a real-number argument; bools and strings are rejected."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
+    return float(value)
+
+
+def _bypass_optics_mode(value) -> int | None:
+    """Return the Bypass_Optics mode (1, 2 or 3), or None when no mode is given."""
+    if value is None:
+        return None
+    mode = _integer_argument(value, "bypass_optics")
+    if mode not in (1, 2, 3):
+        raise ValueError(f"bypass_optics must be 1, 2 or 3, not {mode}")
+    return mode
 
 
 def corsika_to_stream(input_path: str | os.PathLike, output_path: str | os.PathLike) -> None:
@@ -30,7 +55,11 @@ def _camera_entries(camera_map) -> list[tuple[int, int, float]]:
     entries = []
     for telescope_id, value in camera_map.items():
         mirror_class, rotation_deg = value
-        entries.append((int(telescope_id), int(mirror_class), float(rotation_deg)))
+        entries.append((
+            _integer_argument(telescope_id, "camera_map telescope id"),
+            _integer_argument(mirror_class, "camera_map mirror class"),
+            _real_argument(rotation_deg, "camera_map rotation_deg"),
+        ))
     return entries
 
 
@@ -41,6 +70,8 @@ def stream_to_simtel(
     allow_pending: Iterable[str] = (),
     scaled_factors: Iterable[str] = (),
     allow_pending_atmosphere: bool = False,
+    bypass_optics: int | None = None,
+    unity_factors: Iterable[str] = (),
 ) -> None:
     """Convert a photon stream file to sim_telarray input (EventIO).
 
@@ -64,8 +95,25 @@ def stream_to_simtel(
     frame, for runs where sim_telarray applies it. ``scaled_factors`` names factors whose
     sim_telarray table holds f/f_env (e.g. a QE table divided by the QE envelope): they must be
     in state ``envelope``. Streams without any efficiency status are not checked.
+
+    ``bypass_optics`` is the sim_telarray Bypass_Optics mode of the receiving run (1, 2 or 3,
+    see docs/stream/command-line.md, "Bypass_Optics mode"). It is required with camera- or
+    telescope-frame photons, and an error without them. Mode 3 keeps the TELPOS heights of the
+    camera-map telescopes; modes 1 and 2 set them to zero. Any value other than None, 1, 2 or 3
+    raises: ``TypeError`` for a non-integer (including bool, float and str), ``ValueError`` for
+    an integer outside 1 to 3.
+
+    ``unity_factors`` names factors applied upstream whose sim_telarray setting is 1, so that
+    sim_telarray does not apply them again (only ``camera_transmission``; set
+    ``-C camera_transmission=1`` in sim_telarray). Such a factor must be ``applied`` in the
+    efficiency status of every camera-frame telescope; ``pending``, ``envelope`` or absent raises
+    ``RuntimeError``.
     """
-    for name, value in (("allow_pending", allow_pending), ("scaled_factors", scaled_factors)):
+    for name, value in (
+        ("allow_pending", allow_pending),
+        ("scaled_factors", scaled_factors),
+        ("unity_factors", unity_factors),
+    ):
         if isinstance(value, str):
             raise TypeError(f"{name} must be a sequence of factor names, not a string")
     pending = [str(name) for name in allow_pending]
@@ -77,6 +125,8 @@ def stream_to_simtel(
         _camera_entries(camera_map),
         pending,
         [str(name) for name in scaled_factors],
+        [str(name) for name in unity_factors],
+        _bypass_optics_mode(bypass_optics),
     )
 
 

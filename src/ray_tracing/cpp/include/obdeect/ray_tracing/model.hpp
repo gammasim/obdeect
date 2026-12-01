@@ -119,6 +119,10 @@ struct OpticalModel {
   std::optional<Window> camera_window;
   Obscurers obscurers;
   std::optional<TelescopeTransmission> telescope_transmission;
+  // Constant camera transmission in (0, 1] (sim_telarray camera_transmission), applied to every
+  // photon after the optics, including direct ones. Absent when the model has no factor other
+  // than 1.
+  std::optional<double> camera_transmission;
   double propagation_group_index{1.0};
   // Optical origin offset O [m, telescope frame]: a ground point P is traced at R P - O.
   std::array<double, 3> axes_offset_m{};

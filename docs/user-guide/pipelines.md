@@ -16,9 +16,10 @@ Which steps you need depends on the **frame** in which the source writes its pho
 | telescope (T) | `obdeect sources run flasher --type secondary` | none |
 | camera (C) | `obdeect sources run flasher --type dish`, `obdeect sources run led` | none |
 
-`obdeect stream to-simtel` prints the sim_telarray option (`Bypass_Optics`) that each telescope
-needs: for camera-frame photons 1 (single mirror) or 2 (dual mirror), for telescope-frame photons
-1. The examples below use 1 for single-mirror telescopes. Replace `<config>` below with your
+`obdeect stream to-simtel` needs the sim_telarray option (`Bypass_Optics`) of the run as
+`--bypass-optics`: for camera-frame photons 1 (single mirror), 2 (dual mirror) or 3 (camera only,
+mode-3 sim_telarray); for telescope-frame photons 1. Ground-frame streams need no option. The examples
+below use 1 for single-mirror telescopes. Replace `<config>` below with your
 sim_telarray configuration.
 
 ## Air showers through the full chain
@@ -30,7 +31,7 @@ $ zstd -dc run.corsika.zst \
         --pathlen "$(obdeect propagation pathlen telescope.json)" \
     | obdeect ray-tracing trace-stream --model telescope.json --seed 7 \
         --pointing-zenith-deg 20 --pointing-azimuth-deg 0 \
-    | obdeect stream to-simtel --camera-map cam.txt > sim.simtel
+    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 > sim.simtel
 ```
 
 - `telescope.json` is a compiled [optical model](../ray-tracing/optical-models.md).
@@ -39,13 +40,13 @@ $ zstd -dc run.corsika.zst \
 
 ## Dish flasher in front of the camera
 
-The dish flasher writes camera-frame photons (`--position` in the camera frame, pointing at the
-camera plane):
+The dish flasher writes camera-frame photons (`--position` in the camera frame, z < 0, pointing at
+the telescope and towards the camera plane; see [](../stream/format.md#camera-frame-convention)):
 
 ```console
-$ obdeect sources run flasher --type dish --position 0,0,1.6 --camera-radius 0.9 \
+$ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    | obdeect stream to-simtel --camera-map cam.txt \
+    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
     | sim_telarray -c <config> -C Bypass_Optics=1 -
 ```
 
@@ -61,7 +62,7 @@ $ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-de
     --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
     --delays 0 0 0 0 --fire all \
-    | obdeect stream to-simtel --camera-map cam.txt \
+    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
     | sim_telarray -c <config> -C Bypass_Optics=1 -
 ```
 
@@ -75,7 +76,7 @@ camera-frame photons:
 ```console
 $ obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
     --camera-radius 0.9 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    | obdeect stream to-simtel --camera-map cam.txt \
+    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
     | sim_telarray -c <config> -C Bypass_Optics=1 -
 ```
 

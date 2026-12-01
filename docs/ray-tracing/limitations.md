@@ -22,7 +22,8 @@ comparisons, see [Validation](VALIDATION.md).
 
 A camera window is a transparent plate, flat or curved, in front of the pixels. The optical
 model can trace refraction at both surfaces and added flight time. Transmission remains in the
-camera stage through `camera_filter`; the rim and flange absorb photons. See
+camera stage through `camera_filter`; an optional constant `camera_transmission` is applied
+by the trace. The rim and flange absorb photons. See
 [Optical elements](optical-elements.md).
 
 **Size of the effects** for a flat plate of thickness t and refractive index n (PMMA n = 1.49

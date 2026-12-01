@@ -1049,7 +1049,10 @@ inline void scatter_primary(const ScatteringConfig &config, const ScatteringTabl
   // Sign from the cz column (absent: downward). Plane runs: cz = 0 is a horizontal primary, not
   // scattered. Sphere runs: |cz| < near_horizontal_cos is scattered along its straight path.
   const float cz_column = chunk.has(Column::cz) ? chunk[Column::cz][row] : -1.0F;
-  if (primary.weight <= 0.0 || primary.h0 <= primary.observation_level) {
+  // A primary below the observation level is not simulated. At the observation level (h0 equal to
+  // it) an upward primary is scattered on its whole path; a downward one has no path left (its
+  // scattering depth is zero in scatter_vertical and s_limit is zero in scatter_horizontal).
+  if (primary.weight <= 0.0 || primary.h0 < primary.observation_level) {
     return;
   }
   const obdeect::stream::DrawKey key{seed, stage_atmosphere, event, 0, photon, stream_scattering};

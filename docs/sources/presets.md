@@ -48,35 +48,50 @@ takes a compass azimuth.
 
 Camera flasher, with `--type`:
 
-- `dish` (default): one point emission at `--position` in the camera frame, pointing down into
-  the camera plane. Frame `camera`, target `auto` with the sphere of `--camera-radius`.
+- `dish` (default): one point emission at `--position` in the camera frame, on the optical side
+  of the camera plane (z < 0), aimed at the telescope and emitting towards the camera (cz > 0).
+  Frame `camera`, target `auto` with the sphere of `--camera-radius`. The camera-frame convention
+  is in [](../stream/format.md#camera-frame-convention). `--emission-altitude M` (m a.s.l.) writes
+  the emission altitude as `zem` of every photon; to-simtel then uses it. Without the option the
+  photons have no `zem` and to-simtel takes the observation level + z (the behaviour before the
+  option existed). Example: the reference ff-1m flasher sits 16 m above a telescope at 2150 m, so
+  `--observation-level 2150 --emission-altitude 2166`.
 - `secondary`: four point emissions in the telescope frame, one per flasher. Flasher `i` sits at
   `(+-offset, +-offset, mirror-camera-distance + depth)` and points at `-90 deg + inclination`.
   Frame `telescope`, target `auto` with `--fiducial-radius`. `--fire` picks the flashers of an
   event and `--delays` sets their time offsets.
 
 Each value of `--photons` is one event. Required: `--spectrum`, `--photons`; for `dish`
-`--position` and `--camera-radius`; for `secondary` the `--flasher-*`, `--mirror-camera-distance`
+`--position` and `--camera-radius` (`--emission-altitude` is optional); for `secondary` the `--flasher-*`, `--mirror-camera-distance`
 and `--fiducial-radius` options.
 
 ```sh
-obdeect sources run flasher --type dish --position 0,0,1.6 --camera-radius 0.9 \
+obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e4 -o /dev/null
 ```
 
 ## led
 
-LEDs in front of selected camera pixels. Frame `camera`. Each lit pixel is one point emission,
-parallel along -z into the camera plane, with target `auto` (sphere of `--camera-radius`).
+LEDs in front of selected camera pixels. Frame `camera`. Each lit pixel is one point emission
+in the camera plane, parallel along +z (towards the camera, cz = 1), with target `auto` (sphere of
+`--camera-radius`); see [](../stream/format.md#camera-frame-convention).
 The pixels come from `--camera-file`, a sim_telarray camera definition with `Pixel` and
 `Trigger` lines. Choose the pixels with one of `--use LIST`, `--use-trg-rand N` or
 `--use-trg-all`.
 
-Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--spectrum`.
+`--mirror-class 1|2` is the mirror class of the telescope (required). Class 1 (single mirror):
+the camera-file frame is the camera frame. Class 2 (dual mirror): the camera frame is the
+camera-file frame rotated 180 deg about x, so a pixel at (x, y) is emitted from (x, -y, 0). In
+both classes the light enters the camera along +z ([](../stream/format.md#camera-frame-convention)). `to-simtel`
+undoes the rotation for mode 2, so sim_telarray sees the camera-file pixel.
+
+Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
+`--spectrum`.
 
 ```sh
 obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
-    --camera-radius 0.9 --observation-level 2150 --spectrum fixed:wavelength_nm=400 -o /dev/null
+    --camera-radius 0.9 --mirror-class 1 --observation-level 2150 \
+    --spectrum fixed:wavelength_nm=400 -o /dev/null
 ```
 
 ## point-source
@@ -115,8 +130,8 @@ obdeect sources run beam-scan --observation-level 2150 --spectrum fixed:waveleng
 
 ## laser-beam
 
-A pulsed laser pointing down, up or horizontally, at `--laser-position` (sky frame, z above the observation
-level).
+A pulsed laser pointing down, up or horizontally, at `--laser-position` (sky frame, z above the
+observation level; z = 0 is allowed for an upward beam, for example a laser on the ground).
 One point emission per event: the pulse is `E lambda / (h c)` primary photons, with pulse energy
 `--pulse-energy` (J) and `--wavelength-nm` (exact SI constants; the spectrum is fixed at that
 wavelength). `--divergence` is the full beam angle. Frame `sky`, target `none`. Scattering is not
@@ -190,6 +205,10 @@ Model and limits, shared by both presets:
   zenith for an upward one (`--beam-zenith` < 90). A horizontal beam (`--beam-zenith` 90) has no
   tilt limit. The scattering model is plane-parallel, so the scattering chain is valid only for
   beams within `--max-tilt`; for horizontal beams only the primary photons are valid.
+- Height rule: the laser may be at the observation level (z = 0) only with an upward beam
+  (`--beam-zenith` < 90): a downward or horizontal beam from the ground is an error. Below the
+  observation level (z < 0) is an error. Propagation scatters an upward primary from z = 0 on its
+  whole path.
 - Start rule: a non-horizontal beam starts at `--start-height`, which must lie on the beam between
   the observation level and the laser (below the laser for a downward beam, above it for an upward
   one); `--start-distance` is an error. A horizontal beam stays at the laser height and starts at

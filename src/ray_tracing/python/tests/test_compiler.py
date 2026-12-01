@@ -302,6 +302,26 @@ def test_camera_body_and_transmission():
     assert not model["provenance"]["structure"]
 
 
+def test_camera_transmission_below_one_is_applied_by_the_trace():
+    model = build(segmented(camera_transmission=record("camera_transmission", 0.8)))
+    assert model["optics"]["camera_transmission"] == pytest.approx(0.8)
+    assert any("camera_transmission is applied by the trace" in n for n in model["notes"])
+    assert model["provenance"]["parameters"]["camera_transmission"] == "1.0.0"
+
+
+def test_camera_transmission_of_one_or_absent_is_not_written():
+    for records in (segmented(camera_transmission=record("camera_transmission", 1.0)), segmented()):
+        model = build(records)
+        assert "camera_transmission" not in model["optics"]
+        assert not any("camera_transmission" in note for note in model["notes"])
+
+
+@pytest.mark.parametrize("value", [0.0, 1.2, -0.1])
+def test_camera_transmission_outside_the_unit_interval_is_rejected(value):
+    with pytest.raises(ModelError, match=r"camera_transmission .* outside \(0, 1\]"):
+        build(segmented(camera_transmission=record("camera_transmission", value)))
+
+
 def test_structure_replaces_the_telescope_transmission():
     model = build(segmented(telescope_structure=STRUCTURE))
     optics = model["optics"]

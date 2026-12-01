@@ -28,6 +28,7 @@ design positions.
 An optional camera window can be traced as a flat plate or spherical shell. The tracer refracts
 rays at both surfaces with Snell's law and uses the dispersive group index for flight time. It
 does not apply Fresnel or bulk transmission; `camera_filter` remains pending for the camera stage.
+An optional constant `camera_transmission` is applied separately to every photon.
 The rim and flange absorb photons, recorded with `blocked_camera_window`; total internal
 reflection has the `camera_window_total_reflection` status.
 

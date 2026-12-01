@@ -48,7 +48,8 @@ distinct. The values are fixed: changing one changes the random numbers.
 | `stage_sources` | `0x444C0001` | obdeect sources: photon and count draws, keyed on the emission seed |
 | `stage_programs` | `0x444C0002` | obdeect sources presets: random choices (pixels, core positions) |
 | `stage_ray_tracing` | `0x444C0003` | obdeect ray tracing |
-| `stage_shower` | `0x444C0004` | obdeect showers and first-interaction draws |
+| `stage_camera` | `0x444C0004` | obdeect camera: photoelectrons, electronics and noise |
+| `stage_shower` | `0x444C0005` | obdeect showers and first-interaction draws |
 | `stage_atmosphere` | `0x444C5546` | obdeect propagation: atmosphere |
 
 Presets draw their random choices with numpy's Philox generator, keyed on (run seed,
@@ -62,4 +63,5 @@ A new module takes the next free value and adds it to `stage_ids`.
 |---|---|---|
 | propagation | 1 wavelength, 2 thinning, 3 scattering | Thinning draws one Bernoulli trial per photon, so bunches are limited to 2048 photons; split larger bunches upstream. |
 | sources | 1 direction, 2 target, 3 wavelength, 4 pulse, 5 count | The assignment is part of the [specification](../sources/spec/conventions.md). |
+| camera | 1 detection, 2 single-photoelectron amplitude, 3 night-sky background, 4 transit-time jitter, 5 electronic noise | See [camera random numbers](../camera/random-numbers.md). |
 | ray tracing | one seed per (event, telescope) block, derived from `--seed` | The photon id is `(event_number << 32) \| photon_index`. |

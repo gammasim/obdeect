@@ -1,9 +1,10 @@
 """Flasher: a light source in front of the camera (dish) or of a dual-mirror telescope.
 
-Dish: one flasher at ``--position`` in the camera frame, pointing along -z, emitting into the
-camera plane (``to_plane_z0``). Secondary: four flashers in the telescope frame; flasher ``i``
+Dish: one flasher at ``--position`` in the camera frame (z < 0: on the optical side of the camera
+plane z = 0), aimed at the telescope and emitting towards the camera (cz > 0), into the camera
+plane (``to_plane_z0``). Secondary: four flashers in the telescope frame; flasher ``i``
 sits at ``(+-offset, +-offset, mirror_camera_distance + depth)`` and points at altitude
-``-90 deg + inclination``, towards its azimuth.
+``-90 deg + inclination``, towards its azimuth. Camera-frame convention: docs/stream/format.md.
 """
 
 import argparse
@@ -14,7 +15,8 @@ from obdeect.sources.presets import _common
 NAME = "flasher"
 HELP = "camera flasher: dish in front of the camera, or four flashers of a dual-mirror telescope"
 
-_DOWN = [0.0, 0.0, -1.0]
+# Camera-frame direction towards the camera plane (cz > 0), see docs/stream/format.md.
+_TOWARDS_CAMERA = [0.0, 0.0, 1.0]
 _SECONDARY_ONLY = (
     "flasher_offset",
     "flasher_depth",
@@ -24,7 +26,7 @@ _SECONDARY_ONLY = (
     "delays",
     "fire",
 )
-_DISH_ONLY = ("position", "camera_radius")
+_DISH_ONLY = ("position", "camera_radius", "emission_altitude")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -55,6 +57,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=float,
         metavar="M",
         help="camera radius [m]; sets the telescope radius of the target rule",
+    )
+    dish.add_argument(
+        "--emission-altitude",
+        type=float,
+        metavar="M",
+        help="emission altitude a.s.l. of the flasher [m], written as zem of every photon. "
+        "Without it the photons have no zem and to-simtel uses the observation level + z",
     )
     sec = parser.add_argument_group("secondary (--type secondary)")
     sec.add_argument(
@@ -144,17 +153,27 @@ def _point(args, profiles, position, axis, photons, *, offset_ns=0.0, to_plane_z
 def _dish(args: argparse.Namespace) -> dict:
     _reject(args, _SECONDARY_ONLY, "secondary")
     position = _required(args.position, "--position X,Y,Z (camera frame) with --type dish")
+    if position[2] >= 0.0:
+        raise ValueError(
+            f"--position z must be negative (got {position[2]:g}): the dish is on the optical "
+            "side of the camera plane z = 0, and camera-frame photons travel towards +z"
+        )
     radius = _required(args.camera_radius, "--camera-radius with --type dish")
     profiles = _profiles(args)
     events = [
         {
             "repeat": args.events,
-            "emissions": [_point(args, profiles, position, _DOWN, photons, to_plane_z0=True)],
+            "emissions": [
+                _point(args, profiles, position, _TOWARDS_CAMERA, photons, to_plane_z0=True)
+            ],
         }
         for photons in args.photons
     ]
+    run = _common.run_section(args, frame="camera")
+    if args.emission_altitude is not None:
+        run["emission_altitude_m"] = args.emission_altitude
     return {
-        "run": _common.run_section(args, frame="camera"),
+        "run": run,
         "telescopes": _common.single_telescope(radius),
         "events": events,
     }

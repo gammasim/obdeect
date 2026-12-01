@@ -9,8 +9,8 @@ run file (TOML or JSON) is converted to a `Run` by the Python layer ([run file](
 - `Telescope{id, position, radius_m}` (the run-file keys are `id`, `position_m`, `radius_m`).
 - `Emission{source, bunch_size (default 1), time_offset_ns (0), to_plane_z0 (false)}`.
 - `Event{repeat (default 1), emissions, metadata}`.
-- `Run{number (1), seed (1), observation_level_m, atmosphere_id (-1), frame (sky), telescopes,
-  events, metadata, producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
+- `Run{number (1), seed (1), observation_level_m, atmosphere_id (-1), frame (sky),
+  emission_altitude_m (none), telescopes, events, metadata, producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
 - `RunSummary{events, rows, weight, expected, not_on_plane, misses_sphere}`: rows written, sum of
   weights, expected sum of weights, all telescopes; photons dropped by `to_plane_z0` (once per
   event); photons of a ground run that miss the telescope sphere (once per event).
@@ -25,8 +25,9 @@ stream, run, { event, { telescope, photon chunks*, telescope_end }*, event_end }
 - Each telescope block holds the photons of all emissions of the event, in emission order.
 - A chunk holds at most 65536 rows and has `telescope_id`, `frame` and `first_index` (rows written
   before it in the block).
-- Photon columns: x y z cx cy cz t w wavelength; plus `zem` in the sky and ground frames. Ground
-  (sphere) rows also have `path`.
+- Photon columns: x y z cx cy cz t w wavelength; plus `zem` in the sky and ground frames, and in the
+  camera and telescope frames when `emission_altitude_m` is given (then `zem` is that value for every
+  row). Ground (sphere) rows also have `path`.
 
 ## Metadata keys
 

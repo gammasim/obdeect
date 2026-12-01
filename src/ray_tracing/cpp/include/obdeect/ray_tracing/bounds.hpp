@@ -99,6 +99,8 @@ public:
       bound *= detail::response_bound(*model_.secondary, wavelength_nm, secondary_degradation_);
     if (const auto &t = model_.telescope_transmission)
       bound *= t->on_axis;
+    if (model_.camera_transmission)
+      bound *= *model_.camera_transmission;
     return bound * (1.0 + 1e-12);
   }
 

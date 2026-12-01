@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -53,6 +54,10 @@ struct Run {
   double observation_level_m{};
   std::int64_t atmosphere_id{-1};
   obdeect::stream::Frame frame{obdeect::stream::Frame::sky};
+  // Emission altitude a.s.l. [m] of the photons of a camera or telescope frame run: written as the
+  // zem column of every row. Unset: no zem column (to-simtel then uses the observation level + z).
+  // Sky and ground runs compute zem themselves, so they reject it.
+  std::optional<double> emission_altitude_m;
   std::vector<Telescope> telescopes;
   std::vector<Event> events;
   obdeect::stream::Metadata metadata; // added to the run record (writer keys take precedence)
@@ -144,6 +149,13 @@ inline void validate_run(const Run &run) {
           "run: frame must be sky, telescope, camera or ground");
   const bool ground = run.frame == obdeect::stream::Frame::ground;
   require(std::isfinite(run.observation_level_m), "run: observation level must be finite");
+  if (run.emission_altitude_m) {
+    require(run.frame == obdeect::stream::Frame::camera ||
+                run.frame == obdeect::stream::Frame::telescope,
+            "run: emission_altitude_m is written for camera and telescope frames only (sky and "
+            "ground runs compute zem from the observation level)");
+    require(std::isfinite(*run.emission_altitude_m), "run: emission altitude must be finite");
+  }
   require(!run.telescopes.empty(), "run: needs at least one telescope");
   std::uint64_t event_count = 0;
   for (const auto &event : run.events) {
@@ -241,7 +253,8 @@ inline void finish_sphere_rows(const Emission &e, const Run &run,
   chunk.truncate(kept);
 }
 
-// Rows of one emission chunk: bunch weight, time offset, move to z = 0 and zem (sky frame).
+// Rows of one emission chunk: bunch weight, time offset, move to z = 0 and zem (sky frame, or the
+// run's emission altitude in a camera or telescope run).
 // With to_plane_z0 a row reaches the plane when z == 0 (no move) or z * cz < 0 (towards the
 // plane from either side); other rows are dropped and counted in drops.not_on_plane. Kept rows
 // are compacted to the front in their order, so the rows of the chunk stay in emission order.
@@ -297,6 +310,8 @@ inline void finish_rows(const Emission &e, const Run &run, obdeect::stream::Phot
     zem.resize(kept);
     for (std::size_t i = 0; i < kept; ++i)
       zem[i] = static_cast<float>(run.observation_level_m + static_cast<double>(z[i]));
+  } else if (run.emission_altitude_m) {
+    chunk[Column::zem].assign(kept, static_cast<float>(*run.emission_altitude_m));
   }
 }
 

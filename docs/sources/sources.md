@@ -99,6 +99,8 @@ Each kind and its keys: [run file](spec/run-file.md).
 - Directions are unit vectors of the propagation direction, and sources always write `cz`:
   `cz < 0` is downward, `cz > 0` upward and `cz = 0` horizontal (see
   [ray tracing](../ray-tracing/light-sources.md) and the [stream format](../stream/format.md)).
+  Camera-frame (C) emissions travel towards the camera plane (`cz > 0`) from its optical side
+  (z < 0): [](../stream/format.md#camera-frame-convention).
   Emission produces all directions. Horizontal photons (`cz = 0`) are written in every frame. In
   the sky, T and C frames they are ordinary rows; a consumer that works in the G frame needs the
   sphere representation (`ground` runs), since plane-mode consumers (propagation,
