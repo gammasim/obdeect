@@ -421,7 +421,7 @@ inline LateralScales lateral_scales(double kinetic_energy_mev, double w, double 
 // Symmetric reduced-Y density from equation 18, normalized by numerical
 // integration. The density is per unit Yr.
 inline double reduced_y_density(double yr) {
-  if (!std::isfinite(yr))
+  if (!std::isfinite(yr) || std::abs(yr) > 64.0)
     return 0.0;
   const auto unnormalized = [](double y) {
     return std::exp(-2.5 * y * y / (0.2 + std::pow(std::abs(y), 1.4)));
@@ -436,7 +436,7 @@ struct ReducedYCdf {
   std::vector<double> cdf;
   ReducedYCdf() {
     constexpr int steps = 16384;
-    constexpr double lo = -32.0, hi = 32.0;
+    constexpr double lo = -64.0, hi = 64.0;
     const double dx = (hi - lo) / steps;
     x.reserve(steps + 1);
     cdf.reserve(steps + 1);
@@ -562,7 +562,8 @@ public:
       const double dx = x_[i] - x_[i - 1];
       const double a = x_[i - 1], b = x_[i];
       const double fa = density_[i - 1], fb = density_[i];
-      second += dx / 12.0 * ((3 * a * a + b * b) * fa + (a * a - 2 * a * b + 3 * b * b) * fb);
+      second +=
+          dx / 12.0 * ((3 * a * a + 2 * a * b + b * b) * fa + (a * a + 2 * a * b + 3 * b * b) * fb);
     }
     const double m = mean();
     return second - m * m;
@@ -574,7 +575,7 @@ private:
 
 inline const LateralXCdf &figure8_x_cdf_v1() {
   // Approximate trace of Figure 8's Xr histogram in log10(count) space. The
-  // separate side factors (3.35 and 4.88) fit the reported first two moments;
+  // separate side factors (3.35 and 4.88) were fitted with an incorrect second moment;
   // normalization is in LateralXCdf. Truncation limits are the visible figure.
   static constexpr std::array<LateralXCdf::Point, 25> points{
       {{-12, 0.0000335}, {-11, 0.0000335}, {-10, 0.000067}, {-9, 0.0001005}, {-8, 0.0001675},

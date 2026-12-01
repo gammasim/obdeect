@@ -48,7 +48,6 @@ void write_run(std::ostream &out, const std::vector<ShowerSamplingInput> &events
        {"wavelength_max_nm", first.wavelength_max_nm},
        {"refraction_applied", std::int64_t{0}},
        {"curvature_applied", std::int64_t{0}},
-       {"ground_representation", std::string("sphere")},
        {"seed", std::to_string(first.seed)},
        {"shower_model_sha256", inputs.model_sha256},
        {"atmosphere_profile_sha256", inputs.atmosphere_sha256},

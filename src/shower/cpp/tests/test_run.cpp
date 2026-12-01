@@ -29,6 +29,8 @@ int main() {
     Record record;
     std::size_t rows = 0;
     while (reader.next(record)) {
+      if (record.type == RecordType::run)
+        CHECK(!record.metadata.contains("ground_representation"));
       if (record.type == RecordType::photons) {
         const auto &chunk = record.chunk;
         CHECK(chunk.frame == Frame::sky);

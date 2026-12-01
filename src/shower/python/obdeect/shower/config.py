@@ -44,6 +44,8 @@ def _vector(value: object, name: str, size: int | None = None) -> list[float]:
 def _artifact(config_path: Path, value: object, key: str) -> tuple[Path, bytes, str]:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{key} must be a nonempty file path")
+    if Path(value).is_absolute():
+        raise ValueError(f"{key} must be a relative file path")
     path = (config_path.parent / value).resolve()
     raw = path.read_bytes()
     return path, raw, hashlib.sha256(raw).hexdigest()

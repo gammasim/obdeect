@@ -8,6 +8,7 @@ if(NOT DEFINED OBDEECT_SHARED_CMAKE_DIR)
     set(OBDEECT_SHARED_CMAKE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shared-cmake)
   endif()
 endif()
+include("${OBDEECT_SHARED_CMAKE_DIR}/ObdeectCommon.cmake")
 
 option(OBDEECT_SHOWER_BUILD_TESTING "Build the C++ tests" ON)
 if(DEFINED SKBUILD_PLATLIB_DIR)
@@ -48,11 +49,8 @@ endif()
 # Header-only, standard-library-only core. Photon chunks use the obdeect stream headers.
 add_library(obdeect_shower_core INTERFACE)
 target_include_directories(obdeect_shower_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include)
-target_compile_features(obdeect_shower_core INTERFACE cxx_std_20)
+obdeect_set_core_options(obdeect_shower_core)
 target_link_libraries(obdeect_shower_core INTERFACE obdeect::stream)
-# Identical floating-point results for any thread count and chunk size on one
-# platform: no implicit fused multiply-add contraction.
-target_compile_options(obdeect_shower_core INTERFACE -ffp-contract=off)
 
 # Reuse the propagation profile interpolation without linking the propagation stage.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../propagation/cpp/include")
@@ -63,7 +61,7 @@ endif()
 target_include_directories(obdeect_shower_core INTERFACE "${OBDEECT_SHOWER_PROFILE_INCLUDE}")
 
 function(obdeect_shower_enable_warnings target)
-  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  obdeect_enable_warnings(${target})
   # GCC 13 reports false maybe-uninitialized warnings inside std::variant at -O3.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${target} PRIVATE -Wno-error=maybe-uninitialized)
@@ -91,6 +89,8 @@ if(OBDEECT_SHOWER_BUILD_TESTING)
     # check.hpp lives with the stream tests; tests are built from the repository only, never from an sdist.
     target_include_directories(obdeect_shower_test_${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../stream/cpp/tests)
     obdeect_shower_enable_warnings(obdeect_shower_test_${test_name})
-    add_test(NAME shower_${test_name} COMMAND obdeect_shower_test_${test_name})
+    obdeect_add_test(shower_${test_name} shower SOURCE test_${test_name}.cpp
+                     COMMAND obdeect_shower_test_${test_name})
   endforeach()
+  obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
 endif()
