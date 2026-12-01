@@ -515,6 +515,13 @@ def _compiled_camera(
     return simulate.compile_camera(model, seed=args.seed, run=run, telescope=telescope, **scale)
 
 
+def _cached_camera(cameras, model, args, run, telescope, zenith, envelopes, upstream):
+    key = (telescope, _envelope_key(envelopes), upstream)
+    if key not in cameras:
+        cameras[key] = _compiled_camera(model, args, run, telescope, zenith, envelopes, upstream)
+    return cameras[key]
+
+
 def _forced_readout_time(args, model) -> float:
     """Readout time (ns, ADC frame: trigger-time equivalent) of untriggered telescopes (see
     RUN_EPILOG)."""
@@ -556,14 +563,12 @@ def _simulate_stream(args, model, explicit, info):
         first_index, arrays = _photon_arrays(telescope, block["photons"])
         envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
         upstream = _upstream_camera_transmission(block["status"])
-        camera_key = (telescope, _envelope_key(envelopes), upstream)
-        if camera_key not in cameras:
-            cameras[camera_key] = _compiled_camera(
-                model, args, info["run"], telescope, zenith, envelopes, upstream
-            )
+        camera = _cached_camera(
+            cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
+        )
         results.append(
             simulate.simulate_telescope(
-                cameras[camera_key],
+                camera,
                 arrays,
                 seed=args.seed,
                 event=block["event"],
@@ -589,14 +594,12 @@ def _simulate_pedestals(args, model, info, pointing, cameras):
     for telescope in sorted(set(args.telescope)):
         envelopes = _envelopes(info["run_status"], telescope)
         upstream = _upstream_camera_transmission(info["run_status"])
-        camera_key = (telescope, _envelope_key(envelopes), upstream)
-        if camera_key not in cameras:
-            cameras[camera_key] = _compiled_camera(
-                model, args, info["run"], telescope, zenith, envelopes, upstream
-            )
+        camera = _cached_camera(
+            cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
+        )
         for number in range(args.pedestal_events):
             result = simulate.simulate_telescope(
-                cameras[camera_key],
+                camera,
                 empty,
                 seed=args.seed,
                 event=PEDESTAL_EVENT_OFFSET + number,

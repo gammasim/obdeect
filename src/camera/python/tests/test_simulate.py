@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 import pytest
-from obdeect.camera import simulate
+from obdeect.camera import _core, simulate
 
 REQUIRED = ("x", "y", "cx", "cy", "t", "w", "wavelength")
 
@@ -195,6 +195,8 @@ def test_first_index_sets_photon_identity(camera):
 def test_missing_cz_is_rejected(camera):
     with pytest.raises(ValueError, match="cz"):
         simulate.simulate_telescope(camera, photons(2, cz=False), seed=1, event=1, telescope=1)
+    with pytest.raises(ValueError, match="cz"):
+        _core.simulate_telescope(camera, photons(0, cz=False), seed=1, event=1, telescope=1)
 
 
 def test_negative_cz_is_rejected(camera):
