@@ -367,6 +367,26 @@ void json_window_round_trip() {
     rejected = true;
   }
   CHECK(rejected);
+  // The tracer reads the window tables at normal incidence only; an angular table is rejected.
+  const auto angular_rejected = [&](std::string_view needle, std::string_view replacement) {
+    auto changed = doc;
+    const auto at = changed.find(needle);
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos)
+      return false;
+    changed.replace(at, needle.size(), replacement);
+    try {
+      (void)load_model(signed_document(changed));
+    } catch (const ModelError &error) {
+      return std::string_view(error.what()).find("must not vary with incidence angle") !=
+             std::string_view::npos;
+    }
+    return false;
+  };
+  CHECK(angular_rejected(R"("incidence_deg":[0],"values":[[1.49],[1.5]])",
+                         R"("incidence_deg":[0,30],"values":[[1.49,1.49],[1.5,1.5]])"));
+  CHECK(angular_rejected(R"("incidence_deg":[0],"values":[[0.9],[0.9]])",
+                         R"("incidence_deg":[0,30],"values":[[0.9,0.9],[0.9,0.9]])"));
   auto without_window = doc;
   const auto first = without_window.find("\"camera_window\":{");
   const auto preceding_comma = without_window.rfind(',', first);

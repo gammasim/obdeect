@@ -147,6 +147,31 @@ def test_camera_window_must_fit_between_mirrors_and_focal_surface():
         )
 
 
+@pytest.mark.parametrize("flange_offset_cm", [0.0, 0.3])
+def test_spherical_window_inner_edge_must_stay_in_front_of_focal_surface(flange_offset_cm):
+    # The outer edge is clear of the focal plane here; the inner edge (0.5 cm glass, sagging
+    # further than the outer surface) would cross it.
+    with pytest.raises(ModelError, match="cross the focal surface"):
+        build(window_records(flange_offset_cm=flange_offset_cm), camera_window="sphere")
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [
+        ("camera_window_refractive_index", "refractive_index", "1.5"),
+        ("camera_window_internal_transmittance", "transmittance", "0.91"),
+    ],
+)
+def test_camera_window_tables_must_not_vary_with_incidence_angle(table, column, value):
+    records, files = window_records()
+    files[table] = (
+        f"# %ECSV 1.0\n# ---\nwavelength incidence_angle {column}\n"
+        f"400 0 {value}\n400 30 {value}\n700 0 {value}\n700 30 {value}\n"
+    )
+    with pytest.raises(ModelError, match="must not vary with incidence angle"):
+        build((records, files), camera_window="sphere")
+
+
 @pytest.mark.parametrize(
     "missing",
     ["camera_window_refractive_index", "camera_window_internal_transmittance"],

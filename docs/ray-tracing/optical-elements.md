@@ -31,9 +31,10 @@ surface, and counts reflected photons as lost. Bulk transmittance is
 `tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness
 (`thickness_cm`); `tau` is `camera_window_internal_transmittance`, the internal transmittance
 at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
-flight time through the window uses its dispersive group index. The rim and flange absorb
-photons, recorded with `blocked_camera_window`; total internal reflection has the
-`camera_window_total_reflection` status.
+flight time through the window uses its dispersive group index. Both window tables are
+wavelength-only: a table with an incidence-angle column is rejected rather than ignored.
+The rim and flange absorb photons, recorded with `blocked_camera_window`; total internal
+reflection has the `camera_window_total_reflection` status.
 
 An optional constant `camera_transmission` is applied separately to every photon.
 

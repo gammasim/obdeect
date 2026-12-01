@@ -509,25 +509,32 @@ def _camera_window_tables(p: _Parameters) -> tuple[dict[str, Any], dict[str, Any
     if not p.has_file(transmittance_name):
         raise ModelError(f"{name} requires {transmittance_name} table")
     refractive_contents, refractive_options = p.file(refractive_name)
-    refractive = response_grid(
-        read_response(
-            refractive_contents,
-            refractive_name,
-            "refractive_index",
-            filename_options=refractive_options,
-            value_range=REFRACTIVE_INDEX_RANGE,
-        ),
+    refractive_table = read_response(
+        refractive_contents,
+        refractive_name,
+        "refractive_index",
+        filename_options=refractive_options,
         value_range=REFRACTIVE_INDEX_RANGE,
     )
     transmittance_contents, transmittance_options = p.file(transmittance_name)
-    transmittance = response_grid(
-        read_response(
-            transmittance_contents,
-            transmittance_name,
-            "transmittance",
-            filename_options=transmittance_options,
-        )
+    transmittance_table = read_response(
+        transmittance_contents,
+        transmittance_name,
+        "transmittance",
+        filename_options=transmittance_options,
     )
+    # The tracer reads both tables at normal incidence; an angular table would be ignored.
+    for table_name, table in (
+        (refractive_name, refractive_table),
+        (transmittance_name, transmittance_table),
+    ):
+        if table["y"]:
+            raise ModelError(
+                f"{table_name} must not vary with incidence angle: "
+                "the camera window uses wavelength-only tables"
+            )
+    refractive = response_grid(refractive_table, value_range=REFRACTIVE_INDEX_RANGE)
+    transmittance = response_grid(transmittance_table)
     return refractive, transmittance
 
 
