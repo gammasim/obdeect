@@ -460,6 +460,32 @@ SegmentedAsphere sst_like_segmented() {
   return m;
 }
 
+void figure_error_segment_grid_uses_actual_footprint() {
+  Asphere surface{1, 0.0, 0.0, 1.0, 1.0, {0.0, 0.5}};
+  surface.prepare();
+  Segment segment;
+  segment.id = 7;
+  segment.shape = Segment::Shape::circle;
+  segment.centre_x = 0.6;
+  segment.half_width = 0.1;
+  segment.figure_error_m[0] = 0.5;
+  const auto frame = segment.tangent_frame(surface);
+  const Vec3 point{0.8, 0.0, frame.centre_z - 0.2 / surface.slope(0.6)};
+  const std::vector<Segment> segments{segment};
+  const std::vector<Segment::TangentFrame> frames{frame};
+  const SegmentGrid grid(segments, frames, surface);
+  CHECK(segment.contains(frame, point, false));
+  CHECK(grid.find(segments, frames, point) == segment.id);
+
+  Segment unperturbed = segment;
+  unperturbed.id = 3;
+  unperturbed.figure_error_m[0] = 0.0;
+  const std::vector<Segment> overlapping{segment, unperturbed};
+  const std::vector<Segment::TangentFrame> overlapping_frames{frame, frame};
+  const SegmentGrid overlapping_grid(overlapping, overlapping_frames, surface);
+  CHECK(overlapping_grid.find(overlapping, overlapping_frames, point) == unperturbed.id);
+}
+
 void slope_bound() {
   const auto m = sst_like_segmented();
   CHECK(std::isfinite(m.asphere.max_slope) && m.asphere.max_slope > 0.0);
@@ -1496,6 +1522,7 @@ void all_tests() {
   slope_bound();
   single_root_shortcut();
   segment_grid();
+  figure_error_segment_grid_uses_actual_footprint();
   segment_verdicts();
   segments();
   obscurers();

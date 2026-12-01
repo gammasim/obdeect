@@ -1167,7 +1167,7 @@ struct Segment {
     return contains(tangent_frame(mirror), p);
   }
 
-  [[nodiscard]] bool contains(const TangentFrame &f, const Vec3 &p) const {
+  [[nodiscard]] bool contains(const TangentFrame &f, const Vec3 &p, bool use_reach = true) const {
     switch (shape) {
     case Shape::polygon: {
       double sign = 0.0;
@@ -1192,7 +1192,7 @@ struct Segment {
     }
     default: {
       const double dx = p.x - centre_x, dy = p.y - centre_y, dz = p.z - f.centre_z;
-      if (dx * dx + dy * dy > f.reach2)
+      if (use_reach && dx * dx + dy * dy > f.reach2)
         return false;
       const double radial = (dx * f.cx + dy * f.sx) * f.cosine + dz * f.sine,
                    azimuthal = -dx * f.sx + dy * f.cx;
@@ -1232,6 +1232,12 @@ public:
     std::sort(by_id.begin(), by_id.end(), [&](std::uint32_t a, std::uint32_t b) {
       return segments[a].id < segments[b].id || (segments[a].id == segments[b].id && a < b);
     });
+    if (std::any_of(segments.begin(), segments.end(), [](const Segment &segment) {
+          return segment.residual_map.has_value() ||
+                 std::any_of(segment.figure_error_m.begin(), segment.figure_error_m.end(),
+                             [](double value) { return value != 0.0; });
+        }))
+      figure_error_order_ = by_id;
     std::vector<std::vector<std::uint32_t>> cells(kCells * kCells);
     for (const std::uint32_t i : by_id) {
       const auto box = bounding_box(segments[i], frames[i]);
@@ -1281,6 +1287,14 @@ public:
   [[nodiscard]] std::optional<std::uint32_t>
   find_index(const std::vector<Segment> &segments, const std::vector<Segment::TangentFrame> &frames,
              const Vec3 &p) const {
+    // Figure errors can move the tangent-plane footprint beyond nominal grid cells.
+    // Test every segment in id order, without the nominal radial reach shortcut.
+    if (!figure_error_order_.empty()) {
+      for (const std::uint32_t i : figure_error_order_)
+        if (segments[i].contains(frames[i], p, false))
+          return i;
+      return std::nullopt;
+    }
     if (members_.empty() || !(std::abs(p.x) <= outer_ && std::abs(p.y) <= outer_))
       return std::nullopt;
     const std::size_t cell = index(p.x) * kCells + index(p.y);
@@ -1529,6 +1543,7 @@ private:
   bool has_poses_{};
   std::vector<std::uint32_t> offsets_, members_;
   std::vector<Verdict> verdicts_;
+  std::vector<std::uint32_t> figure_error_order_;
 };
 
 } // namespace obdeect::ray_tracing

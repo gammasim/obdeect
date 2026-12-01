@@ -153,6 +153,7 @@ def compile_model(
     trace_window = window_present and camera_window == "sphere"
     if window_present and not trace_window:
         p.used.update(name for name in CAMERA_WINDOW_NAMES if name in p)
+        _camera_window_tables(p)
         notes.append(
             "camera window not traced (camera_window 'flat', the flat-window approximation): "
             "camera_filter holds its transmission"
@@ -484,6 +485,13 @@ def _camera_window(
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)
 
+    window["refractive_index"] = _camera_window_tables(p)
+    return window
+
+
+def _camera_window_tables(p: _Parameters) -> dict[str, Any]:
+    """Validate and record the window's response tables in either camera mode."""
+    name = "camera_window_parameters"
     refractive_name = "camera_window_refractive_index"
     transmittance_name = "camera_window_internal_transmittance"
     if not p.has_file(refractive_name):
@@ -510,8 +518,7 @@ def _camera_window(
             filename_options=transmittance_options,
         )
     )
-    window["refractive_index"] = refractive
-    return window
+    return refractive
 
 
 def _file_args(p: _Parameters, name: str) -> tuple[str, str, str]:

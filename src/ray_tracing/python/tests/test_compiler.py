@@ -204,6 +204,18 @@ def test_flat_window_approximation_does_not_trace_the_window():
     assert model["optics"] == bare["optics"]
 
 
+@pytest.mark.parametrize(
+    "name", ["camera_window_refractive_index", "camera_window_internal_transmittance"]
+)
+def test_flat_window_validates_and_records_tables(name):
+    records, files = window_records()
+    model = build((records, files), camera_window="flat")
+    assert name in model["provenance"]["files_sha256"]
+    files[name] = "not a valid response table"
+    with pytest.raises(ModelError):
+        build((records, files), camera_window="flat")
+
+
 def test_sphere_mode_needs_window_records():
     with pytest.raises(ModelError, match="needs camera_window_parameters"):
         build(segmented(), camera_window="sphere")

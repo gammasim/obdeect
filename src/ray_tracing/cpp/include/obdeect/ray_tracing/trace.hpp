@@ -110,7 +110,7 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
           continue;
         bool segment_failed = false;
         const auto accept = [&](const Vec3 &p) {
-          return segment.contains(mirror.segment_frames[i], p);
+          return segment.contains(mirror.segment_frames[i], p, !figure_error);
         };
         const auto error = [&](const Vec3 &p) {
           return figure_error ? segment.figure_error_at(mirror.segment_frames[i], p)
@@ -202,7 +202,10 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
             y1 = std::max(y1, vertex[1]);
           }
         } else {
-          const double reach = std::sqrt(mirror.segment_frames[i].reach2);
+          const auto &frame = mirror.segment_frames[i];
+          // A vertical sag displacement shifts the projected tangent footprint.
+          const double reach = std::sqrt(frame.reach2) + mirror.segment_figure_error_bound() *
+                                                             std::abs(frame.sine / frame.cosine);
           x0 = segment.centre_x - reach;
           x1 = segment.centre_x + reach;
           y0 = segment.centre_y - reach;
@@ -220,7 +223,7 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
       const auto &frame = mirror.segment_frames[*selected];
       if (mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p0) != selected ||
           mirror.segment_grid.find_index(mirror.segments, mirror.segment_frames, p1) != selected ||
-          !segment.contains(frame, p0) || !segment.contains(frame, p1))
+          !segment.contains(frame, p0, false) || !segment.contains(frame, p1, false))
         return -1;
       if (segment.shape == Segment::Shape::polygon) {
         double turn = 0.0;
