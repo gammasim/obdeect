@@ -9,7 +9,7 @@
 //   - 1 (single mirror): camera-frame telescopes of mirror class 1, and telescope-frame telescopes;
 //   - 2 (dual mirror): camera-frame telescopes of mirror class 2;
 //   - 3 (camera only): camera-frame telescopes of mirror class 1 and 2 (both mirrors bypassed,
-//     sim_telarray uses the mode-2 geometry for class 2; mode 3 keeps the telescope heights).
+//     mode 3 uses the single-mirror convention and keeps the telescope heights).
 // A mode is required when the stream has camera-frame or telescope-frame photons, and is an error
 // when the stream has none. Each converted telescope is reported with its mode.
 // Camera-frame (C) photons are converted per telescope to the Bypass_Optics convention:
@@ -175,7 +175,8 @@ inline CameraMap read_camera_map(std::istream &in) {
 // Converts camera-frame positions and directions in place to the sim_telarray
 // bypass convention (metres, as in the stream). The frame label is not changed.
 // Arithmetic in double, rounded to float once.
-inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescope &camera) {
+inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescope &camera,
+                                        int mode) {
   if (!(chunk.has(Column::x) && chunk.has(Column::y) && chunk.has(Column::cx) &&
         chunk.has(Column::cy))) {
     throw std::invalid_argument("camera-frame chunk lacks x, y, cx or cy");
@@ -183,7 +184,7 @@ inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescop
   if (!std::isfinite(camera.rotation_deg)) {
     throw std::invalid_argument("camera rotation must be finite");
   }
-  const int level = bypass_optics_level(camera.mirror_class);
+  const int level = mode == 2 ? 2 : 1;
   std::vector<float> &x = chunk[Column::x];
   std::vector<float> &y = chunk[Column::y];
   std::vector<float> &cx = chunk[Column::cx];
@@ -851,7 +852,7 @@ private:
                                  " has camera-frame photons but no camera map entry");
       }
       note_frame(chunk, it->second);
-      camera_to_bypass_convention(chunk, it->second);
+      camera_to_bypass_convention(chunk, it->second, *bypass_optics_);
       add_camera_zem(chunk, simtel_detail::number_field(run_metadata_, "observation_level_m"));
       chunk.frame = Frame::ground; // sim_telarray input is written as ground-frame bunches
       writer_.write_chunk(chunk);

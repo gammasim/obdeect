@@ -270,3 +270,13 @@ def test_nsb_spectrum_and_skip_cut_value_errors(model, change, message):
     with pytest.raises((ValueError, camera_model.ModelError), match=message):
         camera_model.check(bad)
         _core.validate_model(bad)
+
+
+@pytest.mark.parametrize("field", ["enabled", "required"])
+def test_native_rejects_out_of_range_byte_values(model, field):
+    if field == "enabled":
+        model["pixels"][field][0] = 256
+    else:
+        model["trigger"]["groups"][0][field][0] = 256
+    with pytest.raises(ValueError, match="integer out of range"):
+        _core.validate_model(model)

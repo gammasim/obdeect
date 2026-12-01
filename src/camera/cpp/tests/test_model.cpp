@@ -72,6 +72,23 @@ int main() {
         },
         "unit normal"));
 
+    // Every non-negative trigger parameter must reject non-finite values.
+    for (double Trigger::*field :
+         {&Trigger::time_step, &Trigger::clipping, &Trigger::gate_length, &Trigger::hysteresis,
+          &Trigger::time_over_threshold, &Trigger::sigsum_over_threshold,
+          &Trigger::output_amplitude, &Trigger::output_rise_time, &Trigger::output_fall_time,
+          &Trigger::min_time, &Trigger::min_sigsum, &Trigger::amplitude}) {
+      auto m = camera_fixtures::hex7();
+      m.trigger.*field = std::numeric_limits<double>::infinity();
+      CHECK(throws_with([&] { m.validate(); }, "trigger"));
+    }
+    // An empty sensitivity list means no variation, including when gains are shared.
+    {
+      Variations variations;
+      variations.sensitivity_shared_between_gains = true;
+      variations.validate(2);
+    }
+
     // Optics (optional): the focal length is positive; the effective focal length is 0 (unknown) or
     // within [0.9, 1.25] x focal length (implausible values are zeroed).
     {

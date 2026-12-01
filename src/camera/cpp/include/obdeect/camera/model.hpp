@@ -464,9 +464,17 @@ inline void CameraModel::validate() const {
   if (!(t.min_photons >= 0.0) || !std::isfinite(t.min_photons)) {
     fail("trigger.min_photons must be finite and >= 0 (0 = no skip)");
   }
-  if (!(t.time_step > 0.0) || !std::isfinite(t.threshold) || !(t.clipping >= 0.0) ||
-      !(t.gate_length >= 0.0) || !(t.hysteresis >= 0.0) || !std::isfinite(t.delay)) {
+  if (!(t.time_step > 0.0) || !std::isfinite(t.time_step) || !std::isfinite(t.threshold) ||
+      !(t.clipping >= 0.0) || !std::isfinite(t.clipping) || !(t.gate_length >= 0.0) ||
+      !std::isfinite(t.gate_length) || !(t.hysteresis >= 0.0) || !std::isfinite(t.hysteresis) ||
+      !std::isfinite(t.delay)) {
     fail("trigger needs time_step > 0 and finite, non-negative clipping, gate and hysteresis");
+  }
+  for (const double value : {t.time_over_threshold, t.sigsum_over_threshold, t.output_amplitude,
+                             t.output_rise_time, t.output_fall_time, t.min_time, t.min_sigsum}) {
+    if (!std::isfinite(value)) {
+      fail("trigger time, sigsum, output and group minima, rise and fall must be finite");
+    }
   }
   if (!(t.threshold_scale > 0.0) || !std::isfinite(t.threshold_scale) ||
       !(t.multiplicity_offset >= -0.5 && t.multiplicity_offset <= 0.5) ||
@@ -491,7 +499,7 @@ inline void CameraModel::validate() const {
   }
   if (t.kind != TriggerKind::digital_sum) {
     t.pulse_shape.validate("trigger.pulse_shape");
-    if (!(t.amplitude > 0.0)) {
+    if (!(t.amplitude > 0.0) || !std::isfinite(t.amplitude)) {
       fail("analog trigger paths need amplitude > 0");
     }
   }

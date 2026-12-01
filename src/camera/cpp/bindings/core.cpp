@@ -91,7 +91,8 @@ public:
     const std::string w = where(key);
     for (nb::handle item : list(key)) {
       const std::int64_t v = to_integer(item, w);
-      if (v < 0 || static_cast<std::uint64_t>(v) > std::uint64_t{UINT32_MAX})
+      if (v < 0 || static_cast<std::uint64_t>(v) >
+                       static_cast<std::uint64_t>(std::numeric_limits<Int>::max()))
         bad(w, "integer out of range");
       out.push_back(static_cast<Int>(v));
     }

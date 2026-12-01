@@ -298,7 +298,8 @@ void test_invalid_camera_map() {
     const CameraMap bad{{1, CameraTelescope{2, rotation}}};
     CHECK(throws_error([&] { run_adapter({}, bad); }));
     PhotonChunk chunk = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-    CHECK(throws_error([&] { camera_to_bypass_convention(chunk, CameraTelescope{2, rotation}); }));
+    CHECK(
+        throws_error([&] { camera_to_bypass_convention(chunk, CameraTelescope{2, rotation}, 2); }));
   }
 }
 
@@ -312,14 +313,14 @@ void test_invalid_camera_map() {
 //                  cy' = cyi cos r - cx sin r = 0.1232050808
 void test_camera_conversion() {
   PhotonChunk single = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(single, CameraTelescope{1, 30.0});
+  camera_to_bypass_convention(single, CameraTelescope{1, 30.0}, 1);
   CHECK_NEAR(single[Column::x][0], 0.5, 1e-6);
   CHECK_NEAR(single[Column::y][0], -0.2, 1e-6);
   CHECK_NEAR(single[Column::cx][0], 0.1, 1e-6);
   CHECK_NEAR(single[Column::cy][0], 0.2, 1e-6);
 
   PhotonChunk dual = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(dual, CameraTelescope{2, 30.0});
+  camera_to_bypass_convention(dual, CameraTelescope{2, 30.0}, 2);
   CHECK_NEAR(dual[Column::x][0], 0.3330127019, 1e-6);
   CHECK_NEAR(dual[Column::y][0], -0.4232050808, 1e-6);
   CHECK_NEAR(dual[Column::cx][0], 0.1866025404, 1e-6);
@@ -327,7 +328,7 @@ void test_camera_conversion() {
 
   // Dual mirror with no rotation: only the 180 deg flip is undone (y -> -y, cy -> -cy).
   PhotonChunk identity = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(identity, CameraTelescope{2, 0.0});
+  camera_to_bypass_convention(identity, CameraTelescope{2, 0.0}, 2);
   CHECK_NEAR(identity[Column::x][0], 0.5, 1e-6);
   CHECK_NEAR(identity[Column::y][0], -0.2, 1e-6);
   CHECK_NEAR(identity[Column::cx][0], 0.1, 1e-6);
@@ -1830,6 +1831,17 @@ void test_bypass_optics_modes() {
   // Modes other than 1, 2 and 3 are rejected by the converter.
   CHECK(throws_error([&] { convert(camera, single, 0); }));
   CHECK(throws_error([&] { convert(camera, single, 4); }));
+
+  // Mode 3 uses the single-mirror camera convention even for a dual-mirror map.
+  const auto mode3_bunches = first_bunches(convert(camera, dual, 3));
+  const auto mode1_bunches = first_bunches(convert(camera, single, 1));
+  CHECK(mode3_bunches.size() == mode1_bunches.size());
+  if (!mode3_bunches.empty() && mode1_bunches.size() == mode3_bunches.size()) {
+    CHECK_NEAR(mode3_bunches[0].x, mode1_bunches[0].x, 1e-6);
+    CHECK_NEAR(mode3_bunches[0].y, mode1_bunches[0].y, 1e-6);
+    CHECK_NEAR(mode3_bunches[0].cx, mode1_bunches[0].cx, 1e-6);
+    CHECK_NEAR(mode3_bunches[0].cy, mode1_bunches[0].cy, 1e-6);
+  }
 
   // Mode 3 reports the mode per telescope.
   std::ostringstream warnings;
