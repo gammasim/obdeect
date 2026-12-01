@@ -44,7 +44,7 @@ DISH = [
     "--events",
     "2",
     "--position",
-    "0.1,0.2,1.5",
+    "0.1,0.2,-1.5",
     "--camera-radius",
     "1.2",
 ]
@@ -76,12 +76,20 @@ def test_flasher_dish_structure():
         (em,) = event["emissions"]
         assert em["kind"] == "point"
         assert em["photons"] == photons
-        assert em["position_m"] == [0.1, 0.2, 1.5]
-        assert em["axis"] == [0.0, 0.0, -1.0]
+        assert em["position_m"] == [0.1, 0.2, -1.5]
+        assert em["axis"] == [0.0, 0.0, 1.0]
         assert em["to_plane_z0"] is True
         assert em["target"] == "auto"
         assert em["time_offset_ns"] == 0.0
     assert_normalizes(d)
+
+
+def test_flasher_dish_rejects_position_on_the_camera_side():
+    # The camera-frame photons travel towards +z: a dish at z >= 0 cannot reach the camera plane.
+    with pytest.raises(ValueError, match="z must be negative"):
+        flasher.build(parse(flasher, DISH[:-3] + ["0.1,0.2,1.5"] + DISH[-2:]))
+    with pytest.raises(ValueError, match="z must be negative"):
+        flasher.build(parse(flasher, DISH[:-3] + ["0.1,0.2,0"] + DISH[-2:]))
 
 
 def test_flasher_dish_rejects_missing_geometry():
@@ -94,6 +102,21 @@ def test_flasher_dish_rejects_missing_geometry():
 def test_flasher_dish_rejects_secondary_options():
     with pytest.raises(ValueError, match="--flasher-offset applies only to --type secondary"):
         flasher.build(parse(flasher, DISH + ["--flasher-offset", "0.2"]))
+
+
+def test_flasher_dish_emission_altitude_is_optional():
+    # Without the option the run has no emission altitude (to-simtel uses the observation level).
+    assert "emission_altitude_m" not in flasher.build(parse(flasher, DISH))["run"]
+    d = flasher.build(parse(flasher, DISH + ["--emission-altitude", "2166"]))
+    assert d["run"]["emission_altitude_m"] == 2166.0
+    assert d["run"]["frame"] == "camera"
+    assert d["run"]["observation_level_m"] == 2150.0
+    assert_normalizes(d)
+
+
+def test_flasher_emission_altitude_is_dish_only():
+    with pytest.raises(ValueError, match="--emission-altitude applies only to --type dish"):
+        flasher.build(parse(flasher, SECONDARY + ["--emission-altitude", "2166"]))
 
 
 def test_flasher_secondary_structure_and_positions():
@@ -178,7 +201,7 @@ Trigger of 0 [1] 2
 Trigger of 2 3 [4]
 """
 
-LED = ["--photons", "1e3", "--camera-radius", "1.2"]
+LED = ["--photons", "1e3", "--camera-radius", "1.2", "--mirror-class", "1"]
 
 
 @pytest.fixture
@@ -197,7 +220,32 @@ def test_led_single_list_all_pixels(camera_file):
     assert [em["position_m"] for em in event["emissions"]] == [[0.1, 0.0, 0.0], [0.0, 0.2, 0.0]]
     assert all(em["kind"] == "point" and em["target"] == "auto" for em in event["emissions"])
     assert all(em["angular"] == {"kind": "cone", "angle_deg": 0.0} for em in event["emissions"])
+    # Camera-frame photons travel towards the camera plane (+z, cz > 0).
+    assert all(em["axis"] == [0.0, 0.0, 1.0] for em in event["emissions"])
     assert_normalizes(d)
+
+
+def test_led_mirror_class_2_rotates_pixels_about_x(camera_file):
+    # Dual mirror: the camera frame is the camera-file frame rotated 180 deg about x, so a pixel
+    # at (x, y) is emitted from (x, -y, 0), and the light enters the camera along +z
+    # (docs/stream/format.md).
+    d = led.build(
+        parse(
+            led,
+            ["--camera-file", camera_file, "--use", "1 2", "--events", "1"]
+            + ["--photons", "1e3", "--camera-radius", "1.2", "--mirror-class", "2"],
+        )
+    )
+    emissions = d["events"][0]["emissions"]
+    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, 0.0], [0.0, -0.2, 0.0]]
+    assert all(em["axis"] == [0.0, 0.0, 1.0] for em in emissions)
+
+
+def test_led_mirror_class_is_required(camera_file):
+    with pytest.raises(SystemExit):
+        parse(led, drop(["--camera-file", camera_file, "--use", "1"] + LED, "--mirror-class"))
+    with pytest.raises(SystemExit):
+        parse(led, ["--camera-file", camera_file, "--use", "1"] + LED[:-1] + ["3"])
 
 
 def test_led_trigger_groups(camera_file):

@@ -1,0 +1,1280 @@
+"""``obdeect camera check`` and ``obdeect camera run``."""
+
+import copy
+import json
+import math
+
+import numpy as np
+import obdeect.stream as obdeect_stream
+import pytest
+from obdeect.camera import cli, eventio, simulate
+from obdeect.stream.cli import main
+
+
+def test_check(tmp_path, model, capsys):
+    path = tmp_path / "camera.json"
+    path.write_text(json.dumps(model), encoding="utf-8")
+    assert cli.check([str(path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["pixels"] == 7
+
+
+def test_check_reports_errors(tmp_path, model, capsys):
+    model["pixels"]["qe_scale"] = [1.0]
+    path = tmp_path / "camera.json"
+    path.write_text(json.dumps(model), encoding="utf-8")
+    assert cli.check([str(path)]) == 1
+    assert "qe_scale" in capsys.readouterr().err
+
+
+def _columns(n, x=0.0, w=2000.0, wavelength=400.0, frame_cz=1.0):
+    """Camera-frame photons at (x, 0) moving at the camera (cx = cy = 0, cz = 1)."""
+    return {
+        "x": np.full(n, x, np.float32),
+        "y": np.zeros(n, np.float32),
+        "cx": np.zeros(n, np.float32),
+        "cy": np.zeros(n, np.float32),
+        "cz": np.full(n, frame_cz, np.float32),
+        "t": np.zeros(n, np.float32),
+        "w": np.full(n, w, np.float32),
+        "wavelength": np.full(n, wavelength, np.float32),
+    }
+
+
+def _write_stream(path, frame="camera"):
+    """Two events. Event 1: telescope 1 bright in two chunks (first_index 0 and 2), telescope 2 in
+    a gap. Event 2: telescope 1 without photons, telescope 2 bright."""
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": frame})
+        writer.write_photons(1, frame, 0, _columns(2))
+        writer.write_photons(1, frame, 2, _columns(1))
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 6000.0})
+        writer.write("telescope", {"telescope_id": 2, "frame": frame})
+        writer.write_photons(2, frame, 0, _columns(2, x=5.0, w=100.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 200.0})
+        writer.write("event_end", {})
+        writer.write("event", {"event_number": 2})
+        writer.write("telescope", {"telescope_id": 1, "frame": frame})
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 0.0})
+        writer.write("telescope", {"telescope_id": 2, "frame": frame})
+        writer.write_photons(2, frame, 0, _columns(1))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 2000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.fixture
+def model_file(tmp_path, model):
+    path = tmp_path / "camera.json"
+    path.write_text(json.dumps(model), encoding="utf-8")
+    return path
+
+
+def test_run_writes_npz(tmp_path, model, model_file):
+    stream = tmp_path / "photons.pst"
+    output = tmp_path / "out.npz"
+    _write_stream(stream)
+    assert (
+        main([
+            "camera",
+            "run",
+            str(model_file),
+            str(stream),
+            "--seed",
+            "9",
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+
+    with np.load(output) as data:
+        assert sorted(data.files) == sorted([
+            "seed",
+            "realized",
+            "run",
+            "nsb_scale",
+            "camera_name",
+            "pixel_id",
+            "event",
+            "telescope",
+            "reuse",
+            "pedestal",
+            "triggered",
+            "skipped",
+            "time_origin",
+            "trigger_time",
+            "first_group",
+            "group_fired",
+            "group_time",
+            "rows",
+            "weight_in",
+            "weight_gap",
+            "weight_masked",
+            "weight_back",
+            "photoelectrons_primary",
+            "photoelectrons_nsb",
+            "pe_pixel",
+            "pe_nsb_pixel",
+            "pe_first_time",
+            "readout_start",
+            "readout_forced",
+            "readout_index",
+            "samples",
+        ])
+        assert int(data["seed"]) == 9
+        assert bool(data["realized"]) is True
+        assert int(data["run"]) == 1
+        assert str(data["camera_name"]) == "test-hex7"
+        assert data["event"].tolist() == [1, 1, 2, 2]
+        assert data["telescope"].tolist() == [1, 2, 1, 2]
+        assert data["reuse"].tolist() == [0, 0, 0, 0]
+        assert data["triggered"].tolist() == [True, False, False, True]
+        assert data["group_fired"].shape == (4, 1)
+        assert data["group_time"].shape == (4, 1)
+        assert data["rows"].tolist() == [3, 2, 0, 1]
+        assert data["weight_gap"][1] == pytest.approx(200.0)
+        assert data["photoelectrons_nsb"].tolist() == [0, 0, 0, 0]
+        assert data["readout_index"].tolist() == [0, -1, -1, 1]
+        assert data["samples"].dtype == np.uint16
+        assert data["samples"].shape == (2, 2, 7, 40)
+        assert np.isnan(data["trigger_time"][1])
+        assert np.isfinite(data["readout_start"][0])
+        assert np.isnan(data["readout_start"][2])
+
+        # Per-pixel truth: light only in the centre pixel (0) of the hex7 model; the gap photons
+        # of event 1, telescope 2 give no photoelectrons.
+        assert data["pe_pixel"].dtype == np.uint32
+        assert data["pe_pixel"].shape == (4, 7)
+        assert data["pe_nsb_pixel"].dtype == np.uint32
+        assert data["pe_nsb_pixel"].shape == (4, 7)
+        assert data["pe_first_time"].dtype == np.float32
+        assert data["pe_first_time"].shape == (4, 7)
+        assert data["pe_pixel"][:, 0].tolist() == data["photoelectrons_primary"].tolist()
+        assert not data["pe_pixel"][:, 1:].any()
+        assert not data["pe_nsb_pixel"].any()
+        assert np.isfinite(data["pe_first_time"][0, 0])
+        assert np.isnan(data["pe_first_time"][0, 1:]).all()
+        assert np.isnan(data["pe_first_time"][1]).all()
+
+        # The two chunks of event 1, telescope 1 are one telescope block: same result as one call.
+        camera = simulate.compile_camera(model)
+        photons = {
+            name: np.concatenate([_columns(2)[name], _columns(1)[name]])
+            for name in simulate.PHOTON_COLUMNS
+        }
+        expected = simulate.simulate_telescope(
+            camera, photons, seed=9, event=1, telescope=1, first_index=0
+        )
+        assert data["trigger_time"][0] == pytest.approx(expected.time)
+        assert data["photoelectrons_primary"][0] == expected.photoelectrons_primary
+        assert np.array_equal(data["samples"][0], expected.samples)
+
+
+def test_run_telescope_selection(tmp_path, model_file, capsys):
+    stream = tmp_path / "photons.pst"
+    output = tmp_path / "out.npz"
+    _write_stream(stream)
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "1",
+            "--telescope",
+            "2",
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+    with np.load(output) as data:
+        assert data["telescope"].tolist() == [2, 2]
+        assert data["triggered"].tolist() == [False, True]
+        assert data["readout_index"].tolist() == [-1, 0]
+    assert "telescope events" in capsys.readouterr().out
+
+
+def test_run_rejects_non_camera_frame(tmp_path, model_file, capsys):
+    stream = tmp_path / "ground.pst"
+    output = tmp_path / "out.npz"
+    _write_stream(stream, frame="ground")
+    assert cli.run([str(model_file), str(stream), "--seed", "1", "--output", str(output)]) == 1
+    err = capsys.readouterr().err
+    assert "ground frame" in err
+    assert "camera-frame" in err
+    assert not output.exists()
+
+
+def _qe_variations(sigma):
+    """Run-level variations with only the QE spread (event-level keys are required but zero)."""
+    return {
+        "qe_relative_sigma": sigma,
+        "gain_relative_sigma": 0.0,
+        "voltage_relative_sigma": 0.0,
+        "sensitivity_relative_sigma": [],
+        "pedestal_sigma": [],
+        "discriminator_threshold_sigma": 0.0,
+        "discriminator_gate_length_sigma": 0.0,
+        "discriminator_time_over_threshold_sigma": 0.0,
+        "transit_time_sigma": 0.0,
+        "pedestal_event_sigma": [],
+        "flatfielding": True,
+        "voltage": {
+            "transit_time": 20.0,
+            "transit_time_first_dynode": 9.7,
+            "first_dynode_fraction": 0.27,
+            "gain_index": 4.0,
+        },
+    }
+
+
+def _grid_model(model, nx=50, ny=40, sigma=None):
+    """Square camera of nx x ny (default 2000) pixels, 0.02 m pitch, one group of all pixels."""
+    model = copy.deepcopy(model)
+    n = nx * ny
+    xs = [(i % nx - (nx - 1) / 2) * 0.02 for i in range(n)]
+    ys = [(i // nx - (ny - 1) / 2) * 0.02 for i in range(n)]
+    model["pixel_shape"] = "square"
+    model["pixel_size"] = 0.02
+    model["pixels"] = {
+        "x": xs,
+        "y": ys,
+        "z": [0.0] * n,
+        "nx": [0.0] * n,
+        "ny": [0.0] * n,
+        "nz": [1.0] * n,
+        "id": list(range(n)),
+        "module": [0] * n,
+        "enabled": [1] * n,
+        "qe_scale": [1.0] * n,
+        "gain_scale": [1.0] * n,
+        "nsb_rate": [0.0] * n,
+        "time_offset": [0.0] * n,
+    }
+    model["trigger"]["groups"] = [
+        {"pixels": list(range(n)), "required": [0] * n, "multiplicity": 2}
+    ]
+    if sigma is not None:
+        model["variations"] = _qe_variations(sigma)
+    return model
+
+
+def _grid_stream(path, model, run_number=7, weight=2000.0):
+    """One event, one telescope: uniform light, one photon row of `weight` at each pixel centre."""
+    x = np.asarray(model["pixels"]["x"], np.float32)
+    y = np.asarray(model["pixels"]["y"], np.float32)
+    n = x.size
+    columns = {
+        "x": x,
+        "y": y,
+        "cx": np.zeros(n, np.float32),
+        "cy": np.zeros(n, np.float32),
+        "cz": np.ones(n, np.float32),
+        "t": np.zeros(n, np.float32),
+        "w": np.full(n, weight, np.float32),
+        "wavelength": np.full(n, 400.0, np.float32),
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        # A run record without run_number when run_number is None (a stream needs a run record).
+        writer.write("run", {} if run_number is None else {"run_number": run_number})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+        writer.write_photons(1, "camera", 0, columns)
+        writer.write("telescope_end", {"telescope_id": 1, "photons": float(n * weight)})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _run_grid(tmp_path, model, *, run_number=7, options=()):
+    """Run ``obdeect camera run`` on the grid model and its stream; returns (status, output)."""
+    model_path = tmp_path / "grid.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "grid.pst"
+    output = tmp_path / "grid.npz"
+    _grid_stream(stream, model, run_number=run_number)
+    args = ["camera", "run", str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    return main(args + list(options)), output
+
+
+def test_run_realizes_per_pixel_qe_spread(tmp_path, model):
+    # Uniform light: each pixel gets 2000 photons at QE 0.3 (hex7 table at 400 nm), so the
+    # binomial spread is sqrt(0.7 / 600) ~ 0.034. The QE variation adds sigma = 0.1 per pixel.
+    grid = _grid_model(model, sigma=0.1)
+    status, output = _run_grid(tmp_path, grid)
+    assert status == 0
+    with np.load(output) as data:
+        assert bool(data["realized"]) is True
+        assert int(data["run"]) == 7
+        pe = data["pe_pixel"][0].astype(np.float64)
+    assert pe.shape == (2000,)
+    relative_sd = pe.std(ddof=1) / pe.mean()
+    expected = math.hypot(0.1, math.sqrt(0.7 / 600.0))
+    assert relative_sd == pytest.approx(expected, abs=0.01)
+
+
+def test_run_nominal_has_no_qe_spread(tmp_path, model):
+    grid = _grid_model(model, sigma=0.1)
+    status, output = _run_grid(tmp_path, grid, options=["--nominal"])
+    assert status == 0
+    with np.load(output) as data:
+        assert bool(data["realized"]) is False
+        pe = data["pe_pixel"][0].astype(np.float64)
+    relative_sd = pe.std(ddof=1) / pe.mean()
+    assert relative_sd == pytest.approx(math.sqrt(0.7 / 600.0), abs=0.01)
+
+
+def test_run_variations_need_a_run_number(tmp_path, model, capsys):
+    grid = _grid_model(model, sigma=0.1)
+    status, output = _run_grid(tmp_path, grid, run_number=None)
+    assert status == 1
+    assert "seed, run and telescope are required" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def _write_array_stream(path):
+    """Two events with positions (x_m, y_m, z_m). The telescopes point at 20 deg zenith and 1.0 rad
+    azimuth (run keys); the shower direction of the events (CORSIKA: 0.5 rad) differs on purpose.
+    Event 1: telescope 1 triggers, telescope 2 sees light in a gap.
+    Event 2: telescope 2 triggers."""
+    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, **zenith})
+        writer.write(
+            "telescope", {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0}
+        )
+        writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+        writer.write(
+            "telescope",
+            {"telescope_id": 2, "frame": "camera", "x_m": 100.0, "y_m": 0.0, "z_m": 0.0},
+        )
+        writer.write_photons(2, "camera", 0, _columns(1, x=5.0, w=100.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 100.0})
+        writer.write("event_end", {})
+        writer.write("event", {"event_number": 2, **zenith})
+        writer.write(
+            "telescope",
+            {"telescope_id": 2, "frame": "camera", "x_m": 100.0, "y_m": 0.0, "z_m": 0.0},
+        )
+        writer.write_photons(2, "camera", 0, _columns(2, w=2000.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 4000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def test_run_nsb_scale_and_zenith(tmp_path, model, capsys):
+    lstn = copy.deepcopy(model)
+    lstn["pixels"]["nsb_rate"] = [0.2] * 7
+    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    model_path = tmp_path / "lstn.json"
+    model_path.write_text(json.dumps(lstn), encoding="utf-8")
+    stream = tmp_path / "photons.pst"
+    _write_stream(stream)
+    output = tmp_path / "out.npz"
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb", "--output", str(output)]
+    # Explicit scale, recorded in the npz.
+    assert cli.run([*base, "--nsb-scale", "0.5"]) == 0
+    with np.load(output) as data:
+        assert np.all(data["nsb_scale"] == 0.5)
+    # Zenith auto-scale of the model, 20 deg: 1.033.
+    assert cli.run([*base, "--zenith-deg", "20"]) == 0
+    with np.load(output) as data:
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+    # The two options conflict; the auto-scale needs a zenith (this stream has no pointing).
+    assert cli.run([*base, "--zenith-deg", "20", "--nsb-scale", "1"]) == 1
+    assert "conflict" in capsys.readouterr().err
+    assert cli.run(base) == 1
+    assert "auto-scale" in capsys.readouterr().err
+
+
+def test_run_zenith_from_stream_pointing(tmp_path, model, capsys):
+    lstn = copy.deepcopy(model)
+    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    model_path = tmp_path / "lstn.json"
+    model_path.write_text(json.dumps(lstn), encoding="utf-8")
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    output = tmp_path / "out.npz"
+    assert cli.run([str(model_path), str(stream), "--seed", "3", "--output", str(output)]) == 0
+    with np.load(output) as data:
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+
+
+def test_run_readout_all(tmp_path, model_file):
+    stream = tmp_path / "photons.pst"
+    output = tmp_path / "out.npz"
+    _write_stream(stream)
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "2",
+            "--readout-all",
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+    with np.load(output) as data:
+        # Rows: (event 1, tel 1) triggered, (1, 2) and (2, 1) untriggered, (2, 2) triggered.
+        assert data["readout_index"].tolist() == [0, 1, 2, 3]
+        assert data["readout_forced"].tolist() == [False, True, True, False]
+        # Trace start -20 ns from the time origin; the event grid is shifted by the clock phase
+        # (|phase| <= 0.5 ns). readout_start is in the photon frame (time origin added).
+        assert data["readout_start"][1] - data["time_origin"][1] == pytest.approx(-20.0, abs=0.5)
+        assert data["pedestal"].tolist() == [False] * 4
+
+
+def test_run_forced_readout_time_needs_a_mode(tmp_path, model_file, capsys):
+    stream = tmp_path / "photons.pst"
+    _write_stream(stream)
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "2",
+            "--forced-readout-time",
+            "5",
+            "--output",
+            str(tmp_path / "out.npz"),
+        ])
+        == 1
+    )
+    assert "needs --readout-all or --pedestal-events" in capsys.readouterr().err
+
+
+def test_run_pedestal_events(tmp_path, model_file, capsys):
+    stream = tmp_path / "photons.pst"
+    output = tmp_path / "out.npz"
+    _write_stream(stream)
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "4",
+            "--telescope",
+            "2",
+            "--pedestal-events",
+            "3",
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+    with np.load(output) as data:
+        assert data["pedestal"].tolist() == [False, False, True, True, True]
+        assert data["event"].tolist() == [1, 2, 0, 1, 2]
+        assert data["telescope"].tolist() == [2, 2, 2, 2, 2]
+        assert not data["triggered"][2:].any()
+        assert data["readout_forced"][2:].all()
+        # No photons and no NSB in this model: pedestal samples only.
+        assert np.all(data["samples"][data["readout_index"][2:]] == 400)
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "4",
+            "--pedestal-events",
+            "2",
+            "--output",
+            str(output),
+        ])
+        == 1
+    )
+    assert "needs --telescope" in capsys.readouterr().err
+
+
+def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    output = tmp_path / "out.npz"
+    simtel = tmp_path / "out.simtel"
+    assert cli.run([str(model_file), str(stream), "--seed", "5", "--output", str(output)]) == 0
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--output",
+            str(output),
+            "--eventio",
+            str(simtel),
+        ])
+        == 1
+    )  # the model has no optics section: a focal length is required
+    assert "focal length" in capsys.readouterr().err
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--output",
+            str(output),
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+        ])
+        == 0
+    )
+    assert simtel.stat().st_size > 0
+
+    data = eventio.read(simtel)
+    assert data["skipped"] == {}
+    assert data["unsupported"] == {}
+    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    with np.load(output) as npz:
+        samples = npz["samples"]
+        readout = npz["readout_index"]
+    # Rows of the npz: (1, 1) and (2, 2) are read out, in that order.
+    assert sorted(data["events"][0]["telescopes"]) == [1]
+    assert sorted(data["events"][1]["telescopes"]) == [2]
+    np.testing.assert_array_equal(
+        data["events"][0]["telescopes"][1]["adc_samples"]["samples"], samples[readout[0]]
+    )
+    np.testing.assert_array_equal(
+        data["events"][1]["telescopes"][2]["adc_samples"]["samples"], samples[readout[2]]
+    )
+    # Pixel positions of the model.
+    for telescope in (1, 2):
+        camera = data["telescopes"][telescope]["camera"]
+        np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-6)
+        np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-6)
+        np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"], atol=1e-7)
+
+
+def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0)):
+    """Telescopes pointing at zenith (run keys; no wavefront offset between telescopes 1 and 2 at
+    x = 0 and 100 m; None: no pointing in the run record). The shower direction of the events
+    (0.3 rad, 1.0 rad) is not the telescope pointing. Event 1: telescopes 1 and 2 both trigger.
+    Event 2: only telescope 1 triggers."""
+    run = {"run_number": 7}
+    if telescope_pointing is not None:
+        run["telescope_pointing_zenith_rad"], run["telescope_pointing_azimuth_rad"] = (
+            telescope_pointing
+        )
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        for event, w2 in ((1, 2000.0), (2, 100.0)):
+            writer.write("event", {"event_number": event, "zenith_rad": 0.3, "azimuth_rad": 1.0})
+            writer.write(
+                "telescope",
+                {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+            )
+            writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+            writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+            writer.write(
+                "telescope",
+                {"telescope_id": 2, "frame": "camera", "x_m": 100.0, "y_m": 0.0, "z_m": 0.0},
+            )
+            # One photon of weight 100 in the gap between pixels (x = 5 m) does not trigger.
+            n2, x2 = (4, 0.0) if w2 > 1000.0 else (1, 5.0)
+            writer.write_photons(2, "camera", 0, _columns(n2, x=x2, w=w2))
+            writer.write("telescope_end", {"telescope_id": 2, "photons": n2 * w2})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _array_config(multiplicity=2, window=10.0, min_separation=0.0, **extra):
+    """Array configuration (schema obdeect.camera.array_trigger) of two telescopes 100 m apart."""
+    config = {
+        "schema": "obdeect.camera.array_trigger",
+        "schema_version": "0.1.0",
+        "telescopes": [
+            {"telescope": 1, "name": "LSTN-01", "x": 0.0, "y": 0.0, "z": 0.0, "delay": 0.0},
+            {"telescope": 2, "name": "LSTN-02", "x": 100.0, "y": 0.0, "z": 0.0, "delay": 0.0},
+        ],
+        "groups": [
+            {
+                "telescopes": [1, 2],
+                "multiplicity": multiplicity,
+                "window": window,
+                "hard_stereo": False,
+                "min_separation": min_separation,
+            }
+        ],
+        **extra,
+    }
+    return config
+
+
+def _write_config(tmp_path, config, name="array.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def _run_with_array(tmp_path, model_file, stream, config_path, *extra):
+    output = tmp_path / "out.npz"
+    code = cli.run([
+        str(model_file),
+        str(stream),
+        "--seed",
+        "5",
+        "--output",
+        str(output),
+        "--array-config",
+        str(config_path),
+        *extra,
+    ])
+    return code, output
+
+
+def test_run_array_decision_fields(tmp_path, model_file):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    code, output = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        # Rows: event 1 telescope 1, event 1 telescope 2, event 2 telescope 1, event 2 telescope 2.
+        np.testing.assert_array_equal(npz["array_accepted"], [True, True, False, False])
+        np.testing.assert_array_equal(npz["array_in_coincidence"], [True, True, False, False])
+        np.testing.assert_array_equal(npz["array_readout"], [True, True, False, False])
+        central = npz["array_central_time"]
+        assert np.isfinite(central[:3]).all()
+        assert np.isnan(central[3])
+        # Central times relative to the earliest triggered telescope of each array event.
+        assert min(central[:2]) == pytest.approx(0.0)
+        assert central[2] == pytest.approx(0.0)
+        # Event 2 telescope 1 triggered but is not read out: its samples are dropped.
+        np.testing.assert_array_equal(npz["readout_index"], [0, 1, -1, -1])
+        assert npz["samples"].shape[0] == 2
+        assert np.isnan(npz["readout_start"][2])
+
+
+def test_run_array_readout_follows_group_multiplicity(tmp_path, model_file):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    code, output = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        # A single triggered telescope satisfies the group: event 2 is accepted through telescope 1
+        # (accepted is per array event), and telescope 1 of event 2 is read out. Telescope 2 of
+        # event 2 did not trigger.
+        np.testing.assert_array_equal(npz["array_accepted"], [True, True, True, True])
+        np.testing.assert_array_equal(npz["array_readout"], [True, True, True, False])
+        np.testing.assert_array_equal(npz["readout_index"], [0, 1, 2, -1])
+
+
+def test_run_array_minimum_separation(tmp_path, model_file):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    # The members are 100 m apart: a 200 m minimum separation leaves no separated member.
+    config = _write_config(tmp_path, _array_config(min_separation=200.0))
+    code, output = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        assert not npz["array_accepted"].any()
+        assert not npz["array_readout"].any()
+    # A 50 m minimum separation is met by the 100 m pair.
+    config = _write_config(tmp_path, _array_config(min_separation=50.0), "sep.json")
+    code, output = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        np.testing.assert_array_equal(npz["array_accepted"], [True, True, False, False])
+
+
+def test_run_without_array_config_has_no_decision_fields(tmp_path, model_file):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    output = tmp_path / "out.npz"
+    assert cli.run([str(model_file), str(stream), "--seed", "5", "--output", str(output)]) == 0
+    with np.load(output) as npz:
+        assert "array_accepted" not in npz.files
+
+
+def test_run_eventio_reads_out_the_array_decision_only(tmp_path, model_file):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    simtel = tmp_path / "out.simtel"
+    code, _ = _run_with_array(
+        tmp_path, model_file, stream, config, "--eventio", str(simtel), "--focal-length", "28"
+    )
+    assert code == 0
+    data = eventio.read(simtel)
+    assert sorted(data["events"][0]["telescopes"]) == [1, 2]
+    assert len(data["events"][1]["telescopes"]) == 0
+
+
+def test_run_eventio_time_frames(tmp_path, model_file):
+    """EventIO time frames: readout_time is the photon-frame readout start (t0 + the trace-grid
+    readout start); the local trigger is relative_trigger_time after that readout start, so
+    readout_time - t0 + relative_trigger_time is the npz trigger time (ADC frame from t0; with
+    trace_start 0 this is start_readout x sample interval plus relative_trigger_time); the central
+    event times are relative to the earliest triggered telescope."""
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    simtel = tmp_path / "out.simtel"
+    code, output = _run_with_array(
+        tmp_path, model_file, stream, config, "--eventio", str(simtel), "--focal-length", "28"
+    )
+    assert code == 0
+    event = eventio.read(simtel)["events"][0]
+    central = event["central"]
+    trigger_times = dict(zip(central["triggered_telescopes"], central["trigger_times"]))
+    assert min(trigger_times.values()) == pytest.approx(0.0, abs=1e-6)
+    with np.load(output) as npz:
+        rows = {(int(e), int(t)): i for i, (e, t) in enumerate(zip(npz["event"], npz["telescope"]))}
+        for telescope in event["telescopes"]:
+            header = event["telescopes"][telescope]["header"]
+            row = rows[(1, telescope)]
+            local = (
+                header["readout_time"] - npz["time_origin"][row] + header["relative_trigger_time"]
+            )
+            assert local == pytest.approx(npz["trigger_time"][row], abs=1e-3)
+            assert header["readout_time"] == pytest.approx(npz["readout_start"][row], abs=1e-3)
+            assert trigger_times[telescope] == pytest.approx(
+                npz["array_central_time"][row], abs=1e-3
+            )
+
+
+def test_run_array_config_is_validated(tmp_path, model_file, capsys):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    cases = {
+        "schema": _array_config() | {"schema": "other"},
+        "version": _array_config() | {"schema_version": "1.0.0"},
+        "unknown": _array_config(surprise=1),
+        "pointing": _array_config(pointing_zenith=0.1),
+    }
+    for name, config in cases.items():
+        path = _write_config(tmp_path, config, f"{name}.json")
+        code, _ = _run_with_array(tmp_path, model_file, stream, path)
+        assert code == 1, name
+    err = capsys.readouterr().err
+    assert "schema must be 'obdeect.camera.array_trigger'" in err
+    assert "unsupported schema_version '1.0.0'" in err
+    assert "unknown keys ['surprise']" in err
+    assert "must be given together" in err
+
+
+def test_run_array_config_must_list_stream_telescopes(tmp_path, model_file, capsys):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _array_config()
+    config["telescopes"] = config["telescopes"][:1]
+    path = _write_config(tmp_path, config)
+    code, _ = _run_with_array(tmp_path, model_file, stream, path)
+    assert code == 1
+    assert "lacks telescopes [2]" in capsys.readouterr().err
+
+
+def test_run_array_config_conflicts_with_readout_all(tmp_path, model_file, capsys):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    path = _write_config(tmp_path, _array_config())
+    code, _ = _run_with_array(tmp_path, model_file, stream, path, "--readout-all")
+    assert code == 1
+    assert "conflicts with --readout-all" in capsys.readouterr().err
+
+
+def test_load_array_config_accepts_pointing_and_delays(tmp_path):
+    config = _array_config(pointing_zenith=0.3, pointing_azimuth=1.0, wavefront_speed=0.3)
+    config["telescopes"][1]["delay"] = -12.5
+    path = _write_config(tmp_path, config)
+    loaded = cli.load_array_config(path)
+    assert loaded.pointing == (0.3, 1.0)
+    assert loaded.delays == {1: 0.0, 2: -12.5}
+    assert loaded.decide["wavefront_speed"] == 0.3
+    assert loaded.decide["groups"][0]["min_separation"] == 0.0
+    assert "delay" not in loaded.decide["telescopes"][0]
+
+
+def test_run_eventio_focal_length_from_the_model_optics(tmp_path, model, capsys):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    optics = {**model, "optics": {"focal_length": 28.0, "effective_focal_length": 29.237}}
+    model_path = tmp_path / "camera-optics.json"
+    model_path.write_text(json.dumps(optics), encoding="utf-8")
+    simtel = tmp_path / "optics.simtel"
+    code, _ = _run_with_array(tmp_path, model_path, stream, config, "--eventio", str(simtel))
+    assert code == 0
+    for telescope in eventio.read(simtel)["telescopes"].values():
+        assert telescope["camera"]["focal_length"] == pytest.approx(28.0)
+        assert telescope["camera"]["effective_focal_length"] == pytest.approx(29.237, abs=1e-6)
+    code, _ = _run_with_array(
+        tmp_path, model_path, stream, config, "--eventio", str(simtel), "--focal-length", "28"
+    )
+    assert code == 0
+    code, _ = _run_with_array(
+        tmp_path, model_path, stream, config, "--eventio", str(simtel), "--focal-length", "27"
+    )
+    assert code == 1
+    assert "disagrees" in capsys.readouterr().err
+
+
+def test_run_array_decision_needs_telescope_pointing(tmp_path, model_file, capsys):
+    """The shower direction (event records) is not the telescope pointing: without a pointing in
+    the run record, the command line or the array configuration, the array decision fails."""
+    stream = tmp_path / "no-pointing.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    code, _ = _run_with_array(tmp_path, model_file, stream, config)
+    assert code == 1
+    error = capsys.readouterr().err
+    assert "needs the telescope pointing" in error
+    assert "shower direction" in error
+    code, _ = _run_with_array(
+        tmp_path, model_file, stream, config, "--eventio", str(tmp_path / "x")
+    )
+    assert code == 1
+
+
+def test_run_pointing_from_command_line_equals_run_keys(tmp_path, model_file):
+    """--pointing-zenith-deg/--pointing-azimuth-deg give the same array decision as the run keys."""
+    keys = tmp_path / "keys.pst"
+    _write_stereo_stream(keys, telescope_pointing=(math.radians(30.0), math.radians(90.0)))
+    bare = tmp_path / "bare.pst"
+    _write_stereo_stream(bare, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=2))
+    code, from_keys = _run_with_array(tmp_path, model_file, keys, config)
+    assert code == 0
+    code, from_flags = _run_with_array(
+        tmp_path,
+        model_file,
+        bare,
+        config,
+        "--pointing-zenith-deg",
+        "30",
+        "--pointing-azimuth-deg",
+        "90",
+    )
+    assert code == 0
+    with np.load(from_keys) as a, np.load(from_flags) as b:
+        np.testing.assert_array_equal(a["array_central_time"], b["array_central_time"])
+        np.testing.assert_array_equal(a["array_accepted"], b["array_accepted"])
+
+
+def test_run_pointing_azimuth_is_north_through_east(tmp_path, model_file):
+    """Telescope 2 is 100 m north of telescope 1 (x). With a pointing at 30 deg zenith the wavefront
+    term (s . r) / c is 100 sin(30 deg) cos(azimuth) / c: 166.8 ns at azimuth 0 (north), 0 at 90 deg
+    (east)."""
+    stream = tmp_path / "bare.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    config = _write_config(tmp_path, _array_config(multiplicity=1, window=1000.0))
+    times = {}
+    for azimuth in ("0", "90"):
+        code, output = _run_with_array(
+            tmp_path,
+            model_file,
+            stream,
+            config,
+            "--pointing-zenith-deg",
+            "30",
+            "--pointing-azimuth-deg",
+            azimuth,
+        )
+        assert code == 0
+        with np.load(output) as data:
+            # Event 1, telescope 2 (row 1); both telescopes triggered.
+            times[azimuth] = float(data["array_central_time"][1])
+    expected = 100.0 * math.sin(math.radians(30.0)) / 0.299792458
+    assert abs(abs(times["0"] - times["90"]) - expected) < 0.5
+    assert abs(times["90"] - times["0"]) > 100.0
+
+
+def test_run_pointing_sources_are_explicit(tmp_path, model_file, capsys):
+    stream = tmp_path / "bare.pst"
+    _write_stereo_stream(stream, telescope_pointing=None)
+    output = tmp_path / "out.npz"
+    base = [str(model_file), str(stream), "--seed", "5", "--output", str(output)]
+    assert cli.run([*base, "--pointing-zenith-deg", "10"]) == 1
+    assert "both --pointing-zenith-deg and --pointing-azimuth-deg" in capsys.readouterr().err
+    assert cli.run([*base, "--pointing-zenith-deg", "91", "--pointing-azimuth-deg", "0"]) == 1
+    assert "must be from 0 to 90" in capsys.readouterr().err
+    config = _write_config(
+        tmp_path,
+        _array_config(pointing_zenith=0.1, pointing_azimuth=0.2),
+    )
+    code, _ = _run_with_array(
+        tmp_path,
+        model_file,
+        stream,
+        config,
+        "--pointing-zenith-deg",
+        "10",
+        "--pointing-azimuth-deg",
+        "0",
+    )
+    assert code == 1
+    assert "not both" in capsys.readouterr().err
+
+
+def test_run_pointing_keys_must_come_in_pairs():
+    with pytest.raises(ValueError, match="telescope_pointing_azimuth_rad"):
+        cli._run_pointing({"telescope_pointing_zenith_rad": 0.1})
+    assert cli._run_pointing({}) is None
+    assert cli._run_pointing({
+        "telescope_pointing_zenith_rad": 0.1,
+        "telescope_pointing_azimuth_rad": 0.2,
+    }) == (0.1, 0.2)
+
+
+def test_explicit_pointing_converts_degrees(tmp_path):
+    """Command-line degrees become radians in the simtools convention used by the array decision;
+    the array configuration gives radians and is used when the command line does not."""
+    import types
+
+    args = types.SimpleNamespace(pointing_zenith_deg=40.0, pointing_azimuth_deg=180.0)
+    assert cli._explicit_pointing(args, None) == pytest.approx((
+        math.radians(40.0),
+        math.radians(180.0),
+    ))
+    none = types.SimpleNamespace(pointing_zenith_deg=None, pointing_azimuth_deg=None)
+    assert cli._explicit_pointing(none, None) is None
+    config = types.SimpleNamespace(pointing=(0.3, 1.0))
+    assert cli._explicit_pointing(none, config) == (0.3, 1.0)
+
+
+def _write_runs(path, run_numbers):
+    """One run record per entry (None: no run_number), each with one event of telescope 1."""
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        for number in run_numbers:
+            writer.write("run", {} if number is None else {"run_number": number})
+            writer.write("event", {"event_number": 1})
+            writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+            writer.write_photons(1, "camera", 0, _columns(1))
+            writer.write("telescope_end", {"telescope_id": 1, "photons": 2000.0})
+            writer.write("event_end", {})
+            writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("run_numbers", [(7, 7), (None, None), (7, None)])
+def test_run_rejects_more_than_one_run_record(tmp_path, model_file, capsys, run_numbers):
+    stream = tmp_path / "runs.pst"
+    _write_runs(stream, run_numbers)
+    output = tmp_path / "out.npz"
+    base = [str(model_file), str(stream), "--seed", "1", "--output", str(output)]
+    # Counted in the stream, not among the selected telescopes: telescope 2 has no block here.
+    for extra in ([], ["--telescope", "2"]):
+        assert cli.run([*base, *extra]) == 1
+        assert "more than one run" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_run_pedestal_events_use_run_zenith_and_run_number(tmp_path, model, capsys):
+    lstn = copy.deepcopy(model)
+    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    model_path = tmp_path / "lstn.json"
+    model_path.write_text(json.dumps(lstn), encoding="utf-8")
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    output = tmp_path / "out.npz"
+    # Telescope 5 has no block in the stream: only its pedestal events are simulated. The zenith
+    # (20 deg) and the run number come from the stream's run record.
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb", "--output", str(output)]
+    pedestals = ["--telescope", "5", "--pedestal-events", "2"]
+    assert cli.run([*base, *pedestals]) == 0
+    with np.load(output) as data:
+        assert data["run"] == 7
+        assert data["pedestal"].tolist() == [True, True]
+        assert data["telescope"].tolist() == [5, 5]
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+    # The command line gives the same zenith and NSB scale.
+    explicit = ["--pointing-zenith-deg", "20", "--pointing-azimuth-deg", "1"]
+    assert (
+        cli.run([
+            str(model_path),
+            str(stream),
+            "--seed",
+            "3",
+            "--nsb",
+            *explicit,
+            *pedestals,
+            "--output",
+            str(output),
+        ])
+        == 0
+    )
+    with np.load(output) as data:
+        assert np.allclose(data["nsb_scale"], 1.033, atol=5e-4)
+    # Without any pointing the auto-scale still fails, as it does for stream telescopes.
+    stream_free = tmp_path / "photons.pst"
+    _write_stream(stream_free)
+    assert (
+        cli.run([
+            str(model_path),
+            str(stream_free),
+            "--seed",
+            "3",
+            *pedestals,
+            "--output",
+            str(output),
+        ])
+        == 1
+    )
+    assert "auto-scale" in capsys.readouterr().err
+
+
+def _status(**factors):
+    """Efficiency status metadata. A factor is its state, or (state, wavelength_nm, bound)."""
+    metadata = {"factors": ",".join(factors)}
+    for name, entry in factors.items():
+        if isinstance(entry, str):
+            metadata[f"{name}.state"] = entry
+        else:
+            state, nodes, values = entry
+            metadata[f"{name}.state"] = state
+            metadata[f"{name}.wavelength_nm"] = nodes
+            metadata[f"{name}.value"] = values
+    return metadata
+
+
+ATMOSPHERE = ("atmosphere", "applied")
+QE_BOUND = ("envelope", [300.0, 600.0], [0.6, 0.6])  # QE at 400 nm is 0.3: the factor is 1 / 2
+
+
+def _write_efficiency_stream(path, run_status=None, telescope_status=None, weights=None):
+    """One event with telescopes 1 and 2: 50 photon rows at 400 nm on pixel 0 with the weights
+    (default 2000 each). ``run_status`` is written before the event; ``telescope_status`` maps a
+    telescope id to the status written after its telescope record."""
+    telescope_status = telescope_status or {}
+    columns = _columns(50, w=2000.0)
+    if weights is not None:
+        columns["w"] = np.asarray(weights, dtype=np.float32)
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 7})
+        if run_status is not None:
+            writer.write("efficiency_status", run_status)
+        writer.write("event", {"event_number": 1})
+        for telescope in (1, 2):
+            writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
+            if telescope in telescope_status:
+                writer.write("efficiency_status", telescope_status[telescope])
+            writer.write_photons(telescope, "camera", 0, columns)
+            writer.write(
+                "telescope_end", {"telescope_id": telescope, "photons": float(columns["w"].sum())}
+            )
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _photoelectrons(tmp_path, model_file, stream, capsys=None):
+    """Primary photoelectrons per telescope of ``obdeect camera run`` (seed 5), or None on error."""
+    output = tmp_path / "out.npz"
+    if output.exists():
+        output.unlink()
+    code = cli.run([str(model_file), str(stream), "--seed", "5", "--output", str(output)])
+    if code != 0:
+        return None
+    with np.load(output) as data:
+        return {int(t): int(n) for t, n in zip(data["telescope"], data["photoelectrons_primary"])}
+
+
+def test_run_efficiency_pending_and_absent_are_applied_in_full(tmp_path, model_file):
+    stream = tmp_path / "plain.pst"
+    _write_efficiency_stream(stream)
+    full = _photoelectrons(tmp_path, model_file, stream)
+    # Trials per telescope: 50 rows x 2000 photons, QE 0.3 at 400 nm: the mean is 30000.
+    for count in full.values():
+        assert abs(count - 30000) < 5 * math.sqrt(100000 * 0.3 * 0.7)
+    # Pending factors and upstream factors that are applied leave the camera unchanged; the
+    # random draws are keyed on the photons, so the counts are identical.
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe="pending", camera_filter="pending"),
+        telescope_status={1: _status(mirror_reflectivity="applied", atmosphere="applied")},
+    )
+    assert _photoelectrons(tmp_path, model_file, pending) == full
+
+
+def test_run_efficiency_envelope_gives_the_expected_mean(tmp_path, model_file):
+    # The photons are thinned upstream with the bound (0.6 at 400 nm): each unit photon survived
+    # with probability 0.6, so the row weights are Binomial(2000, 0.6). The camera applies
+    # QE / bound = 0.3 / 0.6 = 0.5, so the primary photoelectrons of a telescope are
+    # Binomial(W, 0.5), W the sum of the weights, and their mean equals the unthinned mean
+    # (QE 0.3, 30000 per telescope).
+    weights = np.random.default_rng(11).binomial(2000, 0.6, size=50)
+    total = float(weights.sum())
+    enveloped = tmp_path / "envelope.pst"
+    _write_efficiency_stream(
+        enveloped,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        weights=weights,
+    )
+    counts = _photoelectrons(tmp_path, model_file, enveloped)
+    sigma = math.sqrt(total * 0.5 * 0.5)
+    for telescope, count in counts.items():
+        assert abs(count - total * 0.5) < 5 * sigma, (telescope, count)
+        assert abs(count - 30000) < 5 * sigma + 5 * math.sqrt(100000 * 0.3 * 0.7)
+
+
+def test_run_efficiency_telescope_status_overrides_run_status(tmp_path, model_file):
+    # Run: QE envelope 0.6 (applied probability 0.5 at 400 nm, 50000 per telescope of unthinned
+    # photons). Telescope 1 has its own envelope 1.2 (probability 0.25); telescope 2 keeps the run.
+    stream = tmp_path / "override.pst"
+    wide = ("envelope", [300.0, 600.0], [1.2, 1.2])
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={1: _status(qe=wide)},
+    )
+    counts = _photoelectrons(tmp_path, model_file, stream)
+    assert abs(counts[1] - 100000 * 0.25) < 5 * math.sqrt(100000 * 0.25 * 0.75)
+    assert abs(counts[2] - 100000 * 0.5) < 5 * math.sqrt(100000 * 0.25)
+    # A telescope status of pending overrides the run envelope: the full QE (30000) again.
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={1: _status(qe="pending")},
+    )
+    counts = _photoelectrons(tmp_path, model_file, pending)
+    assert counts[1] == full[1]
+    assert abs(counts[2] - 100000 * 0.5) < 5 * math.sqrt(100000 * 0.25)
+
+
+def test_run_efficiency_applied_camera_factor_is_rejected(tmp_path, model_file, capsys):
+    for factor in ("qe", "camera_filter"):
+        stream = tmp_path / f"{factor}.pst"
+        _write_efficiency_stream(
+            stream, run_status=_status(atmosphere=ATMOSPHERE[1], **{factor: "applied"})
+        )
+        assert _photoelectrons(tmp_path, model_file, stream) is None
+        assert f"{factor} is applied" in capsys.readouterr().err
+    # Applied at telescope level is rejected as well, and the run status does not hide it.
+    stream = tmp_path / "telescope.pst"
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+        telescope_status={2: _status(qe="applied")},
+    )
+    assert _photoelectrons(tmp_path, model_file, stream) is None
+    assert "telescope 2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (_status(atmosphere="applied", qe=("envelope", [300.0, 600.0], [0.2, 0.2])), "exceeds 1"),
+        (_status(atmosphere="applied", qe=("envelope", [500.0, 600.0], [0.6, 0.6])), "outside"),
+        (_status(atmosphere="applied", qe=("envelope", [300.0, 600.0], [0.6, -0.6])), "positive"),
+        (_status(atmosphere="applied", qe=("envelope", [600.0, 300.0], [0.6, 0.6])), "increasing"),
+        (_status(atmosphere="applied", qe="envelope"), "wavelength_nm"),
+        (_status(qe=QE_BOUND), "atmosphere"),
+        (_status(atmosphere="pending", qe=QE_BOUND), "atmosphere is pending"),
+        (_status(atmosphere="applied", mirror_reflectivity="pending"), "applied upstream"),
+        (
+            _status(atmosphere="applied", camera_transmission=QE_BOUND),
+            "camera_transmission has an envelope",
+        ),
+        (_status(atmosphere="applied", camera_filter=QE_BOUND), "no filter"),
+        (_status(atmosphere="applied", atmosphere_extra="applied"), "unknown efficiency factor"),
+        (_status(atmosphere="applied", wavelength=QE_BOUND), "applied upstream"),
+    ],
+)
+def test_run_efficiency_rejects_unsupported_status(tmp_path, model_file, capsys, status, message):
+    stream = tmp_path / "bad.pst"
+    _write_efficiency_stream(stream, run_status=status)
+    assert _photoelectrons(tmp_path, model_file, stream) is None
+    assert message in capsys.readouterr().err
+
+
+def test_run_efficiency_upstream_applied_factors_are_accepted(tmp_path, model_file):
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    stream = tmp_path / "upstream.pst"
+    _write_efficiency_stream(
+        stream,
+        run_status=_status(
+            atmosphere="applied",
+            mirror_reflectivity="applied",
+            telescope_transmission="applied",
+            wavelength="applied",
+            scattering="applied",
+            camera_transmission="applied",
+        ),
+    )
+    assert _photoelectrons(tmp_path, model_file, stream) == full
+
+
+@pytest.fixture
+def transmission_model_file(tmp_path, model):
+    """The model with a constant camera transmission of 0.5 (the factor the camera may apply)."""
+    path = tmp_path / "camera_transmission.json"
+    model = copy.deepcopy(model)
+    model["detection"]["camera_transmission"] = 0.5
+    path.write_text(json.dumps(model), encoding="utf-8")
+    return path
+
+
+def test_camera_transmission_applied_upstream_is_not_applied_again(
+    tmp_path, transmission_model_file, model_file
+):
+    # Ray tracing applied the factor (applied): the camera uses 1, so the counts equal those of a
+    # model without the factor, and the factor is not applied a second time.
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    applied = tmp_path / "applied.pst"
+    _write_efficiency_stream(
+        applied,
+        run_status=_status(atmosphere=ATMOSPHERE[1], camera_transmission="applied"),
+        telescope_status={2: _status(camera_transmission="applied")},
+    )
+    assert _photoelectrons(tmp_path, transmission_model_file, applied) == full
+
+
+def test_camera_transmission_pending_or_absent_is_applied_once(tmp_path, transmission_model_file):
+    # Direct injection: the factor 0.5 is applied by the camera once. Mean 30000 * 0.5 = 15000.
+    absent = tmp_path / "absent.pst"
+    _write_efficiency_stream(absent, run_status=_status(atmosphere=ATMOSPHERE[1]))
+    counts = _photoelectrons(tmp_path, transmission_model_file, absent)
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], camera_transmission="pending"),
+        telescope_status={1: _status(camera_transmission="pending")},
+    )
+    # Same keyed draws and the same probability: pending and absent give identical counts.
+    assert _photoelectrons(tmp_path, transmission_model_file, pending) == counts
+    for count in counts.values():
+        assert abs(count - 15000) < 5 * math.sqrt(100000 * 0.15 * 0.85)
+
+
+def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, capsys):
+    # Telescope events with fewer than 5 primary photoelectrons are skipped: telescope 2 of event 1
+    # (one photon in the gap) and nothing else. Telescope 1 (bright) and telescope 2 of event 2
+    # (bright) are kept. Multiplicity 1: each kept telescope is a satisfied group.
+    model["trigger"]["min_photoelectrons"] = 5
+    model_path = tmp_path / "skip.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "stereo.pst"
+    _write_array_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    code, output = _run_with_array(tmp_path, model_path, stream, config)
+    assert code == 0
+    with np.load(output) as npz:
+        # Rows: event 1 telescope 1, event 1 telescope 2, event 2 telescope 2.
+        np.testing.assert_array_equal(npz["skipped"], [False, True, False])
+        np.testing.assert_array_equal(npz["triggered"], [True, False, True])
+        np.testing.assert_array_equal(npz["array_readout"], [True, False, True])
+        np.testing.assert_array_equal(npz["readout_forced"], [False, False, False])
+        np.testing.assert_array_equal(npz["readout_index"], [0, -1, 1])
+        assert np.isnan(npz["array_central_time"][1])
+        assert npz["photoelectrons_primary"][1] < 5
+    assert "1 skipped" in capsys.readouterr().out

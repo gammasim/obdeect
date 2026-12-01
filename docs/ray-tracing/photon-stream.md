@@ -69,7 +69,7 @@ Do not pass the CORSIKA shower azimuth (EVTH PHIP); it is a different quantity.
 | Column | Unit | Meaning |
 | --- | --- | --- |
 | `x`, `y` | m | Position on the focal surface, telescope frame; z = 0 is implicit |
-| `cx`, `cy`, `cz` | 1 | Direction in the telescope frame; reflected photons have cz > 0 (towards the camera) |
+| `cx`, `cy`, `cz` | 1 | Direction; reflected photons have cz > 0 (towards the camera). Dual mirror: y, cy and cz are those of the telescope frame times -1 (the camera frame, rotated 180 deg about x) |
 | `t` | ns | Arrival time |
 | `w` | photons | Weight (1 per survivor, or the weight corrected for the efficiency bound) |
 | `wavelength` | nm | Wavelength |
@@ -79,10 +79,20 @@ Axes follow the telescope frame of the [optical models](optical-models.md#frames
 Chunks hold at most 2^16 rows; `first_index` counts the output rows of each telescope and event.
 Random numbers: [](../stream/random-numbers.md).
 
+The output `run` record carries the telescope pointing used, under the keys
+`telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (rad; zenith from the
+vertical, azimuth from north towards east, as the input keys). The value is the command-line
+pointing if one is given, which overrides the run keys of the input, else the input run keys
+(passed on unchanged). Without a pointing the keys are absent. The keys describe the run only;
+they do not change the photons. The camera stage reads them, so `obdeect camera run` takes the
+pointing of a traced stream without the `--pointing-*` options.
+
 ## Efficiency status
 
-The optical model applies `mirror_reflectivity`, when present `telescope_transmission` (or
-structure shadowing), and `camera_window` when it traces a camera window. Their states are carried in `efficiency_status` records. The stage reads
+The optical model applies `mirror_reflectivity` and, when present, `telescope_transmission` (or
+structure shadowing), `camera_window` for a traced window, and the constant
+`camera_transmission` to every photon, direct ones included, when that transmission differs from 1.
+Their states are carried in `efficiency_status` records. The stage reads
 each factor's state from the run level or the telescope level; the telescope level overrides the
 run level.
 
@@ -133,6 +143,22 @@ telescope_transmission_constant.value = 0.9
 
 A telescope-level record naming `telescope_transmission` gets the same entries. A record that
 already names `telescope_transmission_constant` is rejected in `angular` mode.
+
+`camera_transmission` is a constant factor: the trace applies it in full, so its input state must
+be absent or `pending` (`envelope` and `applied` are errors). The output marks it `applied`, with its
+value in `camera_transmission.value`:
+
+```text
+factors = mirror_reflectivity,camera_transmission
+mirror_reflectivity.state = applied
+camera_transmission.state = applied
+camera_transmission.value = 0.8
+```
+
+The compiler writes `camera_transmission` only when the model's value differs from 1, so the
+streams of models with the default value are unchanged. For other values, `obdeect stream to-simtel`
+refuses the applied factor in the camera and ground frames, where sim_telarray applies it again
+unless it is accepted with `--allow-pending camera_transmission` (docs/stream/efficiency-status.md).
 
 ## Not applied here
 

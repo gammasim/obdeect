@@ -1229,6 +1229,44 @@ void test_upward_vertical_laser_against_lidar_integral() {
   }
 }
 
+// A laser on the ground (z = 0 above the observation level) pointing up is scattered on its whole
+// path: the same lidar integral as for h0 = 1 m, from h0 = observation level. A downward primary
+// at the observation level has no path and gives no photons.
+void test_primaries_at_the_observation_level() {
+  const obdeect::propagation::ScatteringTable table(exponential_table_text(0.02, 7500.0));
+  const obdeect::propagation::TransmissionTable tr = site_transmission();
+  const std::size_t n = 2000;
+  const auto upward = primary_samples(table, tr, lambda_nm, n, true, 0.0, telescope_z_m, 32);
+  const auto downward = primary_samples(table, tr, lambda_nm, n, false, 0.0, telescope_z_m, 32);
+
+  std::vector<double> totals(n, 0.0);
+  std::size_t below = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    for (const Sample &sample : upward[i]) {
+      totals[i] += sample.w;
+      below += sample.zem < obs_m + telescope_z_m ? 1 : 0;
+    }
+  }
+  std::size_t downward_rows = 0;
+  for (const auto &list : downward) {
+    downward_rows += list.size();
+  }
+  CHECK(below > 0);
+  CHECK(downward_rows == 0);
+
+  LidarGeometry whole;
+  whole.h_c = obs_m + telescope_z_m;
+  whole.upward = true;
+  whole.h_lo = obs_m;
+  whole.h_hi = 60000.0;
+  const double analytic_total = lidar_yield(table, tr, lambda_nm, obs_m, whole, true);
+  const auto [mean, error] = mean_and_error(totals);
+  std::fprintf(stderr, "upward laser at the observation level: MC %.6e +- %.2e, lidar %.6e\n", mean,
+               error, analytic_total);
+  CHECK(analytic_total > 0.0);
+  CHECK(std::abs(mean - analytic_total) <= 4.0 * error);
+}
+
 // Downward primary (from 50 km) with scattering below the telescope centre: the upward scattered
 // photons (zem below h_c) against the lidar integral over [observation level, h_c]. Then the
 // whole path, with the part above the centre, against the same integral over the full path.
@@ -1638,6 +1676,7 @@ int main() {
     test_rejects_huge_table_wavelength();
     test_rejects_infinite_radius_and_nan_columns();
     test_upward_vertical_laser_against_lidar_integral();
+    test_primaries_at_the_observation_level();
     test_downward_scattering_below_telescope();
     test_mixed_directions_chunk_invariance();
     test_horizontal_beam_against_integral();

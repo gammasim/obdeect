@@ -33,6 +33,10 @@ flight time through the window uses its dispersive group index. The rim and flan
 photons, recorded with `blocked_camera_window`; total internal reflection has the
 `camera_window_total_reflection` status.
 
+An optional constant `camera_transmission` is applied separately to every photon.
+
+A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
+
 Configure the window with `camera_window_parameters`,
 `camera_window_refractive_index` and `camera_window_internal_transmittance`. A model with
 these records must state how the window is treated; there is no default. Choose with
@@ -43,7 +47,8 @@ and `from_simulation_models`):
   at normal incidence, holds its transmission downstream. The compiler records the choice in
   the provenance and a note.
 - `sphere`: the window is traced from its records. `camera_filter` must then be `none`,
-  otherwise compiling fails, because the window transmission would be counted twice. Traced windows support single- and dual-mirror telescopes. They cannot be combined with nonidentity mirror, segment or focal-surface poses.
+  otherwise compiling fails, because the window transmission would be counted twice. Traced
+  windows support single- and dual-mirror telescopes.
 
 Refraction in air is omitted. The model's `propagation_group_index` sets photon flight times
 outside the window; it does not bend rays. See [Scope and limitations](limitations.md).

@@ -24,6 +24,18 @@ def test_propagation_declares_ray_tracing_dependency():
     assert "obdeect-ray-tracing=={project[version]}" in dependencies
 
 
+def test_meta_package_depends_on_camera():
+    pyproject = CHANGELOG.parent / "pyproject.toml"
+    with pyproject.open("rb") as file:
+        metadata = tomllib.load(file)
+    dependencies = next(
+        entry["result"]
+        for entry in metadata["tool"]["dynamic-metadata"]
+        if entry.get("field") == "dependencies"
+    )
+    assert "obdeect-camera=={project[version]}" in dependencies
+
+
 def test_citation_version_matches_latest_changelog_release():
     latest = re.search(r"^## \[v?(\d+\.\d+\.\d+)\]", CHANGELOG.read_text(encoding="utf-8"), re.M)
     assert latest is not None, "CHANGELOG.md has no release heading"

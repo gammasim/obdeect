@@ -70,6 +70,20 @@ def test_zero_optical_depth_gives_no_photons(tmp_path, transmission):
     assert all(len(values) == 0 for values in out[TELESCOPE[0]].values())
 
 
+def test_primaries_at_the_observation_level(table, transmission):
+    """Height 0 (a laser on the ground): an upward primary is scattered, a downward one is not."""
+    up = scatter(
+        _primaries(200, z_m=0.0, cz=np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8
+    )[TELESCOPE[0]]
+    assert len(up["w"]) > 0
+    assert np.all(up["zem"] >= OBSERVATION_LEVEL_M)
+    assert np.all(np.isfinite(up["t"])) and np.all(up["w"] > 0.0)
+    down = scatter(
+        _primaries(200, z_m=0.0, cz=-np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8
+    )[TELESCOPE[0]]
+    assert len(down["w"]) == 0
+
+
 def test_output_structure_and_bounds(table, transmission):
     out = scatter(_primaries(20, weight=2.0), table, transmission, [TELESCOPE], 7, 1, 0, 8)
     photons = out[TELESCOPE[0]]

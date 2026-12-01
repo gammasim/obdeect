@@ -1,0 +1,75 @@
+"""Shared fixtures: a labelled synthetic camera model with seven hexagonal pixels."""
+
+import math
+
+import pytest
+from obdeect.camera import model as camera_model
+
+
+def _pulse():
+    x = [0.5 * i for i in range(17)]
+    return {"x": x, "y": [math.exp(-0.5 * (t - 2.0) ** 2) for t in x]}
+
+
+def hex7() -> dict:
+    xs = [0.0] + [0.05 * math.cos(math.radians(30 + 60 * k)) for k in range(6)]
+    ys = [0.0] + [0.05 * math.sin(math.radians(30 + 60 * k)) for k in range(6)]
+    n = len(xs)
+    gain = {"pulse_shape": _pulse(), "pedestal": 400.0, "noise": 0.0, "max_signal": 4095.0}
+    return {
+        "schema": camera_model.SCHEMA,
+        "schema_version": camera_model.SCHEMA_VERSION,
+        "name": "test-hex7",
+        "pixel_shape": "hexagon",
+        "pixel_size": 0.05,
+        "pixel_rotation": 0.0,
+        "pixels": {
+            "x": xs,
+            "y": ys,
+            "z": [0.0] * n,
+            "nx": [0.0] * n,
+            "ny": [0.0] * n,
+            "nz": [1.0] * n,
+            "id": list(range(n)),
+            "module": [0] * n,
+            "enabled": [1] * n,
+            "qe_scale": [1.0] * n,
+            "gain_scale": [1.0] * n,
+            "nsb_rate": [0.0] * n,
+            "time_offset": [0.0] * n,
+        },
+        "detection": {
+            "quantum_efficiency": {"x": [300.0, 400.0, 600.0], "y": [0.2, 0.3, 0.1]},
+            "filter": None,
+            "light_guide": None,
+            "collection_efficiency": 1.0,
+        },
+        "spe": {"amplitude_pdf": {"x": [0.0, 1.0, 2.0], "y": [0.0, 1.0, 0.0]}, "time_jitter": 0.0},
+        "electronics": {
+            "sampling_rate": 1.0,
+            "n_samples": 40,
+            "readout_offset": -10.0,
+            "analog_step": 0.25,
+            "trace_start": -20.0,
+            "trace_length": 120.0,
+            "gains": [{**gain, "amplitude": 10.0}, {**gain, "amplitude": 0.5}],
+        },
+        "trigger": {
+            "kind": "analog_sum",
+            "groups": [{"pixels": list(range(n)), "required": [0] * n, "multiplicity": 2}],
+            "pulse_shape": _pulse(),
+            "amplitude": 2.0,
+            "threshold": 20.0,
+            "clipping": 0.0,
+            "gate_length": 4.0,
+            "hysteresis": 0.0,
+            "time_step": 0.25,
+            "delay": 0.0,
+        },
+        "provenance": {"model_version": "test", "telescope": "TEST-01", "parameters": {}},
+    }
+
+
+@pytest.fixture
+def model() -> dict:
+    return hex7()

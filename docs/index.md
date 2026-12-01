@@ -147,6 +147,7 @@ propagation/index
 sources/index
 shower/index
 ray-tracing/index
+camera/index
 ```
 
 ```{toctree}

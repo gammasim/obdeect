@@ -361,6 +361,22 @@ void responses_and_timing() {
         Status::invalid_input);
 }
 
+// The camera transmission multiplies the weight of every photon whose responses are applied,
+// direct photons included; without responses it does not act. It is independent of the telescope
+// transmission, which direct photons do not see.
+void camera_transmission_factor() {
+  auto m = single_facet(10.0, 0.5);
+  m.camera_transmission = 0.8;
+  CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}).weight, 0.8, 1e-12);
+  CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}, 0, false).weight, 1.0, 0.0);
+  m.telescope_transmission = TelescopeTransmission{0.5, 0.0, 1.0, 2.0, 1.0};
+  CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}).weight, 0.4, 1e-12);
+  const auto flash =
+      trace_photon(m, {{0.0, 0.1, 0.5}, {0.0, 0.0, 1.0}}, 400.0, 1.0, 1.0, 0, 1, {.direct = true});
+  CHECK(flash.status == Status::detected);
+  CHECK_NEAR(flash.weight, 0.8, 1e-12);
+}
+
 // RMS deviation of reflected rays from a flat mirror per axis equals sigma.
 void per_element_optics() {
   OpticalModel m = single_facet(10.0, 1.0);
@@ -1961,6 +1977,7 @@ void all_tests() {
   obscurer_legs();
   classify_losses_option();
   direct_photons();
+  camera_transmission_factor();
   responses_and_timing();
   per_element_optics();
   scatter_widths();

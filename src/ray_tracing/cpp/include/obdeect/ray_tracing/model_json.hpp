@@ -587,9 +587,9 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
   (void)sampling["disk_z_m"].number();
   (void)sampling["start_z_m"].number();
   const Node optics = root["optics"];
-  (void)optics.object({"propagation_group_index", "telescope_transmission", "primary", "secondary",
-                       "secondary_blocks_incoming", "focal_surface", "camera_window", "obscurers",
-                       "axes_offset_m"});
+  (void)optics.object({"propagation_group_index", "telescope_transmission", "camera_transmission",
+                       "primary", "secondary", "secondary_blocks_incoming", "focal_surface",
+                       "camera_window", "obscurers", "axes_offset_m"});
   OpticalModel model;
   if (optics.has("axes_offset_m")) {
     const auto offset = optics["axes_offset_m"].array();
@@ -608,6 +608,12 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     model.telescope_transmission = TelescopeTransmission{
         t["on_axis"].fraction(), t["amplitude"].non_negative(), t["angular_scale_rad"].positive(),
         t["power"].positive(), t["outer_power"].positive()};
+  }
+  if (optics.has("camera_transmission")) {
+    const double factor = optics["camera_transmission"].fraction();
+    if (!(factor > 0.0))
+      optics["camera_transmission"].fail("expected a value in (0, 1]");
+    model.camera_transmission = factor;
   }
   model.primary = detail::mirror(optics["primary"], ids);
   if (optics.has("secondary")) {

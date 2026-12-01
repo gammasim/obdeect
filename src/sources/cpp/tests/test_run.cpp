@@ -627,6 +627,52 @@ void test_zem_and_frame() {
   }
 }
 
+// A camera or telescope run with an emission altitude writes zem = that altitude on every row;
+// without one there is no zem column. A sky run rejects the altitude (it computes zem itself).
+void test_emission_altitude() {
+  for (const Frame frame : {Frame::camera, Frame::telescope}) {
+    // Point at z = -16 m moved to the plane z = 0 (to_plane): the camera-frame dish of the presets.
+    Run run = make_run(
+        {tel(1, {0.0, 0.0, 0.0}, 10.0)},
+        {make_event(1, {make_emission(isotropic_at({0.0, 0.0, -16.0}, 1000.0), 1.0, 0.0, true)})});
+    run.frame = frame;
+    const RunBlock none = parse_run(write_bytes(run));
+    const TelescopeBlock *t0 = telescope_of(none, 0, 0);
+    if (t0 && t0->chunks.size() == 1) {
+      CHECK(!t0->chunks[0].has(Column::zem));
+    } else {
+      CHECK(false);
+    }
+    run.emission_altitude_m = 2166.0;
+    const RunBlock given = parse_run(write_bytes(run));
+    const TelescopeBlock *t = telescope_of(given, 0, 0);
+    if (t && t->chunks.size() == 1) {
+      const PhotonChunk &c = t->chunks[0];
+      CHECK(c.frame == frame);
+      CHECK(c.has(Column::zem));
+      CHECK(c.rows() > 0); // about half the isotropic photons move towards the plane
+      for (const float zem : c[Column::zem])
+        CHECK_NEAR(zem, 2166.0, 1e-3);
+    } else {
+      CHECK(false);
+    }
+  }
+
+  Run sky = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)},
+                     {make_event(1, {make_emission(isotropic_at({0.0, 0.0, 80.0}, 100.0))})});
+  sky.emission_altitude_m = 2166.0;
+  CHECK(error_of([&] { write_bytes(sky); }).find("camera and telescope frames") !=
+        std::string::npos);
+  Run ground = sky;
+  ground.frame = Frame::ground;
+  CHECK(error_of([&] { write_bytes(ground); }).find("camera and telescope frames") !=
+        std::string::npos);
+  Run nan_run = sky;
+  nan_run.frame = Frame::camera;
+  nan_run.emission_altitude_m = std::nan("");
+  CHECK(error_of([&] { write_bytes(nan_run); }).find("finite") != std::string::npos);
+}
+
 void test_resolve_auto_target() {
   const std::vector<Telescope> one = {tel(1, {0.0, 0.0, 0.0}, 10.0)};
   const Vec3 up{0.0, 0.0, 1.0};
@@ -1010,6 +1056,7 @@ int main() {
     test_isotropic_to_plane_keeps_half();
     test_sphere_target_below_and_above();
     test_zem_and_frame();
+    test_emission_altitude();
     test_resolve_auto_target();
     test_validation();
     test_summary_weight_matches_expected();

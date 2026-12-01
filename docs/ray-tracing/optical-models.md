@@ -31,7 +31,8 @@ An optical model (`obdeect.optical-model.v2`) is one JSON document:
   primaries and used for the in-telescope path, see [](../propagation/propagation.md)),
   `focal_surface` (plane or asphere), `obscurers` (cylinder, polyhedron, plate, frustum;
   acting on the legs `incoming`, `after_primary`, `after_secondary`),
-  `telescope_transmission`, `propagation_group_index`, and optional `axes_offset_m`.
+  `telescope_transmission`, `propagation_group_index`, and optional `camera_transmission` (a
+  constant in (0, 1], present only when it differs from 1) and `axes_offset_m`.
 
 An optical mirror or focal surface may include the same `pose` object. A mirror pose moves all its
 facets, or its asphere and segments, together. A focal pose moves its plane or asphere. An asphere
@@ -122,7 +123,8 @@ normal. The reflected direction does not depend on the side.
 The focal surface detects light on its receiving side: the side that the light of the sequence
 arrives from. For a single mirror the light leaves the primary upwards, so the receiving side is
 the lower one; for a dual mirror the light leaves the secondary downwards, and the focal surface
-lies below the secondary, so the receiving side is the upper one.
+lies below the secondary, so the receiving side is the upper one. The output of a dual mirror is
+written in the camera frame, rotated 180 deg about x (y, cy and cz change sign), so that cz > 0.
 
 - On the leg after the last mirror (the final leg), a hit from either side is detected: the
   sequential path, unchanged.

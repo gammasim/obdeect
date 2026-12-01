@@ -32,13 +32,18 @@ do not check them. Each `efficiency_status` record must name its factors in `fac
 its photons. It accepts a factor that is `applied` upstream unless sim_telarray applies it again
 in that frame. It accepts `pending` only for factors that sim_telarray applies in that frame.
 `envelope` is always an error for those factors: sim_telarray applies the full factor, not f/f_env.
+A `camera_transmission` that the ray tracer has applied (model value other than 1) is `applied`.
+It is accepted only together with `--unity-factor camera_transmission`, which requires sim_telarray
+to run with `camera_transmission = 1`; the command prints that setting. `--allow-pending` does not
+accept it. See [](#camera-transmission).
 For camera- and telescope-frame photons the atmosphere must be `applied`: a status without
 `atmosphere`, or with it `pending`, is an error. A stream without any efficiency status is not
 checked.
 
 | Factor | Camera frame (C) | Ground frame (G) |
 |---|---|---|
-| `qe`, `camera_transmission`, `camera_filter` | sim_telarray applies: pending ok | sim_telarray applies: pending ok |
+| `qe`, `camera_filter` | sim_telarray applies: pending ok | sim_telarray applies: pending ok |
+| `camera_transmission` | sim_telarray applies: pending ok; applied with `--unity-factor` | sim_telarray applies: pending ok; applied with `--unity-factor` |
 | `mirror_reflectivity`, `telescope_transmission` | not applied by sim_telarray: error | sim_telarray applies: pending ok |
 | `atmosphere` | must be applied upstream (absent or pending: error) | any state; with `applied` sim_telarray needs an all-zero optical-depth table |
 | `wavelength`, `scattering` | must be applied upstream | must be applied upstream |
@@ -63,4 +68,28 @@ table of the factor then holds f/f_env, e.g. the QE table divided by the QE enve
 upstream. Every `--scaled-factor` needs a matching efficiency status in state `envelope`; a
 missing status or any other state is an error.
 
+`obdeect camera run` reads the record for camera-frame photons and is the final consumer: it applies
+`qe` and `camera_filter` itself (absent or pending in full; `envelope` divided by the bound; `applied`
+is an error), requires the other factors that it reads to be applied upstream, and writes no record.
+It applies `camera_transmission` only when it is absent or pending (see below).
+The telescope-level status overrides the run-level status per factor, as here. See
+[](../camera/architecture.md).
+
 The commands that read and write this record: [](command-line.md#efficiency-checks), [](../propagation/propagation.md#efficiency-status), [](../ray-tracing/photon-stream.md#efficiency-status).
+
+## Camera transmission
+
+The constant camera transmission is applied exactly once. Two paths carry camera-frame photons to the
+detector; the rule per path is:
+
+| Path | Applied by | Efficiency status of `camera_transmission` | Sim_telarray / camera setting |
+|---|---|---|---|
+| traced: photons go through `obdeect ray-tracing` (`obdeect_optics`) | ray tracing | `applied` | sim_telarray `camera_transmission = 1` (`--unity-factor`) |
+| direct injection, native camera (`obdeect camera run`) | camera, from `detection.camera_transmission` | absent or `pending` | none |
+| direct injection, sim_telarray reference (`obdeect stream to-simtel`) | sim_telarray, its `camera_transmission` | absent or `pending` | sim_telarray value as configured |
+
+Never both: a traced stream is `applied`, so the camera and sim_telarray (set to 1) do not apply it
+again; a direct-injection stream is `pending` or absent, so the ray tracing does not apply it. `envelope`
+is an error on both paths. `obdeect stream to-simtel --unity-factor camera_transmission` refuses a
+stream whose factor is pending or absent in the camera frame, since sim_telarray would then apply
+nothing.

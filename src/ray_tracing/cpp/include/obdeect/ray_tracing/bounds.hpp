@@ -101,6 +101,8 @@ public:
       bound *= t->on_axis;
     if (model_.camera_window)
       bound *= detail::response_bound(model_.camera_window->internal_transmittance, wavelength_nm);
+    if (model_.camera_transmission)
+      bound *= *model_.camera_transmission;
     return bound * (1.0 + 1e-12);
   }
 

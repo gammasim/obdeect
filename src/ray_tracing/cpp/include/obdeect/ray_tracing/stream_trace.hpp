@@ -50,6 +50,7 @@ inline constexpr double kInputPlaneMarginM = 1.0;
 // Radial samples of an asphere mirror's aperture for its support.
 inline constexpr std::size_t kAsphereSamples = 2049;
 inline constexpr const char *kConstantFactor = "telescope_transmission_constant";
+inline constexpr const char *kCameraFactor = "camera_transmission";
 
 using Vec = std::array<double, 3>;
 
@@ -816,12 +817,14 @@ struct Optics {
   [[nodiscard]] bool normalise() const { return part == TransmissionPart::angular; }
 
   [[nodiscard]] std::vector<std::string> own_factors() const {
-    std::vector<std::string> factors{"mirror_reflectivity"};
+    std::vector<std::string> names{"mirror_reflectivity"};
     if (model->has_structure || model->transmission_on_axis)
-      factors.emplace_back("telescope_transmission");
+      names.emplace_back("telescope_transmission");
     if (model->model.camera_window)
-      factors.emplace_back("camera_window");
-    return factors;
+      names.emplace_back("camera_window");
+    if (model->model.camera_transmission)
+      names.emplace_back(kCameraFactor);
+    return names;
   }
 };
 
@@ -868,6 +871,8 @@ make_optics(std::shared_ptr<const StreamModel> model, TransmissionPart part,
     updated[name + ".state"] = std::string("applied");
     updated[name + ".source"] = optics.provenance;
   }
+  if (contains(names, kCameraFactor))
+    updated[std::string(kCameraFactor) + ".value"] = *optics.model->model.camera_transmission;
   if (contains(names, "telescope_transmission")) {
     updated["telescope_transmission.part"] = std::string(optics.normalise() ? "angular" : "full");
     if (optics.normalise()) {
@@ -1180,7 +1185,14 @@ private:
       }
     }
     event_.reset();
-    writer_.write_metadata(obdeect::stream::RecordType::run, metadata);
+    // The output run record names the pointing used: the settings if given (they override the
+    // run keys, as for the ground frame), else the run keys already in the record.
+    obdeect::stream::Metadata written = metadata;
+    if (settings_.pointing) {
+      written["telescope_pointing_zenith_rad"] = settings_.pointing->first * (kPi / 180.0);
+      written["telescope_pointing_azimuth_rad"] = settings_.pointing->second * (kPi / 180.0);
+    }
+    writer_.write_metadata(obdeect::stream::RecordType::run, written);
     run_status_pending_ = !per_telescope();
   }
 
@@ -1313,6 +1325,11 @@ private:
                            ": the efficiency status says " + name +
                            " is already applied; trace-stream applies it in its trace and "
                            "cannot skip it");
+        if (name == kCameraFactor)
+          throw ModelError("telescope " + std::to_string(telescope.id) +
+                           ": the efficiency status says " + name + " is " + found->second.state +
+                           "; trace-stream applies it in full (state "
+                           "pending), not as an envelope");
         config.envelopes.push_back(envelope_table(name, found->second));
       }
       config.roulette = config.envelopes.empty();
@@ -1559,13 +1576,16 @@ private:
       out_.telescope_id = telescope.id;
       out_.frame = obdeect::stream::Frame::camera;
       out_.first_index = telescope.out_index;
+      // Dual mirror: the camera frame is the telescope frame rotated by 180 deg about its x axis
+      // (y -> -y, z -> -z), so that light enters the camera with cz > 0 (format.md, C convention).
+      const double flip = optics.model->model.secondary ? -1.0 : 1.0;
       for (std::size_t k = 0; k < n; ++k) {
         const std::size_t i = start + k;
         out_[Column::x][k] = static_cast<float>(position[3 * i]);
-        out_[Column::y][k] = static_cast<float>(position[3 * i + 1]);
+        out_[Column::y][k] = static_cast<float>(flip * position[3 * i + 1]);
         out_[Column::cx][k] = static_cast<float>(direction[3 * i]);
-        out_[Column::cy][k] = static_cast<float>(direction[3 * i + 1]);
-        out_[Column::cz][k] = static_cast<float>(direction[3 * i + 2]);
+        out_[Column::cy][k] = static_cast<float>(flip * direction[3 * i + 1]);
+        out_[Column::cz][k] = static_cast<float>(flip * direction[3 * i + 2]);
         out_[Column::t][k] = static_cast<float>(t_out[i]);
         out_[Column::w][k] = static_cast<float>(weight[i]);
         out_[Column::wavelength][k] = static_cast<float>(wavelength_out[i]);

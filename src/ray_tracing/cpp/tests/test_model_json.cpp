@@ -402,6 +402,18 @@ void all_tests() {
   CHECK(model.obscurers.items().size() == 3 && model.obscurers.planes().size() == 4);
   CHECK(model.obscurers.items()[0].legs == (Leg::incoming | Leg::after_primary));
   CHECK(!model.secondary && model.telescope_transmission);
+  CHECK(!model.camera_transmission);
+  std::string with_camera = kValid;
+  const std::string secondary = "\"secondary\": null,";
+  with_camera.replace(with_camera.find(secondary), secondary.size(),
+                      "\"camera_transmission\": 0.8, " + secondary);
+  CHECK_NEAR(*load_model(signed_text(with_camera)).camera_transmission, 0.8, 0.0);
+  CHECK(contains(
+      error_after(R"("secondary": null,)", R"("camera_transmission": 0, "secondary": null,)"),
+      "camera_transmission: expected a value in (0, 1]"));
+  CHECK(contains(
+      error_after(R"("secondary": null,)", R"("camera_transmission": 1.2, "secondary": null,)"),
+      "camera_transmission: expected a value in [0, 1]"));
 
   CHECK(contains(
       error_after(R"("normal": [0, 0, 1], "tangent")", R"("normal": [0, 0, 2], "tangent")"),
