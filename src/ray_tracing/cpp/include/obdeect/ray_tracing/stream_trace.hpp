@@ -229,6 +229,74 @@ using Vec = std::array<double, 3>;
 // Conservative bound on the dot product over an asphere's aperture (defined below).
 [[nodiscard]] inline double asphere_support(const Value &asphere, const Vec &direction);
 
+[[nodiscard]] inline double facet_figure_error_bound(const Value &facet) {
+  double bound = 0.0;
+  if (const Value *coefficients = facet.find("zernike_noll_4_11_m")) {
+    const double half = 0.5 * number(at(facet, "diameter_m"));
+    const std::string shape = text(at(facet, "shape"));
+    const double reach = circumradius(shape, 2.0 * half);
+    const double s = reach / half, r2 = 2.0 * s * s, r4 = r2 * r2;
+    const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
+                                      std::sqrt(6.0) * r2,
+                                      std::sqrt(6.0) * r2,
+                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                      std::sqrt(8.0) * 4.0 * s * s * s,
+                                      std::sqrt(8.0) * 4.0 * s * s * s,
+                                      std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+    const auto &values = items(*coefficients);
+    for (std::size_t i = 0; i < values.size(); ++i)
+      bound += std::abs(number(values[i])) * basis[i];
+  }
+  if (const Value *map = facet.find("residual_map")) {
+    double maximum = 0.0;
+    for (const auto &row : items(at(*map, "values_m")))
+      for (const auto &value : items(row))
+        maximum = std::max(maximum, std::abs(number(value)));
+    bound += 4.0 * maximum;
+  }
+  return bound;
+}
+
+[[nodiscard]] inline double segment_figure_error_bound(const Value &segment) {
+  double bound = 0.0;
+  if (const Value *coefficients = segment.find("zernike_noll_4_11_m")) {
+    const double half = 0.5 * number(at(segment, "diameter_m"));
+    const std::string shape = text(at(segment, "shape"));
+    double reach = 0.0;
+    if (shape == "annular_sector") {
+      reach = number(at(segment, "outer_radius_m"));
+    } else if (shape == "polygon") {
+      for (const auto &vertex : items(at(segment, "vertices_xy_m"))) {
+        const auto xy = items(vertex);
+        reach = std::max(reach, std::hypot(number(xy[0]), number(xy[1])));
+      }
+    } else {
+      reach = circumradius(shape, 2.0 * half);
+    }
+    const double s = reach / half, r2 = 2.0 * s * s, r4 = r2 * r2;
+    const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
+                                      std::sqrt(6.0) * r2,
+                                      std::sqrt(6.0) * r2,
+                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                      std::sqrt(8.0) * 4.0 * s * s * s,
+                                      std::sqrt(8.0) * 4.0 * s * s * s,
+                                      std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+    const auto &values = items(*coefficients);
+    for (std::size_t i = 0; i < values.size(); ++i)
+      bound += std::abs(number(values[i])) * basis[i];
+  }
+  if (const Value *map = segment.find("residual_map")) {
+    double maximum = 0.0;
+    for (const auto &row : items(at(*map, "values_m")))
+      for (const auto &value : items(row))
+        maximum = std::max(maximum, std::abs(number(value)));
+    bound += 4.0 * maximum;
+  }
+  return bound;
+}
+
 // Conservative bound on the dot product with a direction over a mirror's surface.
 [[nodiscard]] inline double mirror_support(const Value &mirror, const Vec &direction) {
   if (const Value *facets = mirror.find("facets")) {
@@ -239,11 +307,20 @@ using Vec = std::array<double, 3>;
       const double reach = circumradius(text(at(facet, "shape")), number(at(facet, "diameter_m")));
       const double sag =
           radius != 0.0 ? radius - std::sqrt(std::max(0.0, radius * radius - reach * reach)) : 0.0;
-      best = std::max(best, dot(vec3(at(facet, "centre_m")), direction) + reach + sag);
+      best = std::max(best,
+                      dot(vec3(at(facet, "centre_m")), direction) + reach + sag +
+                          facet_figure_error_bound(facet) * std::sqrt(dot(direction, direction)));
     }
     return best;
   }
-  return asphere_support(at(mirror, "asphere"), direction);
+  double support = asphere_support(at(mirror, "asphere"), direction);
+  if (const Value *segments = mirror.find("segments")) {
+    double figure = 0.0;
+    for (const auto &segment : items(*segments))
+      figure = std::max(figure, segment_figure_error_bound(segment));
+    support += figure * std::sqrt(dot(direction, direction));
+  }
+  return support;
 }
 
 // Conservative bound on the dot product over an asphere's aperture (a mirror's or the focal
@@ -290,7 +367,6 @@ struct StreamModel {
   Value document;
   std::string sha256;
   bool has_structure{};
-  bool has_camera_window{};                   // optics.camera_window: the window is traced
   std::optional<double> transmission_on_axis; // optics.telescope_transmission.on_axis
 
   [[nodiscard]] const Value &optics() const { return at(document, "optics"); }
@@ -318,9 +394,51 @@ struct StreamModel {
     for (const auto &role : roles) {
       const Value *mirror = optics().find(role);
       if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-        out.emplace_back(role, mirror_support(*mirror, direction));
+        out.emplace_back(role, posed_mirror_support(*mirror, role, direction));
     }
     return out;
+  }
+
+  // A sphere around the unposed mirror bounds every rigid placement of it. Segment poses rotate
+  // around their declared pivots; adding twice the pivot radius and the translation bounds that
+  // rotation even when the posed segment reaches the opposite side of the mirror.
+  [[nodiscard]] double posed_mirror_support(const Value &mirror, const std::string &role,
+                                            const Vec &direction) const {
+    const double direct = mirror_support(mirror, direction);
+    const auto &compiled = role == "primary" ? model.primary : *model.secondary;
+    bool posed = compiled.pose.enabled;
+    double radius2 = 0.0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      Vec unit_axis{};
+      unit_axis[axis] = 1.0;
+      const double high = mirror_support(mirror, unit_axis);
+      unit_axis[axis] = -1.0;
+      const double low = -mirror_support(mirror, unit_axis);
+      const double reach = std::max(std::abs(high), std::abs(low));
+      radius2 += reach * reach;
+    }
+    const double base_radius = std::sqrt(radius2);
+    double radius = base_radius;
+    for (const auto &segment : compiled.segments) {
+      if (!segment.pose.enabled)
+        continue;
+      posed = true;
+      const Vec3 pivot = segment.pose_pivot(*compiled.asphere);
+      radius = std::max(
+          radius, base_radius +
+                      2.0 * std::sqrt(pivot.x * pivot.x + pivot.y * pivot.y + pivot.z * pivot.z) +
+                      std::sqrt(segment.pose.translation.x * segment.pose.translation.x +
+                                segment.pose.translation.y * segment.pose.translation.y +
+                                segment.pose.translation.z * segment.pose.translation.z));
+    }
+    if (!posed)
+      return direct;
+    if (compiled.pose.enabled)
+      return dot({compiled.pose.translation.x, compiled.pose.translation.y,
+                  compiled.pose.translation.z},
+                 direction) +
+             radius;
+    return radius;
   }
 
   // Highest incoming obscurer top [m] and its name.
@@ -370,8 +488,10 @@ enclosure_distances(const StreamModel &model) {
   for (const std::string role : {"primary", "secondary"}) {
     const Value *mirror = model.optics().find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      out.emplace_back(role, support_box_distance(
-                                 [&](const Vec &d) { return mirror_support(*mirror, d); }, centre));
+      out.emplace_back(
+          role,
+          support_box_distance(
+              [&](const Vec &d) { return model.posed_mirror_support(*mirror, role, d); }, centre));
   }
   for (const auto &obscurer : items(at(model.optics(), "obscurers")))
     out.emplace_back(
@@ -382,9 +502,42 @@ enclosure_distances(const StreamModel &model) {
   if (asphere != nullptr && asphere->kind() != Value::Kind::null)
     out.emplace_back(
         "focal surface",
-        support_box_distance([&](const Vec &d) { return asphere_support(*asphere, d); }, centre));
-  else
+        model.model.focal_surface.pose.enabled
+            ? ([&] {
+                double radius2 = 0.0;
+                const double vertex = model.model.focal_surface.asphere->vertex_z;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                  Vec d{};
+                  d[axis] = 1.0;
+                  const double hi = asphere_support(*asphere, d);
+                  d[axis] = -1.0;
+                  const double lo = asphere_support(*asphere, d);
+                  const double pivot = axis == 2 ? vertex : 0.0;
+                  const double reach = std::max(std::abs(hi - pivot), std::abs(-lo - pivot));
+                  radius2 += reach * reach;
+                }
+                return std::sqrt(radius2);
+              }() +
+               [&] {
+                 const auto &t = model.model.focal_surface.pose.translation;
+                 const double vertex = model.model.focal_surface.asphere->vertex_z;
+                 return std::sqrt((t.x - centre[0]) * (t.x - centre[0]) +
+                                  (t.y - centre[1]) * (t.y - centre[1]) +
+                                  (vertex + t.z - centre[2]) * (vertex + t.z - centre[2]));
+               }())
+            : support_box_distance([&](const Vec &d) { return asphere_support(*asphere, d); },
+                                   centre));
+  else if (!model.model.focal_surface.pose.enabled)
     out.emplace_back("focal surface (plane)", std::abs(number(at(focal, "plane_z_m")) - centre[2]));
+  else {
+    const auto &pose = model.model.focal_surface.pose;
+    const Vec3 pivot{0.0, 0.0, number(at(focal, "plane_z_m"))};
+    const Vec3 point = pivot + pose.translation;
+    const Vec3 normal = pose.rotate({0.0, 0.0, 1.0});
+    out.emplace_back("focal surface (plane)",
+                     std::abs(normal.x * (centre[0] - point.x) + normal.y * (centre[1] - point.y) +
+                              normal.z * (centre[2] - point.z)));
+  }
   return out;
 }
 
@@ -405,7 +558,6 @@ enclosure_distances(const StreamModel &model) {
   out->sha256 = std::get<std::string>(sha->data);
   out->model = load_model(text);
   out->has_structure = truthy(&at(at(out->document, "provenance"), "structure"));
-  out->has_camera_window = out->model.camera_window.has_value();
   if (const Value *transmission = out->optics().find("telescope_transmission");
       transmission != nullptr && transmission->kind() != Value::Kind::null)
     out->transmission_on_axis = number(at(*transmission, "on_axis"));
@@ -471,7 +623,7 @@ optics_bottoms(const StreamModel &model, const Vec &normal) {
   for (const std::string role : {"primary", "secondary"}) {
     const Value *mirror = model.optics().find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      out.emplace_back(role, -mirror_support(*mirror, flipped));
+      out.emplace_back(role, -model.posed_mirror_support(*mirror, role, flipped));
   }
   return out;
 }
@@ -667,8 +819,7 @@ struct Optics {
     std::vector<std::string> factors{"mirror_reflectivity"};
     if (model->has_structure || model->transmission_on_axis)
       factors.emplace_back("telescope_transmission");
-    // A traced camera window (Fresnel and bulk loss); sim_telarray never applies it.
-    if (model->has_camera_window)
+    if (model->model.camera_window)
       factors.emplace_back("camera_window");
     return factors;
   }

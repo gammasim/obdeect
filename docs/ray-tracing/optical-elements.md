@@ -29,7 +29,7 @@ An optional camera window can be traced as a flat plate or spherical shell. The 
 refracts rays at both surfaces with Snell's law, applies Fresnel transmission at each
 surface, and counts reflected photons as lost. Bulk transmittance is
 `tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness;
-flight time through the window uses its refractive index. The rim and flange absorb
+flight time through the window uses its dispersive group index. The rim and flange absorb
 photons, recorded with `blocked_camera_window`; total internal reflection has the
 `camera_window_total_reflection` status.
 
@@ -43,8 +43,7 @@ and `from_simulation_models`):
   at normal incidence, holds its transmission downstream. The compiler records the choice in
   the provenance and a note.
 - `sphere`: the window is traced from its records. `camera_filter` must then be `none`,
-  otherwise compiling fails, because the window transmission would be counted twice. A traced
-  window is supported for single-mirror (segmented) telescopes only.
+  otherwise compiling fails, because the window transmission would be counted twice. Traced windows support single- and dual-mirror telescopes. They cannot be combined with nonidentity mirror, segment or focal-surface poses.
 
 Refraction in air is omitted. The model's `propagation_group_index` sets photon flight times
 outside the window; it does not bend rays. See [Scope and limitations](limitations.md).

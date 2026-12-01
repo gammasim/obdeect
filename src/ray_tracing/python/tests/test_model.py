@@ -145,6 +145,43 @@ def test_model_document_is_isolated_from_mutation(tmp_path):
     assert json.loads(saved.read_text())["sampling"]["disk_radius_m"] != 1.0
 
 
+def test_star_launch_height_does_not_change_wavefront_time():
+    document = model_of(segmented()).document
+    document["optics"]["propagation_group_index"] = 1.0003
+    document["sampling"]["start_z_m"] = 30.0
+    document["sha256"] = model_hash(document)
+    low = OpticalModel(document)
+    document["sampling"]["start_z_m"] = 40.0
+    document["sha256"] = model_hash(document)
+    high = OpticalModel(document)
+
+    for distance_m in (math.inf, 100.0):
+        a = low.star_photons(32, seed=7, distance_m=distance_m)
+        b = high.star_photons(32, seed=7, distance_m=distance_m)
+        np.testing.assert_array_equal(a["direction"], b["direction"])
+        # Compare arrival times at the disk plane, where the source wavefront is defined.
+        disk_z = low.document["sampling"]["disk_z_m"]
+        index = low.propagation_group_index
+        c_m_per_ns = 0.299792458
+        distance_a = (a["position_m"][:, 2] - disk_z) / -a["direction"][:, 2]
+        distance_b = (b["position_m"][:, 2] - disk_z) / -b["direction"][:, 2]
+        arrival_a = a["time_ns"] + distance_a * index / c_m_per_ns
+        arrival_b = b["time_ns"] + distance_b * index / c_m_per_ns
+        np.testing.assert_allclose(arrival_a, arrival_b, rtol=0.0, atol=1e-6)
+
+
+def test_star_launch_plane_clears_a_raised_mirror_pose():
+    document = model_of(segmented()).document
+    document["optics"]["primary"]["pose"] = {
+        "translation_m": [0.0, 0.0, 100.0],
+        "rotation_xyz_deg": [0.0, 0.0, 0.0],
+    }
+    document["sha256"] = model_hash(document)
+    model = OpticalModel(document)
+    photons = model.star_photons(32, seed=7)
+    assert np.min(photons["position_m"][:, 2]) > model.max_mirror_z_m()
+
+
 def test_native_errors_name_the_json_path():
     document = model_of(segmented()).document
     document["optics"]["primary"]["facets"][2]["normal"] = [0.0, 0.0, 2.0]
@@ -314,6 +351,7 @@ def test_traced_emitter_light_does_not_depend_on_blocks():
         "position_m": (0.05, 0.0, 0.0),
         "intensity": ([0.0, 2.0, 2.001], [1.0, 1.0, 0.0]),  # Lights part of the disk.
         "disk": ((0.0, 0.0, camera), (0.0, 0.0, 1.0), 0.5),
+        "spectrum": ([300.0, 500.0], [1.0, 1.0]),
         "first_id": (1 << 40) - 100_000_000,  # Near the top of the 40-bit photon key.
         "direct": True,
     }
@@ -612,3 +650,29 @@ def test_plot_without_matplotlib_reports_extra(monkeypatch, capsys):
     monkeypatch.delitem(sys.modules, "obdeect.ray_tracing.plot", raising=False)
     assert main(["plot", "--model", "unused.json", "--output", "unused.png"]) == 1
     assert "obdeect-ray-tracing[plot]" in capsys.readouterr().err
+
+
+def test_source_spectrum_is_deterministic_and_matches_density():
+    model = model_of(segmented())
+    spectrum = ([300.0, 400.0, 500.0], [0.0, 1.0, 0.0])
+    photons = model.star_photons(20000, seed=7, spectrum=spectrum)
+    part = model.star_photons(1000, seed=7, first_id=200, spectrum=spectrum)
+    np.testing.assert_array_equal(photons["wavelength_nm"][200:1200], part["wavelength_nm"])
+    assert abs(np.mean(photons["wavelength_nm"]) - 400.0) < 2.0
+    assert abs(np.mean(photons["wavelength_nm"] < 350.0) - 0.125) < 0.01
+    mono = model.star_photons(10, seed=7)
+    np.testing.assert_array_equal(mono["wavelength_nm"], np.full(10, 400.0))
+
+
+def test_emitter_spectrum_and_invalid_density():
+    model = model_of(segmented())
+    options = dict(
+        seed=7,
+        position_m=(0.0, 0.0, -10.0),
+        intensity=([0.0, 90.0], [1.0, 1.0]),
+        spectrum=([300.0, 500.0], [1.0, 1.0]),
+    )
+    photons = model.emitter_photons(100000, **options)
+    assert np.all((photons["wavelength_nm"] >= 300) & (photons["wavelength_nm"] <= 500))
+    with pytest.raises((ValueError, RuntimeError)):
+        model.star_photons(10, seed=7, spectrum=([0.0, 500.0], [1.0, 1.0]))

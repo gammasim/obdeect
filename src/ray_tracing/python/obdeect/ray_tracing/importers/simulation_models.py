@@ -97,9 +97,9 @@ PROVENANCE_KEYS = (
     "camera_window",
 )
 # How a camera window given by its records is treated: "flat" does not trace it (the flat-window
-# approximation: camera_filter, measured at normal incidence, holds the window transmission
-# downstream); "sphere" traces it (refraction, Fresnel and bulk loss) and requires camera_filter
-# to be "none". There is no default: a model with window records must choose.
+# approximation: camera_filter holds the window transmission downstream); "sphere" traces
+# its geometry, timing and transmission. There is no default: a model with
+# window records must choose.
 CAMERA_WINDOW_MODES = ("flat", "sphere")
 
 
@@ -135,7 +135,8 @@ def compile_model(
         one of PROVENANCE_KEYS, which the compiler writes.
     camera_window
         Treatment of a camera window given by its records (see CAMERA_WINDOW_MODES): "flat"
-        (not traced; camera_filter applies) or "sphere" (traced; camera_filter must be "none").
+        (not traced) or "sphere" (trace refraction, delay and transmission). A traced window
+        requires camera_filter to be none to avoid counting its transmission twice.
         Required when the records contain a camera window, which is recorded in the provenance.
     """
     if isinstance(configuration_seed, bool) or not isinstance(configuration_seed, int):
@@ -148,10 +149,11 @@ def compile_model(
     p = _Parameters(records, read_file)
     notes: list[str] = []
     mirror_class = p.require("mirror_class")
-    window_present = _check_camera_window_records(p, mirror_class, camera_window)
+    window_present = _check_camera_window_records(p, camera_window)
     trace_window = window_present and camera_window == "sphere"
     if window_present and not trace_window:
         p.used.update(name for name in CAMERA_WINDOW_NAMES if name in p)
+        _camera_window_tables(p)
         notes.append(
             "camera window not traced (camera_window 'flat', the flat-window approximation): "
             "camera_filter holds its transmission"
@@ -159,7 +161,7 @@ def compile_model(
     if mirror_class == 0:
         optics = _segmented_telescope(p, configuration_seed, zenith_deg, trace_window=trace_window)
     elif mirror_class == 2:
-        optics = _dual_mirror_telescope(p, zenith_deg)
+        optics = _dual_mirror_telescope(p, zenith_deg, trace_window=trace_window)
     else:
         raise ModelError(f"mirror_class {mirror_class} is not supported")
 
@@ -269,14 +271,16 @@ def _sampling(p: _Parameters, optics: dict[str, Any]) -> dict[str, float]:
         window = optics["camera_window"]
         heights.append(window["outer_apex_z_m"])
         if window["shape"] == "flat":
-            heights.append(window["outer_apex_z_m"] + window["thickness_m"])
+            direction = 1 if window.get("axis_direction", "positive_z") == "positive_z" else -1
+            heights.append(window["outer_apex_z_m"] + direction * window["thickness_m"])
         else:
             radius = window["radius_of_curvature_m"]
-            aperture = window["aperture_radius_m"]
-            centre_z = window["outer_apex_z_m"] + radius
-            heights.append(centre_z - math.sqrt(radius**2 - aperture**2))
+            outer_radius = window["outer_radius_m"]
+            direction = 1 if window.get("axis_direction", "positive_z") == "positive_z" else -1
+            centre_z = window["outer_apex_z_m"] + direction * radius
+            heights.append(centre_z - direction * math.sqrt(radius**2 - outer_radius**2))
             inner_radius = radius - window["thickness_m"]
-            heights.append(centre_z - math.sqrt(inner_radius**2 - aperture**2))
+            heights.append(centre_z - direction * math.sqrt(inner_radius**2 - outer_radius**2))
     for obscurer in optics["obscurers"]:
         for key in ("start_m", "end_m", "centre_m"):
             if key in obscurer:
@@ -356,7 +360,7 @@ def _segmented_telescope(
             p,
             surface_id=len(facets) + 1,
             focal_plane_z_m=focal_plane_z,
-            highest_primary_z_m=max(f["centre_m"][2] for f in facets),
+            nearest_mirror_z_m=max(f["centre_m"][2] for f in facets),
         )
         if trace_window
         else None
@@ -381,9 +385,7 @@ CAMERA_WINDOW_NAMES = (
 )
 
 
-def _check_camera_window_records(
-    p: _Parameters, mirror_class: int, camera_window: str | None
-) -> bool:
+def _check_camera_window_records(p: _Parameters, camera_window: str | None) -> bool:
     """Check the camera-window records against the chosen treatment; True if a window is given.
 
     Window records are never ignored silently: they need an explicit treatment, and a traced
@@ -393,6 +395,8 @@ def _check_camera_window_records(
         raise ModelError(
             f"camera_window must be one of {', '.join(CAMERA_WINDOW_MODES)}, not {camera_window!r}"
         )
+    if "camera_filter" in p:
+        p.value("camera_filter")
     tables = [name for name in CAMERA_WINDOW_NAMES[1:] if name in p]
     if tables and "camera_window_parameters" not in p:
         raise ModelError(
@@ -408,24 +412,22 @@ def _check_camera_window_records(
             "the model has a camera window (camera_window_parameters): choose its treatment, "
             "camera_window 'flat' (not traced; camera_filter applies) or 'sphere' (traced)"
         )
-    if camera_window == "sphere":
-        if mirror_class == 2:
-            raise ModelError(
-                "camera_window 'sphere': a traced camera window is supported for single-mirror "
-                "(segmented) telescopes only"
-            )
+    if camera_window == "sphere" and "camera_filter" in p:
         filter_value = p.value("camera_filter")
         if isinstance(filter_value, str) and filter_value.strip().lower() not in ("", "none"):
             raise ModelError(
-                f"camera_window 'sphere' traces the window, but camera_filter is {filter_value!r}: "
-                "the window transmission would be counted twice (set camera_filter to 'none', "
-                "or use camera_window 'flat')"
+                "camera window transmission would be counted twice through camera_filter"
             )
     return True
 
 
 def _camera_window(
-    p: _Parameters, *, surface_id: int, focal_plane_z_m: float, highest_primary_z_m: float
+    p: _Parameters,
+    *,
+    surface_id: int,
+    focal_plane_z_m: float,
+    nearest_mirror_z_m: float,
+    axis_direction: int = 1,
 ) -> dict[str, Any] | None:
     """Compile optional camera-window parameters and optical response tables."""
     name = "camera_window_parameters"
@@ -460,27 +462,42 @@ def _camera_window(
     window: dict[str, Any] = {
         "id": surface_id,
         "shape": shape,
+        "axis_direction": "positive_z" if axis_direction > 0 else "negative_z",
         "thickness_m": thickness_m,
         "aperture_radius_m": aperture_radius_m,
         "outer_radius_m": outer_radius_m,
     }
     sag_m = 0.0
+    inner_sag_m = 0.0
     if shape == "sphere":
         radius_cm = parameters.get("radius_of_curvature_cm")
         if radius_cm is None:
             raise ModelError(f"{name}: sphere requires radius_of_curvature_cm")
         radius_m = number(radius_cm, f"{name}.radius_of_curvature_cm") * 0.01
-        if radius_m <= 0.0 or aperture_radius_m > radius_m:
+        if radius_m <= 0.0 or outer_radius_m > radius_m:
             raise ModelError(f"{name}: invalid radius of curvature")
-        if aperture_radius_m > radius_m - thickness_m:
-            raise ModelError(f"{name}: aperture exceeds the inner surface radius")
-        sag_m = radius_m - math.sqrt(radius_m * radius_m - aperture_radius_m * aperture_radius_m)
+        if outer_radius_m > radius_m - thickness_m:
+            raise ModelError(f"{name}: outer diameter exceeds the inner surface radius")
+        sag_m = radius_m - math.sqrt(radius_m * radius_m - outer_radius_m * outer_radius_m)
+        inner_radius_m = radius_m - thickness_m
+        inner_sag_m = inner_radius_m - math.sqrt(
+            inner_radius_m * inner_radius_m - outer_radius_m * outer_radius_m
+        )
         window["radius_of_curvature_m"] = radius_m
-    distance_budget_m = focal_plane_z_m - highest_primary_z_m - flange_offset_m
+    distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m
     if sag_m >= distance_budget_m:
         raise ModelError(f"{name}: sag must be less than the available distance budget")
-    window["outer_apex_z_m"] = focal_plane_z_m - flange_offset_m - sag_m
+    if flange_offset_m + sag_m <= thickness_m + inner_sag_m:
+        raise ModelError(f"{name}: window would cross the focal surface")
+    window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)
 
+    window["refractive_index"], window["internal_transmittance"] = _camera_window_tables(p)
+    return window
+
+
+def _camera_window_tables(p: _Parameters) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate and record the window's response tables in either camera mode."""
+    name = "camera_window_parameters"
     refractive_name = "camera_window_refractive_index"
     transmittance_name = "camera_window_internal_transmittance"
     if not p.has_file(refractive_name):
@@ -507,9 +524,7 @@ def _camera_window(
             filename_options=transmittance_options,
         )
     )
-    window["refractive_index"] = refractive
-    window["internal_transmittance"] = transmittance
-    return window
+    return refractive, transmittance
 
 
 def _file_args(p: _Parameters, name: str) -> tuple[str, str, str]:
@@ -884,7 +899,9 @@ def _telescope_transmission(p: _Parameters, *, dual: bool) -> dict[str, float]:
 # --- Dual-mirror telescopes ---
 
 
-def _dual_mirror_telescope(p: _Parameters, zenith_deg: float | None) -> dict[str, Any]:
+def _dual_mirror_telescope(
+    p: _Parameters, zenith_deg: float | None, *, trace_window: bool
+) -> dict[str, Any]:
     overall = (
         signed_length_m(p.record("mirror_offset"), "mirror_offset") if "mirror_offset" in p else 0.0
     )
@@ -981,13 +998,24 @@ def _dual_mirror_telescope(p: _Parameters, zenith_deg: float | None) -> dict[str
         baffle = _baffle(p.record("secondary_mirror_baffle"), overall)
         if baffle:
             obscurers.append(baffle)
-    return {
+    optics = {
         "primary": primary,
         "secondary": secondary,
         "secondary_blocks_incoming": blocks_incoming,
         "focal_surface": {"id": 2, "asphere": _vertex_form(focal_surface)},
         "obscurers": obscurers,
     }
+    if trace_window:
+        camera_window = _camera_window(
+            p,
+            surface_id=next_id,
+            focal_plane_z_m=focal_surface["coefficients_m"][0],
+            nearest_mirror_z_m=secondary_surface["coefficients_m"][0],
+            axis_direction=-1,
+        )
+        if camera_window is not None:
+            optics["camera_window"] = camera_window
+    return optics
 
 
 def _flip_x(table: dict[str, Any]) -> dict[str, Any]:

@@ -183,6 +183,141 @@ void facets() {
   CHECK(compared > 10000);
 }
 
+void facet_figure_error_modes() {
+  BicubicHeightMap map;
+  map.x_m = {-1.0, 0.0, 1.0, 2.0};
+  map.y_m = {-2.0, -1.0, 0.0, 1.0};
+  for (const double y : map.y_m)
+    for (const double x : map.x_m)
+      map.values_m.push_back(5.0 + 2.0 * x + 3.0 * y);
+  const auto plane = map.sample(0.6, 0.3);
+  CHECK_NEAR(plane[0], 7.1, 1e-14);
+  CHECK_NEAR(plane[1], 2.0, 1e-14);
+  CHECK_NEAR(plane[2], 3.0, 1e-14);
+  const auto left = map.sample(-1e-10, 0.3), right = map.sample(1e-10, 0.3);
+  CHECK_NEAR(left[1], right[1], 1e-9);
+  const auto clamped_y = map.sample(0.6, -3.0);
+  CHECK_NEAR(clamped_y[1], 2.0, 1e-14);
+  CHECK_NEAR(clamped_y[2], 0.0, 0.0);
+
+  BicubicHeightMap curved_map{map.x_m,
+                              map.y_m,
+                              {0.0, 1e-6, -0.5e-6, 2e-6, 0.7e-6, 2e-6, 0.2e-6, -1e-6, -0.3e-6,
+                               1.4e-6, 3e-6, 0.5e-6, 2e-6, -0.2e-6, 1e-6, 2.5e-6}};
+  constexpr double map_step = 1e-6;
+  const auto centre = curved_map.sample(0.3, -0.2);
+  const auto x_plus = curved_map.sample(0.3 + map_step, -0.2);
+  const auto x_minus = curved_map.sample(0.3 - map_step, -0.2);
+  const auto y_plus = curved_map.sample(0.3, -0.2 + map_step);
+  const auto y_minus = curved_map.sample(0.3, -0.2 - map_step);
+  CHECK_NEAR(centre[1], (x_plus[0] - x_minus[0]) / (2 * map_step), 1e-9);
+  CHECK_NEAR(centre[2], (y_plus[0] - y_minus[0]) / (2 * map_step), 1e-9);
+
+  Facet mapped = facet(9, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
+  mapped.residual_map =
+      BicubicHeightMap{{-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                       {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                       {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6, 2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6,
+                        3.5e-6, 4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
+  const Ray map_ray{{0.1, 0.1, 1.0}, {0.0, 0.0, -1.0}};
+  bool unresolved = false;
+  const auto mapped_hit = mapped.intersect(map_ray, kMinDistanceM, unresolved);
+  CHECK(mapped_hit.has_value());
+  CHECK(!unresolved);
+  if (mapped_hit) {
+    const auto error = mapped.figure_error({0.1, 0.1, 0.0});
+    CHECK_NEAR(mapped_hit->point.z, error[0], 1e-12);
+    const Vec3 normal = normalized(Vec3{-error[1], -error[2], 1.0});
+    CHECK_NEAR(mapped_hit->normal.x, normal.x, 1e-12);
+    CHECK_NEAR(mapped_hit->normal.y, normal.y, 1e-12);
+  }
+  const Ray oblique_map_ray{{0.1, 0.1, 1.0}, normalized({0.01, 0.0, -1.0})};
+  unresolved = false;
+  const auto oblique_map_hit = mapped.intersect(oblique_map_ray, kMinDistanceM, unresolved);
+  CHECK(oblique_map_hit.has_value());
+  CHECK(!unresolved);
+  if (oblique_map_hit) {
+    const auto expected = mapped.figure_error(oblique_map_hit->point);
+    CHECK_NEAR(oblique_map_hit->point.z, expected[0], 1e-12);
+  }
+
+  Facet f = facet(8, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
+  f.figure_error_m[0] = 2e-6; // Noll Z4, RMS-normalized defocus.
+  const auto [sag, du, dv] = f.figure_error({0.15, 0.0, 0.0});
+  const double rho = 0.3;
+  CHECK_NEAR(sag, 2e-6 * std::sqrt(3.0) * (2.0 * rho * rho - 1.0), 1e-18);
+  CHECK_NEAR(du, 2e-6 * std::sqrt(3.0) * 4.0 * 0.3 / 0.5, 1e-18);
+  CHECK_NEAR(dv, 0.0, 1e-18);
+
+  // Z5 and Z6 are the two orthogonal RMS-normalized astigmatism modes.
+  f.figure_error_m = {};
+  f.figure_error_m[1] = 1e-6;
+  f.figure_error_m[2] = 1e-6;
+  const auto [astig_sag, astig_du, astig_dv] = f.figure_error({0.1, 0.2, 0.0});
+  CHECK_NEAR(astig_sag, 1e-6 * std::sqrt(6.0) * (0.2 * 0.2 - 0.4 * 0.4 + 2.0 * 0.2 * 0.4), 1e-18);
+  constexpr double h = 1e-6;
+  const auto plus_u = f.figure_error({0.1 + h, 0.2, 0.0});
+  const auto minus_u = f.figure_error({0.1 - h, 0.2, 0.0});
+  CHECK_NEAR(astig_du, (std::get<0>(plus_u) - std::get<0>(minus_u)) / (2.0 * h), 1e-12);
+  const auto plus_v = f.figure_error({0.1, 0.2 + h, 0.0});
+  const auto minus_v = f.figure_error({0.1, 0.2 - h, 0.0});
+  CHECK_NEAR(astig_dv, (std::get<0>(plus_v) - std::get<0>(minus_v)) / (2.0 * h), 1e-12);
+
+  f.figure_error_m = {};
+  f.figure_error_m[0] = 2e-6;
+  const Ray axial{{0.15, 0.0, 1.0}, {0.0, 0.0, -1.0}};
+  unresolved = false;
+  const auto hit = f.intersect(axial, kMinDistanceM, unresolved);
+  CHECK(hit.has_value());
+  CHECK(!unresolved);
+  if (hit) {
+    const auto expected = f.figure_error({0.15, 0.0, 0.0});
+    CHECK_NEAR(hit->point.z, expected[0], 1e-13);
+    const Vec3 normal = normalized(Vec3{-expected[1], 0.0, 1.0});
+    CHECK_NEAR(hit->normal.x, normal.x, 1e-13);
+    CHECK_NEAR(hit->normal.z, normal.z, 1e-13);
+  }
+
+  // The nominal plane crossing lies outside the aperture, while the raised perturbed edge
+  // intersects the ray inside it.
+  const Ray edge_ray{{0.3000005, 0.0, 1.0}, normalized({0.2, 0.0, -1.0})};
+  const auto edge_hit = f.intersect(edge_ray, kMinDistanceM);
+  CHECK(edge_hit.has_value());
+  if (edge_hit)
+    CHECK(std::hypot(edge_hit->point.x, edge_hit->point.y) <= f.half_width);
+
+  // A tangent nominal root has no finite perturbation-to-distance bound. Report
+  // numerical failure rather than treating an unresolved perturbed root as a miss.
+  Facet tangent = facet(9, {0, 0, 0}, 2.0, 0.5, Aperture::circle);
+  tangent.figure_error_m[0] = 1e-6;
+  const Ray tangent_ray{{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+  unresolved = false;
+  CHECK(!tangent.intersect(tangent_ray, kMinDistanceM, unresolved));
+  CHECK(unresolved);
+
+  Facet steep = facet(10, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
+  steep.residual_map = BicubicHeightMap{{-0.5, 0.5}, {-0.5, 0.5}, {-0.1, 0.1, -0.1, 0.1}};
+  unresolved = false;
+  CHECK(
+      !steep.intersect({{0.0, 0.0, 1.0}, normalized({0.1, 0.0, -1.0})}, kMinDistanceM, unresolved));
+  CHECK(unresolved);
+
+  // Large figure error can create additional roots beyond the nominal sphere
+  // envelope; reject the candidate unless monotonicity can be established.
+  Facet folded = facet(11, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
+  folded.figure_error_m[1] = 0.2;
+  unresolved = false;
+  CHECK(!folded.intersect({{-0.2, 0.0, 1.0}, normalized({0.2, 0.0, -1.0})}, kMinDistanceM,
+                          unresolved));
+  CHECK(unresolved);
+
+  Facet parallel = facet(12, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
+  parallel.figure_error_m[0] = 1e-6;
+  unresolved = false;
+  CHECK(!parallel.intersect({{-0.2, 0.0, 0.0}, {1.0, 0.0, 0.0}}, kMinDistanceM, unresolved));
+  CHECK(unresolved);
+}
+
 // First sign change of the sag residual along the ray, by dense sampling.
 double brute_force_root(const Asphere &a, const Ray &ray, double t0, double t1) {
   const auto g = [&](double t) {
@@ -323,6 +458,32 @@ SegmentedAsphere sst_like_segmented() {
     }
   m.grid = SegmentGrid(m.segments, m.frames, m.asphere);
   return m;
+}
+
+void figure_error_segment_grid_uses_actual_footprint() {
+  Asphere surface{1, 0.0, 0.0, 1.0, 1.0, {0.0, 0.5}};
+  surface.prepare();
+  Segment segment;
+  segment.id = 7;
+  segment.shape = Segment::Shape::circle;
+  segment.centre_x = 0.6;
+  segment.half_width = 0.1;
+  segment.figure_error_m[0] = 0.5;
+  const auto frame = segment.tangent_frame(surface);
+  const Vec3 point{0.8, 0.0, frame.centre_z - 0.2 / surface.slope(0.6)};
+  const std::vector<Segment> segments{segment};
+  const std::vector<Segment::TangentFrame> frames{frame};
+  const SegmentGrid grid(segments, frames, surface);
+  CHECK(segment.contains(frame, point, false));
+  CHECK(grid.find(segments, frames, point) == segment.id);
+
+  Segment unperturbed = segment;
+  unperturbed.id = 3;
+  unperturbed.figure_error_m[0] = 0.0;
+  const std::vector<Segment> overlapping{segment, unperturbed};
+  const std::vector<Segment::TangentFrame> overlapping_frames{frame, frame};
+  const SegmentGrid overlapping_grid(overlapping, overlapping_frames, surface);
+  CHECK(overlapping_grid.find(overlapping, overlapping_frames, point) == unperturbed.id);
 }
 
 void slope_bound() {
@@ -944,6 +1105,8 @@ void facet_prefilter() {
       facet.shape = shape;
       facet.half_width = 0.5;
       facet.radius = radius;
+      facet.figure_error_m[0] = 2e-6;
+      facet.figure_error_m[3] = -1e-6;
       Facet checked = facet;
       checked.prepare();
       CHECK(checked.reach > 0.0 && (radius > 0.0 ? checked.sag > 0.0 : checked.sag == 0.0));
@@ -1349,6 +1512,7 @@ void all_tests() {
   tables();
   apertures();
   facets();
+  facet_figure_error_modes();
   facet_prefilter();
   facet_grid_offers_once();
   aspheres();
@@ -1358,6 +1522,7 @@ void all_tests() {
   slope_bound();
   single_root_shortcut();
   segment_grid();
+  figure_error_segment_grid_uses_actual_footprint();
   segment_verdicts();
   segments();
   obscurers();

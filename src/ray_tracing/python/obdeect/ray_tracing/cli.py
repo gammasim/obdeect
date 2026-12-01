@@ -155,8 +155,8 @@ def main(argv: list[str] | None = None, prog: str = "obdeect ray-tracing") -> in
         "--camera-window",
         choices=CAMERA_WINDOW_MODES,
         help="treatment of a camera window in the model (required if it has one): 'flat', the "
-        "flat-window approximation (not traced; camera_filter holds the window transmission), "
-        "or 'sphere' (the window is traced; camera_filter must be 'none')",
+        "window is not traced, or 'sphere' (refraction and delay are traced). In both modes, "
+        "traced windows apply transmission; camera_filter must be none",
     )
     c.add_argument("--output", type=Path, required=True)
     c.set_defaults(run=_compile)

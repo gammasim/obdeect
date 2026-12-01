@@ -245,6 +245,7 @@ class OpticalModel:
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
+        spectrum: tuple[np.ndarray, np.ndarray] | None = None,
         disk: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None,
         first_id: int = 0,
     ) -> dict[str, np.ndarray]:
@@ -260,10 +261,13 @@ class OpticalModel:
         Poisson distributed, so keeping each photon with the probability of
         its weight gives the photons crossing the disk; the sum of weights
         estimates their mean number. Start positions are the emitter, times
-        are emission times.
+        are emission times. Optional `spectrum` gives wavelength nodes [nm] and
+        relative densities, linearly interpolated; otherwise `wavelength_nm` is used.
         """
         source = self._emitter(position_m, intensity, axis, pulse, wavelength_nm, disk)
-        return source.sample(first_id, _emitter_count(source, emitted, seed, first_id), seed)
+        photons = source.sample(first_id, _emitter_count(source, emitted, seed, first_id), seed)
+        _apply_spectrum(photons, spectrum, first_id, seed)
+        return photons
 
     def trace_emitter(self, emitted: float, **options: Any) -> dict[str, np.ndarray]:
         """Make and trace the photons of a point emitter (see `trace_emitter_blocks`).
@@ -284,6 +288,7 @@ class OpticalModel:
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
+        spectrum: tuple[np.ndarray, np.ndarray] | None = None,
         disk: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None,
         first_id: int = 0,
         direct: bool = False,
@@ -304,6 +309,7 @@ class OpticalModel:
         count = _emitter_count(source, emitted, seed, first_id)
         for start in range(0, count, block_size) or [0]:
             photons = source.sample(first_id + start, min(block_size, count - start), seed)
+            _apply_spectrum(photons, spectrum, first_id + start, seed)
             traced = self.trace(photons, seed=seed, direct=direct, threads=threads)
             kept = (traced["status"] == DETECTED) & (traced["weight"] > 0.0)
             yield {name: traced[name][kept] for name in ("position_m", "direction", "time_ns")} | {
@@ -343,6 +349,7 @@ class OpticalModel:
         towards_source: tuple[float, float, float] = (0.0, 0.0, 1.0),
         distance_m: float = math.inf,
         wavelength_nm: float = 400.0,
+        spectrum: tuple[np.ndarray, np.ndarray] | None = None,
         first_id: int = 0,
     ) -> dict[str, np.ndarray]:
         """Sample photons from a star or a point source.
@@ -352,7 +359,8 @@ class OpticalModel:
         the telescope and photons moving up, see docs/ray-tracing/light-sources.md);
         `distance_m` is the source distance from the dish vertex, the centre of the
         sampled disk.
-        Times are zero for the wavefront at that point.
+        Times are zero for the wavefront at that point. Optional `spectrum` gives
+        wavelength nodes [nm] and relative densities, linearly interpolated.
         """
         sampling = self._document["sampling"]
         direction = np.asarray(towards_source, dtype=float)
@@ -362,17 +370,29 @@ class OpticalModel:
             # Photons moving up start on a plane below every optic, not on the plane above them.
             bottom = min((b for _, b in self.optics_bottoms(_UP)), default=0.0)
             start_z_m = bottom - _LOWER_START_MARGIN_M
-        return _core.sample_source(
+        else:
+            # A user supplied or compiled start plane can predate an optical pose. Move it
+            # above the placed mirrors and incoming obscurers so no generated photon starts
+            # inside an optic and silently misses its surface.
+            tops = [support for _, support in self.mirrors_support(_UP)]
+            if self._incoming_top is not None:
+                tops.append(self._incoming_top[0])
+            if tops:
+                start_z_m = max(start_z_m, max(tops) + _LOWER_START_MARGIN_M)
+        photons = _core.sample_source(
             direction,
             distance_m,
             sampling["disk_radius_m"],
             sampling["disk_z_m"],
             start_z_m,
             wavelength_nm,
+            self.propagation_group_index,
             first_id,
             count,
             seed,
         )
+        _apply_spectrum(photons, spectrum, first_id, seed)
+        return photons
 
     def trace(
         self,
@@ -786,3 +806,11 @@ def _emitter_count(source: _core.Emitter, emitted: float, seed: int, first_id: i
     Drawn by the core from the Philox key of (seed, first_id), like the other photon draws.
     """
     return source.candidate_count(float(emitted), first_id, seed)
+
+
+def _apply_spectrum(photons, spectrum, first_id, seed):
+    if spectrum is not None:
+        wavelength, density = (np.asarray(column, dtype=float) for column in spectrum)
+        photons["wavelength_nm"] = _core.sample_spectrum(
+            wavelength, density, first_id, len(photons["wavelength_nm"]), seed
+        )

@@ -1277,7 +1277,13 @@ void test_efficiency_status_rules() {
         efficiency_status_run(Frame::ground, {efficiency_status_of(constant, "pending")}, {}), {});
   }));
 
-  // A traced camera window: sim_telarray has no traced window, so it must be applied upstream.
+  // A traced camera window is already applied upstream.
+  CHECK(!throws_error([&] {
+    run_adapter(
+        efficiency_status_run(Frame::camera,
+                              {efficiency_status_of("camera_filter", "pending"), atmosphere}, {}),
+        camera);
+  }));
   CHECK(!throws_error([&] {
     run_adapter(
         efficiency_status_run(Frame::camera,
