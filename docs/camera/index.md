@@ -16,7 +16,8 @@ obdeect camera check model.json
 `obdeect camera run MODEL.json INPUT.pst --seed N [--telescope ID ...] [--nsb] --output OUT.npz`
 simulates each telescope event of a photon stream: detection, electronics, local trigger and the
 readout of a telescope that triggers on its own. The input is a photon stream in the camera frame
-(C, frame 3) with the columns `x y cx cy cz t w wavelength`; other frames are rejected. Each
+(C, frame 3; [](../stream/format.md#camera-frame-convention)) with the columns `x y cx cy cz t w
+wavelength`; other frames are rejected. Each
 telescope block of the stream is one event; `array_index` is the reuse index. `--telescope`
 selects telescope ids (repeatable), `--nsb` adds night-sky background from the model's
 `nsb_rate`. `--array-config ARRAY.json` applies the array trigger (see [array trigger](array-trigger.md)).

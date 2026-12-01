@@ -109,6 +109,15 @@ void bounds_single_mirror() {
   check_model(m, 0.45, 13);
 }
 
+void bounds_camera_transmission() {
+  auto m = single_facet(10.0, 0.5);
+  m.primary.reflectivity = angle_response(2.0);
+  m.camera_transmission = 0.8;
+  check_model(m, 0.45, 14);
+  m.telescope_transmission = TelescopeTransmission{0.9, 3.0, 0.02, 2.0, 1.5};
+  check_model(m, 0.45, 15);
+}
+
 void bounds_dual_mirror() {
   auto m = folded_paraboloid();
   m.primary.reflectivity = angle_response(5.0);
@@ -174,6 +183,7 @@ void bounds_cached_maxima() {
 void all_tests() {
   bounds_exact_and_errors();
   bounds_single_mirror();
+  bounds_camera_transmission();
   bounds_dual_mirror();
   bounds_cached_maxima();
 }

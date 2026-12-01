@@ -1177,7 +1177,10 @@ def test_run_efficiency_applied_camera_factor_is_rejected(tmp_path, model_file, 
         (_status(qe=QE_BOUND), "atmosphere"),
         (_status(atmosphere="pending", qe=QE_BOUND), "atmosphere is pending"),
         (_status(atmosphere="applied", mirror_reflectivity="pending"), "applied upstream"),
-        (_status(atmosphere="applied", camera_transmission="pending"), "applied upstream"),
+        (
+            _status(atmosphere="applied", camera_transmission=QE_BOUND),
+            "camera_transmission has an envelope",
+        ),
         (_status(atmosphere="applied", camera_filter=QE_BOUND), "no filter"),
         (_status(atmosphere="applied", atmosphere_extra="applied"), "unknown efficiency factor"),
         (_status(atmosphere="applied", wavelength=QE_BOUND), "applied upstream"),
@@ -1207,6 +1210,50 @@ def test_run_efficiency_upstream_applied_factors_are_accepted(tmp_path, model_fi
         ),
     )
     assert _photoelectrons(tmp_path, model_file, stream) == full
+
+
+@pytest.fixture
+def transmission_model_file(tmp_path, model):
+    """The model with a constant camera transmission of 0.5 (the factor the camera may apply)."""
+    path = tmp_path / "camera_transmission.json"
+    model = copy.deepcopy(model)
+    model["detection"]["camera_transmission"] = 0.5
+    path.write_text(json.dumps(model), encoding="utf-8")
+    return path
+
+
+def test_camera_transmission_applied_upstream_is_not_applied_again(
+    tmp_path, transmission_model_file, model_file
+):
+    # Ray tracing applied the factor (applied): the camera uses 1, so the counts equal those of a
+    # model without the factor, and the factor is not applied a second time.
+    plain = tmp_path / "plain.pst"
+    _write_efficiency_stream(plain)
+    full = _photoelectrons(tmp_path, model_file, plain)
+    applied = tmp_path / "applied.pst"
+    _write_efficiency_stream(
+        applied,
+        run_status=_status(atmosphere=ATMOSPHERE[1], camera_transmission="applied"),
+        telescope_status={2: _status(camera_transmission="applied")},
+    )
+    assert _photoelectrons(tmp_path, transmission_model_file, applied) == full
+
+
+def test_camera_transmission_pending_or_absent_is_applied_once(tmp_path, transmission_model_file):
+    # Direct injection: the factor 0.5 is applied by the camera once. Mean 30000 * 0.5 = 15000.
+    absent = tmp_path / "absent.pst"
+    _write_efficiency_stream(absent, run_status=_status(atmosphere=ATMOSPHERE[1]))
+    counts = _photoelectrons(tmp_path, transmission_model_file, absent)
+    pending = tmp_path / "pending.pst"
+    _write_efficiency_stream(
+        pending,
+        run_status=_status(atmosphere=ATMOSPHERE[1], camera_transmission="pending"),
+        telescope_status={1: _status(camera_transmission="pending")},
+    )
+    # Same keyed draws and the same probability: pending and absent give identical counts.
+    assert _photoelectrons(tmp_path, transmission_model_file, pending) == counts
+    for count in counts.values():
+        assert abs(count - 15000) < 5 * math.sqrt(100000 * 0.15 * 0.85)
 
 
 def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, capsys):

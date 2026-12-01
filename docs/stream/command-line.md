@@ -43,7 +43,8 @@ Telescopes not listed are ground-frame (sim_telarray `Bypass_Optics=0`). Listed 
 camera-frame photons are converted to the bypass convention; the mode of the run is set with
 `--bypass-optics` (see below). `obdeect stream to-simtel` reports the mode for each telescope. Camera-frame
 photons without a `zem` column (e.g. from `obdeect sources run led`) get `zem` = observation level
-plus `z`.
+plus `z`. Photons that carry a `zem` column (e.g. a dish flasher with `--emission-altitude`) keep it,
+in the camera and the telescope frame.
 
 ## Bypass_Optics mode
 
@@ -119,7 +120,9 @@ Ground- and telescope-frame photons must move downwards (`cz` < 0, or no `cz` co
 sim_telarray does not store the sign of `cz`, and the bunch format has no sign either. An upward
 or horizontal photon in these frames is an error, never written as a downward one. Camera-frame
 photons are already at the camera entrance, where sim_telarray uses only `cx` and `cy`; the sign
-of `cz` depends on the side the camera faces and is not checked.
+of `cz` depends on the side the camera faces and is not checked. For a dual-mirror telescope (camera
+map mirror class 2) `to-simtel` first undoes the 180 deg rotation about x of the ray-traced camera
+frame (y and cy change sign), so the sim_telarray input is the same as before that frame was used.
 
 ```console
 $ cat cam.txt
@@ -211,6 +214,11 @@ missing, but sim_telarray does not apply it in this frame; apply it upstream (st
 pass --allow-pending-atmosphere if sim_telarray is meant to apply it
 ```
 
+Use `--unity-factor camera_transmission` for photons that
+`obdeect ray-tracing` traced with a camera transmission. The trace applied it (state `applied`), so
+sim_telarray must not apply it again: the command prints `-C camera_transmission=1`, which the
+sim_telarray run needs. The simtools chain sets it. Without the option such a stream is refused.
+
 Use `--allow-pending-atmosphere` only when sim_telarray is meant to apply the atmosphere in that
 frame; it accepts an atmosphere that is missing or pending. Use `--allow-pending FACTOR` (repeatable)
 only when the factor is applied elsewhere in the chain,
@@ -223,6 +231,6 @@ $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --allow-pendin
 $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --scaled-factor qe run.pst > sim.simtel
 ```
 
-In Python: `allow_pending=[...]`, `allow_pending_atmosphere=True` and `scaled_factors=[...]` of
+In Python: `allow_pending=[...]`, `allow_pending_atmosphere=True`, `scaled_factors=[...]` and `unity_factors=[...]` of
 `obdeect.stream.stream_to_simtel`.
 The factors that sim_telarray applies in each frame are listed in [](efficiency-status.md).

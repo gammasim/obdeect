@@ -121,7 +121,8 @@ struct DetectionCounts {
 }
 
 // Detection probability of one photon of wavelength (nm) arriving at pixel i: qe(lambda) *
-// qe_scale[i] * filter(angle, lambda) * light_guide(theta_normal) * collection_efficiency, where
+// qe_scale[i] * filter(angle, lambda) * light_guide(theta_normal) * collection_efficiency *
+// camera_transmission, where
 // the filter angle is theta_normal (pixel_normal) or theta_axis (camera_axis; see
 // camera_filter_angle_axis). theta_normal is the angle between the direction and the pixel normal
 // (rad). An empty filter or light guide gives factor 1. Outside the tabulated ranges the curves are
@@ -136,7 +137,7 @@ struct DetectionCounts {
     throw std::out_of_range("obdeect::camera: pixel index out of range");
   }
   double p = m.detection.quantum_efficiency.at(wavelength_nm) * m.pixels.qe_scale[pixel] *
-             m.detection.collection_efficiency;
+             m.detection.collection_efficiency * m.detection.camera_transmission;
   if (!m.detection.quantum_efficiency_bound.x.empty()) {
     p /= bound_at(m.detection.quantum_efficiency_bound, wavelength_nm, "quantum efficiency");
   }

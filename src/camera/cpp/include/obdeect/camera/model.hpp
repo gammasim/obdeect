@@ -77,6 +77,11 @@ struct Detection {
   Curve light_guide;
   // Wavelength-independent collection efficiency (0..1), applied once.
   double collection_efficiency{1.0};
+  // Constant camera transmission (0, 1], applied to photons
+  // that the camera detects. The camera applies it only when the efficiency status says
+  // camera_transmission is pending or absent; when it is applied upstream (ray tracing), the
+  // runner sets this to 1 for that camera (docs/camera/model.md). NSB rates do not include it.
+  double camera_transmission{1.0};
   // Efficiency bounds f_env(lambda) (nm) of the QE table and of the filter, set per run from the
   // efficiency status when the stream carries these factors as `envelope` (not part of the model
   // file). The factor is then applied divided by its bound. Empty: no bound, the factor in full.
@@ -337,6 +342,9 @@ inline void CameraModel::validate() const {
   }
   if (!(detection.collection_efficiency >= 0.0 && detection.collection_efficiency <= 1.0)) {
     fail("detection.collection_efficiency must be in [0, 1]");
+  }
+  if (!(detection.camera_transmission > 0.0 && detection.camera_transmission <= 1.0)) {
+    fail("detection.camera_transmission must be in (0, 1]");
   }
   spe.amplitude_pdf.validate("spe.amplitude_pdf");
   if (!spe.amplitude_pdf_nsb.x.empty()) {

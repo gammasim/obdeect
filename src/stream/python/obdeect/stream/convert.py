@@ -71,6 +71,7 @@ def stream_to_simtel(
     scaled_factors: Iterable[str] = (),
     allow_pending_atmosphere: bool = False,
     bypass_optics: int | None = None,
+    unity_factors: Iterable[str] = (),
 ) -> None:
     """Convert a photon stream file to sim_telarray input (EventIO).
 
@@ -101,8 +102,18 @@ def stream_to_simtel(
     camera-map telescopes; modes 1 and 2 set them to zero. Any value other than None, 1, 2 or 3
     raises: ``TypeError`` for a non-integer (including bool, float and str), ``ValueError`` for
     an integer outside 1 to 3.
+
+    ``unity_factors`` names factors applied upstream whose sim_telarray setting is 1, so that
+    sim_telarray does not apply them again (only ``camera_transmission``; set
+    ``-C camera_transmission=1`` in sim_telarray). Such a factor must be ``applied`` in the
+    efficiency status of every camera-frame telescope; ``pending``, ``envelope`` or absent raises
+    ``RuntimeError``.
     """
-    for name, value in (("allow_pending", allow_pending), ("scaled_factors", scaled_factors)):
+    for name, value in (
+        ("allow_pending", allow_pending),
+        ("scaled_factors", scaled_factors),
+        ("unity_factors", unity_factors),
+    ):
         if isinstance(value, str):
             raise TypeError(f"{name} must be a sequence of factor names, not a string")
     pending = [str(name) for name in allow_pending]
@@ -114,6 +125,7 @@ def stream_to_simtel(
         _camera_entries(camera_map),
         pending,
         [str(name) for name in scaled_factors],
+        [str(name) for name in unity_factors],
         _bypass_optics_mode(bypass_optics),
     )
 

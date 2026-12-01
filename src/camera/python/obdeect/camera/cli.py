@@ -10,6 +10,7 @@ layout.
 """
 
 import argparse
+import copy
 import dataclasses
 import json
 import math
@@ -49,11 +50,13 @@ which overrides the run level per factor; docs/stream/efficiency-status.md) say 
 upstream modules applied. The camera applies qe and camera_filter itself: absent or pending, in
 full; envelope, divided by the bound of the record (the photon probability is factor / bound, so a
 probability above 1 or a wavelength outside the bound is an error); applied, rejected (the camera
-would apply the factor twice). The other factors of camera-frame photons (atmosphere,
-mirror_reflectivity, telescope_transmission, telescope_transmission_constant, wavelength,
-scattering, camera_transmission) must be applied when they are named, and atmosphere must be
-applied whenever the stream has an efficiency status. Other factor names are rejected. The camera
-writes no efficiency_status record: its output is not a stream.
+would apply the factor twice). camera_transmission (the model's constant
+detection.camera_transmission) is applied by the camera when it is absent or pending, and not
+when it is applied upstream (the ray tracing applied it); envelope is rejected. The other factors
+of camera-frame photons (atmosphere, mirror_reflectivity, telescope_transmission,
+telescope_transmission_constant, wavelength, scattering) must be applied when they are named, and
+atmosphere must be applied whenever the stream has an efficiency status. Other factor names are
+rejected. The camera writes no efficiency_status record: its output is not a stream.
 
 Channel variations: the run-level variations of the model (QE, gain, pedestal, threshold, ... and
 the pixel current limit) are realized for each telescope with realize_run. The key is --seed, the
@@ -212,11 +215,13 @@ def _status_entries(metadata) -> dict[str, dict]:
 # pending, the camera applies the factor in full; envelope, it applies the factor divided by its
 # bound; applied, it is rejected (the camera would apply the factor again).
 CAMERA_FACTORS = ("qe", "camera_filter")
+# The constant camera transmission: applied by the camera when absent or pending, not when applied
+# upstream (then the camera uses 1); an envelope is rejected.
+CAMERA_TRANSMISSION = "camera_transmission"
 # Factors of camera-frame photons that the camera does not apply: they must be applied upstream
 # (absent is accepted, except for atmosphere, see _envelopes).
 UPSTREAM_FACTORS = (
     "atmosphere",
-    "camera_transmission",
     "mirror_reflectivity",
     "scattering",
     "telescope_transmission",
@@ -282,6 +287,12 @@ def _envelopes(status: dict, telescope: int, wavelengths=None) -> dict:
                 )
             if state == "envelope":
                 envelopes[name] = _bound(where, name, entry, wavelengths)
+        elif name == CAMERA_TRANSMISSION:
+            if state == "envelope":
+                raise ValueError(
+                    f"{where}: camera_transmission has an envelope; the camera does not divide "
+                    "its constant factor by an envelope (use applied or pending)"
+                )
         elif name in UPSTREAM_FACTORS:
             if state != "applied":
                 raise ValueError(
@@ -291,9 +302,15 @@ def _envelopes(status: dict, telescope: int, wavelengths=None) -> dict:
         else:
             raise ValueError(
                 f"{where}: unknown efficiency factor '{name}' (the camera accepts "
-                f"{', '.join(CAMERA_FACTORS + UPSTREAM_FACTORS)})"
+                f"{', '.join(CAMERA_FACTORS + (CAMERA_TRANSMISSION,) + UPSTREAM_FACTORS)})"
             )
     return envelopes
+
+
+def _upstream_camera_transmission(status: dict) -> bool:
+    """True if the efficiency status says camera_transmission is applied upstream (the camera then
+    uses 1 for it). Absent or pending: the camera applies the model's constant."""
+    return status.get(CAMERA_TRANSMISSION, {}).get("state") == "applied"
 
 
 def _envelope_key(envelopes: dict) -> tuple:
@@ -474,10 +491,16 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         np.savez_compressed(file, **arrays)
 
 
-def _compiled_camera(model, args, run, telescope, zenith=None, envelopes=None):
+def _compiled_camera(
+    model, args, run, telescope, zenith=None, envelopes=None, upstream_transmission=False
+):
     """Compile the camera of one telescope: realized with the stream's run (see RUN_EPILOG). The
     NSB scale is --nsb-scale, or the auto-scale at the zenith (--zenith-deg, else ``zenith``, rad).
-    ``envelopes`` are the efficiency bounds of the camera factors (see ``_envelopes``)."""
+    ``envelopes`` are the efficiency bounds of the camera factors (see ``_envelopes``).
+    ``upstream_transmission``: camera_transmission is applied upstream, so the camera uses 1."""
+    if upstream_transmission:
+        model = copy.deepcopy(model)
+        model["detection"][CAMERA_TRANSMISSION] = 1.0
     if args.zenith_deg is not None:
         zenith = math.radians(args.zenith_deg)
     if args.nsb_scale is not None:
@@ -531,10 +554,11 @@ def _simulate_stream(args, model, explicit, info):
         telescope = block["telescope"]
         first_index, arrays = _photon_arrays(telescope, block["photons"])
         envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
-        camera_key = (telescope, _envelope_key(envelopes))
+        upstream = _upstream_camera_transmission(block["status"])
+        camera_key = (telescope, _envelope_key(envelopes), upstream)
         if camera_key not in cameras:
             cameras[camera_key] = _compiled_camera(
-                model, args, info["run"], telescope, zenith, envelopes
+                model, args, info["run"], telescope, zenith, envelopes, upstream
             )
         results.append(
             simulate.simulate_telescope(
@@ -563,10 +587,11 @@ def _simulate_pedestals(args, model, info, pointing, cameras):
     empty = {name: np.zeros(0, dtype=np.float32) for name in simulate.REQUIRED_PHOTON_COLUMNS}
     for telescope in sorted(set(args.telescope)):
         envelopes = _envelopes(info["run_status"], telescope)
-        camera_key = (telescope, _envelope_key(envelopes))
+        upstream = _upstream_camera_transmission(info["run_status"])
+        camera_key = (telescope, _envelope_key(envelopes), upstream)
         if camera_key not in cameras:
             cameras[camera_key] = _compiled_camera(
-                model, args, info["run"], telescope, zenith, envelopes
+                model, args, info["run"], telescope, zenith, envelopes, upstream
             )
         for number in range(args.pedestal_events):
             result = simulate.simulate_telescope(

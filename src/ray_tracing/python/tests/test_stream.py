@@ -20,6 +20,7 @@ from obdeect.ray_tracing.stream import (
     trace_stream,
 )
 from telescopes import dual, segmented
+from telescopes import record as telescope_record
 
 FOCAL_LENGTH_M = 8.0  # focal length of segmented()
 RUN = {"run_number": 7, "wavelength_min_nm": 300.0, "wavelength_max_nm": 600.0}
@@ -172,6 +173,21 @@ def test_on_axis_beam_focuses_at_the_centre(model, tmp_path, obdeect_stream):
     spot = containment(columns["x"], columns["y"], fraction=0.8)
     assert spot["radius_m"] < 1e-3
     # Reflected photons travel from the dish up towards the camera: +z in the telescope frame.
+    assert np.all(columns["cz"] > 0.0)
+    assert np.allclose(columns["cx"] ** 2 + columns["cy"] ** 2 + columns["cz"] ** 2, 1.0, atol=1e-5)
+
+
+def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_stream):
+    # The camera frame of a dual mirror is the telescope frame rotated by 180 deg about x (the
+    # focal surface lies below the secondary); reflected photons still reach it with cz > 0.
+    counts, columns, _ = focus(
+        dual_model,
+        tmp_path,
+        obdeect_stream,
+        beam(4000, (0.0, 0.0), radius_m=2.0),
+        pointing=(0.0, 0.0),
+    )
+    assert counts["photons_out"] > 0
     assert np.all(columns["cz"] > 0.0)
     assert np.allclose(columns["cx"] ** 2 + columns["cy"] ** 2 + columns["cz"] ** 2, 1.0, atol=1e-5)
 
@@ -402,6 +418,66 @@ def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obd
     assert np.all(flat_out["w"] <= 0.5 + 1e-6)
     # Unbiased: the weight sum matches the full application (roulette) within statistics.
     assert float(flat_out["w"].sum()) == pytest.approx(0.5 * plain["w"].sum(), rel=0.05)
+
+
+def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
+    tmp_path, obdeect_stream
+):
+    records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
+    camera = OpticalModel.from_records(
+        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
+    )
+    plain_records, plain_files = segmented()
+    plain = OpticalModel.from_records(
+        plain_records, plain_files.__getitem__, configuration_seed=1, propagation_group_index=1.0
+    )
+    photons = beam(3000, (0.0, 0.0))
+    _, base, _ = focus(plain, tmp_path, obdeect_stream, photons, pointing=(0, 0), name="plain")
+    _, scaled, output = focus(
+        camera, tmp_path, obdeect_stream, photons, pointing=(0, 0), name="camera"
+    )
+    assert scaled["w"].sum() == pytest.approx(0.8 * base["w"].sum(), rel=0.05)
+    status = [
+        r["metadata"]
+        for r in read_records(output, obdeect_stream)
+        if r["type"] == "efficiency_status"
+    ]
+    own = [m for m in status if "camera_transmission.state" in m][-1]
+    assert own["camera_transmission.state"] == "applied"
+    assert own["camera_transmission.value"] == pytest.approx(0.8)
+    assert "camera_transmission" in own["factors"].split(",")
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ({"camera_transmission.state": "applied"}, "already applied"),
+        (
+            {
+                "camera_transmission.state": "envelope",
+                "camera_transmission.wavelength_nm": np.array([300.0, 600.0]),
+                "camera_transmission.value": np.array([0.9, 0.9]),
+            },
+            "not as an envelope",
+        ),
+    ],
+)
+def test_camera_transmission_input_status_must_be_pending(tmp_path, obdeect_stream, state, message):
+    records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
+    camera = OpticalModel.from_records(
+        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
+    )
+    status = {"factors": "camera_transmission", **state}
+    with pytest.raises(ModelError, match=message):
+        focus(
+            camera,
+            tmp_path,
+            obdeect_stream,
+            beam(10, (0, 0)),
+            pointing=(0, 0),
+            name="status",
+            run_efficiency_statuses=[status],
+        )
 
 
 def test_efficiency_status_applied_is_rejected(model, tmp_path, obdeect_stream):

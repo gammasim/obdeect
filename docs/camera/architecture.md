@@ -35,7 +35,10 @@ standard library.
    photons were thinned by the bound f_env(λ), so the camera applies the factor divided by the bound
    (QE / f_env, filter / f_env). The bound is a per-event table of `CameraModel.detection`, not part
    of the model file. A probability above 1, or a wavelength outside the bound, is an error. Applied
-   is rejected, since the camera would apply the factor again.
+   is rejected, since the camera would apply the factor again. The constant camera transmission
+   (`detection.camera_transmission`) follows the same rule for `applied` and `pending`/absent: the
+   camera uses the model value for pending or absent and 1 when it is applied upstream; an envelope
+   is an error (see [efficiency status](../stream/efficiency-status.md#camera-transmission)).
 2. Photoelectron counts: a row with integer weight n ≤ 2048 is a bunch of n photons with one
    Bernoulli trial each (binomial). Other weights (efficiency-corrected) draw Poisson(w p). Compared
    with an unthinned control (`test_statistics.cpp`), unit photons and bunches reproduce the

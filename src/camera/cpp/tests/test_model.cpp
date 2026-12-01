@@ -44,6 +44,13 @@ int main() {
     CHECK(throws_with(
         [] {
           auto m = camera_fixtures::hex7();
+          m.detection.camera_transmission = 1.5;
+          m.validate();
+        },
+        "camera_transmission"));
+    CHECK(throws_with(
+        [] {
+          auto m = camera_fixtures::hex7();
           m.trigger.groups[0].pixels.push_back(99);
           m.trigger.groups[0].required.push_back(0);
           m.validate();

@@ -3,7 +3,13 @@
 Pixels come from a camera definition file: ``Pixel <id> <type> <x> <y>`` lines with positions in
 cm (the file's own unit), and ``Trigger`` lines naming groups of pixels. Pixel lists look like
 ``1 +2 3 [4,5]``: ``+`` marks a required pixel, ``[..]`` lists pre-summed slave pixels, ``%``
-starts a comment. Each lit pixel is one point emission, parallel along -z, into the camera plane.
+starts a comment. Each lit pixel is one point emission, parallel along +z (towards the camera
+plane, cz > 0), at the pixel position in the plane z = 0.
+
+``--mirror-class`` is the mirror class of the telescope the camera belongs to. Class 1 (single
+mirror): the camera-file frame is the camera frame. Class 2 (dual mirror): the camera frame is the
+camera-file frame rotated by 180 deg about x (y -> -y, cz -> -cz), so a pixel at (x, y) is emitted
+from (x, -y, 0) along -z (docs/stream/format.md, camera-frame convention).
 """
 
 import argparse
@@ -56,6 +62,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--slaves", action="store_true", help="also fire the pre-summed slave pixels"
+    )
+    parser.add_argument(
+        "--mirror-class",
+        type=int,
+        required=True,
+        choices=(1, 2),
+        help="mirror class of the telescope: 1 single mirror, 2 dual mirror (camera frame "
+        "rotated 180 deg about x, see the module docstring)",
     )
     _common.add_run_arguments(parser)
     _common.add_profile_arguments(parser, angular=None)
@@ -205,18 +219,30 @@ def _combinations(items: list[_Item], nreq: int) -> list[list[_Item]]:
     return [[items[k] for k in pick] for pick in picks]
 
 
+def camera_point(x_cm: float, y_cm: float, mirror_class: int) -> tuple[list[float], list[float]]:
+    """Position [m] and direction of a pixel in the camera frame of its telescope.
+
+    Class 1: the camera-file frame. Class 2: the camera-file frame rotated 180 deg about x, so y
+    changes sign (docs/stream/format.md). In both, the light enters the camera along +z.
+    """
+    if mirror_class == 1:
+        return [x_cm / 100.0, y_cm / 100.0, 0.0], [0.0, 0.0, 1.0]
+    return [x_cm / 100.0, -y_cm / 100.0, 0.0], [0.0, 0.0, 1.0]
+
+
 def _event(args, items: list[_Item], pixels: dict, spectrum, pulse, repeat: int) -> dict:
     """One event firing the given pixels: a point emission per pixel (and per slave, if kept)."""
     emissions = []
     for item in items:
         for pixel_id in [item.id, *(item.slaves if args.slaves else [])]:
             x, y = pixels[pixel_id]
+            position, axis = camera_point(x, y, args.mirror_class)
             emissions.append(
                 _common.point_emission(
                     photons=args.photons,
                     bunch_size=args.bunch_size,
-                    position_m=[x / 100.0, y / 100.0, 0.0],
-                    axis=[0.0, 0.0, -1.0],
+                    position_m=position,
+                    axis=axis,
                     angular=_PARALLEL,
                     spectrum=spectrum,
                     pulse=pulse,

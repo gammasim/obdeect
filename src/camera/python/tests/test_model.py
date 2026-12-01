@@ -46,6 +46,16 @@ def test_ignored_settings_are_listed(model):
     assert camera_model.summary(model)["ignored_settings"] == ["gain_variation"]
 
 
+def test_applied_upstream_is_optional_and_checked(model):
+    model["provenance"]["applied_upstream"] = [
+        {"name": "camera_transmission", "applied_by": "ray_tracing", "value": 0.9}
+    ]
+    camera_model.check(model)
+    model["provenance"]["applied_upstream"][0]["extra"] = 1
+    with pytest.raises(camera_model.ModelError, match=r"applied_upstream\[0\]: unknown extra"):
+        camera_model.check(model)
+
+
 def test_digital_sum_needs_no_analog_pulse(model):
     model["trigger"]["kind"] = "digital_sum"
     del model["trigger"]["pulse_shape"]

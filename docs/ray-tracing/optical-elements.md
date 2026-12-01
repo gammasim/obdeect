@@ -26,8 +26,10 @@ design positions.
 ## Refracting elements
 
 Refracting elements, such as lenses and camera windows, are not traced. The optical path
-ends at the camera entrance; camera-window transmission belongs to the downstream camera
-simulation. Refraction in air is omitted. The model's `propagation_group_index` sets
+ends at the camera entrance. A constant camera transmission (`camera_transmission`, from the
+camera's parameter record) multiplies the weight of every photon after the optics; the
+angle-dependent window and filter response belongs to the downstream camera simulation.
+Refraction in air is omitted. The model's `propagation_group_index` sets
 photon flight times; it does not bend rays. See [Scope and limitations](limitations.md).
 
 ## Obscuring elements

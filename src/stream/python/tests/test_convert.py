@@ -283,6 +283,58 @@ def test_efficiency_status_rejected_in_camera_frame(tmp_path, efficiency_status)
         )
 
 
+def test_camera_transmission_applied_upstream_needs_unity_factor(tmp_path):
+    # Ray tracing applied camera_transmission: sim_telarray must be set to 1 (unity), or it would
+    # apply the factor again. With the option the stream converts; without it, it is refused.
+    stream = tmp_path / "light.pst"
+    simtel = tmp_path / "light.simtel"
+    applied = _with_atmosphere(_efficiency_status("camera_transmission", "applied"))
+    _write_light_source_stream(stream, telescope_efficiency_status=applied)
+    with pytest.raises(RuntimeError, match="camera_transmission"):
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1
+        )
+    obdeect_stream.stream_to_simtel(
+        stream,
+        simtel,
+        {2: (1, 0.0)},
+        bypass_optics=1,
+        unity_factors=["camera_transmission"],
+    )
+    assert simtel.stat().st_size > 0
+
+
+@pytest.mark.parametrize(
+    "efficiency_status",
+    [
+        _with_atmosphere(_efficiency_status("camera_transmission", "pending")),
+        _efficiency_status("atmosphere", "applied"),
+    ],
+)
+def test_unity_factor_requires_applied_state(tmp_path, efficiency_status):
+    # sim_telarray is set to camera_transmission = 1: a pending or absent factor would not be
+    # applied at all, so the conversion is refused.
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream, telescope_efficiency_status=efficiency_status)
+    with pytest.raises(RuntimeError, match="camera_transmission"):
+        obdeect_stream.stream_to_simtel(
+            stream,
+            tmp_path / "bad.simtel",
+            {2: (1, 0.0)},
+            bypass_optics=1,
+            unity_factors=["camera_transmission"],
+        )
+
+
+def test_unity_factor_accepts_only_camera_transmission(tmp_path):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    with pytest.raises(ValueError, match="camera_transmission"):
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "bad.simtel", {2: (1, 0.0)}, bypass_optics=1, unity_factors=["qe"]
+        )
+
+
 def test_efficiency_status_pending_accepted_with_allow_pending(tmp_path):
     stream = tmp_path / "light.pst"
     simtel = tmp_path / "light.simtel"

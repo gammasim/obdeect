@@ -16,6 +16,7 @@ x, y are the pixel centres on that surface (telescope axes), and pixel z is the 
 the sensitive surface from the focal surface (0 when the pixels sit on it). The camera adds the
 flight time z / (cz c) of that offset and looks pixels up by x, y. Pixel normals point along the travel direction of the detected light, as
 photon directions in the C frame (`cz > 0` towards the camera), so `cos(incidence) = d · n`.
+The C-frame convention is in [](../stream/format.md#camera-frame-convention).
 
 Pixel shapes: `size` is the flat-to-flat width of a hexagon, the side of a square and the
 diameter of a circle. At `pixel_rotation = 0` a hexagon has two vertices on the x axis and a
@@ -53,6 +54,12 @@ detection
                         camera axis, for a camera filter). Needs a filter table.
   light_guide           optional curve {x: rad (incidence), y: 1}
   collection_efficiency 0..1
+  camera_transmission   optional, (0, 1], default 1: constant factor of the detected photons. The
+                        camera applies it to camera-frame photons whose efficiency status says
+                        `camera_transmission` is pending or absent, and not when it is `applied`
+                        (the ray tracing applied it). It is not applied to the night-sky rate.
+                        Its efficiency status `envelope` is an error. See
+                        [efficiency status](../stream/efficiency-status.md#camera-transmission).
 spe
   amplitude_pdf   curve over amplitude in units of the mean single-photoelectron amplitude.
                   Negative values that are negligible (|y| <= 1e-9 of the peak, e.g. the -1e-64
@@ -165,6 +172,9 @@ provenance
                   {source, ref, value} for values taken from defaults or constants
   ignored         optional list of {name, value}: active simulation-model settings that the
                   schema cannot represent and that the exporter dropped on explicit request
+  applied_upstream  optional list of {name, applied_by, value}: factors of camera-frame photons
+                  that an upstream module applies, not the camera. The exporter (simtools) writes
+                  none; the constant camera transmission is detection.camera_transmission.
 optics            optional; absent = not given. The EventIO camera settings need a focal length:
                   from here, or from the caller (`--focal-length`), which must then agree.
   focal_length            m, nominal focal length

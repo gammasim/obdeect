@@ -283,6 +283,9 @@ struct TraceOptions {
   const double receiving = dual ? -1.0 : 1.0;
   if (!direct && apply_responses && model.telescope_transmission)
     out.weight *= model.telescope_transmission->at(ray.direction);
+  // The camera transmission acts on every photon that reaches the focal surface, direct ones too.
+  if (apply_responses && model.camera_transmission)
+    out.weight *= *model.camera_transmission;
 
   Leg leg = direct ? final_leg : Leg::incoming;
   // The mirror that reflected the ray last (its surface holds the ray's origin).

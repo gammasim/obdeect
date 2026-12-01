@@ -218,6 +218,10 @@ CameraModel to_model(nb::handle h) {
   if (det.has_value("light_guide"))
     m.detection.light_guide = det.curve("light_guide");
   m.detection.collection_efficiency = det.real("collection_efficiency");
+  // Optional constant camera transmission (absent = 1); the efficiency status decides whether the
+  // camera applies it (see the Python camera CLI).
+  if (det.has_value("camera_transmission"))
+    m.detection.camera_transmission = det.real("camera_transmission");
 
   const Section spe = top.section("spe");
   m.spe.amplitude_pdf = spe.curve("amplitude_pdf");

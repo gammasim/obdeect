@@ -53,8 +53,9 @@ _DETECTION = {
     "filter_angle",
     "light_guide",
     "collection_efficiency",
+    "camera_transmission",
 }
-_DETECTION_OPTIONAL = {"filter", "filter_angle", "light_guide"}
+_DETECTION_OPTIONAL = {"filter", "filter_angle", "light_guide", "camera_transmission"}
 FILTER_ANGLES = ("pixel_normal", "camera_axis")
 _SPE = {"amplitude_pdf", "time_jitter", "amplitude_pdf_nsb"}
 _SPE_OPTIONAL = frozenset({"amplitude_pdf_nsb"})
@@ -159,8 +160,8 @@ _VARIATIONS_OPTIONAL = frozenset({
 })
 _VOLTAGE = {"transit_time", "transit_time_first_dynode", "first_dynode_fraction", "gain_index"}
 _VARIATIONS_LISTS = ("sensitivity_relative_sigma", "pedestal_sigma", "pedestal_event_sigma")
-_PROVENANCE = {"model_version", "telescope", "parameters", "ignored"}
-_PROVENANCE_OPTIONAL = {"ignored"}
+_PROVENANCE = {"model_version", "telescope", "parameters", "ignored", "applied_upstream"}
+_PROVENANCE_OPTIONAL = {"ignored", "applied_upstream"}
 PIXEL_SHAPES = ("circle", "hexagon", "square")
 TRIGGER_KINDS = ("analog_sum", "majority", "digital_sum")
 
@@ -261,6 +262,8 @@ def check(model: dict) -> dict:
     for i, group in enumerate(trigger["groups"]):
         _keys(group, f"model.trigger.groups[{i}]", _GROUP | _GROUP_OPTIONAL, _GROUP_OPTIONAL)
     _keys(model["provenance"], "model.provenance", _PROVENANCE, frozenset(_PROVENANCE_OPTIONAL))
+    for i, entry in enumerate(model["provenance"].get("applied_upstream", [])):
+        _keys(entry, f"model.provenance.applied_upstream[{i}]", {"name", "applied_by", "value"})
     if model.get("variations") is not None:
         _variations(model["variations"])
     if model.get("optics") is not None:

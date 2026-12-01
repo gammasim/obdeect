@@ -389,6 +389,8 @@ Run run_of(nb::handle h) {
   run.observation_level_m = r.real("observation_level_m");
   run.atmosphere_id = r.integer("atmosphere_id");
   run.frame = frame_of(r.text("frame"), r.where("frame"));
+  if (r.has_value("emission_altitude_m"))
+    run.emission_altitude_m = r.real("emission_altitude_m");
   run.metadata = metadata_of(r, "metadata");
   top.each("telescopes", [&](const Section &t) {
     Telescope tel;

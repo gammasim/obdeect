@@ -158,6 +158,10 @@ def compile_model(
         else:
             transmission = _telescope_transmission(p, dual=mirror_class == 2)
     optics["telescope_transmission"] = transmission
+    camera = _camera_transmission(p)
+    if camera is not None:
+        optics["camera_transmission"] = camera
+        notes.append("camera_transmission is applied by the trace (efficiency status applied)")
     if not propagation_group_index >= 1.0:
         raise ModelError("propagation group index must be >= 1")
     optics["propagation_group_index"] = propagation_group_index
@@ -636,6 +640,19 @@ def _scatter(p: _Parameters, mirror: dict[str, Any], *, surface_slopes: bool) ->
         "sigma2_rad": math.radians(second),
         "method": "surface_slopes" if surface_slopes else "outgoing_angles",
     }
+
+
+def _camera_transmission(p: _Parameters) -> float | None:
+    """Constant camera transmission (sim_telarray camera_transmission) applied by the trace, or
+    None when it is absent or 1. A factor of 1 is not written: a stream that names it applied
+    would be refused by `obdeect stream to-simtel` in the frames where sim_telarray applies
+    the factor again, although the factor has no effect."""
+    if "camera_transmission" not in p:
+        return None
+    value = number(p.value("camera_transmission"), "camera_transmission")
+    if not 0 < value <= 1:
+        raise ModelError(f"camera_transmission {value:g} is outside (0, 1]")
+    return None if value == 1 else value
 
 
 def _telescope_transmission(p: _Parameters, *, dual: bool) -> dict[str, float]:

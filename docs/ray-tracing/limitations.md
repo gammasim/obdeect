@@ -23,8 +23,9 @@ A camera window is a transparent plate, flat or curved, in front of the pixels. 
 in it shifts each photon sideways, moves the focus backwards and delays the photon. A curved
 window also acts as a weak lens.
 
-The window and its transmission belong to the downstream camera simulation; window geometry
-and refraction are not traced.
+Window geometry and refraction are not traced. The constant camera transmission is applied by
+the trace (`camera_transmission`, see [](photon-stream.md#efficiency-status)); the wavelength
+and angle dependence of the window and filter belongs to the downstream camera simulation.
 
 **Size of the effects** for a flat plate of thickness t and refractive index n (PMMA n = 1.49
 as an example; take each camera window's thickness from the camera documentation):

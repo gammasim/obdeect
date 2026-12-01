@@ -448,6 +448,15 @@ int main() {
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.3 * (0.9 + (0.8 - 0.9) / 3.0), 1e-12);
     }
 
+    // Constant camera transmission: multiplies the probability (applied by the camera only when
+    // the efficiency status says pending or absent; the runner sets it to 1 when applied upstream).
+    {
+      CameraModel m = camera_fixtures::hex7();
+      const double plain = detection_probability(m, 0, 400.0, 0.0);
+      m.detection.camera_transmission = 0.5;
+      CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.5 * plain, 1e-12);
+    }
+
     // Efficiency bounds (stream envelope): QE and filter are applied divided by their bound at
     // the wavelength. A wavelength outside the bound throws; a probability above 1 is an error.
     {

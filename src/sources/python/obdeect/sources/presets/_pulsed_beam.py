@@ -1,6 +1,6 @@
 """Shared builder of the pulsed-laser presets (``lidar``, ``laser-beam``).
 
-Model: a pulsed laser at a position above the observation level points in any direction. Its
+Model: a pulsed laser at or above the observation level points in any direction. Its
 pulse is one point emission of primary photons, ``E lambda / (h c)`` photons with pulse energy
 ``E``, wavelength ``lambda`` and exact SI constants. The emission starts at the laser, or further
 along the beam: at ``--start-height`` for a non-horizontal beam, at ``--start-distance`` for a
@@ -23,6 +23,8 @@ Limits:
   ``--max-tilt`` (default 60 deg), measured from nadir for a downward beam (zenith > 90 deg) and
   from the zenith for an upward beam (zenith < 90 deg). ``--start-height`` must lie on the beam
   between the observation level and the laser.
+- A laser on the observation level (``z = 0``) must point upward: a downward or horizontal beam
+  would run into the ground. A laser below the observation level is an error.
 - A horizontal beam (zenith 90 deg): no tilt limit. The beam stays at the laser height; the start
   is ``--start-distance`` metres along the beam from the laser (default 0: at the laser). The
   primary photons are valid; the scattering chain above is plane-parallel and only for beams within
@@ -193,7 +195,7 @@ def _start_on_beam(position, beam, height) -> tuple[tuple[float, float, float], 
 def build(args: argparse.Namespace, position) -> dict:
     """Run description of one pulse: one point emission at the laser or further along the beam.
 
-    ``position`` is the laser position in the sky frame, z above the observation level.
+    ``position`` is the laser position in the sky frame, z above the observation level (z >= 0).
     """
     position = tuple(float(v) for v in position)
     energy = positive(args.pulse_energy, "pulse energy")
@@ -205,11 +207,21 @@ def build(args: argparse.Namespace, position) -> dict:
     max_tilt = non_negative(args.max_tilt, "max tilt")
     if max_tilt >= 90.0:
         raise ValueError(f"--max-tilt {max_tilt} deg must be < 90")
-    if position[2] <= 0.0:
-        raise ValueError(f"laser height {position[2]} m must be above the observation level")
+    if position[2] < 0.0:
+        raise ValueError(
+            f"laser height {position[2]} m is below the observation level: the laser must be at "
+            "or above it"
+        )
 
     beam = unit_vector(args.beam_zenith, args.beam_azimuth)
     horizontal = abs(beam[2]) <= 1e-12
+    if position[2] == 0.0 and not beam[2] > 0.0:
+        # On the observation level only an upward beam sends photons into the atmosphere.
+        kind = "horizontal" if horizontal else "downward"
+        raise ValueError(
+            "a laser at the observation level (height 0 m) needs an upward beam (zenith < 90 deg); "
+            f"this beam is {kind}"
+        )
     start, time_offset_ns = position, 0.0
     if horizontal:
         if args.start_height is not None:

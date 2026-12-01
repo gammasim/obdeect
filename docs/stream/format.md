@@ -168,4 +168,31 @@ Sphere rows are not plane rows: a consumer that reads G rows must check the run'
 converts downward sphere rows on the sphere to plane rows (docs/stream/command-line.md) and rejects
 the others; `obdeect stream to-grisu` rejects sphere runs.
 
+(camera-frame-convention)=
+### Camera frame (C) convention
+
+The camera frame is the telescope frame T at the focal surface: x and y are the telescope axes,
+z is the optical axis (up, towards the sky), and the camera plane is z = 0. The optics lie at
+z < 0; light enters the camera from there.
+
+- Positions: a camera-frame photon has x, y at its hit point on the camera plane and z = 0 (no
+  `z` column needed). A source in front of the camera (dish flasher, LED) sits at z < 0.
+- Directions: camera-frame photons travel towards the camera plane, cz > 0 (a native camera
+  rejects cz <= 0). Reflected photons from `obdeect ray-tracing` have cz > 0 in this frame
+  ([](../ray-tracing/photon-stream.md#output-frame-c)). For a dual mirror the focal surface lies
+  above the optics, so the camera frame of a dual mirror (mirror class 2) is the camera-definition
+  file frame rotated by 180 deg about x (y -> -y, cy -> -cy, cz -> -cz). Every producer of
+  class-2 camera-frame data that starts from camera-file coordinates applies this rule (the
+  tracer, the camera-file pixel tables of simtools, source presets that take camera-file
+  positions); `obdeect stream to-simtel` applies the inverse for mode 2. Single mirror: no rotation.
+- Consistency: a photon emitted at (x_s, y_s, z_s), z_s < 0, with direction (cx, cy, cz) reaches
+  the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the path -z_s / cz. Sources
+  that move photons to the plane (`to_plane_z0`) apply this rule.
+- sim_telarray: `obdeect stream to-simtel` reads only x, y, cx and cy of camera-frame photons and
+  ignores cz (see [](command-line.md)). A change of the cz sign therefore changes no sim_telarray
+  input; a change of the (cx, cy) sign does, and the conversion applies it per telescope.
+
+Sources ([](../sources/presets.md#flasher)) and the camera ([](../camera/model.md)) follow this
+convention.
+
 The efficiency factors that modules apply are recorded in `efficiency_status` records: [](efficiency-status.md). Random numbers: [](random-numbers.md). Reading and writing from code: [](programming.md).

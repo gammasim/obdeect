@@ -18,6 +18,7 @@ void usage() {
   std::fprintf(stderr, "usage: obdeect stream to-simtel [--camera-map FILE] [--atmprof FILE] "
                        "[--bypass-optics 1|2|3] [--allow-pending FACTOR]... "
                        "[--allow-pending-atmosphere] [--scaled-factor FACTOR]... "
+                       "[--unity-factor camera_transmission]... "
                        "[-o FILE|-] [input|-]\n");
 }
 
@@ -47,6 +48,7 @@ int main(int argc, char **argv) {
     std::string atmprof_path;
     std::set<std::string> allow_pending;
     std::set<std::string> scaled;
+    std::set<std::string> unity;
     std::optional<int> bypass_optics;
     bool keep_telpos_height = false;
     bool have_input = false;
@@ -64,6 +66,8 @@ int main(int argc, char **argv) {
         allow_pending.insert("atmosphere");
       } else if (arg == "--scaled-factor") {
         scaled.insert(args.value(arg));
+      } else if (arg == "--unity-factor") {
+        unity.insert(args.value(arg));
       } else if (arg == "--bypass-optics") {
         const int mode = parse_bypass_optics(args.value(arg));
         if (bypass_optics && *bypass_optics != mode) {
@@ -103,6 +107,7 @@ int main(int argc, char **argv) {
     options.warnings = &std::cerr;
     options.allow_pending = std::move(allow_pending);
     options.scaled = std::move(scaled);
+    options.unity = std::move(unity);
     options.bypass_optics = bypass_optics;
     if (!camera_path.empty()) {
       std::ifstream map_file(camera_path);

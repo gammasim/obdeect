@@ -151,12 +151,13 @@ The sum over $j$ of $w_s$ is the expected scattered weight, unbiased for $N_s \t
 ### Upward primaries
 
 An upward primary (cz > 0) is scattered on its path from the emission altitude up to the highest
-altitude of the scattering table. As for downward primaries, a primary emitted at or below the
-observation level (z <= 0) is not scattered: a laser on the ground must start above it (for example
-at z = 1 m), and the path below that start point is not simulated. The boundaries are at equal slant depth from the emission, with the
-depth $\tau(h_0) - \tau(h)$ (the table's optical depth counts from the altitude to the top). The
-scattering point $P$ is at $s = (h_P - h_0)/|c_z|$ along the path. The time at $P$ is
-$t_{in} + s / c$, plus the air delay of the straight path from $h_0$ to $h_P$ with an air profile.
+altitude of the scattering table. A primary emitted below the observation level (z < 0) is not
+simulated. An upward primary at the observation level (z = 0, a laser on the ground pointing up) is
+scattered on its whole path; a downward primary there has no path and gives no photons. The
+boundaries are at equal slant depth from the emission, with the depth $\tau(h_0) - \tau(h)$ (the
+table's optical depth counts from the altitude to the top). The scattering point $P$ is at
+$s = (h_P - h_0)/|c_z|$ along the path. The time at $P$ is $t_{in} + s / c$, plus the air delay of
+the straight path from $h_0$ to $h_P$ with an air profile.
 The scattered light from a point below the telescope centre travels upwards to the sphere; this is
 the only way light from a source below the telescope reaches it.
 

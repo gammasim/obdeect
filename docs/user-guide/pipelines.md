@@ -40,11 +40,11 @@ $ zstd -dc run.corsika.zst \
 
 ## Dish flasher in front of the camera
 
-The dish flasher writes camera-frame photons (`--position` in the camera frame, pointing at the
-camera plane):
+The dish flasher writes camera-frame photons (`--position` in the camera frame, z < 0, pointing at
+the telescope and towards the camera plane; see [](../stream/format.md#camera-frame-convention)):
 
 ```console
-$ obdeect sources run flasher --type dish --position 0,0,1.6 --camera-radius 0.9 \
+$ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
     | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
     | sim_telarray -c <config> -C Bypass_Optics=1 -

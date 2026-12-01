@@ -337,6 +337,7 @@ _RUN = {
     "observation_level_m": (_any_num, REQUIRED),
     "atmosphere_id": (_int(), -1),
     "frame": (_choice(_FRAMES), "sky"),
+    "emission_altitude_m": (_any_num, ABSENT),
     "metadata": (_metadata, {}),
 }
 _TELESCOPE = {
