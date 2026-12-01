@@ -2,17 +2,17 @@
 
 ## Scope
 
-`obdeect` is one project with four components, released together under one version
+`obdeect` is one project with five components, released together under one version
 (tags `vX.Y.Z`). Each component is a portable C++20 core with a thin Python interface:
 
 - `src/stream`: photon-stream format, EventIO to and from CORSIKA and sim_telarray.
 - `src/propagation`: photon propagation through the atmosphere.
+- `src/shower`: simulation of Cherenkov light from gamma-ray air showers.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
 
-Air-shower generation, electronics, triggers and event writing are out of scope.
-Read the relevant code and tests first. Use the component pages under `docs/<component>/`
-for architecture and science changes.
+Read the relevant code and tests first. Use the component `docs/` for architecture
+and science changes.
 
 ## Layout
 
@@ -27,8 +27,8 @@ Per component `src/<c>/`:
 Documentation: the Sphinx sources of all components are the root `docs/` tree (one folder per
 component, plus `docs/user-guide/`); there are no per-component docs folders.
 
-Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.ray_tracing`.
-Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-ray-tracing`.
+Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.shower`, `.ray_tracing`.
+Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-ray-tracing`, `obdeect-shower`.
 `pip install obdeect` installs all. CLI: `obdeect <component> <command>`.
 Root `docs/changes/` is the Towncrier input for all components.
 

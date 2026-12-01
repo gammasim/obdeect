@@ -65,6 +65,7 @@ field = "dependencies"
 result = [
   "obdeect-propagation=={project[version]}",
   "obdeect-ray-tracing=={project[version]}",
+  "obdeect-shower=={project[version]}",
   "obdeect-sources=={project[version]}",
   "obdeect-stream=={project[version]}",
 ]

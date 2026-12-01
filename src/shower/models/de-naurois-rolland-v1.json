@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "energy_thresholds_mev": [10, 20, 40, 80, 150, 300, 600, 1000, 2000],
+  "angular_log10_u_min": -12,
+  "lateral_x_points": [
+    [-12, 0.0000335], [-11, 0.0000335], [-10, 0.000067], [-9, 0.0001005],
+    [-8, 0.0001675], [-7, 0.000335], [-6, 0.00067], [-5, 0.001675],
+    [-4, 0.00335], [-3, 0.0134], [-2, 0.1005], [-1, 0.67],
+    [0, 1.0], [0.5, 0.5], [1, 0.2], [2, 0.1952],
+    [3, 0.0732], [4, 0.02928], [5, 0.00976], [6, 0.00488],
+    [7, 0.001464], [8, 0.000488], [9, 0.0001464], [10, 0.0000488], [12, 0.00000488]
+  ],
+  "primary_energy_range_gev": [100, 3000],
+  "max_zenith_deg": 40,
+  "provenance": "Equations 1-18 and Fig. 8 from de Naurois & Rolland, arXiv:0907.2610v3 (7 Apr 2011). Figure 8 Xr histogram manually traced at plotted knots, with point densities approximated in log10(count) space over [-12, 12]. Negative-side densities are multiplied by 3.35 and positive-side densities by 4.88 in an attempted fit to the source's reported mean 0.02359 and RMS 1.021 using an incorrect second-moment calculation. The normalized piecewise-linear density actually has mean approximately 0.02359 and standard deviation 1.39371; it does not reproduce the reported RMS. Tails outside the visible plot are truncated. This artifact is a research prototype, not a calibrated production model."
+}

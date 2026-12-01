@@ -31,7 +31,7 @@ jobs:
       matrix:
         # Pull requests: one platform (the tests cover the others); releases: all.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-26.04"]') || fromJSON('["ubuntu-26.04", "ubuntu-26.04-arm", "macos-15"]') }}
-        component: [stream, propagation, sources, ray_tracing]
+        component: [stream, propagation, sources, ray_tracing, shower]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -81,13 +81,15 @@ jobs:
           python -m pip install --upgrade build
           # The shared CMake modules live at the repository root: each component sdist carries
           # a copy (shared-cmake/), as the stream sources are bundled below.
-          for component in stream propagation sources ray_tracing; do
+          for component in stream propagation sources ray_tracing shower; do
             cp -R cmake "src/${component}/shared-cmake"
           done
           python -m build --sdist --outdir dist src/stream
           # Bundle the stream sources so each component sdist builds in an isolated
           # environment, with exactly the stream version it is released with.
-          for component in propagation sources ray_tracing; do
+          mkdir -p src/shower/propagation-profile/obdeect/propagation
+          cp src/propagation/cpp/include/obdeect/propagation/profile.hpp src/shower/propagation-profile/obdeect/propagation/
+          for component in propagation sources ray_tracing shower; do
             mkdir "src/${component}/stream-src"
             cp -R src/stream/CMakeLists.txt src/stream/cmake src/stream/cpp "src/${component}/stream-src/"
             python -m build --sdist --outdir dist "src/${component}"
@@ -98,7 +100,7 @@ jobs:
         run: |
           python -m venv "${RUNNER_TEMP}/sdist-test"
           for sdist in dist/obdeect_propagation-*.tar.gz dist/obdeect_sources-*.tar.gz \
-                       dist/obdeect_ray_tracing-*.tar.gz; do
+                       dist/obdeect_ray_tracing-*.tar.gz dist/obdeect_shower-*.tar.gz; do
             # No obdeect-stream installed: the build must use the bundled sources.
             "${RUNNER_TEMP}/sdist-test/bin/pip" install --no-deps "${sdist}"
           done
@@ -119,7 +121,7 @@ jobs:
       # A misconfigured publisher must not cancel the uploads of the other projects.
       fail-fast: false
       matrix:
-        project: [obdeect-stream, obdeect-propagation, obdeect-sources, obdeect-ray-tracing]
+        project: [obdeect-stream, obdeect-propagation, obdeect-sources, obdeect-ray-tracing, obdeect-shower]
     runs-on: ubuntu-26.04
     environment: pypi-${{ matrix.project }}
     permissions:

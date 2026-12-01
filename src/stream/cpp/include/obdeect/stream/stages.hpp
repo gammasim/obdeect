@@ -14,6 +14,7 @@ inline constexpr std::uint32_t stage_programs =
     0x444C0002U; // obdeect sources: random choices of presets (not photons)
 inline constexpr std::uint32_t stage_ray_tracing =
     0x444C0003U; // obdeect ray tracing: reserved (see docs)
+inline constexpr std::uint32_t stage_shower = 0x444C0004U;
 inline constexpr std::uint32_t stage_atmosphere =
     0x444C5546U; // obdeect propagation: atmosphere ("DLUF")
 
@@ -33,8 +34,8 @@ template <std::size_t N> constexpr bool all_distinct(const std::array<std::uint3
 
 } // namespace detail
 
-inline constexpr std::array<std::uint32_t, 4> stage_ids{stage_sources, stage_programs,
-                                                        stage_ray_tracing, stage_atmosphere};
+inline constexpr std::array stage_ids{stage_sources, stage_programs, stage_ray_tracing,
+                                      stage_shower, stage_atmosphere};
 static_assert(detail::all_distinct(stage_ids), "obdeect stream: stage ids must be distinct");
 
 } // namespace obdeect::stream
