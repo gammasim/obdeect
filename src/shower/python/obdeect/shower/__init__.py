@@ -1,1 +1,1 @@
-"""Conditional-mean gamma-ray Cherenkov showers."""
+"""Simulation of Cherenkov light from gamma-ray air showers."""

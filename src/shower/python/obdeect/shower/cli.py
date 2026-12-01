@@ -1,4 +1,4 @@
-"""Command for writing conditional-mean gamma-ray shower streams."""
+"""Command for simulating Cherenkov light from gamma-ray air showers."""
 
 import argparse
 import sys
@@ -40,6 +40,6 @@ def run(argv: list[str]) -> int:
 
 group = Group(
     package="obdeect.shower",
-    help="generate conditional-mean gamma-ray shower light",
+    help="simulate Cherenkov light from gamma-ray air showers",
     commands={"run": Command("write a shower photon stream", function=run)},
 )

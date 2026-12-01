@@ -1,10 +1,11 @@
 # Gamma-ray showers
 
 `obdeect shower run` writes weighted Cherenkov photons in the sky frame at
-emission. It models conditional mean light from gamma-ray primaries in a
-flat atmosphere, using the particle distributions of
-[de Naurois and Rolland](https://arxiv.org/abs/0907.2610v3). Particle arrival
-delays, shower-to-shower fluctuations at fixed first-interaction depth,
+emission. It simulates Cherenkov light from gamma-ray air showers in a
+flat atmosphere, using the average particle distributions of
+[de Naurois and Rolland](https://arxiv.org/abs/0907.2610v3). The particle
+distributions depend on the first-interaction depth; the model does not simulate
+the remaining shower-to-shower fluctuations. Particle arrival delays,
 hadronic showers, and trigger efficiencies are outside this model.
 
 ## Run configuration

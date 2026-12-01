@@ -1,6 +1,6 @@
 #pragma once
 
-// Cherenkov emission and geometry sampling for the conditional-mean shower model.
+// Cherenkov emission and geometry sampling for the average shower model.
 // Depths are slant grammage [g/cm^2], lengths [m], times [ns], wavelengths [nm],
 // and photon weights are expected photon counts.
 

@@ -7,7 +7,7 @@
 
 - `src/stream`: photon-stream format, EventIO to and from CORSIKA and sim_telarray.
 - `src/propagation`: photon propagation through the atmosphere.
-- `src/shower`: conditional-mean gamma-ray Cherenkov shower generation.
+- `src/shower`: simulation of Cherenkov light from gamma-ray air showers.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
 

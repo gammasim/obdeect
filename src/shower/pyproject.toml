@@ -4,7 +4,7 @@ requires = [ "nanobind>=3.1", "scikit-build-core>=0.11", "setuptools-scm>=8" ]
 
 [project]
 name = "obdeect-shower"
-description = "Conditional-mean gamma-ray shower light for Cherenkov telescopes"
+description = "Fast simulation of Cherenkov light from gamma-ray air showers"
 readme = "README.md"
 license = "BSD-3-Clause"
 authors = [ { name = "obdeect contributors" } ]
