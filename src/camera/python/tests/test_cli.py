@@ -3,6 +3,7 @@
 import copy
 import json
 import math
+from threading import Event
 
 import numpy as np
 import obdeect.stream as obdeect_stream
@@ -557,7 +558,7 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
         np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"], atol=1e-7)
 
 
-def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0)):
+def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0), *, split=False):
     """Telescopes pointing at zenith (run keys; no wavefront offset between telescopes 1 and 2 at
     x = 0 and 100 m; None: no pointing in the run record). The shower direction of the events
     (0.3 rad, 1.0 rad) is not the telescope pointing. Event 1: telescopes 1 and 2 both trigger.
@@ -575,7 +576,11 @@ def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0)):
                 "telescope",
                 {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
             )
-            writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+            if split:
+                writer.write_photons(1, "camera", 0, _columns(1))
+                writer.write_photons(1, "camera", 1, _columns(3))
+            else:
+                writer.write_photons(1, "camera", 0, _columns(4))
             writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
             writer.write(
                 "telescope",
@@ -655,6 +660,74 @@ def test_run_array_decision_fields(tmp_path, model_file):
         np.testing.assert_array_equal(npz["readout_index"], [0, 1, -1, -1])
         assert npz["samples"].shape[0] == 2
         assert np.isnan(npz["readout_start"][2])
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_run_workers_and_chunking_preserve_array_output(tmp_path, model_file, workers):
+    serial = tmp_path / "serial.pst"
+    split = tmp_path / "split.pst"
+    _write_stereo_stream(serial)
+    _write_stereo_stream(split, split=True)
+    config = _write_config(tmp_path, _array_config())
+    simtel = tmp_path / "out.simtel"
+    extra = ("--eventio", str(simtel), "--focal-length", "28")
+    code, output = _run_with_array(tmp_path, model_file, serial, config, *extra)
+    assert code == 0
+    with np.load(output) as data:
+        expected = dict(data)
+    expected_eventio = simtel.read_bytes()
+    code, output = _run_with_array(
+        tmp_path, model_file, split, config, *extra, "--workers", str(workers)
+    )
+    assert code == 0
+    with np.load(output) as data:
+        assert data.files == list(expected)
+        for key, value in expected.items():
+            np.testing.assert_array_equal(data[key], value, err_msg=key)
+    assert simtel.read_bytes() == expected_eventio
+
+
+def test_run_workers_keep_stream_order_when_a_later_telescope_finishes_first(
+    tmp_path, model_file, monkeypatch
+):
+    stream = tmp_path / "stereo.pst"
+    _write_stereo_stream(stream)
+    config = _write_config(tmp_path, _array_config())
+    second_finished = Event()
+    original = simulate.simulate_telescope
+
+    def simulate_out_of_order(camera, photons, **options):
+        if options["event"] == 1 and options["telescope"] == 1:
+            assert second_finished.wait(timeout=10)
+        result = original(camera, photons, **options)
+        if options["event"] == 1 and options["telescope"] == 2:
+            second_finished.set()
+        return result
+
+    monkeypatch.setattr(simulate, "simulate_telescope", simulate_out_of_order)
+    code, output = _run_with_array(tmp_path, model_file, stream, config, "--workers", "2")
+    assert code == 0
+    with np.load(output) as data:
+        np.testing.assert_array_equal(data["event"], [1, 1, 2, 2])
+        np.testing.assert_array_equal(data["telescope"], [1, 2, 1, 2])
+        np.testing.assert_array_equal(data["array_readout"], [True, True, False, False])
+
+
+def test_run_rejects_nonpositive_worker_count(tmp_path, model_file, capsys):
+    assert (
+        cli.run([
+            str(model_file),
+            str(tmp_path / "unused.pst"),
+            "--seed",
+            "5",
+            "--workers",
+            "0",
+            "--output",
+            str(tmp_path / "out.npz"),
+        ])
+        == 1
+    )
+    assert "--workers must be at least 1" in capsys.readouterr().err
 
 
 def test_run_array_readout_follows_group_multiplicity(tmp_path, model_file):

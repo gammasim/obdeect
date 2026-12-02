@@ -24,6 +24,9 @@ enum class RecordType : std::uint16_t {
   stream_end = 15
 };
 
+// A C-frame telescope record with this key uses z relative to the focal vertex.
+inline constexpr const char *camera_focal_surface_group_index = "camera_focal_surface_group_index";
+
 enum class Frame : std::uint32_t { sky = 0, ground = 1, telescope = 2, camera = 3 };
 
 enum class Column : std::uint32_t {

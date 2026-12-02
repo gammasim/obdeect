@@ -180,7 +180,7 @@ def test_on_axis_beam_focuses_at_the_centre(model, tmp_path, obdeect_stream):
 def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_stream):
     # The camera frame of a dual mirror is the telescope frame rotated by 180 deg about x (the
     # focal surface lies below the secondary); reflected photons still reach it with cz > 0.
-    counts, columns, _ = focus(
+    counts, columns, path = focus(
         dual_model,
         tmp_path,
         obdeect_stream,
@@ -190,6 +190,17 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
     assert counts["photons_out"] > 0
     assert np.all(columns["cz"] > 0.0)
     assert np.allclose(columns["cx"] ** 2 + columns["cy"] ** 2 + columns["cz"] ** 2, 1.0, atol=1e-5)
+    tel = next(
+        r["metadata"] for r in read_records(path, obdeect_stream) if r["type"] == "telescope"
+    )
+    assert tel["camera_focal_surface_group_index"] == 1.0
+    asphere = dual_model.document["optics"]["focal_surface"]["asphere"]
+    radius2 = columns["x"].astype(float) ** 2 + columns["y"].astype(float) ** 2
+    sag = np.polynomial.polynomial.polyval(
+        radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
+    )
+    assert np.max(columns["z"]) > 0.0
+    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
 
 
 def test_off_axis_beam_shifts_by_f_tan_theta(model, tmp_path, obdeect_stream):
@@ -790,6 +801,38 @@ def window_model():
         propagation_group_index=1.0,
         camera_window="sphere",
     )
+
+
+def test_traced_window_compares_the_same_off_axis_rays(window_model):
+    records, files = window_records()
+    flat = OpticalModel.from_records(
+        records,
+        files.__getitem__,
+        configuration_seed=1,
+        propagation_group_index=1.0,
+        camera_window="flat",
+    )
+    photons = flat.star_photons(10_000, seed=3, towards_source=(0.02, 0.0, 1.0))
+    options = {
+        "seed": 3,
+        "threads": 1,
+        "detected_only": True,
+        "outputs": ("index", "position_m", "direction", "time_ns", "weight"),
+    }
+    before = flat.trace(photons, **options)
+    after = window_model.trace(photons, **options)
+
+    # The test beam misses the rim. The camera filter supplies transmission in both modes.
+    np.testing.assert_array_equal(before["index"], after["index"])
+    np.testing.assert_array_equal(before["weight"], after["weight"])
+    assert before["index"].size > 3000
+    shift = np.linalg.norm(after["position_m"][:, :2] - before["position_m"][:, :2], axis=1)
+    bend = np.linalg.norm(after["direction"] - before["direction"], axis=1)
+    delay = after["time_ns"] - before["time_ns"]
+    assert 0.0001 < shift.max() < 0.0006
+    assert 0.00001 < bend.max() < 0.0003
+    assert np.all((0.008 < delay) & (delay < 0.010))
+    np.testing.assert_array_equal(after["position_m"][:, 2], before["position_m"][:, 2])
 
 
 def test_traced_camera_window_leaves_transmission_in_camera_stage(

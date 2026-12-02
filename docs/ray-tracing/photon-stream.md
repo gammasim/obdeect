@@ -68,14 +68,17 @@ Do not pass the CORSIKA shower azimuth (EVTH PHIP); it is a different quantity.
 
 | Column | Unit | Meaning |
 | --- | --- | --- |
-| `x`, `y` | m | Position on the focal surface, telescope frame; z = 0 is implicit |
+| `x`, `y` | m | Position on the focal surface in the C frame |
+| `z` | m | For a curved dual-mirror focal surface, signed height relative to its vertex in the C frame |
 | `cx`, `cy`, `cz` | 1 | Direction; reflected photons have cz > 0 (towards the camera). Dual mirror: y, cy and cz are those of the telescope frame times -1 (the camera frame, rotated 180 deg about x) |
 | `t` | ns | Arrival time |
 | `w` | photons | Weight (1 per survivor, or the weight corrected for the efficiency bound) |
 | `wavelength` | nm | Wavelength |
 | `zem` | m a.s.l. | Only if the input has it |
 
-Axes follow the telescope frame of the [optical models](optical-models.md#frames-and-units).
+Axes follow the [C-frame convention](../stream/format.md#camera-frame-convention).
+For curved dual-mirror focal surfaces the telescope record carries
+`camera_focal_surface_group_index`, the air group index used for the traced flight time.
 Chunks hold at most 2^16 rows; `first_index` counts the output rows of each telescope and event.
 Random numbers: [](../stream/random-numbers.md).
 
