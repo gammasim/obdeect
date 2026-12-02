@@ -163,8 +163,8 @@ inline double distance(const ArrayTelescope &a, const ArrayTelescope &b) {
                    (a.z - b.z) * (a.z - b.z));
 }
 
-// Called after the time-window test, so there are at least multiplicity hits. A member whose
-// nearest expected telescope exceeds the threshold already passes the pairwise test below.
+// Called after the time-window test, so there are at least multiplicity hits. A member counts
+// when at least multiplicity - 1 other triggered hits are at least min_separation away.
 inline bool separation_ok(const ArrayTriggerConfig &config, const CoincidenceGroup &group,
                           const std::vector<std::size_t> &hits) {
   if (group.min_separation <= 0.0 || group.multiplicity <= 1 || group.hard_stereo) {
