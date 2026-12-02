@@ -237,10 +237,7 @@ inline void finish_sphere_rows(const Emission &e, const Run &run,
       row = start + unit * s;
       time += s / speed_of_light_m_per_ns;
     }
-    if (kept != i)
-      for (auto &column : chunk.columns)
-        if (!column.empty())
-          column[kept] = column[i];
+    chunk.copy_row(i, kept);
     x[kept] = static_cast<float>(row.x);
     y[kept] = static_cast<float>(row.y);
     z[kept] = static_cast<float>(row.z);
@@ -293,10 +290,7 @@ inline void finish_rows(const Emission &e, const Run &run, obdeect::stream::Phot
       time += path / speed_of_light_m_per_ns;
     }
     const double weight = static_cast<double>(w[i]) * e.bunch_size;
-    if (kept != i)
-      for (auto &column : chunk.columns)
-        if (!column.empty())
-          column[kept] = column[i];
+    chunk.copy_row(i, kept);
     x[kept] = xi;
     y[kept] = yi;
     z[kept] = zi;

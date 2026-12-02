@@ -33,15 +33,18 @@ The rules apply to the configured settings; `obdeect.camera.simulate.decide_arra
 
 - Central time of a telescope: its ADC time origin (0 for the event time frame of the stream) +
   local trigger time + `delay` + `(s . r) / c`, with `s` the unit vector towards the pointing and
-  `r` the position. The nominal delay is the delay of the pointing direction plus the telescope delay.
+  `r` the position. Coincidence uses times relative to a common ADC origin to preserve
+  nanosecond differences. The nominal delay is the delay of the pointing direction plus the
+  telescope delay.
 - A group is satisfied when at least `multiplicity` triggered members lie in one window
-  `[t, t + window)`. Hard stereo: a triggered telescope of a hard group is read
-  out only if it is mono, belongs to a non-hard group, or belongs to a satisfied hard group.
-- `min_separation`: only for non-hard groups
-  with multiplicity > 1. A member counts when its nearest expected telescope is farther than
-  `min_separation`, or when at least `multiplicity - 1` other members are at least
-  `min_separation` away. The group passes when at least `multiplicity - 1` members count. The
-  nearest distance is taken over the expected telescopes of the configuration.
+  `[t - 0.1 ns, t + window)`, anchored at a triggered member. The lower allowance matches
+  sim_telarray's rounding tolerance. The upper edge is strict.
+- Hard stereo reads out a triggered member of a hard group if the telescope is mono, belongs
+  to a non-hard group, or belongs to a satisfied hard group.
+- `min_separation` applies to non-hard groups with multiplicity > 1. Once the time-window
+  condition passes, count the triggered members that are at least `min_separation` from at
+  least `multiplicity - 1` other triggered members in the group. The separation condition passes
+  when at least `multiplicity - 1` members count.
 - Readout: when any group is satisfied, every triggered telescope is read out, except hard-stereo
   blocks. When no group is satisfied, triggered mono telescopes are read out alone (mono flags are
   not in the stream; no telescope is mono).
@@ -82,6 +85,4 @@ run simulated at 180 deg) is a different quantity and is never used.
 
 - Required trigger types (`type`), mono flags, and per-telescope pointing.
 - Telescope-wise array offsets (reuse) beyond the stream's array index.
-- The reference comparison of the array decision (not yet run for a stereo case).
-- Window test: the reference also accepts a 0.1 ns rounding tolerance below the first member; this
-  implementation uses the half-open window without tolerance.
+- Reference parity of the array decision for stereo configurations.

@@ -450,11 +450,9 @@ namespace {
 
 using Photons = nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-// Photon columns that simulate_telescope accepts; detection needs cx, cy, t, w and wavelength.
+// Every accepted column is required, including cz for the camera-frame direction.
 constexpr std::array<const char *, 8> kSimulationColumns{"x",  "y", "cx", "cy",
                                                          "cz", "t", "w",  "wavelength"};
-constexpr std::array<const char *, 7> kRequiredSimulationColumns{"x", "y", "cx",        "cy",
-                                                                 "t", "w", "wavelength"};
 
 bool in_list(const std::string &name, const auto &names) {
   return std::find(names.begin(), names.end(), name) != names.end();
@@ -498,7 +496,7 @@ PhotonColumns photon_columns(const nb::dict &photons) {
     }
     out.arrays.emplace_back(*column, array);
   }
-  for (const char *name : kRequiredSimulationColumns) {
+  for (const char *name : kSimulationColumns) {
     const bool present = std::any_of(out.arrays.begin(), out.arrays.end(), [&](const auto &item) {
       return std::string(obdeect::stream::column_name(item.first)) == name;
     });

@@ -144,6 +144,37 @@ void line_fixed_angle_no_target() {
   CHECK(std::abs(var - law.variance()) <= 4.0 * law.variance() * std::sqrt(2.0 / n));
 }
 
+void point_disc_preparation_preserves_seeded_photons() {
+  Source s;
+  s.photons = 256.0;
+  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  const auto &disc = std::get<DiscTarget>(s.target);
+  for (const double half_angle : {0.01, 0.08}) {
+    s.geometry = Point{
+        {0.0, 0.0, 100.0}, normalised({0.01, 0.0, -1.0}), FilledCone{1.0 - std::cos(half_angle)}};
+    const auto &point = std::get<Point>(s.geometry);
+    const Prepared prepared = prepare(s);
+    const auto region = disc_region(point, disc);
+    CHECK(region.disc_cone == (half_angle > 0.02));
+    CHECK(prepared.point_disc_region.disc_cone == region.disc_cone);
+    CHECK_NEAR(prepared.point_disc_region.u_cone, region.u_cone, 0.0);
+    const Basis cone_basis = orthonormal_basis(region.disc_cone ? region.axis : point.axis);
+
+    obdeect::stream::PhotonChunk chunk;
+    emit_prepared(s, prepared, 17, 3, 5, 0, 256, chunk);
+    for (std::uint64_t i = 0; i < 256; ++i) {
+      Photon reference{};
+      const Uniforms ud = philox_draw(17, 3, 5, i, Stream::direction);
+      detail::sample_point_disc(point, disc, region, cone_basis, intensity_maximum(point.angular),
+                                ud, 17, 3, 5, i, reference);
+      const auto row = static_cast<std::size_t>(i);
+      CHECK(chunk[Column::cx][row] == static_cast<float>(reference.direction.x));
+      CHECK(chunk[Column::cy][row] == static_cast<float>(reference.direction.y));
+      CHECK(chunk[Column::cz][row] == static_cast<float>(reference.direction.z));
+    }
+  }
+}
+
 void line_sphere_fixed_angle() {
   // Fixed-angle cone from a line that passes the sphere at the side: only candidates whose cone
   // hits the sphere are kept, each within R of the centre, with weight = arc fraction (half / pi)
@@ -451,6 +482,7 @@ void plane_wave_start_distance() {
 int main() {
   return run_checks([] {
     line_fixed_angle_no_target();
+    point_disc_preparation_preserves_seeded_photons();
     line_sphere_fixed_angle();
     line_sphere_isotropic();
     line_sphere_missed_by_fixed_angle_line();

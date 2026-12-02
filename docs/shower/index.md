@@ -8,6 +8,9 @@ distributions depend on the first-interaction depth; the model does not simulate
 the remaining shower-to-shower fluctuations. Particle arrival delays,
 hadronic showers, and trigger efficiencies are outside this model.
 
+Assess the model's suitability for image-shape and timing studies against an appropriate
+reference simulation.
+
 ## Run configuration
 
 Use a version 1 JSON file. Input artifact paths are relative to that file.
@@ -47,7 +50,9 @@ atmosphere and geometry in use. The refraction margin widens the proposal
 around the telescope sphere. The propagation stage applies the actual ray
 bending and sphere acceptance. The minimum axis cosine excludes electron
 tracks close to parallel with the shower front, where converting slant
-depth to track length becomes singular.
+depth to track length becomes singular. The native sampling test compares
+forward and targeted estimates of both the sphere yield and a late-arrival
+tail in straight-line vacuum geometry.
 
 Positions are in metres, with axes north, west, and up. The origin is the
 array centre at observation altitude. Telescope IDs start at one and occur

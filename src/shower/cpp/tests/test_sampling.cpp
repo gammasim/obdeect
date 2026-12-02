@@ -32,12 +32,16 @@ std::string atmosphere_text() {
   return text.str();
 }
 
-bool intersects_sphere(const CherenkovPhoton &photon, const TelescopeTarget &target) {
+double sphere_entry_distance(const CherenkovPhoton &photon, const TelescopeTarget &target) {
   const Vec3 relative = photon.position_m - target.centre_m;
   const double b = obdeect::stream::dot(relative, photon.direction);
-  const double discriminant =
-      b * b - (obdeect::stream::dot(relative, relative) - target.radius_m * target.radius_m);
-  return discriminant >= 0.0 && -b + std::sqrt(discriminant) >= 0.0;
+  const double c = obdeect::stream::dot(relative, relative) - target.radius_m * target.radius_m;
+  if (c <= 0.0)
+    return 0.0;
+  const double discriminant = b * b - c;
+  if (b >= 0.0 || discriminant < 0.0)
+    return -1.0;
+  return -b - std::sqrt(discriminant);
 }
 
 struct WeightedSum {
@@ -150,14 +154,27 @@ int main() {
       CHECK(photon.wavelength_nm >= 300.0 && photon.wavelength_nm <= 600.0);
       CHECK_NEAR(obdeect::stream::norm(photon.direction), 1.0, 1e-12);
     }
-    std::vector<CherenkovPhoton> targeted_replay;
-    sample_targeted(input, profile, telescope,
-                    [&](const CherenkovPhoton &photon) { targeted_replay.push_back(photon); });
-    CHECK(targeted_replay.size() == targeted.size());
-    for (std::size_t i = 0; i < targeted.size(); ++i) {
-      CHECK_NEAR(targeted_replay[i].position_m.x, targeted[i].position_m.x, 0.0);
-      CHECK_NEAR(targeted_replay[i].direction.z, targeted[i].direction.z, 0.0);
-      CHECK_NEAR(targeted_replay[i].weight_photons, targeted[i].weight_photons, 0.0);
+    const PreparedTargetedShower prepared(input, profile);
+    for (const auto &target : {telescope, TelescopeTarget{{100.0, 0.0, 0.0}, 12.0, 4}}) {
+      std::vector<CherenkovPhoton> streamed, cached;
+      sample_targeted(input, profile, target,
+                      [&](const CherenkovPhoton &photon) { streamed.push_back(photon); });
+      prepared.sample(target, [&](const CherenkovPhoton &photon) { cached.push_back(photon); });
+      CHECK(!streamed.empty());
+      CHECK(cached.size() == streamed.size());
+      for (std::size_t i = 0; i < std::min(cached.size(), streamed.size()); ++i) {
+        const auto &[p, d, t, wavelength, w] = cached[i];
+        const auto &[rp, rd, rt, rwavelength, rw] = streamed[i];
+        CHECK_NEAR(p.x, rp.x, 0.0);
+        CHECK_NEAR(p.y, rp.y, 0.0);
+        CHECK_NEAR(p.z, rp.z, 0.0);
+        CHECK_NEAR(d.x, rd.x, 0.0);
+        CHECK_NEAR(d.y, rd.y, 0.0);
+        CHECK_NEAR(d.z, rd.z, 0.0);
+        CHECK_NEAR(t, rt, 0.0);
+        CHECK_NEAR(wavelength, rwavelength, 0.0);
+        CHECK_NEAR(w, rw, 0.0);
+      }
     }
 
     // Independent forward and targeted estimates of the photons whose straight rays
@@ -170,29 +187,43 @@ int main() {
     for (const double offset_m : {50.0, 100.0, 150.0}) {
       TelescopeTarget target{
           {offset_m, 0.0, 0.0}, 100.0, static_cast<std::uint32_t>(offset_m / 50.0)};
-      WeightedSum forward_sum, targeted_sum;
+      WeightedSum forward_sum, targeted_sum, forward_late, targeted_late;
+      const auto collect = [&](const CherenkovPhoton &photon, WeightedSum &all, WeightedSum &late) {
+        const double distance = sphere_entry_distance(photon, target);
+        if (distance < 0.0)
+          return;
+        const double weight = photon.weight_photons;
+        all.sum += weight;
+        all.sum_squares += weight * weight;
+        // Refer arrival time to a plane front at the upstream pole of the sphere.
+        const double arrival_ns =
+            photon.emission_time_ns +
+            (distance + target.radius_m) / obdeect::stream::speed_of_light_m_per_ns;
+        if (arrival_ns > 50.0) {
+          late.sum += weight;
+          late.sum_squares += weight * weight;
+        }
+      };
       sample_forward(
           input, profile,
-          [&](const CherenkovPhoton &photon) {
-            if (intersects_sphere(photon, target)) {
-              forward_sum.sum += photon.weight_photons;
-              forward_sum.sum_squares += photon.weight_photons * photon.weight_photons;
-            }
-          },
+          [&](const CherenkovPhoton &photon) { collect(photon, forward_sum, forward_late); },
           thresholds);
       sample_targeted(
           input, profile, target,
-          [&](const CherenkovPhoton &photon) {
-            targeted_sum.sum += photon.weight_photons;
-            targeted_sum.sum_squares += photon.weight_photons * photon.weight_photons;
-          },
+          [&](const CherenkovPhoton &photon) { collect(photon, targeted_sum, targeted_late); },
           thresholds);
       constexpr std::size_t candidates = 8 * 1500;
-      const double combined_error = std::hypot(standard_error(forward_sum, candidates),
-                                               standard_error(targeted_sum, candidates));
-      CHECK(forward_sum.sum > 0.0);
-      CHECK(targeted_sum.sum > 0.0);
-      CHECK(std::abs(forward_sum.sum - targeted_sum.sum) <= 5.0 * combined_error);
+      const auto agree = [&](const WeightedSum &direct, const WeightedSum &aimed) {
+        const double combined_error =
+            std::hypot(standard_error(direct, candidates), standard_error(aimed, candidates));
+        CHECK(direct.sum > 0.0);
+        CHECK(aimed.sum > 0.0);
+        CHECK(std::abs(direct.sum - aimed.sum) <= 5.0 * combined_error);
+      };
+      agree(forward_sum, targeted_sum);
+      agree(forward_late, targeted_late);
+      CHECK(forward_late.sum < forward_sum.sum);
+      CHECK(targeted_late.sum < targeted_sum.sum);
     }
 
     input.shower_axis = {1.0, 0.0, 0.0};

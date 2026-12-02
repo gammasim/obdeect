@@ -1,6 +1,6 @@
 #pragma once
 
-// Native camera model: the immutable, resolved description of one telescope camera
+// Camera model: the immutable, resolved description of one telescope camera
 // (docs/camera/model.md). simtools writes it from the resolved simulation-model parameters; the
 // core never fills in CTAO values. Units: lengths m, times ns, wavelengths nm, angles rad,
 // rates GHz (photoelectrons per ns), trigger amplitudes in the unit of the trigger path (mV for

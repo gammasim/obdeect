@@ -93,6 +93,13 @@ private:
                                                      const obdeect::stream::DrawKey &key) {
   const double whole = std::floor(w);
   const auto n = static_cast<std::uint64_t>(whole);
+  const double fraction = w - whole;
+  if (w > 0.0 && (p == 0.0 || p == 1.0)) {
+    // At the endpoints only the fractional trial can be random. Use its original lane
+    // and still validate the draw key for nonempty bunches.
+    const double u = deviate(key, n);
+    return p == 0.0 ? 0 : n + (u < fraction ? 1U : 0U);
+  }
   std::uint64_t survivors = 0;
   for (std::uint64_t block = 0; block * 4 < n; ++block) {
     const auto u = obdeect::stream::uniform4(key, static_cast<std::uint32_t>(block));
@@ -100,7 +107,6 @@ private:
       survivors += u[lane] < p ? 1U : 0U;
     }
   }
-  const double fraction = w - whole;
   if (fraction > 0.0 && deviate(key, n) < fraction * p) {
     ++survivors;
   }

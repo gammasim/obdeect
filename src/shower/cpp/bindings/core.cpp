@@ -13,6 +13,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,8 +95,24 @@ void write_run_py(const nb::dict &config, const std::string &path) {
   nb::gil_scoped_release release;
   const AtmosphereProfile profile(atmosphere);
   const LateralXCdf x_cdf(points);
+  // Each cached band holds two angular tables of 4097 doubles. Keep large
+  // configurations on the one-band-at-a-time path.
+  constexpr std::size_t max_cached_bands = 1024;
+  const bool reuse = targets.size() > 1 && !thresholds.empty() &&
+                     depth_strata <= max_cached_bands / thresholds.size();
+  const ShowerSamplingInput *cached_event = nullptr;
+  std::optional<PreparedTargetedShower> prepared;
   const auto sample = [&](const auto &event, const auto &target, auto emit) {
-    sample_targeted(event, profile, target, emit, thresholds, x_cdf);
+    if (!reuse) {
+      sample_targeted(event, profile, target, emit, thresholds, x_cdf);
+      return;
+    }
+    // write_run emits all targets of a given event consecutively.
+    if (cached_event != &event) {
+      prepared.emplace(event, profile, thresholds);
+      cached_event = &event;
+    }
+    prepared->sample(target, emit, x_cdf);
   };
   if (path == "-") {
     write_run(std::cout, events, targets, metadata, sample);

@@ -24,6 +24,9 @@ inline constexpr std::uint32_t max_disc_attempts = 1U << 24;
 struct Prepared {
   double reference{1.0}; // line_reference_fraction of a line with a sphere target, else 1
   Basis basis{};         // orthonormal basis of the emission axis (point, line or sky background)
+  DiscRegion point_disc_region{};
+  Basis point_disc_cone_basis{};
+  double point_disc_intensity_maximum{};
 };
 
 namespace detail {
@@ -62,12 +65,10 @@ inline bool hits_disc(const Vec3 &origin, const Vec3 &direction, const DiscTarge
 // solid angle; kept when they hit the disc and u[2] < I / I_max, a rejection on the profile). Both
 // give the profile's distribution over the disc. Attempt 0 uses the direction draws ud; later
 // attempts their own draws.
-inline void sample_point_disc(const Point &e, const Basis &basis, const DiscTarget &disc,
-                              const Uniforms &ud, std::uint64_t seed, std::uint32_t event,
-                              std::uint32_t telescope, std::uint64_t index, Photon &p) {
-  const DiscRegion region = disc_region(e, disc);
-  const Basis cone_basis = region.disc_cone ? orthonormal_basis(region.axis) : basis;
-  const double maximum = intensity_maximum(e.angular);
+inline void sample_point_disc(const Point &e, const DiscTarget &disc, const DiscRegion &region,
+                              const Basis &cone_basis, double maximum, const Uniforms &ud,
+                              std::uint64_t seed, std::uint32_t event, std::uint32_t telescope,
+                              std::uint64_t index, Photon &p) {
   for (std::uint32_t attempt = 0; attempt < max_disc_attempts; ++attempt) {
     const Uniforms u = attempt == 0 ? ud
                                     : philox_draw_attempt(seed, event, telescope, index,
@@ -80,8 +81,8 @@ inline void sample_point_disc(const Point &e, const Basis &basis, const DiscTarg
       if (!(u[2] * maximum < angle_intensity(e.angular, 1.0 - cosine)))
         continue;
     } else {
-      direction =
-          cone_direction_about(e.axis, basis, 1.0 - angle_quantile(e.angular, u[0]), two_pi * u[1]);
+      direction = cone_direction_about(e.axis, cone_basis, 1.0 - angle_quantile(e.angular, u[0]),
+                                       two_pi * u[1]);
     }
     if (hits_disc(e.position, direction, disc)) {
       p.direction = direction;
@@ -93,12 +94,13 @@ inline void sample_point_disc(const Point &e, const Basis &basis, const DiscTarg
                            " attempts (the disc subtends a negligible fraction of the light)");
 }
 
-inline void sample_point(const Point &e, const Basis &basis, const Target &target,
+inline void sample_point(const Point &e, const Prepared &prepared, const Target &target,
                          const Uniforms &ud, std::uint64_t seed, std::uint32_t event,
                          std::uint32_t telescope, std::uint64_t index, Photon &p) {
   p.position = e.position;
   if (const auto *disc = std::get_if<DiscTarget>(&target)) {
-    sample_point_disc(e, basis, *disc, ud, seed, event, telescope, index, p);
+    sample_point_disc(e, *disc, prepared.point_disc_region, prepared.point_disc_cone_basis,
+                      prepared.point_disc_intensity_maximum, ud, seed, event, telescope, index, p);
   } else if (const auto *sphere = std::get_if<SphereTarget>(&target)) {
     const Vec3 to_centre = sphere->centre - e.position;
     const double d = norm(to_centre);
@@ -107,8 +109,8 @@ inline void sample_point(const Point &e, const Basis &basis, const Target &targe
     p.direction =
         cone_direction(to_centre * (1.0 / d), 1.0 - ud[0] * (1.0 - cos_max), two_pi * ud[1]);
   } else {
-    p.direction =
-        cone_direction_about(e.axis, basis, 1.0 - angle_quantile(e.angular, ud[0]), two_pi * ud[1]);
+    p.direction = cone_direction_about(e.axis, prepared.basis,
+                                       1.0 - angle_quantile(e.angular, ud[0]), two_pi * ud[1]);
   }
 }
 
@@ -223,12 +225,20 @@ inline double line_reference(const Source &s) {
 inline Prepared prepare(const Source &s) {
   Prepared prepared;
   prepared.reference = line_reference(s);
-  if (const auto *e = std::get_if<Point>(&s.geometry))
+  if (const auto *e = std::get_if<Point>(&s.geometry)) {
     prepared.basis = orthonormal_basis(e->axis);
-  else if (const auto *l = std::get_if<Line>(&s.geometry))
+    if (const auto *disc = std::get_if<DiscTarget>(&s.target)) {
+      prepared.point_disc_region = disc_region(*e, *disc);
+      prepared.point_disc_cone_basis = prepared.point_disc_region.disc_cone
+                                           ? orthonormal_basis(prepared.point_disc_region.axis)
+                                           : prepared.basis;
+      prepared.point_disc_intensity_maximum = intensity_maximum(e->angular);
+    }
+  } else if (const auto *l = std::get_if<Line>(&s.geometry)) {
     prepared.basis = orthonormal_basis(l->direction);
-  else if (const auto *b = std::get_if<SkyBackground>(&s.geometry))
+  } else if (const auto *b = std::get_if<SkyBackground>(&s.geometry)) {
     prepared.basis = orthonormal_basis(b->axis);
+  }
   return prepared;
 }
 
@@ -253,7 +263,7 @@ inline bool sample_photon(const Source &s, const Prepared &prepared, std::uint64
   }
   const Uniforms ud = philox_draw(seed, event, telescope, index, Stream::direction);
   if (const auto *e = std::get_if<Point>(&s.geometry)) {
-    detail::sample_point(*e, prepared.basis, s.target, ud, seed, event, telescope, index, p);
+    detail::sample_point(*e, prepared, s.target, ud, seed, event, telescope, index, p);
     return true;
   }
   if (const auto *l = std::get_if<Line>(&s.geometry))
