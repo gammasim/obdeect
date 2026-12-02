@@ -4,6 +4,81 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.11.0] - 2026-12-02
+
+### Added
+
+- **Camera:** Add the development-stage `obdeect-camera` component, with versioned camera
+  models, detection and electronics response, local and array triggers, FADC readout, and
+  EventIO input and output. `obdeect camera check` validates models; `obdeect camera run`
+  supports NPZ and EventIO output, stereo, calibration readout and parallel telescope
+  simulation with `--workers`. (#86, #90)
+- **Shower and sources:** Generate Cherenkov photon streams from gamma-ray showers in a flat
+  atmosphere with `obdeect shower run`. Model lidar, laser-beam and satellite laser emissions,
+  including atmospheric scattering and optional molecular Rayleigh polarization. Sources support
+  upward and horizontal beams, wavelength spectra and camera-frame flasher emissions. (#77, #80,
+  #81, #85, #86, #87, #88)
+- **Propagation:** Add sky-frame conversion for CORSIKA streams, wavelength-dependent air
+  dispersion, aerosol phase functions and Rayleigh depolarisation. Propagation and scattering
+  support upward photons and telescope-sphere ground representations, including near-horizontal
+  paths. `obdeect propagation pathlen` reports the in-telescope optical path. (#78, #80, #81)
+- **Ray tracing:** Trace flat or spherical camera windows, including refraction, transmission
+  losses and delay. Add non-sequential reflections, per-element scatter and reflectivity, rigid
+  optical poses, and deterministic facet and segment figure errors. Ray tracing accepts photons
+  arriving from below and from points on or inside the telescope sphere. (#68, #80, #81, #88)
+- **Photon streams:** Format 1.1 supports signed `cz` directions; format 1.2 adds a `path` column
+  and a telescope-sphere ground representation. Readers continue to accept formats 1.0 and 1.1.
+  `from-corsika` converts 3D photon bunches. The Python reader and writer accept path-like objects,
+  and the reader supports context management and standard input. (#80, #81, #83)
+- **sim_telarray interoperability:** `to-simtel` supports `--bypass-optics 1|2|3` for telescope-
+  and camera-frame photons. The EventIO reader decodes curved focal surfaces and tilted pixels.
+  (#86)
+
+### Changed
+
+- Transmission tables now use linear wavelength interpolation by default. Use
+  `--wavelength-interpolation floor` to reproduce the previous sim_telarray-style row lookup.
+  (#78)
+- Models with camera-window records require `obdeect ray-tracing compile --camera-window
+  flat|sphere`; spherical windows require `camera_filter` to be `none`. Compiled segmented models
+  made before the dish vertex was stored must be recompiled for in-telescope path calculations.
+  (#68, #78)
+- Propagation with extinction requires an explicit `--pathlen` (or Python `pathlen_m`); pass zero
+  to reproduce the former default. `--observation-level` in `convert-table` is deprecated in
+  favour of `--site-altitude`. (#83)
+- Compiling a telescope without a site requires `--propagation-group-index`; use `1.0` for the
+  previous behaviour. The corresponding Python omission is deprecated. (#83)
+- Point-emitter sampling and `trace-stream` use revised random keys. Results for the same seed
+  change, including downstream results, while retaining the same statistical distributions. (#83)
+- The C photon-stream API adds `OBDEECT_STREAM_COLUMN_PATH` and advances to ABI version 2.
+  sim_telarray conversion rejects upward or horizontal ground- and telescope-frame photons, and
+  sphere rows emitted inside the sphere; GrISU conversion rejects sphere runs. (#80, #81)
+
+### Fixed
+
+- Improve atmospheric refraction and dispersion accuracy near the horizon, and accept fixed
+  wavelengths and finite weighted bunches in propagation. Propagation summaries account for
+  scattered and thinned photons, and efficiency status is merged correctly. (#77, #78, #83)
+- Reject malformed photon streams, invalid CORSIKA records and unsupported conversions instead of
+  silently accepting or discarding data. Stream writers enforce record nesting, and stream tools
+  report write failures. Propagation and optical-model inputs are also validated more strictly.
+  (#83)
+- Fix ray tracing for event numbers of 256 or more, detected-only PSF effective areas, and photon
+  heights on curved dual-mirror focal surfaces. (#83, #90)
+- Correct the azimuth convention for muon and shower source presets, improve disc-target sampling,
+  and apply preset seed overrides consistently. (#77, #83)
+- Preserve nanosecond timing precision in array triggers and apply sim_telarray's coincidence-gate
+  rounding allowance. Reject invalid discriminator time steps. (#89)
+
+### Maintenance
+
+- Improve performance across propagation, stream conversion, ray tracing, sources, shower and
+  camera simulation. (#82, #83, #89)
+- Move ray-tracing importers to `obdeect.ray_tracing.importers`; the former modules continue to
+  re-export them. The Python and command-line stream tracers now share the native implementation.
+  (#83)
+
+
 ## [v0.10.1] - 2026-11-20
 
 ### Fixed
