@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None, prog: str = "obdeect ray-tracing") -> in
         choices=CAMERA_WINDOW_MODES,
         help="treatment of a camera window in the model (required if it has one): 'flat', the "
         "window is not traced, or 'sphere' (refraction and delay are traced). In both modes, "
-        "camera_filter applies transmission in the camera stage",
+        "traced windows apply transmission; camera_filter must be none",
     )
     c.add_argument("--output", type=Path, required=True)
     c.set_defaults(run=_compile)

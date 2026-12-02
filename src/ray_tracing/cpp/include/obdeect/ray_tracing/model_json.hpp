@@ -641,10 +641,12 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     const auto shape = w["shape"].string();
     if (shape == "sphere")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "radius_of_curvature_m",
-                      "thickness_m", "aperture_radius_m", "outer_radius_m", "refractive_index"});
+                      "thickness_m", "aperture_radius_m", "outer_radius_m", "refractive_index",
+                      "internal_transmittance"});
     else if (shape == "flat")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "thickness_m",
-                      "aperture_radius_m", "outer_radius_m", "refractive_index"});
+                      "aperture_radius_m", "outer_radius_m", "refractive_index",
+                      "internal_transmittance"});
     else
       w["shape"].fail("expected 'flat' or 'sphere'");
     Window window;
@@ -672,10 +674,17 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
       if (window.outer_radius > window.radius_of_curvature - window.thickness)
         w["outer_radius_m"].fail("must not exceed the inner spherical radius");
     }
+    // The tracer reads the window tables at normal incidence only: an angular table would be
+    // silently ignored, so it is rejected.
     window.refractive_index = detail::response(w["refractive_index"], false);
     for (const double n : window.refractive_index.values)
       if (!(n >= 1.0))
         w["refractive_index"].fail("values must be >= 1");
+    if (window.refractive_index.incidence_deg != std::vector<double>{0.0})
+      w["refractive_index"].fail("must not vary with incidence angle (only [0])");
+    window.internal_transmittance = detail::response(w["internal_transmittance"]);
+    if (window.internal_transmittance.incidence_deg != std::vector<double>{0.0})
+      w["internal_transmittance"].fail("must not vary with incidence angle (only [0])");
     ids.push_back(window.id);
     model.camera_window = std::move(window);
     if (detail::has_non_identity_pose(model.primary) ||

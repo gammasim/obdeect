@@ -8,6 +8,7 @@ Tests that write or read photon streams are skipped when obdeect.stream is not i
 
 import numpy as np
 import pytest
+from obdeect.ray_tracing import OpticalModel
 from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.formats import ModelError
 from obdeect.ray_tracing.stream import (
@@ -15,6 +16,7 @@ from obdeect.ray_tracing.stream import (
     minimum_input_plane_height_m,
     trace_stream,
 )
+from telescopes import window_records
 from test_stream import (
     RUN,
     SEED,
@@ -268,6 +270,27 @@ def test_enclosure_rejects_a_sphere_that_does_not_enclose_the_optics(
     small = {**RUN, "ground_representation": "sphere", "telescope_r_m": np.array([0.5])}
     with pytest.raises(ModelError, match="must enclose the optical model"):
         _trace(model, tmp_path, obdeect_stream, sphere, small, "small")
+
+
+def test_enclosure_includes_the_camera_window(tmp_path, obdeect_stream):
+    # The camera body reaches 8.52 m and the focal plane 8.5 m from the origin; the window's
+    # inner edge reaches 8.58 m. A sphere of 8.55 m encloses everything but the window.
+    records, files = window_records()
+    windowed = OpticalModel.from_records(
+        records,
+        files.__getitem__,
+        configuration_seed=1,
+        propagation_group_index=1.0,
+        camera_window="sphere",
+    )
+    plane, sphere = plane_and_sphere_photons(windowed, 10)
+    between_focal_and_window = {
+        **RUN,
+        "ground_representation": "sphere",
+        "telescope_r_m": np.array([8.55]),
+    }
+    with pytest.raises(ModelError, match="'camera window' lies"):
+        _trace(windowed, tmp_path, obdeect_stream, sphere, between_focal_and_window, "window")
 
 
 def test_sphere_rows_need_their_columns_and_a_radius(model, tmp_path, obdeect_stream):

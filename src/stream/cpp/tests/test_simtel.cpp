@@ -1334,14 +1334,14 @@ void test_efficiency_status_rules() {
         efficiency_status_run(Frame::ground, {efficiency_status_of(constant, "pending")}, {}), {});
   }));
 
-  // Window geometry is not an efficiency factor; camera_filter remains the camera-stage factor.
+  // A traced camera window is already applied upstream.
   CHECK(!throws_error([&] {
     run_adapter(
         efficiency_status_run(Frame::camera,
                               {efficiency_status_of("camera_filter", "pending"), atmosphere}, {}),
         camera);
   }));
-  CHECK(throws_error([&] {
+  CHECK(!throws_error([&] {
     run_adapter(
         efficiency_status_run(Frame::camera,
                               {efficiency_status_of("camera_window", "applied"), atmosphere}, {}),

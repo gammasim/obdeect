@@ -225,6 +225,7 @@ CAMERA_TRANSMISSION = "camera_transmission"
 # (absent is accepted, except for atmosphere, see _envelopes).
 UPSTREAM_FACTORS = (
     "atmosphere",
+    "camera_window",
     "mirror_reflectivity",
     "scattering",
     "telescope_transmission",

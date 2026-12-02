@@ -97,8 +97,8 @@ PROVENANCE_KEYS = (
     "camera_window",
 )
 # How a camera window given by its records is treated: "flat" does not trace it (the flat-window
-# approximation: camera_filter holds the window transmission downstream); "sphere" traces only
-# its geometry and timing, leaving transmission to camera_filter. There is no default: a model with
+# approximation: camera_filter holds the window transmission downstream); "sphere" traces
+# its geometry, timing and transmission. There is no default: a model with
 # window records must choose.
 CAMERA_WINDOW_MODES = ("flat", "sphere")
 
@@ -135,8 +135,8 @@ def compile_model(
         one of PROVENANCE_KEYS, which the compiler writes.
     camera_window
         Treatment of a camera window given by its records (see CAMERA_WINDOW_MODES): "flat"
-        (not traced) or "sphere" (trace refraction and delay). In either mode, camera_filter
-        applies the transmission in the camera stage.
+        (not traced) or "sphere" (trace refraction, delay and transmission). A traced window
+        requires camera_filter to be none to avoid counting its transmission twice.
         Required when the records contain a camera window, which is recorded in the provenance.
     """
     if isinstance(configuration_seed, bool) or not isinstance(configuration_seed, int):
@@ -416,6 +416,12 @@ def _check_camera_window_records(p: _Parameters, camera_window: str | None) -> b
             "the model has a camera window (camera_window_parameters): choose its treatment, "
             "camera_window 'flat' (not traced; camera_filter applies) or 'sphere' (traced)"
         )
+    if camera_window == "sphere" and "camera_filter" in p:
+        filter_value = p.value("camera_filter")
+        if isinstance(filter_value, str) and filter_value.strip().lower() not in ("", "none"):
+            raise ModelError(
+                "camera window transmission would be counted twice through camera_filter"
+            )
     return True
 
 
@@ -489,11 +495,11 @@ def _camera_window(
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)
 
-    window["refractive_index"] = _camera_window_tables(p)
+    window["refractive_index"], window["internal_transmittance"] = _camera_window_tables(p)
     return window
 
 
-def _camera_window_tables(p: _Parameters) -> dict[str, Any]:
+def _camera_window_tables(p: _Parameters) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validate and record the window's response tables in either camera mode."""
     name = "camera_window_parameters"
     refractive_name = "camera_window_refractive_index"
@@ -503,26 +509,33 @@ def _camera_window_tables(p: _Parameters) -> dict[str, Any]:
     if not p.has_file(transmittance_name):
         raise ModelError(f"{name} requires {transmittance_name} table")
     refractive_contents, refractive_options = p.file(refractive_name)
-    refractive = response_grid(
-        read_response(
-            refractive_contents,
-            refractive_name,
-            "refractive_index",
-            filename_options=refractive_options,
-            value_range=REFRACTIVE_INDEX_RANGE,
-        ),
+    refractive_table = read_response(
+        refractive_contents,
+        refractive_name,
+        "refractive_index",
+        filename_options=refractive_options,
         value_range=REFRACTIVE_INDEX_RANGE,
     )
     transmittance_contents, transmittance_options = p.file(transmittance_name)
-    response_grid(
-        read_response(
-            transmittance_contents,
-            transmittance_name,
-            "transmittance",
-            filename_options=transmittance_options,
-        )
+    transmittance_table = read_response(
+        transmittance_contents,
+        transmittance_name,
+        "transmittance",
+        filename_options=transmittance_options,
     )
-    return refractive
+    # The tracer reads both tables at normal incidence; an angular table would be ignored.
+    for table_name, table in (
+        (refractive_name, refractive_table),
+        (transmittance_name, transmittance_table),
+    ):
+        if table["y"]:
+            raise ModelError(
+                f"{table_name} must not vary with incidence angle: "
+                "the camera window uses wavelength-only tables"
+            )
+    refractive = response_grid(refractive_table, value_range=REFRACTIVE_INDEX_RANGE)
+    transmittance = response_grid(transmittance_table)
+    return refractive, transmittance
 
 
 def _file_args(p: _Parameters, name: str) -> tuple[str, str, str]:

@@ -107,6 +107,9 @@ struct Window {
   double aperture_radius{};
   double outer_radius{};
   Response refractive_index;
+  // Internal transmittance (no Fresnel loss) at normal incidence of the full `thickness`; a
+  // path L through the glass transmits internal_transmittance^(L / thickness).
+  Response internal_transmittance;
 };
 
 struct OpticalModel {
