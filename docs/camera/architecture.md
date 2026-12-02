@@ -146,7 +146,10 @@ and `telescope_pointing_azimuth_rad`, never the CORSIKA shower direction) and r 
 relative to the array origin. Times of a plane front from the pointing direction are then equal.
 The reported central times are relative to the earliest triggered telescope (see Timing
 conventions). A group is satisfied when a window
-holds at least `multiplicity` triggered members (strict `<`). Hard stereo
+anchored at a triggered member holds at least `multiplicity` triggered members, allowing
+0.1 ns below the anchor and strictly less than the window above it. This matches the
+source-derived gate check in sim_telarray revision `37bf9f2040f1f29c42b2c51bd776666eef0a8420`
+(`common/sim_signal.c`). The native regression uses analytic inputs to that gate. Hard stereo
 is a group property. A triggered telescope of a hard-stereo group is read
 out only if it is a mono telescope, belongs to a non-hard group, or belongs to a satisfied hard
 group. When no group is satisfied, triggered mono telescopes accept the event and are read out

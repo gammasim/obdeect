@@ -79,6 +79,17 @@ struct PhotonChunk {
     }
   }
 
+  // Copy one row within a well-formed chunk. Both indices must be below rows().
+  void copy_row(std::size_t from, std::size_t to) {
+    if (from != to) {
+      for (auto &column : columns) {
+        if (!column.empty()) {
+          column[to] = column[from];
+        }
+      }
+    }
+  }
+
   // Keep the first n rows of every present column (n <= rows()).
   void truncate(std::size_t n) {
     if (n > rows_) {

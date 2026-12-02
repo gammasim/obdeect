@@ -21,6 +21,7 @@
 #include <span>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace obdeect::shower {
 
@@ -314,11 +315,37 @@ inline bool points_toward_target(Vec3 source, Vec3 direction, const TelescopeTar
   return angle <= std::asin(std::clamp(target.radius_m / distance, 0.0, 1.0)) + margin_rad;
 }
 
-template <class Sample>
-void sample_event(const ShowerSamplingInput &input,
-                  const obdeect::propagation::AtmosphereProfile &profile,
-                  std::span<const double> thresholds, const LateralXCdf &x_cdf,
-                  std::uint32_t telescope_id, const TelescopeTarget *target, Sample &&emit) {
+inline void validate_target(const TelescopeTarget &target) {
+  if (!(std::isfinite(target.radius_m) && target.radius_m > 0.0) ||
+      !obdeect::stream::is_finite(target.centre_m))
+    throw std::invalid_argument("target sphere is invalid");
+}
+
+struct PreparedBand {
+  Vec3 axis_position;
+  double rho;
+  double age;
+  double count;
+  double energy;
+  double cone_angle;
+  double yield_per_m;
+  ParticleAngleDistribution angles;
+  LateralScales target_lateral_scales;
+  double angle_scale{};
+  double cos_cone_angle{};
+  double sin_cone_angle{};
+};
+
+struct PreparedEvent {
+  ShowerSamplingInput input;
+  double top_m;
+  double delta_depth;
+  std::vector<PreparedBand> bands;
+};
+
+inline PreparedEvent prepare_event(const ShowerSamplingInput &input,
+                                   const obdeect::propagation::AtmosphereProfile &profile,
+                                   std::span<const double> thresholds) {
   validate_input(input);
   if (thresholds.empty())
     throw std::invalid_argument("sampler needs at least one kinetic-energy threshold");
@@ -327,146 +354,169 @@ void sample_event(const ShowerSamplingInput &input,
     throw std::invalid_argument("first interaction must be above the observation level");
   const double total_depth = ground_depth - input.first_interaction_g_cm2;
   const double delta_depth = total_depth / static_cast<double>(input.depth_strata);
+  return {input, profile.top_m(), delta_depth, {}};
+}
+
+template <class Emit>
+void prepare_stratum(const PreparedEvent &prepared,
+                     const obdeect::propagation::AtmosphereProfile &profile,
+                     std::span<const double> thresholds, bool targeted, std::size_t iz,
+                     Emit &&emit) {
+  const auto &input = prepared.input;
+  const auto delta_depth = prepared.delta_depth;
+  const WavelengthBand wavelengths{input.wavelength_min_nm, input.wavelength_max_nm};
+  const double depth = input.first_interaction_g_cm2 + (iz + 0.5) * delta_depth;
+  const double depth_x0 = (depth - input.first_interaction_g_cm2) / radiation_length_g_cm2;
+  const double altitude = altitude_for_slant_depth(depth, input, profile);
+  const Vec3 axis_position = axis_position_at_altitude(input, altitude);
+  const double rho = density_at(profile, input.observation_level_m, axis_position);
+  if (!(rho > 0.0))
+    return;
+  const double age = shower_age(input.primary_energy_mev, depth_x0);
+  const auto bands = particle_bands(input.primary_energy_mev, depth_x0, thresholds);
+  const double refractive_index =
+      refractive_index_at(profile, input.observation_level_m, axis_position);
+  for (const auto &band : bands) {
+    if (!(band.expected_count > 0.0))
+      continue;
+    const double energy = representative_energy(band, input.primary_energy_mev);
+    if (!(energy > 0.0))
+      continue;
+    ParticleAngleDistribution angles(input.primary_energy_mev, energy, age,
+                                     input.angular_min_log10_u, !targeted);
+    const double cone_angle = cherenkov_cone_angle_rad(energy, refractive_index);
+    const double yield = cherenkov_yield_per_m(energy, refractive_index, wavelengths);
+    if (cone_angle == 0.0 || yield == 0.0)
+      continue;
+    PreparedBand result{axis_position,     rho, age, band.expected_count, energy, cone_angle, yield,
+                        std::move(angles), {}};
+    if (targeted) {
+      const double mean_w = mean_reduced_angle(energy, age);
+      result.target_lateral_scales = lateral_scales(energy, mean_w, age);
+      result.angle_scale =
+          std::clamp(std::sqrt(mean_w) * 21.0 / (energy * std::sin(cone_angle)), 1.e-3, 1.0);
+      result.cos_cone_angle = std::cos(cone_angle);
+      result.sin_cone_angle = std::sin(cone_angle);
+    }
+    emit(std::move(result));
+  }
+}
+
+template <class Sample>
+void sample_event(const PreparedEvent &prepared, const LateralXCdf &x_cdf,
+                  std::uint32_t telescope_id, const TelescopeTarget *target, Sample &&emit,
+                  const obdeect::propagation::AtmosphereProfile *profile = nullptr,
+                  std::span<const double> thresholds = {}) {
+  const auto &input = prepared.input;
   const Vec3 core{input.core_x_m, input.core_y_m, 0.0};
   const WavelengthBand wavelengths{input.wavelength_min_nm, input.wavelength_max_nm};
-  // This basis depends only on the validated primary axis; both proposals use
-  // it to construct candidate positions, so build it once per event.
   const Basis shower_basis = obdeect::stream::orthonormal_basis(input.shower_axis);
   std::uint64_t serial = 0;
-
-  for (std::size_t iz = 0; iz < input.depth_strata; ++iz) {
-    const double depth = input.first_interaction_g_cm2 + (iz + 0.5) * delta_depth;
-    const double depth_x0 = (depth - input.first_interaction_g_cm2) / radiation_length_g_cm2;
-    const double altitude = altitude_for_slant_depth(depth, input, profile);
-    const Vec3 axis_position = axis_position_at_altitude(input, altitude);
-    const double rho = density_at(profile, input.observation_level_m, axis_position);
-    if (!(rho > 0.0))
-      continue;
-    const double age = shower_age(input.primary_energy_mev, depth_x0);
-    const auto bands = particle_bands(input.primary_energy_mev, depth_x0, thresholds);
-
-    for (std::size_t ib = 0; ib < bands.size(); ++ib) {
-      const auto &band = bands[ib];
-      if (!(band.expected_count > 0.0))
-        continue;
-      const double energy = representative_energy(band, input.primary_energy_mev);
-      if (!(energy > 0.0))
-        continue;
-      const double mean_w = mean_reduced_angle(energy, age);
-      const ParticleAngleDistribution angle_distribution(
-          input.primary_energy_mev, energy, age, input.angular_min_log10_u, target == nullptr);
-      const double refractive_index =
-          refractive_index_at(profile, input.observation_level_m, axis_position);
-      const double cone_angle = cherenkov_cone_angle_rad(energy, refractive_index);
-      if (cone_angle == 0.0)
-        continue;
-      const double cherenkov_per_m = cherenkov_yield_per_m(energy, refractive_index, wavelengths);
-      if (cherenkov_per_m == 0.0)
-        continue;
-      LateralScales target_lateral_scales{};
-      double angle_scale = 0.0;
-      double cos_cone_angle = 0.0;
-      double sin_cone_angle = 0.0;
-      if (target != nullptr) {
-        target_lateral_scales = lateral_scales(energy, mean_w, age);
-        angle_scale =
-            std::clamp(std::sqrt(mean_w) * 21.0 / (energy * std::sin(cone_angle)), 1.e-3, 1.0);
-        cos_cone_angle = std::cos(cone_angle);
-        sin_cone_angle = std::sin(cone_angle);
-      }
-      const std::size_t n = input.candidates_per_band_stratum;
-      for (std::size_t ic = 0; ic < n; ++ic, ++serial) {
-        const auto lateral_draw = draw(input, telescope_id, serial, sampler_stream_lateral);
-        if (target == nullptr) {
-          const auto particle_draw = draw(input, telescope_id, serial, sampler_stream_angle);
-          const double theta = angle_distribution.sample(particle_draw[0]);
-          const double cosine = std::cos(theta);
-          if (cosine <= input.minimum_axis_cosine)
-            continue;
-          const auto scales = lateral_scales(energy, reduced_angle(energy, theta), age);
-          const Vec3 electron_direction = obdeect::stream::direction_about(
-              input.shower_axis, shower_basis, cosine, std::sin(theta),
-              obdeect::stream::two_pi * particle_draw[1]);
-          const auto lateral = sample_lateral(scales, rho, x_cdf, lateral_draw[0], lateral_draw[1]);
-          const Vec3 position = add_lateral(
-              axis_position, lateral_basis(input.shower_axis, electron_direction), lateral);
-          if (position.z < 0.0 || position.z + input.observation_level_m > profile.top_m())
-            continue;
-          const double weight =
-              band.expected_count * delta_depth * cherenkov_per_m / (100.0 * rho * cosine * n);
-          if (!(weight > 0.0))
-            continue;
-          const auto photon_draw = draw(input, telescope_id, serial, sampler_stream_photon);
-          const Vec3 photon_direction = sample_cherenkov_direction(
-              electron_direction, cone_angle, obdeect::stream::two_pi * photon_draw[0]);
-          const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_depth);
-          const double wavelength = sample_cherenkov_wavelength_nm(wavelength_draw[0], wavelengths);
-          emit(CherenkovPhoton{
-              position, photon_direction,
-              planar_front_emission_time_ns(input.front_time_ns, position, core, input.shower_axis),
-              wavelength, weight});
+  const auto sample_band = [&](const PreparedBand &band) {
+    const auto &[axis_position, rho, age, count, energy, cone_angle, cherenkov_per_m,
+                 angle_distribution, target_lateral_scales, angle_scale, cos_cone_angle,
+                 sin_cone_angle] = band;
+    const std::size_t n = input.candidates_per_band_stratum;
+    for (std::size_t ic = 0; ic < n; ++ic, ++serial) {
+      const auto lateral_draw = draw(input, telescope_id, serial, sampler_stream_lateral);
+      if (target == nullptr) {
+        const auto particle_draw = draw(input, telescope_id, serial, sampler_stream_angle);
+        const double theta = angle_distribution.sample(particle_draw[0]);
+        const double cosine = std::cos(theta);
+        if (cosine <= input.minimum_axis_cosine)
           continue;
-        }
-
-        const auto [lateral, proposal_lateral_pdf] =
-            sample_target_lateral(target_lateral_scales, rho, lateral_draw);
-        const Vec3 position = add_lateral(axis_position, shower_basis, lateral);
-        if (position.z < 0.0 || position.z + input.observation_level_m > profile.top_m())
+        const auto scales = lateral_scales(energy, reduced_angle(energy, theta), age);
+        const Vec3 electron_direction = obdeect::stream::direction_about(
+            input.shower_axis, shower_basis, cosine, std::sin(theta),
+            obdeect::stream::two_pi * particle_draw[1]);
+        const auto lateral = sample_lateral(scales, rho, x_cdf, lateral_draw[0], lateral_draw[1]);
+        const Vec3 position = add_lateral(
+            axis_position, lateral_basis(input.shower_axis, electron_direction), lateral);
+        if (position.z < 0.0 || position.z + input.observation_level_m > prepared.top_m)
           continue;
-        const auto geometry = target_geometry(position, *target, input.refraction_margin_rad);
-        const double omega = geometry.solid_angle;
-        const Vec3 to_target = geometry.to_target;
-        const double distance = geometry.distance;
-        const Vec3 target_axis = distance > 0.0 ? to_target * (1.0 / distance) : input.shower_axis;
-        const Basis target_basis = obdeect::stream::orthonormal_basis(target_axis);
-        const auto proposal_draw = draw(input, telescope_id, serial, sampler_stream_photon);
-        const double cos_max = 1.0 - omega / (2.0 * obdeect::stream::pi);
-        const double cos_theta = 1.0 - proposal_draw[0] * (1.0 - cos_max);
-        const Vec3 photon_direction =
-            obdeect::stream::direction_about(target_axis, target_basis, cos_theta,
-                                             std::sqrt(std::max(0.0, 1.0 - cos_theta * cos_theta)),
-                                             obdeect::stream::two_pi * proposal_draw[1]);
-        const auto compatible_draw = draw(input, telescope_id, serial, sampler_stream_energy);
-        // The compatible ring can pass through the narrow peak around the shower axis.
-        // Use a wrapped Cauchy around that closest point plus a uniform component.
-        const double phi = compatible_draw[1] < 0.75
-                               ? 2.0 * std::atan(angle_scale * std::tan(obdeect::stream::pi *
-                                                                        (compatible_draw[0] - 0.5)))
-                               : obdeect::stream::two_pi * compatible_draw[0];
-        const double half_sine = std::sin(0.5 * phi);
-        const double half_cosine = std::cos(0.5 * phi);
-        const double azimuth_ratio =
-            0.25 +
-            0.75 * angle_scale /
-                (half_sine * half_sine + angle_scale * angle_scale * half_cosine * half_cosine);
-        const Vec3 compatible_electron = obdeect::stream::direction_about(
-            photon_direction, lateral_basis(photon_direction, input.shower_axis), cos_cone_angle,
-            sin_cone_angle, phi);
-        const double theta_e = electron_angle(compatible_electron, input.shower_axis);
-        const double compatible_cosine = std::cos(theta_e);
-        if (compatible_cosine <= input.minimum_axis_cosine ||
-            !points_toward_target(position, photon_direction, *target, input.refraction_margin_rad))
+        const double weight =
+            count * prepared.delta_depth * cherenkov_per_m / (100.0 * rho * cosine * n);
+        if (!(weight > 0.0))
           continue;
-        const double angular_pdf = angle_distribution.density_per_solid_angle(theta_e);
-        const double w_e = reduced_angle(energy, theta_e);
-        const LateralScales target_scales = lateral_scales(energy, w_e, age);
-        const Basis electron_basis = lateral_basis(input.shower_axis, compatible_electron);
-        const Vec3 coordinates = lateral_coordinates(position, axis_position, electron_basis);
-        const double target_pdf =
-            lateral_density_per_m2(target_scales, rho, x_cdf, coordinates.x, coordinates.y);
-        if (!(proposal_lateral_pdf > 0.0 && target_pdf > 0.0 && angular_pdf > 0.0))
-          continue;
-        const double weight = band.expected_count * delta_depth * cherenkov_per_m /
-                              (100.0 * rho * compatible_cosine * n);
-        const double corrected =
-            weight * omega * angular_pdf * target_pdf / (proposal_lateral_pdf * azimuth_ratio);
+        const auto photon_draw = draw(input, telescope_id, serial, sampler_stream_photon);
+        const Vec3 photon_direction = sample_cherenkov_direction(
+            electron_direction, cone_angle, obdeect::stream::two_pi * photon_draw[0]);
         const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_depth);
         const double wavelength = sample_cherenkov_wavelength_nm(wavelength_draw[0], wavelengths);
         emit(CherenkovPhoton{
             position, photon_direction,
             planar_front_emission_time_ns(input.front_time_ns, position, core, input.shower_axis),
-            wavelength, corrected});
+            wavelength, weight});
+        continue;
       }
+
+      const auto [lateral, proposal_lateral_pdf] =
+          sample_target_lateral(target_lateral_scales, rho, lateral_draw);
+      const Vec3 position = add_lateral(axis_position, shower_basis, lateral);
+      if (position.z < 0.0 || position.z + input.observation_level_m > prepared.top_m)
+        continue;
+      const auto geometry = target_geometry(position, *target, input.refraction_margin_rad);
+      const double omega = geometry.solid_angle;
+      const Vec3 to_target = geometry.to_target;
+      const double distance = geometry.distance;
+      const Vec3 target_axis = distance > 0.0 ? to_target * (1.0 / distance) : input.shower_axis;
+      const Basis target_basis = obdeect::stream::orthonormal_basis(target_axis);
+      const auto proposal_draw = draw(input, telescope_id, serial, sampler_stream_photon);
+      const double cos_max = 1.0 - omega / (2.0 * obdeect::stream::pi);
+      const double cos_theta = 1.0 - proposal_draw[0] * (1.0 - cos_max);
+      const Vec3 photon_direction =
+          obdeect::stream::direction_about(target_axis, target_basis, cos_theta,
+                                           std::sqrt(std::max(0.0, 1.0 - cos_theta * cos_theta)),
+                                           obdeect::stream::two_pi * proposal_draw[1]);
+      const auto compatible_draw = draw(input, telescope_id, serial, sampler_stream_energy);
+      // The compatible ring can pass through the narrow peak around the shower axis.
+      // Use a wrapped Cauchy around that closest point plus a uniform component.
+      const double phi = compatible_draw[1] < 0.75
+                             ? 2.0 * std::atan(angle_scale * std::tan(obdeect::stream::pi *
+                                                                      (compatible_draw[0] - 0.5)))
+                             : obdeect::stream::two_pi * compatible_draw[0];
+      const double half_sine = std::sin(0.5 * phi);
+      const double half_cosine = std::cos(0.5 * phi);
+      const double azimuth_ratio =
+          0.25 +
+          0.75 * angle_scale /
+              (half_sine * half_sine + angle_scale * angle_scale * half_cosine * half_cosine);
+      const Vec3 compatible_electron = obdeect::stream::direction_about(
+          photon_direction, lateral_basis(photon_direction, input.shower_axis), cos_cone_angle,
+          sin_cone_angle, phi);
+      const double theta_e = electron_angle(compatible_electron, input.shower_axis);
+      const double compatible_cosine = std::cos(theta_e);
+      if (compatible_cosine <= input.minimum_axis_cosine ||
+          !points_toward_target(position, photon_direction, *target, input.refraction_margin_rad))
+        continue;
+      const double angular_pdf = angle_distribution.density_per_solid_angle(theta_e);
+      const double w_e = reduced_angle(energy, theta_e);
+      const LateralScales target_scales = lateral_scales(energy, w_e, age);
+      const Basis electron_basis = lateral_basis(input.shower_axis, compatible_electron);
+      const Vec3 coordinates = lateral_coordinates(position, axis_position, electron_basis);
+      const double target_pdf =
+          lateral_density_per_m2(target_scales, rho, x_cdf, coordinates.x, coordinates.y);
+      if (!(proposal_lateral_pdf > 0.0 && target_pdf > 0.0 && angular_pdf > 0.0))
+        continue;
+      const double weight =
+          count * prepared.delta_depth * cherenkov_per_m / (100.0 * rho * compatible_cosine * n);
+      const double corrected =
+          weight * omega * angular_pdf * target_pdf / (proposal_lateral_pdf * azimuth_ratio);
+      const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_depth);
+      const double wavelength = sample_cherenkov_wavelength_nm(wavelength_draw[0], wavelengths);
+      emit(CherenkovPhoton{
+          position, photon_direction,
+          planar_front_emission_time_ns(input.front_time_ns, position, core, input.shower_axis),
+          wavelength, corrected});
+    }
+  };
+  if (profile != nullptr) {
+    for (std::size_t iz = 0; iz < input.depth_strata; ++iz) {
+      prepare_stratum(prepared, *profile, thresholds, target != nullptr, iz, sample_band);
+    }
+  } else {
+    for (const auto &band : prepared.bands) {
+      sample_band(band);
     }
   }
 }
@@ -479,9 +529,34 @@ void sample_forward(const ShowerSamplingInput &input,
                     const obdeect::propagation::AtmosphereProfile &profile, Emit &&emit,
                     std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
                     const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
-  detail::sample_event(input, profile, energy_thresholds_mev, x_cdf, 0, nullptr,
-                       std::forward<Emit>(emit));
+  detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf, 0,
+                       nullptr, std::forward<Emit>(emit), &profile, energy_thresholds_mev);
 }
+
+// One event's atmosphere and particle distributions, reusable across telescope targets.
+class PreparedTargetedShower {
+public:
+  PreparedTargetedShower(
+      const ShowerSamplingInput &input, const obdeect::propagation::AtmosphereProfile &profile,
+      std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev)
+      : event_(detail::prepare_event(input, profile, energy_thresholds_mev)) {
+    for (std::size_t iz = 0; iz < input.depth_strata; ++iz) {
+      detail::prepare_stratum(
+          event_, profile, energy_thresholds_mev, true, iz,
+          [&](detail::PreparedBand band) { event_.bands.push_back(std::move(band)); });
+    }
+  }
+
+  template <class Emit>
+  void sample(const TelescopeTarget &target, Emit &&emit,
+              const LateralXCdf &x_cdf = figure8_x_cdf_v1()) const {
+    detail::validate_target(target);
+    detail::sample_event(event_, x_cdf, target.telescope_id, &target, std::forward<Emit>(emit));
+  }
+
+private:
+  detail::PreparedEvent event_;
+};
 
 // Telescope-targeted proposal. `refraction_margin_rad` must bound the angular
 // displacement for every ray in the configured atmosphere and sampled geometry.
@@ -491,11 +566,10 @@ void sample_targeted(const ShowerSamplingInput &input,
                      const TelescopeTarget &target, Emit &&emit,
                      std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
                      const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
-  if (!(std::isfinite(target.radius_m) && target.radius_m > 0.0) ||
-      !obdeect::stream::is_finite(target.centre_m))
-    throw std::invalid_argument("target sphere is invalid");
-  detail::sample_event(input, profile, energy_thresholds_mev, x_cdf, target.telescope_id, &target,
-                       std::forward<Emit>(emit));
+  detail::validate_target(target);
+  detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf,
+                       target.telescope_id, &target, std::forward<Emit>(emit), &profile,
+                       energy_thresholds_mev);
 }
 
 } // namespace obdeect::shower

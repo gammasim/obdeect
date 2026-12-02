@@ -209,12 +209,21 @@ void test_surviving_photons_moments() {
   const double expected_variance = 3.0 * p * (1.0 - p) + 0.5 * p * (1.0 - 0.5 * p);
   CHECK_NEAR(mean, expected_mean, 4.0 * std::sqrt(expected_variance / static_cast<double>(n)));
   CHECK_NEAR(variance, expected_variance, 0.01);
-  // Edge cases: p = 0 and p = 1 are deterministic.
+  // At full acceptance the whole photons survive and the fractional trial keeps its lane.
   const obdeect::stream::DrawKey key{seed, obdeect::propagation::stage_atmosphere, 0, 0,
                                      0,    obdeect::propagation::stream_thinning};
   CHECK(obdeect::propagation::surviving_photons(5.0, 0.0, key) == 0);
   CHECK(obdeect::propagation::surviving_photons(5.0, 1.0, key) == 5);
   CHECK(obdeect::propagation::surviving_photons(5.5, 1.0, key) == 6);
+  for (std::uint64_t whole = 0; whole < 9; ++whole) {
+    for (double fraction : {0.25, 0.75}) {
+      const auto draws = obdeect::stream::uniform4(key, static_cast<std::uint32_t>(whole / 4));
+      const auto expected = whole + (draws[whole % 4] < fraction ? 1U : 0U);
+      const double weight = static_cast<double>(whole) + fraction;
+      CHECK(obdeect::propagation::surviving_photons(weight, 0.0, key) == 0);
+      CHECK(obdeect::propagation::surviving_photons(weight, 1.0, key) == expected);
+    }
+  }
 }
 
 // Build a chunk of n photons with deterministic columns, starting at photon `offset`.
