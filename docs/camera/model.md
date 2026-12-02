@@ -66,6 +66,7 @@ spe
                   tails of measured tables) are read as 0, with no visible effect on the
                   distribution. Clearly negative values are rejected. Signal photoelectrons draw
                   their amplitudes from it.
+                  `obdeect.camera.simulate.spe_mean` returns the mean sampled amplitude.
   amplitude_pdf_nsb  optional curve, same units and checks: the amplitude distribution of the
                   night-sky photoelectrons. If absent, NSB uses amplitude_pdf. The NSB amplitudes
                   are drawn from this table. The NSB baselines (FADC

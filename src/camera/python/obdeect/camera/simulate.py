@@ -79,6 +79,25 @@ class TelescopeResult:
     skipped: bool = False
 
 
+def spe_mean(amplitude, response):
+    """Return the mean amplitude sampled from an SPE response curve.
+
+    Parameters
+    ----------
+    amplitude, response : array-like
+        Amplitude nodes and their response values.
+
+    Returns
+    -------
+    float
+        Mean sampled amplitude.
+    """
+    return _core.spe_mean({
+        "x": np.asarray(amplitude, dtype=float).tolist(),
+        "y": np.asarray(response, dtype=float).tolist(),
+    })
+
+
 def _realization_keys(seed, run, telescope, nominal: bool) -> dict[str, Any]:
     """Checked keyword arguments of the native constructor (all None when not realized)."""
     return {

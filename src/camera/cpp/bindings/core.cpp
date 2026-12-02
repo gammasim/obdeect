@@ -1469,6 +1469,14 @@ NB_MODULE(_core, mod) {
       },
       "Convert a checked model dictionary and validate it natively; returns the pixel count.");
 
+  mod.def(
+      "spe_mean",
+      [](nb::handle curve) {
+        const Section pdf(curve, "spe.amplitude_pdf");
+        return SpeSampler(Curve{pdf.reals("x"), pdf.reals("y")}).mean();
+      },
+      nb::arg("curve"), "Return the mean amplitude of the SPE sampler.");
+
   nb::class_<PyCompiledCamera>(mod, "CompiledCamera",
                                "Immutable compiled camera model, shared by all telescope tasks.")
       .def(

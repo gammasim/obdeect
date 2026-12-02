@@ -4,7 +4,7 @@ import copy
 import json
 
 import pytest
-from obdeect.camera import _core
+from obdeect.camera import _core, simulate
 from obdeect.camera import model as camera_model
 
 
@@ -280,3 +280,14 @@ def test_native_rejects_out_of_range_byte_values(model, field):
         model["trigger"]["groups"][0][field][0] = 256
     with pytest.raises(ValueError, match="integer out of range"):
         _core.validate_model(model)
+
+
+def test_spe_mean_uses_camera_sampler():
+    assert simulate.spe_mean([0.0, 1.0, 2.0], [0.25, 0.5, 0.25]) == pytest.approx(
+        0.9333333333333333, abs=1e-6
+    )
+    assert simulate.spe_mean([0.0, 2.0, 4.0], [0.25, 0.5, 0.25]) == pytest.approx(
+        1.8666666666666667, abs=1e-6
+    )
+    with pytest.raises(ValueError, match="positive integral"):
+        simulate.spe_mean([0.0, 1.0, 2.0], [0.0, 0.0, 0.0])

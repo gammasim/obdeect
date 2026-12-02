@@ -623,7 +623,8 @@ def _simulate_pedestals(args, model, info, pointing, cameras):
 
 
 ARRAY_SCHEMA = "obdeect.camera.array_trigger"
-ARRAY_SCHEMA_MAJOR = "0"
+ARRAY_SCHEMA_VERSION = "0.1.0"
+ARRAY_SCHEMA_MAJOR = ARRAY_SCHEMA_VERSION.split(".")[0]
 ARRAY_FIELDS = ("array_accepted", "array_in_coincidence", "array_readout", "array_central_time")
 _ARRAY_KEYS = {
     "schema",

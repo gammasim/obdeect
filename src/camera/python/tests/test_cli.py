@@ -598,7 +598,7 @@ def _array_config(multiplicity=2, window=10.0, min_separation=0.0, **extra):
     """Array configuration (schema obdeect.camera.array_trigger) of two telescopes 100 m apart."""
     config = {
         "schema": "obdeect.camera.array_trigger",
-        "schema_version": "0.1.0",
+        "schema_version": cli.ARRAY_SCHEMA_VERSION,
         "telescopes": [
             {"telescope": 1, "name": "LSTN-01", "x": 0.0, "y": 0.0, "z": 0.0, "delay": 0.0},
             {"telescope": 2, "name": "LSTN-02", "x": 100.0, "y": 0.0, "z": 0.0, "delay": 0.0},
