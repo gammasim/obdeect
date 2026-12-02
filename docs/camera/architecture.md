@@ -118,9 +118,8 @@ sample. The rules below are fixed conventions of the camera model, not model fie
     readout and samples (tests `test_telescope.cpp`, `test_simulate.py`). The flasher tests compare
     photon-frame times (t0 + ADC time, `obdeect-validation` camera timing).
   - The FADC phase is inside t0: trace, trigger grid and readout of one realization share it.
-  - Parity with the reference simulator of the median-anchored origin and the photon-delay term is
-    not yet re-checked (see the project notes). The parity numbers in the sections below predate
-    this origin.
+  - Parity with the reference simulator of the median-anchored origin and the photon-delay term
+    has not been established.
 - Trigger-path offset (`trigger_path_offset` = -disc_start I): the discriminator frame is the trace
   frame plus disc_start I, and the offset cancels in the pulse placement. The analog-sum and
   majority trigger times are reported in the discriminator frame, with no further correction. The
@@ -132,9 +131,6 @@ sample. The rules below are fixed conventions of the camera model, not model fie
   `asum_threshold`. The time is the sub-bin start. The model's grid step must be I / 4
   (checked by the model validation).
 - Majority: the same discriminator input and the same reporting.
-
-Parity checks of the timing against the reference simulator, made before the median-anchored
-origin, are recorded in the project notes (`reference-correspondence.md`).
 
 ## Array trigger
 

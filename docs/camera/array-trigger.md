@@ -85,4 +85,4 @@ run simulated at 180 deg) is a different quantity and is never used.
 
 - Required trigger types (`type`), mono flags, and per-telescope pointing.
 - Telescope-wise array offsets (reuse) beyond the stream's array index.
-- The reference comparison of the array decision (not yet run for a stereo case).
+- Reference parity of the array decision for stereo configurations.

@@ -1,6 +1,6 @@
 """Commands of ``obdeect camera``.
 
-``check MODEL`` reads a native camera model (JSON), checks its structure and values and prints
+``check MODEL`` reads a camera model (JSON), checks its structure and values and prints
 a summary.
 
 ``run MODEL INPUT --seed N --output OUT.npz`` simulates every telescope event of a photon stream
@@ -156,7 +156,7 @@ pedestal events have False and NaN):
 def check(argv: list[str]) -> int:
     """``obdeect camera check``."""
     parser = argparse.ArgumentParser(
-        prog="obdeect camera check", description="validate a native camera model"
+        prog="obdeect camera check", description="validate a camera model"
     )
     parser.add_argument("model", help="camera model file (.json)")
     parser.add_argument("--json", action="store_true", help="print the summary as JSON")
@@ -1002,7 +1002,7 @@ def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="obdeect camera run",
         description=(
-            "simulate the cameras of a photon stream (camera frame) with a native camera model: "
+            "simulate the cameras of a photon stream (camera frame) with a camera model: "
             "detection, electronics, local trigger and readout of each telescope event; "
             "optionally pedestal events and EventIO output."
         ),
@@ -1120,9 +1120,9 @@ def run(argv: list[str]) -> int:
 
 group = Group(
     package="obdeect.camera",
-    help="camera response: native camera models, photoelectrons, electronics and triggers",
+    help="camera response: camera models, photoelectrons, electronics and triggers",
     commands={
-        "check": Command("validate a native camera model and print a summary", function=check),
+        "check": Command("validate a camera model and print a summary", function=check),
         "run": Command(
             "simulate the telescope cameras of a photon stream and write triggers and samples",
             function=run,
