@@ -1,15 +1,12 @@
 # Atmospheric propagation
 
-Between its emission and the telescope, a photon crosses up to several tens of kilometres of air.
-This component moves photon streams along that path. It computes where the photon arrives and
-when, how much light the atmosphere absorbs, and optionally how much light scatters towards the
-telescope. The result is a stream of photons in the ground frame that the optics step can
-use.
+This component propagates photons through the atmosphere to the telescope. It calculates arrival
+positions and times, atmospheric extinction and, optionally, light scattered towards the telescope.
+The output is a ground-frame photon stream for ray tracing.
 
-All effects are applied in a fixed order and recorded in the
-[efficiency status](../stream/efficiency-status.md) of the stream, so a later module knows what is
-done. To use it, start with the [atmosphere stage](propagation.md); the other pages describe the
-physics.
+Effects are applied in a fixed order and recorded in the stream's
+[efficiency status](../stream/efficiency-status.md). The [atmosphere stage](propagation.md)
+describes the interface; the other pages describe the physics.
 
 ::::{grid} 1 2 2 2
 :gutter: 3

@@ -1,8 +1,7 @@
 # Refraction and timing
 
-Air bends light and slows it down. This page describes how obdeect computes the bending of a ray and
-the air delay from an atmospheric profile. The atmosphere stage uses it for light sources and for
-photons emitted in the air. Photons of a run with `refraction_applied` = 1 are not refracted again.
+The atmosphere stage calculates ray bending and atmospheric delay from an atmospheric profile.
+It does not refract photons again when the run has `refraction_applied` = 1.
 
 The bending and air delay described on this page are plane-parallel (layers of constant height, no
 Earth curvature). This is the expansion used in mode `none`. In mode `spherical` the same

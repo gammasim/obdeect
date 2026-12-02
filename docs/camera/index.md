@@ -3,7 +3,8 @@
 The camera component takes photons at the focal surface (C frame) through detection,
 electronics, the local trigger, the array trigger and readout. Its configuration is a versioned
 [camera model](model.md) that simtools writes from the resolved simulation-model
-parameters. Scientific parity with the reference simulation has not been established.
+parameters. The camera response requires scientific validation for the intended application;
+agreement with sim_telarray has not been established.
 
 ```sh
 obdeect camera check model.json
@@ -23,6 +24,19 @@ selects telescope ids (repeatable), `--nsb` adds night-sky background from the m
 `nsb_rate`. `--array-config ARRAY.json` applies the array trigger (see [array trigger](array-trigger.md)).
 `--workers N` runs up to N telescope simulations concurrently and retains stream order.
 
+The input may contain at most one run record. Pass `-` as the input to read from standard
+input. The camera checks the stream's [efficiency status](../stream/efficiency-status.md):
+it applies quantum efficiency and camera filter transmission itself, including any recorded
+efficiency bounds, and rejects these factors if already applied. It applies the constant camera
+transmission when absent or pending, and skips it when already applied upstream. Named upstream
+factors must be applied; if an efficiency status exists, it must include applied atmosphere.
+Unknown factors and unsupported bounds are rejected.
+
+`--readout-all` also reads out untriggered telescope events; `--pedestal-events N` adds
+calibration-like events for the selected telescopes. `--eventio OUT.simtel` additionally writes
+the read-out stream events in EventIO format, subject to the pointing, geometry and other
+constraints described in [EventIO](eventio.md). Run `obdeect camera run --help` for all options.
+
 Run-level channel variations (the `variations` section of the model and the pixel current limit)
 are realized for each telescope with `realize_run`. The key is `--seed`, the `run_number` of the
 stream's run record and the telescope id, so one telescope keeps its camera for all events of a
@@ -40,6 +54,8 @@ out (pixel order as in the model):
 | `seed`, `camera_name`, `pixel_id` | scalar, string, (pixels) | seed, model name, pixel identifiers |
 | `realized`, `run` | bool, int64 (scalar) | cameras realized (`--nominal`: False); run number, -1 if the stream has none |
 | `event`, `telescope`, `reuse` | int64 (N) | event number, telescope id, array index |
+| `pedestal`, `skipped` | bool (N) | calibration-like event; event skipped by the model's photon or photoelectron cut |
+| `nsb_scale`, `time_origin` | float64 (N) | NSB scale and event time origin in ns |
 | `triggered`, `trigger_time`, `first_group` | bool, float64 ns, int64 (N) | local trigger; NaN time if not triggered |
 | `group_fired`, `group_time` | bool, float64 ns (N, G) | per trigger group; NaN time where not fired |
 | `rows`, `weight_in`, `weight_gap`, `weight_masked`, `weight_back` | int64, float64 (N) | photon rows and weight by loss reason |
@@ -47,7 +63,13 @@ out (pixel order as in the model):
 | `pe_pixel`, `pe_nsb_pixel` | uint32 (N, pixels) | primary and NSB photoelectrons per pixel; row sums equal the counts above |
 | `pe_first_time` | float32 ns (N, pixels) | earliest primary photoelectron per pixel after jitter; NaN where none |
 | `readout_start`, `readout_index` | float64 ns, int64 (N) | window start (NaN if not read out); row in `samples`, or -1 |
+| `readout_forced` | bool (N) | read out at the forced time |
 | `samples` | uint16 (M, gains, pixels, samples) | readout samples, high gain first |
+
+Trigger and group times are relative to `time_origin`; `pe_first_time` and `readout_start`
+are in the photon time frame. With `--array-config`, the output also contains
+`array_accepted`, `array_in_coincidence`, `array_readout` and `array_central_time` for each
+telescope event; see [array trigger](array-trigger.md).
 
 ```{toctree}
 :hidden:

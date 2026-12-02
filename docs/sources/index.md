@@ -1,14 +1,13 @@
 # Light sources
 
-Besides air showers, Cherenkov telescopes are calibrated and tested with light that people
-control: flashers on the dish, LEDs in the camera, lasers, stars, point sources and the night-sky
-background. This component simulates such light and writes it as a photon stream (`.pst`), ready
-for the atmosphere, the optics and sim_telarray. It replaces the sim_telarray light-emission package.
+This component simulates calibration and background light, including dish flashers, camera LEDs,
+lasers, stars, point sources and night-sky background. It writes photon streams (`.pst`) for
+atmospheric propagation, ray tracing or camera simulation. Streams can also be converted for
+use with sim_telarray.
 
-A source is not a hard-wired device. It is a geometry (point, line, plane wave or sky background)
-with angular, spectral and pulse profiles. A run file lists the sources of each event. To avoid
-simulating photons that never reach the telescope, a source can generate only photons aimed at a
-target.
+A source combines a geometry (point, line, plane wave or sky background) with angular, spectral
+and pulse profiles. A run file lists the sources of each event. Sources can generate only photons
+aimed at a target, avoiding simulation of photons that cannot reach the telescope.
 
 ```sh
 obdeect sources run flasher --help

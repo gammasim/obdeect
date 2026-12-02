@@ -18,8 +18,8 @@ telescope are written (about 39 per event here), each with its weight. The last 
 summary on standard error.
 
 The result is a [photon stream](../stream/format.md): a binary file of runs, events,
-telescopes and photons. The extension `.pst` is only a convention. Every obdeect command also
-reads and writes streams on standard input and output, so commands combine with pipes.
+telescopes and photons. The extension `.pst` is only a convention. Stream-processing commands
+can use standard input and output, so they can be combined with pipes.
 
 ## 2. Look inside
 
@@ -46,3 +46,5 @@ $ obdeect propagation run --transmission atm_trans.dat --site-altitude 2150 --pa
 - [Pipelines](pipelines.md): combine components, and feed sim_telarray.
 - [Light sources](../sources/index.md): what you can simulate besides a point source.
 - [Ray tracing](../ray-tracing/index.md): trace the photons through a telescope.
+- [Gamma-ray showers](../shower/index.md): generate parametrized shower emission.
+- [Camera](../camera/index.md): simulate detection, triggering and readout.

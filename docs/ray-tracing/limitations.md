@@ -19,8 +19,8 @@ The native optical model accepts explicit poses for whole mirrors and individual
 dual-mirror system, supply the poses in the native optical model.
 
 `mirror_reflection_random_angle` tilts the surface normal at each reflection. See
-[mirror scatter conventions](optics.md#mirror-scatter-conventions) and the PSF comparisons in
-[Validation](VALIDATION.md).
+[mirror scatter conventions](optics.md#mirror-scatter-conventions). For cross-tool comparisons,
+see [obdeect-validation](https://github.com/gammasim/obdeect-validation).
 
 ## Curvature and refraction of the camera window (LST and others)
 
@@ -39,8 +39,8 @@ as an example; take each camera window's thickness from the camera documentation
 | 10 mm | 0.58 / 0.95 / 1.5 mm | 3.3 mm | 17 ps |
 
 The lateral shift is t sin θ (1 - cos θ / sqrt(n² - sin² θ)); the delay uses a group index
-n_g ≈ 1.5. The mean incidence angle on the LST focal plane is 16 deg
-([validation](VALIDATION.md)). For comparison: the LST D80 is about 3 cm, its pixels about
+n_g ≈ 1.5. For comparison, an LST-scale focal-plane incidence angle is about 16 deg,
+the D80 is about 3 cm, its pixels about
 5 cm wide, and a focus error δ blurs the image by about δ D / f = δ / 1.2 for the LST. A shell
 of uniform thickness t and radius of curvature R has optical power of order (n - 1) t / R²: a
 focal length of kilometres for millimetres and metres, negligible against 28 m.

@@ -1,19 +1,16 @@
 # Photon stream
 
-A photon stream is the format that connects the modules of obdeect. It is a binary stream of
-records: one run, its events, the telescopes of each event, and the photons that reach each
-telescope in chunks of columns (position, direction, time, weight and wavelength). The stream
-also records which efficiency factors each module has applied, so that the next module knows
-what is left to do. Streams are written and read in sequence, so modules can run side by side in a pipe.
+A photon stream connects the obdeect components. Its binary records describe runs, events,
+telescopes and photon chunks with columnar position, direction, time, weight and wavelength.
+Efficiency status records track which factors have been applied. Sequential reading and writing
+allow components to run together in a pipe.
 
-The component provides the format with readers and writers in C++, Python and C, and the
-converters at both ends of the chain. `obdeect stream from-corsika` reads CORSIKA IACT output,
-and `obdeect stream to-simtel` writes input for sim_telarray, the camera simulation. For the
-GrISU chain, `obdeect stream to-grisu` writes the photon text read by GrOptics, which feeds
-GrISUDet. Two tools, `cat` and `tee`, join and copy streams.
+The component provides readers and writers in C++, Python and C. `obdeect stream from-corsika`
+reads CORSIKA IACT output; `obdeect stream to-simtel` writes sim_telarray input; and
+`obdeect stream to-grisu` writes photon text for GrOptics and GrISUDet. The `cat` and `tee`
+commands join and copy streams.
 
-Every other component builds on this one: all use the same frames, units, random-number rules
-and efficiency records, which are defined here once.
+All components share the frames, units, random-number rules and efficiency records defined here.
 
 ::::{grid} 1 2 2 2
 :gutter: 3

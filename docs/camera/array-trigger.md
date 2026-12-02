@@ -1,7 +1,7 @@
 # Array trigger configuration
 
-`obdeect camera run --array-config ARRAY.json` decides the array trigger of the telescope events of
-a photon stream. The file is versioned: schema `obdeect.camera.array_trigger`, version `0.1.0`.
+`obdeect camera run --array-config ARRAY.json` applies an array trigger to telescope events in
+a photon stream. The file uses schema `obdeect.camera.array_trigger`, version `0.1.0`.
 Readers accept major version 0 only. simtools writes the file from the array trigger model
 parameter (`obdeect.camera.array_trigger` in `simtools.camera.native_array_trigger`).
 

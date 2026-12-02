@@ -1,10 +1,9 @@
 # Earth curvature
 
 The plane-parallel airmass $1/|c_z|$ used by default ([](extinction.md)) assumes a flat atmosphere.
-For inclined photons this error is small, but it grows quickly towards the horizon. This page
-describes the optional spherical atmosphere of the [atmosphere stage](propagation.md): the
-curvature modes, the slant optical depth that replaces the airmass, and how the modes relate to
-CORSIKA's CURVED option.
+Its error grows towards the horizon. The optional spherical atmosphere of the
+[atmosphere stage](propagation.md) replaces the plane-parallel airmass with a curved slant
+optical depth. The modes and their relation to CORSIKA's CURVED option are described below.
 
 ## Why
 

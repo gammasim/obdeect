@@ -1,9 +1,8 @@
 # GrOptics and GrISU
 
-GrOptics traces photons through the telescope optics of
-the GrISU simulation chain, and GrISUDet simulates the camera. `obdeect stream to-grisu` writes a
-photon stream as the photon text that GrOptics reads, so the obdeect atmosphere and light
-sources can feed that chain, in place of sim_telarray.
+GrOptics traces photons through telescope optics in the GrISU simulation chain; GrISUDet
+simulates the camera. `obdeect stream to-grisu` converts a photon stream to the text format
+read by GrOptics, allowing obdeect sources and propagation to feed that chain.
 
 `obdeect stream to-grisu` writes ground-frame photons as GrISU photon text. The
 atmosphere must be applied upstream and the wavelength assigned, for example by

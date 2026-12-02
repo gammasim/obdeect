@@ -1,9 +1,9 @@
 # Atmospheric extinction
 
-How much light the atmosphere absorbs and scatters out of the beam on its way to the telescope,
-from a table of optical depth against height and wavelength. The page also covers the wavelength
-assignment and the thinning of photons with an efficiency bound. The order of all steps is in
-[](propagation.md); random numbers are in [](../stream/random-numbers.md).
+Atmospheric extinction accounts for absorption and scattering out of the beam using tabulated
+optical depth as a function of height and wavelength. This page also describes wavelength
+assignment and thinning with an efficiency bound. See [](propagation.md) for the order of
+operations and [](../stream/random-numbers.md) for random numbers.
 
 ## Inputs
 

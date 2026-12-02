@@ -1,6 +1,6 @@
 # User guide
 
-New to obdeect? Install it, run a first pipeline, then build the chain you need.
+Install obdeect, run a first simulation and assemble the pipeline for your application.
 
 ::::{grid} 1 2 2 2
 :gutter: 3
@@ -26,7 +26,7 @@ Create, inspect and propagate photons in a few commands.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Combine the components, and feed the result to sim_telarray.
+Combine the components for camera simulation or feed the result to sim_telarray.
 :::
 
 ::::

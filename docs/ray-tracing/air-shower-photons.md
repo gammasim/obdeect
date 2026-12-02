@@ -1,8 +1,8 @@
 # Air-shower photons
 
-`trace_bunches` traces photon bunches from an air shower from the input plane to the
-camera entrance, with the model's responses. It does not apply the atmosphere or the
-quantum efficiency; the caller applies them (see [Transmission convention](#transmission-convention)).
+`trace_bunches` traces air-shower photon bunches from the input plane to the camera entrance,
+including the optical model's responses. The caller applies atmospheric transmission and quantum
+efficiency (see [Transmission convention](#transmission-convention)).
 Arguments and example: [Batch tracing](batch-tracing.md#shower-photon-bunches).
 
 ## Inputs
@@ -76,7 +76,7 @@ route multiplies each weight by the ratio of the native transmission to the tran
 sim_telarray applies, computed with sim_telarray's formula at the ground airmass and the
 bypass airmass. sim_telarray then applies the rest (bypass transmission and quantum
 efficiency). The total equals the native chain. See
-[Validation](VALIDATION.md#air-shower-photons).
+[obdeect-validation](https://github.com/gammasim/obdeect-validation) for cross-tool comparisons.
 
 ## Input plane
 

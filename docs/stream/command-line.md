@@ -123,7 +123,7 @@ photons are already at the camera entrance. For a traced curved focal surface,
 `camera_focal_surface_group_index` marks the blocks with `z` relative to the focal vertex.
 `to-simtel` uses positive `cz` to move x, y and time back to the vertex plane for these blocks. For a dual-mirror telescope (camera
 map mirror class 2) `to-simtel` first undoes the 180 deg rotation about x of the ray-traced camera
-frame (y and cy change sign), so the sim_telarray input is the same as before that frame was used.
+frame (y and cy change sign) to produce the sim_telarray input convention.
 
 ```console
 $ cat cam.txt
