@@ -1,7 +1,7 @@
 # Presets
 
-A preset builds a run description from a few options, so common setups need no run file. Use it
-in place of the run file: `obdeect sources run <preset> ...`. Every preset needs
+A preset builds a run description from command-line options, without a run file. Use
+`obdeect sources run <preset> ...`. Every preset needs
 `--observation-level` (m above sea level). `obdeect sources run <preset> --help` lists all
 options.
 

@@ -12,8 +12,8 @@ showers, or from artificial sources such as flashers, LEDs and lasers. It can be
 through the atmosphere, traced through telescope optics and simulated in the camera. Streams
 can also be converted for use with sim_telarray or GrOptics.
 
-The steps are separate programs that pass **photon streams** to each other, so you can
-combine them as in a Unix pipeline and replace any one of them.
+The stages exchange **photon streams**, allowing them to be combined in pipelines or used
+independently.
 
 :::{container} homepage-actions
 

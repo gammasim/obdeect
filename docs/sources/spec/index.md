@@ -1,9 +1,8 @@
 # Specification
 
-This section defines the light sources and the run in physics and geometry terms. It is written
-for implementers: with these pages and the obdeect stream headers, you can reimplement obdeect
-sources. If you only want to use a source, read the [source model](../sources.md), the
-[command line](../cli.md) and the [presets](../presets.md) instead.
+This specification defines the physics, geometry and run structure for implementers. Together
+with the obdeect stream headers, it describes how to reimplement the sources component. For
+usage, see the [source model](../sources.md), [command line](../cli.md) and [presets](../presets.md).
 
 Two terms are used precisely. "Agree statistically" means agreement within four standard
 deviations. "Exact" means identical counts, record order, metadata and deterministic columns.

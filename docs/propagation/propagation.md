@@ -1,12 +1,13 @@
 # Atmosphere stage
 
-`obdeect propagation run` (command line) and `obdeect.propagation.propagate` (Python) apply the
-atmosphere to a photon stream. They move photons from their emission point to the telescope,
-then apply the atmospheric effects of each chunk in a fixed order. Each effect is recorded in the
-output [efficiency status](../stream/efficiency-status.md).
+`obdeect propagation run` (command line) and `obdeect.propagation.propagate` (Python) propagate
+photons to the telescope and apply atmospheric effects in a fixed order. Each effect is recorded
+in the output [efficiency status](../stream/efficiency-status.md).
 
-Use them for photons in the sky frame: air showers read with `obdeect stream from-corsika` and
-the sky-frame [light sources](../sources/index.md). The output is in the ground frame (G).
+Inputs include photons in the sky frame from [light sources](../sources/index.md) and
+[gamma-ray showers](../shower/index.md), and ground-frame photons imported from CORSIKA.
+Some effects require sky-frame input; see [Ground frame to sky frame](ground-to-sky.md).
+The output is in the ground frame (G).
 
 ## Stages
 

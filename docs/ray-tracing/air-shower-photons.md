@@ -1,8 +1,8 @@
 # Air-shower photons
 
-`trace_bunches` traces photon bunches from an air shower from the input plane to the
-camera entrance, with the model's responses. It does not apply the atmosphere or the
-quantum efficiency; the caller applies them (see [Transmission convention](#transmission-convention)).
+`trace_bunches` traces air-shower photon bunches from the input plane to the camera entrance,
+including the optical model's responses. The caller applies atmospheric transmission and quantum
+efficiency (see [Transmission convention](#transmission-convention)).
 Arguments and example: [Batch tracing](batch-tracing.md#shower-photon-bunches).
 
 ## Inputs

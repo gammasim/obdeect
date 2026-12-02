@@ -1,9 +1,8 @@
 # Single scattering
 
-Light that a source emits can scatter in the air towards the telescope. obdeect computes this
-optional single scattering (off by default) for light-source photons. Each primary photon is
-scattered at N_s points along its path. Each scattering point gives one photon per telescope
-sphere, aimed at the sphere. The primary photon is unchanged.
+The optional single-scattering calculation (off by default) models source photons scattered
+towards telescopes. Each primary photon is scattered at N_s points along its path. Each point
+produces one photon aimed at each telescope sphere. The primary photon is unchanged.
 
 Primaries may move downwards or upwards. A downward primary is scattered on its path down to the
 observation level, an upward primary on its path up to the top of the scattering table (no scattering

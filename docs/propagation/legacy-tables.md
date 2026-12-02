@@ -1,7 +1,7 @@
 # Legacy extinction tables
 
 `obdeect propagation convert-table` (Python: `obdeect.propagation.convert_table`) converts older
-extinction tables to the format above:
+extinction tables to the [extinction-table format](extinction.md#inputs):
 
 ```console
 $ obdeect propagation convert-table --format kascade us76.ext -o atm_trans_1800.dat --site-altitude 1800

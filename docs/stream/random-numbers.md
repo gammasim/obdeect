@@ -1,7 +1,6 @@
 # Random numbers
 
-Every obdeect module draws random numbers from the same generator, with the same rules. This
-page is the one place where they are described.
+All obdeect components use the same generator and random-number conventions.
 
 ## What you can rely on
 

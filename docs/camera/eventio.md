@@ -1,9 +1,9 @@
 # EventIO instrument output
 
-The camera component writes EventIO objects in the hessio layout for selected events: run header, per
-telescope the description blocks, and per array event the central event, the telescope events
-(header, ADC sums, ADC samples) of the read-out telescopes, and their tracking positions. The writer
-is `src/camera/cpp/include/obdeect/camera/eventio_output.hpp`. It is a pure function of its inputs
+The camera component writes EventIO objects in the hessio layout: a run header, telescope
+descriptions, and for each selected array event a central event, read-out telescope events
+(headers, ADC sums and samples), and tracking positions. The writer is
+`src/camera/cpp/include/obdeect/camera/eventio_output.hpp`. It is a pure function of its inputs
 (`CameraModel`, `TelescopeReadout` from `readout()`, `TelescopeSummary`, `ArrayTriggerConfig`,
 `ArrayDecision`, `RunInfo`, `TrackingSetup`) and writes to a `std::ostream`. Framing (sync tag, item
 header, extended length, containers) comes from the stream component's `obdeect/stream/eventio.hpp`.

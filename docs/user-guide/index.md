@@ -1,6 +1,6 @@
 # User guide
 
-New to obdeect? Install it, run a first pipeline, then build the chain you need.
+Install obdeect, run a first simulation and assemble the pipeline for your application.
 
 ::::{grid} 1 2 2 2
 :gutter: 3

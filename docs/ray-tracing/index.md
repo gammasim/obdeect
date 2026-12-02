@@ -1,15 +1,13 @@
 # Ray tracing
 
-The telescope turns parallel light into an image. This component traces photons through a
-compiled **optical model**: the mirrors, the telescope structure that shadows them, the focal
-surface and the optical responses such as mirror reflectivity. A photon ends at the camera
-entrance, or is lost on the way, and the trace records where.
+This component traces photons through a compiled **optical model** of the mirrors, obscuring
+structures, focal surface and optical responses such as mirror reflectivity. It records photons
+arriving at the camera entrance and where photons are lost.
 
 You can compile from structured simulation-model records or a simulation-models checkout, then
-trace stars and point sources, calibration light and the photons of a photon stream. The native
-C++ loader accepts validated structured input from Python as well as JSON text, and traces without
-depending on the source database. The stream step connects the atmosphere to sim_telarray's camera
-simulation.
+trace stars, point sources, calibration light and photon streams. The native C++ loader accepts
+validated structured input from Python or JSON text without depending on the source database.
+Camera-frame streams can feed the obdeect camera component or be converted for sim_telarray.
 
 ::::{grid} 1 2 2 2
 :gutter: 3
