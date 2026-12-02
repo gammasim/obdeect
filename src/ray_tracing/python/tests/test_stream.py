@@ -180,7 +180,7 @@ def test_on_axis_beam_focuses_at_the_centre(model, tmp_path, obdeect_stream):
 def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_stream):
     # The camera frame of a dual mirror is the telescope frame rotated by 180 deg about x (the
     # focal surface lies below the secondary); reflected photons still reach it with cz > 0.
-    counts, columns, _ = focus(
+    counts, columns, path = focus(
         dual_model,
         tmp_path,
         obdeect_stream,
@@ -190,6 +190,37 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
     assert counts["photons_out"] > 0
     assert np.all(columns["cz"] > 0.0)
     assert np.allclose(columns["cx"] ** 2 + columns["cy"] ** 2 + columns["cz"] ** 2, 1.0, atol=1e-5)
+    tel = next(
+        r["metadata"] for r in read_records(path, obdeect_stream) if r["type"] == "telescope"
+    )
+    assert tel["camera_focal_surface_group_index"] == 1.0
+    asphere = dual_model.document["optics"]["focal_surface"]["asphere"]
+    radius2 = columns["x"].astype(float) ** 2 + columns["y"].astype(float) ** 2
+    sag = np.polynomial.polynomial.polyval(
+        radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
+    )
+    assert np.max(columns["z"]) > 0.0
+    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
+
+
+def test_translated_curved_focal_surface_height_is_relative_to_vertex(
+    dual_model, tmp_path, obdeect_stream
+):
+    document = dual_model.document
+    focal = document["optics"]["focal_surface"]
+    focal["pose"] = {"translation_m": [0.0, 0.0, 0.1], "rotation_xyz_deg": [0.0, 0.0, 0.0]}
+    document["sha256"] = model_hash(document)
+    model = OpticalModel(document)
+    counts, columns, _ = focus(
+        model, tmp_path, obdeect_stream, beam(4000, (0.0, 0.0), radius_m=2.0), pointing=(0, 0)
+    )
+    assert counts["photons_out"] > 0
+    asphere = focal["asphere"]
+    radius2 = columns["x"].astype(float) ** 2 + columns["y"].astype(float) ** 2
+    sag = np.polynomial.polynomial.polyval(
+        radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
+    )
+    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
 
 
 def test_off_axis_beam_shifts_by_f_tan_theta(model, tmp_path, obdeect_stream):
@@ -792,6 +823,41 @@ def window_model():
     )
 
 
+def test_traced_window_compares_the_same_off_axis_rays(window_model):
+    records, files = window_records()
+    flat = OpticalModel.from_records(
+        records,
+        files.__getitem__,
+        configuration_seed=1,
+        propagation_group_index=1.0,
+        camera_window="flat",
+    )
+    photons = flat.star_photons(10_000, seed=3, towards_source=(0.02, 0.0, 1.0))
+    options = {
+        "seed": 3,
+        "threads": 1,
+        "detected_only": True,
+        "outputs": ("index", "position_m", "direction", "time_ns", "weight"),
+    }
+    before = flat.trace(photons, **options)
+    after = window_model.trace(photons, **options)
+
+    # The beam misses the rim, so both modes detect the same photons. The traced
+    # window adds bulk absorption and Fresnel losses at both surfaces.
+    np.testing.assert_array_equal(before["index"], after["index"])
+    assert before["index"].size > 3000
+    transmission = after["weight"] / before["weight"]
+    normal_incidence = 0.91 * (1.0 - ((1.5 - 1.0) / (1.5 + 1.0)) ** 2) ** 2
+    assert np.all((normal_incidence - 0.002 < transmission) & (transmission <= normal_incidence))
+    shift = np.linalg.norm(after["position_m"][:, :2] - before["position_m"][:, :2], axis=1)
+    bend = np.linalg.norm(after["direction"] - before["direction"], axis=1)
+    delay = after["time_ns"] - before["time_ns"]
+    assert 0.0001 < shift.max() < 0.0006
+    assert 0.00001 < bend.max() < 0.0003
+    assert np.all((0.008 < delay) & (delay < 0.010))
+    np.testing.assert_array_equal(after["position_m"][:, 2], before["position_m"][:, 2])
+
+
 def test_traced_camera_window_is_recorded_as_applied(model, window_model, tmp_path, obdeect_stream):
     _, _, plain_out = focus(
         model, tmp_path, obdeect_stream, beam(10, (0, 0)), pointing=(0, 0), name="nowin"
@@ -808,6 +874,26 @@ def test_traced_camera_window_is_recorded_as_applied(model, window_model, tmp_pa
     ]
     assert status["camera_window.state"] == "applied"
     assert status["camera_window.source"].endswith(window_model.sha256)
+
+
+def test_traced_camera_window_leaves_filter_pending(window_model, tmp_path, obdeect_stream):
+    camera_filter = {"factors": "camera_filter", "camera_filter.state": "pending"}
+    _, _, out = focus(
+        window_model,
+        tmp_path,
+        obdeect_stream,
+        beam(10, (0, 0)),
+        pointing=(0, 0),
+        name="winfilter",
+        run_efficiency_statuses=[camera_filter],
+    )
+    statuses = efficiency_status_of(out, obdeect_stream)
+    assert any(
+        "camera_filter" in status["factors"].split(",")
+        and status["camera_filter.state"] == "pending"
+        for status in statuses
+    )
+    assert any(status.get("camera_window.state") == "applied" for status in statuses)
 
 
 def test_window_and_camera_transmission_are_both_recorded(tmp_path, obdeect_stream):

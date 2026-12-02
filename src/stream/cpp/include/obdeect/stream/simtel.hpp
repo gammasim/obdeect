@@ -214,6 +214,39 @@ inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescop
   }
 }
 
+// sim_telarray re-intersects the focal surface of a dual mirror from its vertex plane.
+inline void camera_to_vertex_plane(PhotonChunk &chunk, double group_index) {
+  chunk.validate();
+  const std::size_t n = chunk.rows();
+  if (n == 0) {
+    return;
+  }
+  if (!(group_index > 0.0) || !std::isfinite(group_index)) {
+    throw std::invalid_argument("camera_focal_surface_group_index must be positive and finite");
+  }
+  if (!chunk.has(Column::z) || !chunk.has(Column::cz)) {
+    throw std::invalid_argument("curved camera photons need z and cz");
+  }
+  const double inverse_speed = group_index / speed_of_light_m_per_ns;
+  for (std::size_t i = 0; i < n; ++i) {
+    const double cz = chunk[Column::cz][i];
+    if (!(cz > 0.0) || !std::isfinite(cz)) {
+      throw std::invalid_argument("curved camera photons must have cz > 0");
+    }
+    const double step = -static_cast<double>(chunk[Column::z][i]) / cz;
+    auto &x = chunk[Column::x][i];
+    auto &y = chunk[Column::y][i];
+    auto &t = chunk[Column::t][i];
+    x = static_cast<float>(x + step * chunk[Column::cx][i]);
+    y = static_cast<float>(y + step * chunk[Column::cy][i]);
+    t = static_cast<float>(t + step * inverse_speed);
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(t)) {
+      throw std::invalid_argument("curved camera photon converts to a value out of range");
+    }
+  }
+  chunk[Column::z].clear();
+}
+
 // Adds the emission altitude zem = observation_level_m + z (z = 0 without a z column) to a
 // camera-frame chunk that has none; a chunk with zem is left unchanged. Throws
 // std::invalid_argument for a non-finite observation level or result.
@@ -809,6 +842,9 @@ public:
 private:
   // Converts the chunk in place when its frame needs it (see the file comment).
   void photons(PhotonChunk &chunk) {
+    if (camera_group_index_ && chunk.frame != Frame::camera) {
+      throw std::invalid_argument("camera_focal_surface_group_index requires camera-frame photons");
+    }
     switch (chunk.frame) {
     case Frame::sky:
       throw std::runtime_error(
@@ -852,6 +888,13 @@ private:
                                  " has camera-frame photons but no camera map entry");
       }
       note_frame(chunk, it->second);
+      if (camera_group_index_) {
+        if (it->second.mirror_class != 2 || telescope_id_ != chunk.telescope_id) {
+          throw std::invalid_argument(
+              "curved camera photons require a dual-mirror camera map entry");
+        }
+        camera_to_vertex_plane(chunk, *camera_group_index_);
+      }
       camera_to_bypass_convention(chunk, it->second, *bypass_optics_);
       add_camera_zem(chunk, simtel_detail::number_field(run_metadata_, "observation_level_m"));
       chunk.frame = Frame::ground; // sim_telarray input is written as ground-frame bunches
@@ -1041,6 +1084,10 @@ private:
   void begin_telescope(const Metadata &metadata) {
     telescope_open_ = true;
     telescope_photons_ = false;
+    camera_group_index_.reset();
+    if (metadata.contains(camera_focal_surface_group_index)) {
+      camera_group_index_ = simtel_detail::number_field(metadata, camera_focal_surface_group_index);
+    }
     telescope_efficiency_statuses_.clear();
     const auto it = metadata.find("telescope_id");
     telescope_id_known_ = it != metadata.end() && std::holds_alternative<std::int64_t>(it->second);
@@ -1055,6 +1102,7 @@ private:
       return;
     }
     telescope_open_ = false;
+    camera_group_index_.reset();
     if (run_efficiency_statuses_.empty() && telescope_efficiency_statuses_.empty() &&
         scaled_.empty() && unity_.empty()) {
       return;
@@ -1340,6 +1388,7 @@ private:
   std::set<std::string> scaled_;
   std::set<std::string> unity_;
   std::optional<int> bypass_optics_;
+  std::optional<double> camera_group_index_;
   bool bypass_used_{};   // a camera-frame or telescope-frame telescope was converted
   bool sphere_ground_{}; // the open run has ground_representation "sphere"
   std::vector<Metadata> run_efficiency_statuses_;

@@ -1851,6 +1851,33 @@ void test_bypass_optics_modes() {
       std::string::npos);
 }
 
+void test_curved_camera_rebased_to_vertex_plane() {
+  auto records = camera_records(1);
+  records[3].metadata["camera_focal_surface_group_index"] = 1.0003;
+  auto &chunk = records[4].chunk;
+  chunk[Column::z] = {0.016F};
+  chunk[Column::cx] = {0.36F};
+  chunk[Column::cy] = {-0.48F};
+  chunk[Column::cz] = {0.8F};
+  chunk[Column::t] = {3.0F};
+
+  SimtelOptions options;
+  options.camera = {{1, CameraTelescope{2, 0.0}}};
+  for (const int mode : {2, 3}) {
+    options.bypass_optics = mode;
+    const auto bunches = first_bunches(run_adapter_with(records, options));
+    CHECK(bunches.size() == 1);
+    if (!bunches.empty()) {
+      // The signed step is -0.02 m. Convert metres to cm and apply the bypass y flip.
+      CHECK_NEAR(bunches[0].x, 49.28, 1e-5);
+      CHECK_NEAR(bunches[0].y, -20.96, 1e-5);
+      CHECK_NEAR(bunches[0].ctime, 3.0 - 0.02 * 1.0003 / speed_of_light_m_per_ns, 1e-6);
+    }
+  }
+  chunk[Column::z].clear();
+  CHECK(throws_error([&] { run_adapter_with(records, options); }));
+}
+
 int main() {
   return run_checks([] {
     test_missing_wavelength_rejected();
@@ -1867,6 +1894,7 @@ int main() {
     test_telescope_frame_through_adapter();
     test_telescope_frame_report_and_telpos();
     test_bypass_optics_modes();
+    test_curved_camera_rebased_to_vertex_plane();
     test_telescope_frame_rejected();
     test_non_downward_cz_rejected();
     test_synthesised_headers();

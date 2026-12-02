@@ -119,8 +119,9 @@ follow the mode rule above (mode 1 sets z to 0).
 Ground- and telescope-frame photons must move downwards (`cz` < 0, or no `cz` column):
 sim_telarray does not store the sign of `cz`, and the bunch format has no sign either. An upward
 or horizontal photon in these frames is an error, never written as a downward one. Camera-frame
-photons are already at the camera entrance, where sim_telarray uses only `cx` and `cy`; the sign
-of `cz` depends on the side the camera faces and is not checked. For a dual-mirror telescope (camera
+photons are already at the camera entrance. For a traced curved focal surface,
+`camera_focal_surface_group_index` marks the blocks with `z` relative to the focal vertex.
+`to-simtel` uses positive `cz` to move x, y and time back to the vertex plane for these blocks. For a dual-mirror telescope (camera
 map mirror class 2) `to-simtel` first undoes the 180 deg rotation about x of the ray-traced camera
 frame (y and cy change sign), so the sim_telarray input is the same as before that frame was used.
 

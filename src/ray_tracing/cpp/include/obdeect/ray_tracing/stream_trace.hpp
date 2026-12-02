@@ -1294,6 +1294,10 @@ private:
     if (telescope_->kept) {
       Metadata out = metadata;
       out["frame"] = static_cast<std::int64_t>(obdeect::stream::Frame::camera);
+      const auto &model = optics(id).model->model;
+      if (model.secondary && model.focal_surface.asphere) {
+        out[obdeect::stream::camera_focal_surface_group_index] = model.propagation_group_index;
+      }
       writer_.write_metadata(obdeect::stream::RecordType::telescope, out);
     }
   }
@@ -1580,12 +1584,19 @@ private:
         weight[i] = weight[i] * inverse[i];
     }
     const bool with_zem = chunk.has(Column::zem);
+    const auto &model = optics.model->model;
+    const auto &asphere = model.focal_surface.asphere;
+    const bool with_sag = model.secondary && asphere;
+    const double vertex_z =
+        with_sag ? asphere->vertex_z + model.focal_surface.pose.translation.z : 0.0;
     for (std::size_t start = 0; start < traced; start += obdeect::stream::max_chunk_rows) {
       const std::size_t n = std::min<std::size_t>(obdeect::stream::max_chunk_rows, traced - start);
       std::uint32_t mask = 0;
       for (const Column c : {Column::x, Column::y, Column::cx, Column::cy, Column::cz, Column::t,
                              Column::w, Column::wavelength})
         mask |= obdeect::stream::column_bit(c);
+      if (with_sag)
+        mask |= obdeect::stream::column_bit(Column::z);
       if (with_zem)
         mask |= obdeect::stream::column_bit(Column::zem);
       if (has_path)
@@ -1601,6 +1612,8 @@ private:
         const std::size_t i = start + k;
         out_[Column::x][k] = static_cast<float>(position[3 * i]);
         out_[Column::y][k] = static_cast<float>(flip * position[3 * i + 1]);
+        if (with_sag)
+          out_[Column::z][k] = static_cast<float>(flip * (position[3 * i + 2] - vertex_z));
         out_[Column::cx][k] = static_cast<float>(direction[3 * i]);
         out_[Column::cy][k] = static_cast<float>(flip * direction[3 * i + 1]);
         out_[Column::cz][k] = static_cast<float>(flip * direction[3 * i + 2]);

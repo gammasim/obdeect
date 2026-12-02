@@ -15,6 +15,9 @@ import dataclasses
 import json
 import math
 import sys
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import numpy as np
 from obdeect.camera import _core, simulate
@@ -547,39 +550,46 @@ def _simulate_stream(args, model, explicit, info):
     results = []
     positions = {}
     seen = set()
-    for block in _telescope_blocks(args.input, selected, info):
-        key = (block["event"], block["telescope"], block["reuse"])
-        if key in seen:
-            raise ValueError(
-                f"event {block['event']}: telescope {block['telescope']} with array index "
-                f"{block['reuse']} occurs twice in the stream"
+    pending = deque()
+    executor = ThreadPoolExecutor(max_workers=args.workers) if args.workers > 1 else nullcontext()
+    with executor as pool:
+        for block in _telescope_blocks(args.input, selected, info):
+            key = (block["event"], block["telescope"], block["reuse"])
+            if key in seen:
+                raise ValueError(
+                    f"event {block['event']}: telescope {block['telescope']} with array index "
+                    f"{block['reuse']} occurs twice in the stream"
+                )
+            seen.add(key)
+            if block["position"] is not None:
+                positions.setdefault(block["telescope"], block["position"])
+            pointing = _pointing(explicit, info)
+            zenith = None if pointing is None else pointing[0]
+            telescope = block["telescope"]
+            first_index, arrays = _photon_arrays(telescope, block["photons"])
+            envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
+            upstream = _upstream_camera_transmission(block["status"])
+            camera = _cached_camera(
+                cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
             )
-        seen.add(key)
-        if block["position"] is not None:
-            positions.setdefault(block["telescope"], block["position"])
-        pointing = _pointing(explicit, info)
-        zenith = None if pointing is None else pointing[0]
-        telescope = block["telescope"]
-        first_index, arrays = _photon_arrays(telescope, block["photons"])
-        envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
-        upstream = _upstream_camera_transmission(block["status"])
-        camera = _cached_camera(
-            cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
-        )
-        results.append(
-            simulate.simulate_telescope(
-                camera,
-                arrays,
-                seed=args.seed,
-                event=block["event"],
-                telescope=telescope,
-                reuse=block["reuse"],
-                first_index=first_index,
-                include_nsb=args.nsb,
-                allow_weighted=args.allow_weighted,
-                forced_readout_time=forced,
-            )
-        )
+            options = {
+                "seed": args.seed,
+                "event": block["event"],
+                "telescope": telescope,
+                "reuse": block["reuse"],
+                "first_index": first_index,
+                "include_nsb": args.nsb,
+                "allow_weighted": args.allow_weighted,
+                "forced_readout_time": forced,
+            }
+            if pool is None:
+                results.append(simulate.simulate_telescope(camera, arrays, **options))
+            else:
+                pending.append(pool.submit(simulate.simulate_telescope, camera, arrays, **options))
+                if len(pending) == args.workers:
+                    results.append(pending.popleft().result())
+        # Consume results in stream order, regardless of worker completion order.
+        results.extend(future.result() for future in pending)
     return results, cameras, positions, _pointing(explicit, info), selected
 
 
@@ -971,7 +981,9 @@ def _run(args) -> int:
 
 
 def _validate_options(args) -> None:
-    """Options that depend on each other (ValueError)."""
+    """Check run options (ValueError)."""
+    if args.workers < 1:
+        raise ValueError("--workers must be at least 1")
     if args.nsb_scale is not None and args.zenith_deg is not None:
         raise ValueError("--nsb-scale and --zenith-deg conflict: give one of them")
     if args.zenith_deg is not None and not (0.0 <= args.zenith_deg <= 90.0):
@@ -1012,6 +1024,12 @@ def run(argv: list[str]) -> int:
     parser.add_argument("model", help="camera model file (.json)")
     parser.add_argument("input", help="photon stream (.pst) in the camera frame, or - for stdin")
     parser.add_argument("--seed", type=int, required=True, help="random seed (0 to 2^64 - 1)")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="number of concurrent telescope simulations (default: 1, same output order)",
+    )
     parser.add_argument(
         "--telescope",
         type=int,
