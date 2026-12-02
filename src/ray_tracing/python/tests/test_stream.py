@@ -203,6 +203,26 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
     np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
 
 
+def test_translated_curved_focal_surface_height_is_relative_to_vertex(
+    dual_model, tmp_path, obdeect_stream
+):
+    document = dual_model.document
+    focal = document["optics"]["focal_surface"]
+    focal["pose"] = {"translation_m": [0.0, 0.0, 0.1], "rotation_xyz_deg": [0.0, 0.0, 0.0]}
+    document["sha256"] = model_hash(document)
+    model = OpticalModel(document)
+    counts, columns, _ = focus(
+        model, tmp_path, obdeect_stream, beam(4000, (0.0, 0.0), radius_m=2.0), pointing=(0, 0)
+    )
+    assert counts["photons_out"] > 0
+    asphere = focal["asphere"]
+    radius2 = columns["x"].astype(float) ** 2 + columns["y"].astype(float) ** 2
+    sag = np.polynomial.polynomial.polyval(
+        radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
+    )
+    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
+
+
 def test_off_axis_beam_shifts_by_f_tan_theta(model, tmp_path, obdeect_stream):
     angle = math.radians(2.0)
     _, columns, _ = focus(

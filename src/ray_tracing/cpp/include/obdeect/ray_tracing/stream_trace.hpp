@@ -1587,6 +1587,8 @@ private:
     const auto &model = optics.model->model;
     const auto &asphere = model.focal_surface.asphere;
     const bool with_sag = model.secondary && asphere;
+    const double vertex_z =
+        with_sag ? asphere->vertex_z + model.focal_surface.pose.translation.z : 0.0;
     for (std::size_t start = 0; start < traced; start += obdeect::stream::max_chunk_rows) {
       const std::size_t n = std::min<std::size_t>(obdeect::stream::max_chunk_rows, traced - start);
       std::uint32_t mask = 0;
@@ -1611,7 +1613,7 @@ private:
         out_[Column::x][k] = static_cast<float>(position[3 * i]);
         out_[Column::y][k] = static_cast<float>(flip * position[3 * i + 1]);
         if (with_sag)
-          out_[Column::z][k] = static_cast<float>(flip * (position[3 * i + 2] - asphere->vertex_z));
+          out_[Column::z][k] = static_cast<float>(flip * (position[3 * i + 2] - vertex_z));
         out_[Column::cx][k] = static_cast<float>(direction[3 * i]);
         out_[Column::cy][k] = static_cast<float>(flip * direction[3 * i + 1]);
         out_[Column::cz][k] = static_cast<float>(flip * direction[3 * i + 2]);
