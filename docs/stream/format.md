@@ -86,7 +86,7 @@ option, EVTH word 79 = 1 or 2); sources write 0.
 Run key `ground_representation` (string, format 1.2): `plane` or `sphere`. Absent means `plane`;
 any other value is rejected by readers and writers. It sets how the G-frame photons of the run
 are represented (see "Ground frame" below). `from-corsika` writes `sphere` for runs with 1217 blocks; runs with 1205
-blocks have no key (plane), as before (docs/stream/command-line.md).
+blocks have no key (plane); see [](command-line.md).
 
 Run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (float, rad; give
 both or neither): the telescope pointing, zenith from the vertical and azimuth from north towards

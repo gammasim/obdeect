@@ -153,8 +153,8 @@ detection area. The asphere's outer radius is the only lateral extent of a focal
 - Reflections are limited to 16 (`kMaxReflections`); a photon that would reflect again ends as
   `bounce_limit` on that mirror.
 - A reflection keeps the mirror's reflectivity (at the incidence angle), degradation and scatter.
-  The first reflection on each mirror draws its random numbers as before (`primary_scatter`,
-  `secondary_scatter`); later reflections use `reflection_stream(k)`, k their reflection number.
+  The first reflection on each mirror draws its random numbers from `primary_scatter` and
+  `secondary_scatter`; later reflections use `reflection_stream(k)`, k their reflection number.
   The output `primary_*` and `secondary_*` columns record the first hit on each mirror;
   `reflections` counts all reflections.
 

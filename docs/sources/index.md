@@ -2,8 +2,8 @@
 
 This component simulates calibration and background light, including dish flashers, camera LEDs,
 lasers, stars, point sources and night-sky background. It writes photon streams (`.pst`) for
-atmospheric propagation, ray tracing or camera simulation, and can replace the sim_telarray
-light-emission package.
+atmospheric propagation, ray tracing or camera simulation. Streams can also be converted for
+use with sim_telarray.
 
 A source combines a geometry (point, line, plane wave or sky background) with angular, spectral
 and pulse profiles. A run file lists the sources of each event. Sources can generate only photons

@@ -154,16 +154,12 @@ skipped ones. The decision does not depend on the order of the summaries.
 A group with `min_separation` also needs separated members; see
 [array trigger](array-trigger.md) for the configuration format and the rules.
 
-## Not yet covered
+## Limitations
 
-- Pinned reference fixtures and parity comparisons.
-- Native stream input of `obdeect camera` beyond one run and one array index per event.
-- EventIO from the array decision: pedestal events, curved cameras and per-telescope delays are not
-  written (see eventio.md).
-- Required trigger types in array groups, and the reference parity of the array decision.
-- Discriminator AC coupling and per-pixel output amplitude variations.
-- Afterpulses, AC coupling, gain switching, long sums and other active model settings that the
-  schema cannot represent yet; the exporter must reject them.
-- Worker pool and event scheduling.
+- The camera command accepts at most one run record. EventIO output requires array index 0 and
+  does not include pedestal events or curved cameras; see [EventIO](eventio.md).
+- Required trigger types in array groups are not represented. Scientific validation of the array
+  decision against a reference simulation is incomplete; see [array trigger](array-trigger.md).
+- The camera model cannot represent all simulation-model settings; see [camera model](model.md#limits).
 - The trigger-sector list of the telescope event header (2011) and its per-sector times: the
   EventIO writer writes no sector table.

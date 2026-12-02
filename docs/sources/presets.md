@@ -53,8 +53,8 @@ Camera flasher, with `--type`:
   Frame `camera`, target `auto` with the sphere of `--camera-radius`. The camera-frame convention
   is in [](../stream/format.md#camera-frame-convention). `--emission-altitude M` (m a.s.l.) writes
   the emission altitude as `zem` of every photon; to-simtel then uses it. Without the option the
-  photons have no `zem` and to-simtel takes the observation level + z (the behaviour before the
-  option existed). Example: the reference ff-1m flasher sits 16 m above a telescope at 2150 m, so
+  photons have no `zem` and to-simtel takes the observation level + z. For a flasher 16 m above
+  a telescope at 2150 m, use
   `--observation-level 2150 --emission-altitude 2166`.
 - `secondary`: four point emissions in the telescope frame, one per flasher. Flasher `i` sits at
   `(+-offset, +-offset, mirror-camera-distance + depth)` and points at `-90 deg + inclination`.

@@ -57,7 +57,7 @@ Mirrors, photon paths, optical responses and shadowing.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Accuracy checks, comparisons with sim_telarray and performance.
+Analytic and regression tests, and cross-tool validation.
 :::
 
 :::{grid-item-card} {fas}`book;pst-color-primary` Python API

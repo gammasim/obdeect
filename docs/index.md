@@ -81,7 +81,7 @@ independently.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Install obdeect, run a first pipeline and connect it to sim_telarray.
+Install obdeect and assemble a simulation pipeline.
 :::
 
 :::{grid-item-card} {fas}`stream;pst-color-primary` Photon stream

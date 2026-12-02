@@ -158,8 +158,8 @@ camera_transmission.state = applied
 camera_transmission.value = 0.8
 ```
 
-The compiler writes `camera_transmission` only when the model's value differs from 1, so the
-streams of models with the default value are unchanged. For other values, `obdeect stream to-simtel`
+The compiler writes `camera_transmission` only when the model's value differs from 1. For those
+models, `obdeect stream to-simtel`
 refuses the applied factor in the camera and ground frames, where sim_telarray applies it again
 unless it is accepted with `--allow-pending camera_transmission` (docs/stream/efficiency-status.md).
 

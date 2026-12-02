@@ -67,8 +67,8 @@ spe
                   distribution. Clearly negative values are rejected. Signal photoelectrons draw
                   their amplitudes from it.
   amplitude_pdf_nsb  optional curve, same units and checks: the amplitude distribution of the
-                  night-sky photoelectrons. Absent = the NSB uses amplitude_pdf (the earlier
-                  behaviour). The NSB amplitudes are drawn from this table. The NSB baselines (FADC
+                  night-sky photoelectrons. If absent, NSB uses amplitude_pdf. The NSB amplitudes
+                  are drawn from this table. The NSB baselines (FADC
                   and discriminator AC coupling, digital-sum pedestal) use the mean of
                   `amplitude_pdf` (the signal, prompt spectrum), as the reference does. With AC
                   coupling the NSB pulses then leave a residual of (NSB mean - signal mean) in the
@@ -354,9 +354,8 @@ The pedestal offset is common to all pixels of an event and is applied to the di
 AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x signal_mean x
 gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
 input with `disc_ac_coupled`. With an NSB spectrum the subtracted mean is the signal mean, so AC-coupled
-samples keep (NSB mean - signal mean) x amplitude x gain x rate x integral. The decoupled default keeps the NSB baseline in the signal, which is
-the behaviour of the earlier schema. The default for both flags in the reference configuration is
-coupled.
+samples keep (NSB mean - signal mean) x amplitude x gain x rate x integral. The decoupled default
+keeps the NSB baseline in the signal. The default for both flags in the reference configuration is coupled.
 
 Shared sensitivity: with `sensitivity_shared_between_gains`, every gain uses the draw of gain 0 of
 its pixel. `realize_run` draws the same value for both gains.

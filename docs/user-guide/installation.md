@@ -46,7 +46,7 @@ Optional CMake switches:
   emulated and slow. Results change at the rounding level.
 - Results also differ in the last bits between platforms, because `std::pow`, `std::hypot`
   and the trigonometric functions differ. See
-  [Validation](../ray-tracing/VALIDATION.md#rounding-level-changes).
+  [Floating-point precision](../ray-tracing/VALIDATION.md#floating-point-precision).
 
 ## Use the C++ libraries in your own code
 

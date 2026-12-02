@@ -400,7 +400,7 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
 (200), 2021 (200), 2027 (200), 2022 (1), 2023 (1), 2033 (1), 1212 (1), 1216 (1), 70 (1), 75 (2), 100
 (1); the calibration events are read, not skipped.
 
-## Limits and open items
+## Limitations
 
 - The writer is compared with a reference file at the camera-settings level only (LSTN-01, below):
   positions to float precision, shape code, cam_rot, areas and sizes equal. The other objects are not
@@ -408,8 +408,8 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
   parity test.
 - The focal lengths are the model's `optics` section when it is given (flen = focal_length,
   eff_flen = effective_focal_length, or the focal length when that is 0). Without it the focal length
-  must be given by the caller. Models without `optics` write the focal length as the effective one, as
-  before. For LSTN-01 the exported model gives 28.0 m and 29.237 m, as the reference file stores them.
+  must be given by the caller. Models without `optics` write the focal length as the effective one.
+  For LSTN-01 the exported model gives 28.0 m and 29.237 m, as the reference file stores them.
 - Camera settings version 6 (separate x and y effective focal lengths and their displacements) is not
   read; trigger-sector and physical-address lists, per-type times and the other versions listed under
   Reader are read as documented there.
@@ -417,9 +417,7 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
   `EventioWriter` from the model `LSTN-01-7.0.0`): pixel positions equal to 3e-17 m, shape code 3 in
   both, cam_rot 0.19011872 rad in both, pixel areas exact, pixel sizes 0.049 m in both.
 - The telescope frame (x north, y west) and the trigger-type bits are the caller's responsibility;
-  the writer does not convert them. The `TelescopeSummary::trigger_bits` documentation in
-  `array_trigger.hpp` and the `simulate.py` docstring still describe the bits without the hessio
-  meaning and should be updated with the hessio bit values.
+  the writer does not convert them.
 - ADC sums are not clipped at `fadc_max_sum`, and sample overflow flags are not written.
 - No MC run header, MC shower or event objects: `SimTelFile` returns the events as calibration
   events.
