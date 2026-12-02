@@ -7,9 +7,10 @@
 ```
 
 obdeect simulates how light travels from its source to the camera of an imaging
-atmospheric Cherenkov telescope. The light comes from CORSIKA air showers or from artificial
-sources such as flashers, LEDs, lasers and stars. It crosses the atmosphere, is traced through
-the telescope optics, and ends in the camera simulation of sim_telarray.
+atmospheric Cherenkov telescope. The light comes from CORSIKA or parametrized gamma-ray
+showers, or from artificial sources such as flashers, LEDs and lasers. It can be propagated
+through the atmosphere, traced through telescope optics and simulated in the camera. Streams
+can also be converted for use with sim_telarray or GrOptics.
 
 The steps are separate programs that pass **photon streams** to each other, so you can
 combine them as in a Unix pipeline and replace any one of them.
@@ -41,14 +42,14 @@ combine them as in a Unix pipeline and replace any one of them.
 
 ```{raw} html
 <svg class="chain-figure" viewBox="0 0 760 150" role="img"
-     aria-label="Light sources and CORSIKA feed the atmosphere, then the optics, then sim_telarray; photon streams connect all steps."
+     aria-label="Air showers and light sources feed atmospheric propagation, ray tracing and camera simulation."
      font-family="inherit" font-size="14" fill="currentColor">
   <g fill="none" stroke="var(--pst-color-primary)" stroke-width="2">
     <rect x="4" y="12" width="150" height="40" rx="8"/>
     <rect x="4" y="82" width="150" height="40" rx="8"/>
     <rect x="224" y="47" width="140" height="56" rx="8"/>
     <rect x="434" y="47" width="140" height="56" rx="8"/>
-    <rect x="644" y="47" width="112" height="56" rx="8" stroke-dasharray="5 4"/>
+    <rect x="644" y="47" width="112" height="56" rx="8"/>
   </g>
   <g fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.7">
     <path d="M154 32 C190 32 190 75 224 75"/>
@@ -63,9 +64,9 @@ combine them as in a Unix pipeline and replace any one of them.
     <text x="294" y="92" font-size="12" opacity="0.8">propagation</text>
     <text x="504" y="72" font-weight="600">Telescope</text>
     <text x="504" y="92" font-size="12" opacity="0.8">ray tracing</text>
-    <text x="700" y="72">sim_telarray</text>
-    <text x="700" y="92" font-size="12" opacity="0.8">camera</text>
-    <text x="394" y="143" font-size="12" opacity="0.8">every arrow is a photon stream</text>
+    <text x="700" y="72" font-weight="600">Camera</text>
+    <text x="700" y="92" font-size="12" opacity="0.8">response</text>
+    <text x="394" y="143" font-size="12" opacity="0.8">photon streams connect the stages</text>
   </g>
 </svg>
 ```
@@ -108,12 +109,28 @@ Flashers, LEDs, point sources, laser beams, satellite lidar, night-sky backgroun
 muon tracks and simple air showers.
 :::
 
+:::{grid-item-card} {fas}`cloud-bolt;pst-color-primary` Gamma-ray showers
+:link: shower/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Parametrized Cherenkov emission from gamma-ray air showers, with explicit model limitations.
+:::
+
 :::{grid-item-card} {fas}`eye;pst-color-primary` Ray tracing
 :link: ray-tracing/index
 :link-type: doc
 :class-card: sd-shadow-sm
 
 Mirrors, shadowing and optical responses, from the telescope entrance to the camera.
+:::
+
+:::{grid-item-card} {fas}`camera;pst-color-primary` Camera
+:link: camera/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Photon detection, electronics, triggers and readout using a versioned camera model.
 :::
 
 :::{grid-item-card} {fas}`clock-rotate-left;pst-color-primary` Changelog

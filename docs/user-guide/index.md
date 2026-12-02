@@ -26,7 +26,7 @@ Create, inspect and propagate photons in a few commands.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Combine the components, and feed the result to sim_telarray.
+Combine the components for camera simulation or feed the result to sim_telarray.
 :::
 
 ::::

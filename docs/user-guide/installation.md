@@ -18,6 +18,7 @@ obdeect --version                          # installed components and photon-str
 | gamma-ray showers | `obdeect-shower` | `obdeect.shower` | `obdeect shower ...` |
 | light sources | `obdeect-sources` | `obdeect.sources` | `obdeect sources ...` |
 | ray tracing | `obdeect-ray-tracing` | `obdeect.ray_tracing` | `obdeect ray-tracing ...` |
+| camera response | `obdeect-camera` | `obdeect.camera` | `obdeect camera ...` |
 
 All components share one version. If no wheel exists for your platform, pip builds the
 extensions and needs a C++20 compiler and CMake 3.20 or later.
@@ -34,8 +35,8 @@ From a checkout, build and test all components:
 
 ```sh
 cmake --preset release && cmake --build --preset release && ctest --preset release
-python -m pip install -e ./src/stream -e ./src/propagation -e ./src/sources -e ./src/shower -e "./src/ray_tracing[dev]"
-for c in stream propagation sources ray_tracing shower; do python -m pytest src/$c/python/tests; done
+python -m pip install -e ./src/stream -e ./src/propagation -e ./src/sources -e ./src/shower -e "./src/ray_tracing[dev]" -e ./src/camera
+for c in stream propagation sources shower ray_tracing camera; do python -m pytest src/$c/python/tests; done
 ```
 
 Optional CMake switches:

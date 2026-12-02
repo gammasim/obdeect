@@ -1,18 +1,21 @@
 # Pipelines
 
-Each obdeect command reads a [photon stream](../stream/format.md) and writes one, so you build a
-simulation by piping commands together. `obdeect stream to-simtel` closes the pipe: it turns
-a stream into sim_telarray input.
+The emission, propagation and ray-tracing stages exchange [photon streams](../stream/format.md).
+They can be connected through files or pipes. A camera-frame stream can be processed by
+`obdeect camera run`, which writes camera results, or converted by `obdeect stream to-simtel`
+for use with sim_telarray.
 
 ```text
-source ──▶ atmosphere ──▶ optics ──▶ to-simtel ──▶ sim_telarray
+source ──▶ atmosphere ──▶ optics ──▶ camera ──▶ readout
+                              └────▶ to-simtel ──▶ sim_telarray
 ```
 
 Which steps you need depends on the **frame** in which the source writes its photons:
 
 | Frame | Written by | Steps before `obdeect stream to-simtel` |
 | --- | --- | --- |
-| sky | CORSIKA (`obdeect stream from-corsika`), `obdeect sources run` with the presets `point-source`, `beam-scan`, `laser-beam`, `lidar`, `night-sky`, `muon`, `shower` | atmosphere (`obdeect propagation run`), then optics (`obdeect ray-tracing trace-stream`) unless sim_telarray traces the optics |
+| sky | `obdeect shower run`, `obdeect sources run` with the presets `point-source`, `beam-scan`, `laser-beam`, `lidar`, `night-sky`, `muon`, `shower` | atmosphere (`obdeect propagation run`), then optics (`obdeect ray-tracing trace-stream`) unless sim_telarray traces the optics |
+| ground (G) | CORSIKA (`obdeect stream from-corsika`) | atmosphere, then optics unless sim_telarray traces the optics; convert to sky first if required by the atmospheric effects |
 | telescope (T) | `obdeect sources run flasher --type secondary` | none |
 | camera (C) | `obdeect sources run flasher --type dish`, `obdeect sources run led` | none |
 
@@ -23,6 +26,9 @@ below use 1 for single-mirror telescopes. Replace `<config>` below with your
 sim_telarray configuration.
 
 ## Air showers through the full chain
+
+CORSIKA streams are in the ground frame. For effects requiring photons in the sky frame,
+including scattering, see [Ground to sky](../propagation/ground-to-sky.md).
 
 ```console
 $ zstd -dc run.corsika.zst \
@@ -37,6 +43,23 @@ $ zstd -dc run.corsika.zst \
 - `telescope.json` is a compiled [optical model](../ray-tracing/optical-models.md).
 - `cam.txt` is the **camera map**: it lists the telescopes whose photons are in the camera
   frame. See [Command line](../stream/command-line.md#camera-map-and-telescope-frames).
+
+For parametrized gamma-ray showers, `obdeect shower run` generates photons in the sky frame.
+Its [run configuration and propagation example](../shower/index.md) describe the atmosphere,
+geometry, sampling and model limitations.
+
+## Camera simulation
+
+After ray tracing, use a camera model and a camera-frame stream to simulate the detector:
+
+```console
+$ obdeect camera check camera.json
+$ obdeect camera run camera.json camera.pst --seed 7 --output readout.npz
+```
+
+The output contains trigger decisions and readout samples, not a photon stream. The camera
+can also write EventIO with `--eventio`; see the [camera guide](../camera/index.md) for input
+requirements, array triggering and scientific limitations.
 
 ## Dish flasher in front of the camera
 

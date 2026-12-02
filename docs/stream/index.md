@@ -8,7 +8,7 @@ what is left to do. Streams are written and read in sequence, so modules can run
 
 The component provides the format with readers and writers in C++, Python and C, and the
 converters at both ends of the chain. `obdeect stream from-corsika` reads CORSIKA IACT output,
-and `obdeect stream to-simtel` writes input for sim_telarray, the camera simulation. For the
+and `obdeect stream to-simtel` writes input for sim_telarray. For the
 GrISU chain, `obdeect stream to-grisu` writes the photon text read by GrOptics, which feeds
 GrISUDet. Two tools, `cat` and `tee`, join and copy streams.
 
