@@ -1175,13 +1175,7 @@ private:
       if (!(w[row] > 0.0F)) {
         continue;
       }
-      if (j != row) {
-        for (auto &column : chunk.columns) {
-          if (!column.empty()) {
-            column[j] = column[row];
-          }
-        }
-      }
+      chunk.copy_row(row, j);
       ++j;
     }
     chunk.truncate(kept);

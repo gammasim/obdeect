@@ -1,4 +1,4 @@
-"""Native camera models (``docs/camera/model.md``): reading, key checks and summaries.
+"""Camera models (``docs/camera/model.md``): reading, key checks and summaries.
 
 A model file is JSON written by simtools. :func:`load` checks the schema name and version and
 rejects missing or unknown keys; the native core (``_core.validate_model``) then checks the

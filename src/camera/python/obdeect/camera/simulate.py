@@ -21,7 +21,7 @@ from obdeect.camera import _core
 from obdeect.camera import model as camera_model
 
 PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
-REQUIRED_PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
+REQUIRED_PHOTON_COLUMNS = PHOTON_COLUMNS
 MAX_CHUNK_ROWS = 65536
 MAX_REUSE = 4095
 

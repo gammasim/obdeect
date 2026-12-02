@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 using namespace obdeect::camera;
@@ -51,6 +52,40 @@ int main() {
         discriminator_shape_onset(SplineCurve(Curve{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}}), 0.25), 0.5,
         1e-12);
     CHECK(throws_with([&] { (void)discriminator_shape_onset(bump_spline, 0.0); }, "sub_step"));
+    CHECK(throws_with(
+        [&] {
+          (void)discriminator_shape_onset(bump_spline, std::numeric_limits<double>::infinity());
+        },
+        "sub_step"));
+    CHECK(throws_with(
+        [&] { (void)discriminator_shape_onset(bump_spline, std::numeric_limits<double>::min()); },
+        "cannot advance"));
+    // Support-limited FADC accumulation must preserve every sample exactly, including samples on
+    // the curve boundaries and the event's sub-sample phase quantisation.
+    {
+      PixelPulses phased;
+      phased.offsets = {0, 4};
+      phased.time = {-2.0, -0.31, 0.0, 3.25};
+      phased.amplitude = {0.5, 1.25, 2.0, 0.75};
+      const Curve pulse_shape{{-1.0, 0.0, 1.0, 2.0}, {0.25, 1.0, 0.5, 0.125}};
+      constexpr double origin = -1.0;
+      constexpr double interval = 0.5;
+      const double t0 = fadc_phase_time(0.0, origin, interval) - 2.0;
+      constexpr std::size_t n_samples = 256;
+      std::vector<double> expected(n_samples, 0.0);
+      std::vector<double> actual(n_samples, 0.0);
+      for (std::size_t j = phased.offsets[0]; j < phased.offsets[1]; ++j) {
+        const double a = phased.amplitude[j] * 1.75;
+        const double tq = fadc_phase_time(phased.time[j], origin, interval);
+        for (std::size_t k = 0; k < n_samples; ++k) {
+          const double bin_end = t0 + static_cast<double>(k + 1) * interval;
+          expected[k] += a * pulse_shape.at(bin_end - tq);
+        }
+      }
+      accumulate_fadc_pulses(phased, 0, pulse_shape, 1.75, origin, interval, t0, n_samples,
+                             actual.data());
+      CHECK(actual == expected);
+    }
     // Discriminator input: a PE at 1.6 ns sits in bin [1, 2), so the pulse starts at 1 ns and is
     // identical to one at 1.0 ns. Triangle shape (peak 1 at 1 ns), amplitude 2 x scale 1.5 = 3.
     PixelPulses one_pe;

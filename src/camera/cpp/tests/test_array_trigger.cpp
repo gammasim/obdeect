@@ -58,6 +58,22 @@ ArrayTriggerConfig square_array() {
 
 int main() {
   return run_checks([] {
+    {
+      ArrayTriggerConfig config = square_array();
+      config.groups = {{{0, 1}, 2, 10.0}};
+      auto first = hit(0, 20.0);
+      auto second = hit(1, 30.0);
+      first.time_origin = second.time_origin = 1e18;
+      const auto decision = decide(config, {second, first});
+      CHECK(!decision.accepted);
+      CHECK_NEAR(decision.central_time[1], 10.0, 1e-12);
+      second.trigger_time = 29.0;
+      CHECK(decide(config, {first, second}).accepted);
+      first.time_origin = second.time_origin = std::numeric_limits<double>::max();
+      first.trigger_time = std::numeric_limits<double>::max();
+      first.delay = std::numeric_limits<double>::max();
+      CHECK(throws_with([&] { (void)decide(config, {first, second}); }, "central time"));
+    }
     // Two telescopes at zenith pointing: triggers 5 ns apart are accepted, 15 ns apart are not.
     ArrayTriggerConfig pair;
     pair.telescopes = {{0, 0.0, 0.0, 0.0}, {1, 50.0, 0.0, 0.0}};
@@ -82,6 +98,24 @@ int main() {
       // The window is half-open: a separation equal to the window is outside it.
       const ArrayDecision d = decide(pair, {hit(0, 20.0), hit(1, 30.0)});
       CHECK(!d.accepted);
+    }
+
+    // Source-derived reference: sim_telarray common/sim_signal.c, revision
+    // 37bf9f2040f1f29c42b2c51bd776666eef0a8420, group coincidence loop.
+    // Its lower edge permits 0.1 ns of rounding, while the upper edge is strict.
+    // These are analytic inputs evaluated against that loop, not a simulator run.
+    {
+      ArrayTriggerConfig config = square_array();
+      config.groups = {{{0, 1, 2}, 3, 10.0}};
+      std::vector<TelescopeSummary> rounded = {hit(0, 0.0), hit(1, 0.05), hit(2, 10.02)};
+      do {
+        CHECK(decide(config, rounded).accepted);
+      } while (
+          std::next_permutation(rounded.begin(), rounded.end(), [](const auto &a, const auto &b) {
+            return a.telescope < b.telescope;
+          }));
+      CHECK(!decide(config, {hit(0, 0.0), hit(1, 0.11), hit(2, 10.10)}).accepted);
+      CHECK(!decide(config, {hit(0, 0.0), hit(1, 0.05), hit(2, 10.05)}).accepted);
     }
 
     // Off-zenith wavefront: 100 m along the pointing azimuth at zenith 40 deg. Local trigger

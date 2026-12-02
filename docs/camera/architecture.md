@@ -118,9 +118,8 @@ sample. The rules below are fixed conventions of the camera model, not model fie
     readout and samples (tests `test_telescope.cpp`, `test_simulate.py`). The flasher tests compare
     photon-frame times (t0 + ADC time, `obdeect-validation` camera timing).
   - The FADC phase is inside t0: trace, trigger grid and readout of one realization share it.
-  - Parity with the reference simulator of the median-anchored origin and the photon-delay term is
-    not yet re-checked (see the project notes). The parity numbers in the sections below predate
-    this origin.
+  - Parity with the reference simulator of the median-anchored origin and the photon-delay term
+    has not been established.
 - Trigger-path offset (`trigger_path_offset` = -disc_start I): the discriminator frame is the trace
   frame plus disc_start I, and the offset cancels in the pulse placement. The analog-sum and
   majority trigger times are reported in the discriminator frame, with no further correction. The
@@ -133,9 +132,6 @@ sample. The rules below are fixed conventions of the camera model, not model fie
   (checked by the model validation).
 - Majority: the same discriminator input and the same reporting.
 
-Parity checks of the timing against the reference simulator, made before the median-anchored
-origin, are recorded in the project notes (`reference-correspondence.md`).
-
 ## Array trigger
 
 The central time of a telescope is its time origin t0 + local trigger time + delay + (s · r) / c,
@@ -146,7 +142,10 @@ and `telescope_pointing_azimuth_rad`, never the CORSIKA shower direction) and r 
 relative to the array origin. Times of a plane front from the pointing direction are then equal.
 The reported central times are relative to the earliest triggered telescope (see Timing
 conventions). A group is satisfied when a window
-holds at least `multiplicity` triggered members (strict `<`). Hard stereo
+anchored at a triggered member holds at least `multiplicity` triggered members, allowing
+0.1 ns below the anchor and strictly less than the window above it. This matches the
+source-derived gate check in sim_telarray revision `37bf9f2040f1f29c42b2c51bd776666eef0a8420`
+(`common/sim_signal.c`). The native regression uses analytic inputs to that gate. Hard stereo
 is a group property. A triggered telescope of a hard-stereo group is read
 out only if it is a mono telescope, belongs to a non-hard group, or belongs to a satisfied hard
 group. When no group is satisfied, triggered mono telescopes accept the event and are read out

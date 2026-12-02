@@ -38,6 +38,8 @@ Root `docs/changes/` is the Towncrier input for all components.
 
 - Do not modify the main `README.md` unless the maintainers ask for it; otherwise suggest changes
   instead of applying them.
+- Keep documentation focused on durable guidance and limitations; do not include transient status,
+  historical progress reports or one-off validation results.
 - Terminology: call a compiled telescope geometry and optical-response artifact an "optical model".
   In documentation, say "efficiency status", never "ledger"; say "photons in the sky frame", not
   "sky photons"; call the `--envelope` tables "efficiency bounds". Photon-stream files use `.pst`,
@@ -83,7 +85,7 @@ Root `docs/changes/` is the Towncrier input for all components.
   types, serialized keys, fixture variables and test call sites together.
   Use `docs/ray-tracing/VALIDATION.md` and `docs/ray-tracing/optical-models.md` for architectural
   or scientific changes.
-- `camera`: Configuration is the versioned native camera model (`docs/camera/model.md`) written
+- `camera`: Configuration is the versioned camera model (`docs/camera/model.md`) written
   by simtools; never fill in camera values in the core. Keep the trigger-path and readout
   samples of one telescope event from one signal and noise realization. Use sim_telarray only as
   the reference for parity tests.

@@ -9,7 +9,7 @@ is `src/camera/cpp/include/obdeect/camera/eventio_output.hpp`. It is a pure func
 header, extended length, containers) comes from the stream component's `obdeect/stream/eventio.hpp`.
 The EventIO code is this project's own; hessio is the reference for the layouts.
 
-Status: development. Every object written here was checked against the hessio writers at the pinned
+Every object written here was checked against the hessio writers at the pinned
 revision (see References). The native reader (next section) reads the output back, and the
 pyeventio `SimTelFile` reader, used as an external cross-check, reads it too. The writer's files
 have not been compared at the object level with a reference output file; the reader was run on one (see Reader).
@@ -214,8 +214,7 @@ from bit 24 (`io_hess.c`); the writer rejects ids above 255. Trigger type mask:
 - Pixel shape codes (hessio convention): 0 circle,
   1 hexagon with flat sides towards +-x, 2 square, 3 hexagon with flat sides towards +-y. The model's
   hexagon at rotation 0 has vertices on the x axis (flat sides towards +-y,
-  `docs/camera/model.md`), so it is code 3. The writer wrote code 1 before this change, which is the
-  hexagon turned by 30 degrees. The flat-to-flat width of a hexagon is the model's pixel size; the
+  `docs/camera/model.md`), so it is code 3. The flat-to-flat width of a hexagon is the model's pixel size; the
   hexagon area is (size / 2)^2 * 6 / sqrt(3), as the hessio converter computes it.
 - ADC sums are the raw sums of the samples per gain and pixel, pedestal included. The reference
   convention sums the FADC counts over the summing window and subtracts the pedestal only
@@ -315,35 +314,6 @@ tool.
 Optional cross-check: `test_pyeventio_cross_check` reads the same file with pyeventio's
 `SimTelFile`. pyeventio is an external reference, not a dependency: the test is skipped when it is
 not importable, also under `OBDEECT_REQUIRE_TOOLS=1`.
-
-## Changes in this slice
-
-Checked against hessio at the pinned revision; these differed and were corrected:
-
-- Central event azimuth and altitude, and tracking positions: degrees written, hessio uses rad
-  (`io_hess.h`). Now rad.
-- Trigger type mask: the analog sum was written as 1 (majority in hessio); it is 2
-  (`io_hess.h`).
-- Telescope event: container version 0 written, hessio writes 1 (`io_hess.c`); ADC samples were
-  written before ADC sums, hessio writes sums first (`io_hess.c`).
-- Run header: run type 0 written, hessio's MC run is -1 (`io_hess.h`); the tracking
-  direction is written from the caller (`io_hess.h`) instead of zero.
-
-Verified without change: run header v2 field order and types, camera settings v4 and v5 (including the
-varint flags and areas), camera organisation v1 (int16), central event v3 fields (the time blobs,
-int16 lists, float32 trigger times, the varint masks), telescope event header v4, ADC sums and
-samples v3 (flags, int32 and int16 counts, differential encoding), tracking position ident and
-layout, and the array event container.
-
-Changes in the reader and the rotated-camera writer (checked against the LSTN-01 reference file):
-
-- Camera settings: version 5 is written (with the effective focal length equal to the focal length)
-  and a rotated camera is written as the hessio layout stores it (rotated positions, cam_rot). Before, a
-  non-zero pixel rotation was rejected.
-- Hexagons are written with shape code 3, not 1 (the orientation of the model's hexagon).
-- Camera organisation sector tables, pixel settings v3, telescope event headers with trigger-sector
-  lists, per-type central event times, photo-electron lists and sums are read (and checked against
-  that file where it has them).
 
 ## References
 

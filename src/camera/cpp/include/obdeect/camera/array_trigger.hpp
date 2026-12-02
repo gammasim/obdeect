@@ -98,6 +98,17 @@ inline Direction sky_direction(const ArrayTriggerConfig &config) {
           std::cos(config.pointing_zenith)};
 }
 
+inline double corrected_time(const TelescopeSummary &summary, const ArrayTelescope &telescope,
+                             const Direction &s, double speed, double origin) {
+  const double along = s.x * telescope.x + s.y * telescope.y + s.z * telescope.z;
+  const double time =
+      (summary.time_origin - origin) + summary.trigger_time + summary.delay + along / speed;
+  if (!std::isfinite(time)) {
+    fail("telescope " + std::to_string(summary.telescope) + " has non-finite central time");
+  }
+  return time;
+}
+
 inline void validate_config(const ArrayTriggerConfig &config) {
   if (config.telescopes.empty()) {
     fail("no expected telescopes");
@@ -152,59 +163,43 @@ inline double distance(const ArrayTelescope &a, const ArrayTelescope &b) {
                    (a.z - b.z) * (a.z - b.z));
 }
 
-// Distance of each expected telescope to its nearest other expected telescope (m); infinity for
-// a single telescope, over the expected array.
-inline std::vector<double> nearest_distances(const ArrayTriggerConfig &config) {
-  const std::size_t n = config.telescopes.size();
-  std::vector<double> nearest(n, std::numeric_limits<double>::infinity());
-  for (std::size_t i = 0; i < n; ++i) {
-    for (std::size_t j = 0; j < n; ++j) {
-      if (i != j) {
-        nearest[i] = std::min(nearest[i], distance(config.telescopes[i], config.telescopes[j]));
-      }
-    }
-  }
-  return nearest;
-}
-
-// Minimum-separation test of a group. Applies to a non-hard group with multiplicity > 1 and
-// min_separation > 0.
-// A member counts when its nearest expected telescope is farther than min_separation, or when at
-// least multiplicity - 1 other members are at least min_separation away. The group passes when
-// at least multiplicity - 1 members count. `hits` are config indices of the triggered members.
+// Called after the time-window test, so there are at least multiplicity hits. A member counts
+// when at least multiplicity - 1 other triggered hits are at least min_separation away.
 inline bool separation_ok(const ArrayTriggerConfig &config, const CoincidenceGroup &group,
-                          const std::vector<std::size_t> &hits,
-                          const std::vector<double> &nearest) {
+                          const std::vector<std::size_t> &hits) {
   if (group.min_separation <= 0.0 || group.multiplicity <= 1 || group.hard_stereo) {
     return true;
   }
+  const std::size_t required = group.multiplicity - 1;
   std::size_t counted = 0;
   for (const std::size_t k : hits) {
-    if (nearest[k] > group.min_separation) {
-      ++counted;
-      continue;
-    }
     std::size_t apart = 0;
     for (const std::size_t l : hits) {
-      if (l != k && distance(config.telescopes[k], config.telescopes[l]) >= group.min_separation) {
-        ++apart;
+      if (l != k && distance(config.telescopes[k], config.telescopes[l]) >= group.min_separation &&
+          ++apart == required) {
+        if (++counted == required) {
+          return true;
+        }
+        break;
       }
     }
-    if (apart + 1 >= group.multiplicity) {
-      ++counted;
-    }
   }
-  return counted + 1 >= group.multiplicity;
+  return false;
 }
 
-// True when some window [t, t + window) of the sorted `hits` holds at least `multiplicity`
-// members. `hits` must be sorted by central time. Times are indexed by config index.
+// Match the reference group gate: an anchor accepts members up to 0.1 ns earlier
+// and strictly less than `window` later. `hits` are sorted by central time.
 inline bool window_satisfied(const std::vector<std::size_t> &hits,
                              const std::vector<double> &central_time, double window,
                              std::uint32_t multiplicity) {
-  for (std::size_t first = 0; first < hits.size(); ++first) {
-    std::size_t end = first;
-    while (end < hits.size() && central_time[hits[end]] - central_time[hits[first]] < window) {
+  std::size_t first = 0;
+  std::size_t end = 0;
+  for (const std::size_t anchor : hits) {
+    const double t = central_time[anchor];
+    while (first < hits.size() && central_time[hits[first]] - t + 0.1 < 0.0) {
+      ++first;
+    }
+    while (end < hits.size() && central_time[hits[end]] - t < window) {
       ++end;
     }
     if (end - first >= multiplicity) {
@@ -230,10 +225,7 @@ inline bool window_satisfied(const std::vector<std::size_t> &hits,
   if (!(config.wavefront_speed > 0.0) || !std::isfinite(config.wavefront_speed)) {
     fail("wavefront_speed must be finite and > 0");
   }
-  const Direction s = sky_direction(config);
-  const double along = s.x * telescope.x + s.y * telescope.y + s.z * telescope.z;
-  return summary.time_origin + summary.trigger_time + summary.delay +
-         along / config.wavefront_speed;
+  return corrected_time(summary, telescope, sky_direction(config), config.wavefront_speed, 0.0);
 }
 
 // Joins the summaries of the expected telescopes. The result does not depend on the order of
@@ -272,6 +264,9 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
   // Contributing telescopes: completed and triggered.
   std::vector<std::uint8_t> contributes(n, 0);
   bool mono_accepted = false;
+  const Direction pointing = sky_direction(config);
+  double origin = 0.0;
+  bool have_origin = false;
   for (std::size_t i = 0; i < n; ++i) {
     const TelescopeSummary *s = by_index[i];
     const std::uint32_t id = config.telescopes[i].telescope;
@@ -287,12 +282,18 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
       fail("triggered telescope " + std::to_string(id) + " needs finite times and delay");
     }
     contributes[i] = 1;
-    decision.central_time[i] = central_time(*s, config.telescopes[i], config);
+    // Remove the shared epoch before adding the nanosecond-scale corrections.
+    if (!have_origin) {
+      origin = s->time_origin;
+      have_origin = true;
+    }
+    decision.central_time[i] =
+        corrected_time(*s, config.telescopes[i], pointing, config.wavefront_speed, origin);
     mono_accepted = mono_accepted || s->mono;
   }
 
   // Coincidence: a group is satisfied if some window of length `window` holds at least
-  // `multiplicity` triggered members (window = [t, t + window), strict upper edge).
+  // `multiplicity` triggered members (with the reference rounding allowance below t).
   // Every triggered member of a satisfied group is in coincidence (readout_ok = 2
   // for hard groups). Ties are sorted by telescope id.
   // readout_ok: 0 undecided, -1 blocked by a hard group, 1 safe, 2 safe
@@ -305,7 +306,6 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
     }
   }
   bool stereo_accepted = false;
-  const std::vector<double> nearest = nearest_distances(config);
   for (const CoincidenceGroup &group : config.groups) {
     with_hard_stereo = with_hard_stereo || group.hard_stereo;
     std::vector<std::size_t> hits; // config indices of triggered members
@@ -331,8 +331,8 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
       return config.telescopes[a].telescope < config.telescopes[b].telescope;
     });
     const bool satisfied =
-        separation_ok(config, group, hits, nearest) &&
-        window_satisfied(hits, decision.central_time, group.window, group.multiplicity);
+        window_satisfied(hits, decision.central_time, group.window, group.multiplicity) &&
+        separation_ok(config, group, hits);
     if (satisfied) {
       stereo_accepted = true;
       for (const std::size_t i : hits) {

@@ -10,13 +10,17 @@ The primary and secondary of the Schwarzschild-Couder telescopes (SST, SCT) are 
 polynomial surfaces (`mirror_class` 2) built from segments. In the real telescope each
 segment, and the secondary as a whole, can be tilted or shifted from the design.
 
-The alignment errors (`mirror_align_random_distance`, `_horizontal`, `_vertical`) and
-`random_focal_length` act only on facets of segmented dishes (`mirror_class` 0). Dual-mirror
-surfaces are traced at their design position; `primary_segmentation` and
-`secondary_segmentation` define gaps between segments. `mirror_reflection_random_angle` tilts
-the surface normal at each reflection (a convention, not a ray angle: see
-[mirror scatter conventions](optics.md#mirror-scatter-conventions)). For the resulting PSF
-comparisons, see [Validation](VALIDATION.md).
+The native optical model accepts explicit poses for whole mirrors and individual asphere segments
+(see [Optical models](optical-models.md)). The simulation-model importer applies
+`mirror_align_random_distance`, `mirror_align_random_horizontal`,
+`mirror_align_random_vertical` and `random_focal_length` to facets of segmented dishes
+(`mirror_class` 0). Its dual-mirror models retain the design poses, with segment gaps defined by
+`primary_segmentation` and `secondary_segmentation`. To study measured alignment errors in a
+dual-mirror system, supply the poses in the native optical model.
+
+`mirror_reflection_random_angle` tilts the surface normal at each reflection. See
+[mirror scatter conventions](optics.md#mirror-scatter-conventions) and the PSF comparisons in
+[Validation](VALIDATION.md).
 
 ## Curvature and refraction of the camera window (LST and others)
 

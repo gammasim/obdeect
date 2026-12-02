@@ -323,8 +323,8 @@ inline constexpr int disc_bits_per_bin = 4;
 // sub-bin samples follow the same curve.
 [[nodiscard]] inline double discriminator_shape_onset(const SplineCurve &shape, double sub_step) {
   const Curve &nodes = shape.nodes;
-  if (nodes.x.empty() || !(sub_step > 0.0)) {
-    throw std::invalid_argument("discriminator_shape_onset: needs a shape and sub_step > 0");
+  if (nodes.x.empty() || !(sub_step > 0.0) || !std::isfinite(sub_step)) {
+    throw std::invalid_argument("discriminator_shape_onset: needs a shape and finite sub_step > 0");
   }
   double peak = nodes.y.front();
   double tpeak = nodes.x.front();
@@ -339,19 +339,22 @@ inline constexpr int disc_bits_per_bin = 4;
   }
   const double threshold = 1e-3 * peak;
   double onset = nodes.x.front();
-  for (double t = tpeak; t >= nodes.x.front(); t -= sub_step) {
+  for (double t = tpeak; t >= nodes.x.front();) {
+    const double next = t - sub_step;
+    if (next == t) {
+      throw std::invalid_argument("discriminator_shape_onset: sub_step cannot advance the scan");
+    }
     if (std::abs(shape.at(t)) >= threshold) {
       onset = t + sub_step;
     }
+    t = next;
   }
   return onset;
 }
 
-// Analog FADC signal of one pixel on the sample grid t0 + k * interval (bin starts), n samples.
-// Sample k takes the pulse shape at the end of its bin, relative to the PE time on the FADC phase
-// grid: shape((t0 + (k + 1) interval) - fadc_phase_time(t_j)). origin is
-// the FADC grid origin (trace_start). `out` has n entries and is overwritten. Throws
-// std::invalid_argument for a pixel outside the pulses or interval <= 0.
+namespace detail {
+
+template <bool RestrictSupport>
 inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixel,
                                    const Curve &shape, double scale, double origin, double interval,
                                    double t0, std::size_t n, double *out) {
@@ -366,11 +369,53 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     const double a = pulses.amplitude[j] * scale;
     const double tq = fadc_phase_time(pulses.time[j], origin, interval);
-    for (std::size_t k = 0; k < n; ++k) {
+    const auto relative_time = [&](std::size_t k) {
       const double bin_end = t0 + static_cast<double>(k + 1) * interval;
-      out[k] += a * shape.at(bin_end - tq);
+      return bin_end - tq;
+    };
+    std::size_t first = 0;
+    std::size_t last = n;
+    // Use the accumulation expression for both inclusive boundaries. Scan the full window
+    // for a non-finite amplitude so that multiplication by zero still propagates NaN.
+    if constexpr (RestrictSupport) {
+      if (std::isfinite(a)) {
+        std::size_t hi = last;
+        while (first < hi) {
+          const std::size_t mid = first + (hi - first) / 2;
+          if (relative_time(mid) < shape.x.front()) {
+            first = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
+        std::size_t lo = first;
+        while (lo < last) {
+          const std::size_t mid = lo + (last - lo) / 2;
+          if (relative_time(mid) <= shape.x.back()) {
+            lo = mid + 1;
+          } else {
+            last = mid;
+          }
+        }
+      }
+    }
+    for (std::size_t k = first; k < last; ++k) {
+      out[k] += a * shape.at(relative_time(k));
     }
   }
+}
+
+} // namespace detail
+
+// Analog FADC signal of one pixel on the sample grid t0 + k * interval (bin starts), n samples.
+// Sample k takes the pulse shape at the end of its bin, relative to the PE time on the FADC phase
+// grid: shape((t0 + (k + 1) interval) - fadc_phase_time(t_j)). origin is
+// the FADC grid origin (trace_start). `out` has n entries and is overwritten. Throws
+// std::invalid_argument for a pixel outside the pulses or interval <= 0.
+inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixel,
+                                   const Curve &shape, double scale, double origin, double interval,
+                                   double t0, std::size_t n, double *out) {
+  detail::accumulate_fadc_pulses<false>(pulses, pixel, shape, scale, origin, interval, t0, n, out);
 }
 
 // Discriminator input of one pixel on the trigger grid t0 + k * dt (dt = interval / 4, the
@@ -597,6 +642,12 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
   // mean photoelectron amplitude. AC coupling subtracts it.
   const double area = pulse_area(g.pulse_shape);
 
+  // Bounds searches repay their cost for long windows and short pulse shapes.
+  const auto &support = g.pulse_shape.x;
+  const bool restrict_support =
+      n >= 128 && !support.empty() && support.back() - support.front() <= dt * (n / 8);
+  const auto accumulate = restrict_support ? detail::accumulate_fadc_pulses<true>
+                                           : detail::accumulate_fadc_pulses<false>;
   samples.assign(n_pix * n, 0);
   std::vector<double> signal(n, 0.0);
   for (std::size_t p = 0; p < n_pix; ++p) {
@@ -612,8 +663,8 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
                                   : 1.0;
     double baseline_shift = 0.0;
     if (m.pixels.enabled[p] != 0) {
-      accumulate_fadc_pulses(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0,
-                             n, signal.data());
+      accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
+                 signal.data());
       if (m.electronics.fadc_ac_coupled && pulses.nsb_included) {
         baseline_shift = nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p],
                                                  pixel_nsb_rate(m, p), pulses.signal_spe_mean);

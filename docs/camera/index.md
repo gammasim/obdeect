@@ -2,8 +2,8 @@
 
 The camera component takes photons at the focal surface (C frame) through detection,
 electronics, the local trigger, the array trigger and readout. Its configuration is a versioned
-native [camera model](model.md) that simtools writes from the resolved simulation-model
-parameters. Status: development. Scientific parity with the reference simulation is not yet established.
+[camera model](model.md) that simtools writes from the resolved simulation-model
+parameters. Scientific parity with the reference simulation has not been established.
 
 ```sh
 obdeect camera check model.json
@@ -11,7 +11,7 @@ obdeect camera check model.json
 
 ## Commands
 
-`obdeect camera check MODEL.json [--json]` validates a native camera model and prints a summary.
+`obdeect camera check MODEL.json [--json]` validates a camera model and prints a summary.
 
 `obdeect camera run MODEL.json INPUT.pst --seed N [--telescope ID ...] [--nsb] --output OUT.npz`
 simulates each telescope event of a photon stream: detection, electronics, local trigger and the

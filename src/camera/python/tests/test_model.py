@@ -1,4 +1,4 @@
-"""Native camera models: structure checks in Python, value checks in the native core."""
+"""Camera models: structure checks in Python, value checks in the native core."""
 
 import copy
 import json
