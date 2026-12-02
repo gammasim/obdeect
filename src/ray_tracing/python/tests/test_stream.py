@@ -842,10 +842,13 @@ def test_traced_window_compares_the_same_off_axis_rays(window_model):
     before = flat.trace(photons, **options)
     after = window_model.trace(photons, **options)
 
-    # The test beam misses the rim. The camera filter supplies transmission in both modes.
+    # The beam misses the rim, so both modes detect the same photons. The traced
+    # window adds bulk absorption and Fresnel losses at both surfaces.
     np.testing.assert_array_equal(before["index"], after["index"])
-    np.testing.assert_array_equal(before["weight"], after["weight"])
     assert before["index"].size > 3000
+    transmission = after["weight"] / before["weight"]
+    normal_incidence = 0.91 * (1.0 - ((1.5 - 1.0) / (1.5 + 1.0)) ** 2) ** 2
+    assert np.all((normal_incidence - 0.002 < transmission) & (transmission <= normal_incidence))
     shift = np.linalg.norm(after["position_m"][:, :2] - before["position_m"][:, :2], axis=1)
     bend = np.linalg.norm(after["direction"] - before["direction"], axis=1)
     delay = after["time_ns"] - before["time_ns"]
