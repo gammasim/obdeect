@@ -4,6 +4,17 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.11.1] - 2026-12-02
+
+### Added
+
+- Expose the camera SPE sampler mean and array-trigger schema version for camera model exporters. (#93)
+
+### Maintenance
+
+- Update the user guide and component documentation for gamma-ray showers and camera simulation, including pipeline frames and camera outputs. (#92)
+
+
 ## [v0.11.0] - 2026-12-02
 
 ### Added
