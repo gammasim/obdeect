@@ -1589,8 +1589,8 @@ NB_MODULE(_core, mod) {
            "One array event: the MC truth (mc, or None) of the event, then the decision of "
            "decide_array, the central event and the telescope events of the read-out telescopes. "
            "shower_block: write the MC shower block (once per shower).")
-      .def("write_mc_run_header", &PyEventioWriter::write_mc_run_header,
-           nb::arg("n_showers"), nb::arg("e_min_tev"), nb::arg("e_max_tev"),
+      .def("write_mc_run_header", &PyEventioWriter::write_mc_run_header, nb::arg("n_showers"),
+           nb::arg("e_min_tev"), nb::arg("e_max_tev"),
            "MC run header: the number of simulated showers and their energy range (TeV).")
       .def("close", &PyEventioWriter::close);
   mod.def("read_eventio", &eventio_read::read_file, nb::arg("path"),

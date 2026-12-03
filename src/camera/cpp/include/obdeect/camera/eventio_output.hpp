@@ -861,7 +861,8 @@ struct McShower {
 
 // Photo-electron sum of one telescope of the array: primary photo-electrons (npe, without the
 // night-sky background, as sim_telarray's MC truth), photons reaching the camera (photons), and
-// photons that gave a photo-electron (photons_atm_qe; one per photon at most). Photons before the atmosphere are not separated.
+// photons that gave a photo-electron (photons_atm_qe; one per photon at most). Photons before the
+// atmosphere are not separated.
 struct McPeSum {
   std::int32_t npe{};
   double photons{};
@@ -882,20 +883,20 @@ inline constexpr std::uint32_t mc_run_header_version = 4;
 inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
-  w.i32(0);                   // shower_prog_id
-  w.i32(0);                   // shower_prog_vers
-  w.i32(0);                   // shower_prog_start
-  w.i32(0);                   // detector_prog_id
-  w.i32(0);                   // detector_prog_vers
-  w.i32(0);                   // detector_prog_start
+  w.i32(0); // shower_prog_id
+  w.i32(0); // shower_prog_vers
+  w.i32(0); // shower_prog_start
+  w.i32(0); // detector_prog_id
+  w.i32(0); // detector_prog_vers
+  w.i32(0); // detector_prog_start
   encoding::put_f32(w, 0.0, "MC run header observation height");
-  w.i32(h.n_showers);         // n_showers
-  w.i32(h.n_showers);         // n_use
-  w.i32(0);                   // core_pos_mode
+  w.i32(h.n_showers);           // n_showers
+  w.i32(h.n_showers);           // n_use
+  w.i32(0);                     // core_pos_mode
   for (int i = 0; i < 6; ++i) { // core_range, alt_range, az_range
     encoding::put_f32(w, 0.0, "MC run header range");
   }
-  w.i32(0);                   // diffuse
+  w.i32(0); // diffuse
   encoding::put_f32(w, 0.0, "MC run header viewcone");
   encoding::put_f32(w, 0.0, "MC run header viewcone");
   encoding::put_f32(w, h.e_min_tev, "MC run header energy range");
@@ -903,15 +904,15 @@ inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
   for (int i = 0; i < 5; ++i) { // spectral index and magnetic field
     encoding::put_f32(w, 0.0, "MC run header spectrum");
   }
-  w.i32(0);                   // atmosphere
-  w.i32(0);                   // corsika_iact_options
-  w.i32(0);                   // corsika_low_E_model
-  w.i32(0);                   // corsika_high_E_model
+  w.i32(0); // atmosphere
+  w.i32(0); // corsika_iact_options
+  w.i32(0); // corsika_low_E_model
+  w.i32(0); // corsika_high_E_model
   encoding::put_f32(w, 0.0, "MC run header bunch size");
   encoding::put_f32(w, 0.0, "MC run header wavelength");
   encoding::put_f32(w, 0.0, "MC run header wavelength");
-  w.i32(0);                   // corsika_low_E_detail
-  w.i32(0);                   // corsika_high_E_detail
+  w.i32(0); // corsika_low_E_detail
+  w.i32(0); // corsika_high_E_detail
   return obdeect::stream::make_block(mc_run_header_type, mc_run_header_version, 0, body);
 }
 
