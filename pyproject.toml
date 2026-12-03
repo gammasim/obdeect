@@ -42,6 +42,24 @@ line-length = 100
 preview = true
 lint.select = [ "E", "F", "I", "UP" ]
 
+[tool.ty]
+environment.extra-paths = [
+  "src/stream/python",
+  "src/propagation/python",
+  "src/sources/python",
+  "src/shower/python",
+  "src/ray_tracing/python",
+  "src/camera/python",
+]
+
+[[tool.ty.overrides]]
+# Tests exercise the rejection paths on purpose (wrong types, missing keys) and index deeply
+# nested run descriptions, so a type checker cannot follow them; they are not library code.
+include = [ "**/tests/**" ]
+
+[tool.ty.overrides.rules]
+all = "ignore"
+
 [tool.towncrier]
 directory = "docs/changes"
 filename = "CHANGELOG.md"

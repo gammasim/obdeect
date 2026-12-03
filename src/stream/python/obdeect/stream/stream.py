@@ -8,6 +8,9 @@ from collections.abc import Mapping
 import numpy as np
 from obdeect.stream import _core
 
+#: A filesystem path: ``str``, ``bytes`` or an ``os.PathLike``.
+type PathInput = str | bytes | os.PathLike[str] | os.PathLike[bytes]
+
 
 class Reader(_core.Reader):
     """Iterates over the records of a photon stream: a path (or os.PathLike), or "-" for stdin.
@@ -68,7 +71,7 @@ def ground_representation(run_metadata: Mapping[str, object]) -> str:
     return value
 
 
-def reject_same_file(input: object, output: object) -> None:
+def reject_same_file(input: PathInput, output: PathInput) -> None:
     """Raise ValueError if output is the same file as input (also via links)."""
     source, target = os.fspath(input), os.fspath(output)
     if source == "-" or target == "-":

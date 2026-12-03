@@ -21,6 +21,19 @@ repos:
   - id: ruff-check
     args: [--fix]
   - id: ruff-format
+- repo: https://github.com/astral-sh/ty-pre-commit
+  rev: v1.1.0
+  hooks:
+  - id: ty
+    # The root package only pins the six components at one version; there is no single
+    # environment to resolve, so check the sources as a plain directory tree. The components
+    # are found through [tool.ty] extra-paths, and their optional imports (plot and figure
+    # code) live in the hook environment so that the check covers them.
+    args: [--no-project]
+    additional_dependencies: ["astropy", "matplotlib>=3.8", "numpy>=2.3", "pyyaml"]
+    # ty reads its settings from pyproject.toml and the native-extension stubs (src/*/_core.pyi).
+    # pre-commit stashes unstaged changes, so commit those together with any change they
+    # affect, or this hook checks the tree with the old settings (hundreds of false errors).
 # Github action
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12

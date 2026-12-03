@@ -67,6 +67,8 @@ def run_command(group: Group, name: str, command: Command, argv: list[str]) -> i
         if sys.stdout is not None:
             sys.stdout.flush()
         os.execv(path, [prog, *argv])
+    # ``program is None`` implies a Python function (see ``Command``).
+    assert command.function is not None
     return command.function(argv)
 
 
