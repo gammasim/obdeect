@@ -282,7 +282,7 @@ def build(args: argparse.Namespace, position) -> dict:
                     f"the direct laser beam hits telescope {number}: its closest approach is "
                     f"{distance:.3g} m from the centre, {along:.3g} m along the beam, where the "
                     f"beam radius is {beam_radius:.3g} m (telescope radius "
-                    f"{telescope['radius_m']:g} m). Move the telescope or the beam, or pass "
+                    f"{radius:g} m). Move the telescope or the beam, or pass "
                     "--allow-direct-beam"
                 )
 

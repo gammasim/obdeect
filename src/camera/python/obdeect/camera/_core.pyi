@@ -3,10 +3,6 @@
 Keep in sync with ``src/camera/cpp/bindings/core.cpp``.
 """
 
-from typing import Any
-
-import numpy.typing as npt
-
 def core_version() -> tuple[int, int, int]:
     """Version of the compiled core."""
 
@@ -34,9 +30,12 @@ class CompiledCamera:
     realized: bool
     run: int | None
     telescope: int | None
-    pixels: dict
-    gains: npt.NDArray[Any]
-    trigger_groups: npt.NDArray[Any]
+    #: Number of pixels of the camera.
+    pixels: int
+    #: Number of electronics gain channels.
+    gains: int
+    #: Number of trigger groups.
+    trigger_groups: int
 
     def __init__(
         self,

@@ -24,7 +24,8 @@ class ThreadPool:
     """Pool of worker threads for tracing."""
 
     def __init__(self, threads: int = 0) -> None: ...
-    def size(self) -> int: ...
+    #: Number of worker threads.
+    size: int
 
 class Model:
     """Immutable compiled optical model."""

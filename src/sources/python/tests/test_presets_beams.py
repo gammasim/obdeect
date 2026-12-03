@@ -357,6 +357,16 @@ def test_telescope_above_the_start_is_not_hit_by_the_beam():
     ]
 
 
+def test_direct_beam_hit_reports_the_radius_of_the_hit_telescope():
+    # Telescope 1 is hit; telescope 2 is the last one, so a message built from a stale loop
+    # variable would report its radius (99 m) instead.
+    text = without(
+        LIDAR.replace("--satellite-offset 1000,0", "--satellite-offset 0,0"), "--telescope-radius"
+    )
+    with pytest.raises(ValueError, match="hits telescope 1:.*telescope radius 5 m"):
+        build_lidar(text + " --telescope 0,0,0,5 --telescope 90000,0,0,99")
+
+
 def test_several_telescopes_get_ids_and_the_hit_is_named():
     text = without(
         LIDAR.replace("--satellite-offset 1000,0", "--satellite-offset 0,0"), "--telescope-radius"
