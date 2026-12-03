@@ -426,12 +426,15 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
 
 ## Command line
 
-`obdeect camera run MODEL STREAM --seed N --output OUT.npz --eventio OUT.simtel [--focal-length M]`
-writes the read-out telescope events of the stream as EventIO. The file holds the run header, the
-camera and telescope descriptions of each telescope and one array event per array event of the
-stream. A reuse of a shower (array index > 0) is its own array event with its own event number, as
-in sim_telarray; the MC shower block (2020) is written once per shower, with its first array event. Positions come from the telescope records of the stream (`x_m`, `y_m`, `z_m`, ground frame)
-and the pointing is the telescope pointing (`--pointing-zenith-deg`/`--pointing-azimuth-deg`, the
+`obdeect camera run [MODEL] STREAM --seed N --output OUT.npz --eventio OUT.simtel [--focal-length M]
+[--telescope-model ID=FILE ...]` writes the read-out telescope events of the stream as EventIO.
+`MODEL` is the camera model of the telescopes without a `--telescope-model` entry; repeat
+`--telescope-model ID=FILE` for each telescope of a mixed array (one camera model per telescope).
+At least one of the two is required. The file holds the run header, the camera and telescope
+descriptions of each telescope and one array event per array event of the stream. A reuse of a
+shower (array index > 0) is its own array event with its own event number, as in sim_telarray; the
+MC shower block (2020) is written once per shower, with its first array event. Positions come from
+the telescope records of the stream (`x_m`, `y_m`, `z_m`, ground frame) and the pointing is the telescope pointing (`--pointing-zenith-deg`/`--pointing-azimuth-deg`, the
 array configuration or the run keys `telescope_pointing_*`; one pointing for all events). The shower
 direction of the event records is not used.
 `--array-config JSON` (format in [array trigger](array-trigger.md)) replaces them and sets the array

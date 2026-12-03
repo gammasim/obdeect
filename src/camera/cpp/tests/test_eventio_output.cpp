@@ -801,10 +801,20 @@ int main() {
 
     // Inputs that cannot be written faithfully are rejected, not dropped.
     {
+      // A curved focal surface is written (its heights are in the camera settings).
       CameraModel curved = camera.model();
       curved.pixels.z[1] = 0.01;
+      std::ostringstream curved_out;
+      write_camera(curved_out, tel_a, curved, focal_m);
+      CHECK(!curved_out.str().empty());
+
+      // A normal along -z cannot be written (the reader would rebuild it as +z).
+      CameraModel downward = camera.model();
+      downward.pixels.nx[1] = 0.0;
+      downward.pixels.ny[1] = 0.0;
+      downward.pixels.nz[1] = -1.0;
       std::ostringstream sink;
-      CHECK(rejected([&] { write_camera(sink, tel_a, curved, focal_m); }));
+      CHECK(rejected([&] { write_camera(sink, tel_a, downward, focal_m); }));
       CHECK(rejected([&] { (void)make_readout(tel_a, camera.model(), 0.0, 0.0, 1, {1, 2, 3}); }));
 
       TelescopeSummary two_types = a1.summary;

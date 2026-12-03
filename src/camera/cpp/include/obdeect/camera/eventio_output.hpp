@@ -238,7 +238,9 @@ inline bool camera_is_curved(const CameraModel &m) {
 
 inline bool camera_has_tilted_pixels(const CameraModel &m) {
   for (std::size_t i = 0; i < m.pixels.size(); ++i) {
-    if (m.pixels.nx[i] != 0.0 || m.pixels.ny[i] != 0.0) {
+    // Only exactly +z is parallel; other normals (including -z) are written as slopes, which
+    // reject nz <= 0 in the writer.
+    if (m.pixels.nx[i] != 0.0 || m.pixels.ny[i] != 0.0 || m.pixels.nz[i] != 1.0) {
       return true;
     }
   }

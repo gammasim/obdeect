@@ -4,6 +4,7 @@ import copy
 import json
 import math
 from threading import Event
+from types import SimpleNamespace
 
 import numpy as np
 import obdeect.stream as obdeect_stream
@@ -1412,6 +1413,12 @@ def _write_reused_shower_stream(path):
     """Shower 1 with two array events: the first (reuse 0) triggers telescope 1, the reuse (array
     index 1, same shower) triggers telescope 2."""
     zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5, **_EVTH}
+    # One shower core per array index of the event (reuse 0 and 1).
+    reused = {
+        **zenith,
+        "core_x_m": np.array([3.0, 5.0]),
+        "core_y_m": np.array([-4.0, 6.0]),
+    }
     run = {
         "run_number": 7,
         "telescope_pointing_zenith_rad": math.radians(20.0),
@@ -1419,14 +1426,14 @@ def _write_reused_shower_stream(path):
     }
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", run)
-        writer.write("event", {"event_number": 1, **zenith})
+        writer.write("event", {"event_number": 1, **reused})
         writer.write(
             "telescope", {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0}
         )
         writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
         writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
         writer.write("event_end", {})
-        writer.write("event", {"event_number": 1, **zenith})
+        writer.write("event", {"event_number": 1, **reused})
         writer.write(
             "telescope",
             {
@@ -1442,6 +1449,33 @@ def _write_reused_shower_stream(path):
         writer.write("telescope_end", {"telescope_id": 2, "photons": 8000.0})
         writer.write("event_end", {})
         writer.write("run_end", {})
+
+
+def test_mc_truth_core_is_the_core_of_the_reuse():
+    """The shower core of an array event is the core at its reuse index; a missing index is an
+    error (one core per array index in the stream)."""
+    record = {key: 0.0 for key in cli._EVENT_KEYS}
+    record.update(
+        primary_id=14,
+        energy_gev=2.5,
+        zenith_rad=0.3,
+        azimuth_rad=0.5,
+        first_interaction_m=9000.0,
+        core_x_m=np.array([3.0, 5.0]),
+        core_y_m=np.array([-4.0, 6.0]),
+    )
+    events = {1: record}
+    reuse_1 = SimpleNamespace(
+        telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=1
+    )
+    truth = cli._mc_truth(1, [reuse_1], events)
+    assert truth["shower"]["core_x_cm"] == pytest.approx(500.0)
+    assert truth["shower"]["core_y_cm"] == pytest.approx(600.0)
+    reuse_2 = SimpleNamespace(
+        telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=2
+    )
+    with pytest.raises(ValueError, match="array index 2 has no core_x_m"):
+        cli._mc_truth(1, [reuse_2], events)
 
 
 def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file):

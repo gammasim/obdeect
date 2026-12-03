@@ -70,10 +70,10 @@ struct DetectionCounts {
   double weight_gap{};    // not in any pixel
   double weight_masked{}; // in a disabled pixel
   double weight_back{};   // incidence cosine <= 0
+  std::uint64_t photoelectrons{};
   // sum of w * QE(wavelength) over all photons: the photons after the quantum efficiency (the
   // sim_telarray photons_atm_qe of an MC shower, before the pixel-level detection factors)
   double weight_qe{};
-  std::uint64_t photoelectrons{};
 
   void add(const DetectionCounts &other) {
     rows += other.rows;
