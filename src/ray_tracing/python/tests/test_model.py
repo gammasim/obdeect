@@ -1,5 +1,6 @@
 """Optical models end to end: load, trace, analyse, command line."""
 
+import copy
 import importlib.util
 import json
 import math
@@ -341,6 +342,51 @@ def test_flasher_light_goes_straight_to_the_camera():
     assert np.array_equal(arrivals["weight"], photons["weight"])
     assert np.all(arrivals["primary_surface"] == np.iinfo(np.uint32).max)  # No mirror.
     assert np.all(np.abs(photons["time_ns"]) <= 1.0)
+
+
+@pytest.mark.parametrize("leg", ["incoming", "after_primary", "after_secondary"])
+def test_upward_photons_follow_the_obscurer_leg_rules(leg):
+    # A copy of the camera obscurer on one leg. Upward photons from inside the telescope (direct)
+    # start on the final leg: only an after_primary obscurer blocks them. Upward photons from
+    # below (not direct) meet the obscurers of every leg, so any leg blocks them.
+    model = model_of(
+        segmented(
+            focus_offset=record(
+                "focus_offset", [6.55, 20.0, 0.0, 0.0], ["cm", "deg", "null", "null"]
+            )
+        )
+    )
+    camera = model.focal_surface_z_m
+    photons = model.emitter_photons(
+        2e5,
+        seed=3,
+        position_m=(0.0, 0.0, 0.0),
+        intensity=([0.0, 2.0, 2.001], [1.0, 1.0, 0.0]),
+        disk=((0.0, 0.0, camera), (0.0, 0.0, 1.0), 0.3),
+    )
+    document = copy.deepcopy(model.document)
+    shadow = dict(document["optics"]["obscurers"][0])
+    shadow["id"] = max(o["id"] for o in document["optics"]["obscurers"]) + 1000
+    shadow["name"] = "structure"
+    shadow["group"] = "structure"
+    shadow["legs"] = [leg]
+    document["optics"]["obscurers"].append(shadow)
+    document["sha256"] = model_hash(document)
+    shadowed = OpticalModel(document)
+    blocked = STATUS_NAMES.index("blocked")
+
+    baseline = model.trace(photons, seed=3, direct=True)
+    arrivals = shadowed.trace(photons, seed=3, direct=True)
+    if leg == "after_primary":
+        assert np.all(arrivals["status"] == blocked)
+        assert np.all(arrivals["terminal_surface"] == shadow["id"])
+    else:
+        assert np.array_equal(arrivals["status"], baseline["status"])
+        assert np.array_equal(arrivals["weight"], baseline["weight"])
+        assert np.count_nonzero(arrivals["status"] == DETECTED) > 1000
+
+    sky = shadowed.trace(photons, seed=3)
+    assert np.all(sky["status"] == blocked)
 
 
 def test_traced_emitter_light_does_not_depend_on_blocks():

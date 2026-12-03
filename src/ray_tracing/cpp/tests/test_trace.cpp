@@ -254,6 +254,89 @@ void direct_photons() {
   CHECK_NEAR(r.position.z, 0.0, 1e-9);
 }
 
+// Upward photons from z = 0.5 (above the dish vertex, below the focal plane at z = 10) across a
+// rod at z = 5, one leg at a time. The leg rules decide the outcome, for every combination of the
+// direct and from_below flags:
+//  - direct light (a flasher inside the telescope) starts on the final leg (after_primary of a
+//    single mirror), so only an after_primary obscurer blocks it, and from_below has no effect;
+//  - sky light from below (not direct, from_below) meets the obscurers of every leg, and the
+//    rod, nearer than the focal plane, always blocks it;
+//  - without the rod, an upward ray that reaches the focal plane from below is direct_focal
+//    (a loss), with or without the flag.
+void from_below_direct_matrix() {
+  const auto base = single_facet(10.0, 0.5);
+  const Vec3 origin{0.0, 0.2, 0.5};
+  const Vec3 up{0.0, 0.0, 1.0};
+  // Start point and rod: a photon at y = 0.2 meets the rod's lower surface at z = 4.95.
+  constexpr double rod_bottom_z = 4.95;
+  constexpr std::uint32_t rod_id = 9;
+  const auto with_rod = [&base](std::optional<Leg> leg) {
+    OpticalModel m = base;
+    if (leg) {
+      Obscurer rod;
+      rod.kind = Obscurer::Kind::cylinder;
+      rod.id = rod_id;
+      rod.a = {-1, 0.2, 5};
+      rod.b = {1, 0.2, 5};
+      rod.radius_a = 0.05;
+      rod.bound_a = rod.a;
+      rod.bound_b = rod.b;
+      rod.bound_radius = rod.radius_a;
+      rod.legs = *leg;
+      m.obscurers = Obscurers({rod}, {});
+    }
+    return m;
+  };
+  const auto trace = [&](const OpticalModel &m, bool direct, bool from_below) {
+    return trace_photon(m, {origin, up}, 400.0, 0.0, 1.0, 0, 1,
+                        {.direct = direct, .from_below = from_below});
+  };
+
+  // Without an obscurer: direct light reaches the focal plane (no mirror); sky light from below
+  // reaches it from below, a loss, with or without the flag.
+  const auto free = with_rod(std::nullopt);
+  auto r = trace(free, true, true);
+  CHECK(r.status == Status::detected && r.terminal_surface == 2);
+  CHECK_NEAR(r.position.z, 10.0, 1e-12);
+  CHECK(r.primary_surface == kNoSurface);
+  CHECK(trace(free, true, false).status == Status::detected);
+  for (const bool from_below : {false, true}) {
+    r = trace(free, false, from_below);
+    CHECK(r.status == Status::direct_focal && r.terminal_surface == 2);
+    CHECK(r.weight == 0.0);
+  }
+
+  for (const Leg leg : {Leg::incoming, Leg::after_primary, Leg::after_secondary}) {
+    const auto m = with_rod(leg);
+    const bool on_final = leg == Leg::after_primary;
+    // Direct light, with or without the from_below flag.
+    for (const bool from_below : {false, true}) {
+      r = trace(m, true, from_below);
+      if (on_final) {
+        CHECK(r.status == Status::blocked && r.terminal_surface == rod_id);
+        CHECK_NEAR(r.position.z, rod_bottom_z, 1e-9);
+        CHECK(r.weight == 0.0);
+      } else {
+        CHECK(r.status == Status::detected && r.terminal_surface == 2);
+        CHECK_NEAR(r.position.z, 10.0, 1e-12);
+      }
+    }
+    // Sky light from below: the rod blocks it on every leg.
+    r = trace(m, false, true);
+    CHECK(r.status == Status::blocked && r.terminal_surface == rod_id);
+    CHECK_NEAR(r.position.z, rod_bottom_z, 1e-9);
+    // Upward ray without the flag: only the incoming leg is tested, so the rod blocks it there;
+    // on any other leg the ray reaches the focal plane from below.
+    r = trace(m, false, false);
+    if (leg == Leg::incoming) {
+      CHECK(r.status == Status::blocked && r.terminal_surface == rod_id);
+      CHECK_NEAR(r.position.z, rod_bottom_z, 1e-9);
+    } else {
+      CHECK(r.status == Status::direct_focal && r.terminal_surface == 2);
+    }
+  }
+}
+
 // Without loss classification a photon that misses the primary is reported as
 // missed_primary, also where it would be blocked on the incoming leg first.
 // Every other photon, and every detected one, is the same with either setting.
@@ -1986,6 +2069,7 @@ void all_tests() {
   obscurer_legs();
   classify_losses_option();
   direct_photons();
+  from_below_direct_matrix();
   camera_transmission_factor();
   responses_and_timing();
   per_element_optics();
