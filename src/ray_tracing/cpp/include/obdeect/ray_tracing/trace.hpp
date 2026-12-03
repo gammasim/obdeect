@@ -685,7 +685,7 @@ struct TraceOptions {
         next = Next::obscurer;
       }
     };
-    if (from_below && reflections == 0) {
+    if (from_below && !direct && reflections == 0) {
       obscurers_on(Leg::incoming);
       obscurers_on(Leg::after_primary);
       obscurers_on(Leg::after_secondary);
