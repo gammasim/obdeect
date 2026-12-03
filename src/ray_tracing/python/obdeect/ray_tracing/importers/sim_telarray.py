@@ -119,7 +119,9 @@ def parse_rpol_table(
     dimension = int(match[2]) if match else default_dimension
     markup = match[1] if match else None
     text = " ".join((match[3] if match else "", api_options, filename_options))
-    options = dict(boundary=default_boundary, scheme=1, x_log=False, y_log=False, value_log=False)
+    options: dict[str, Any] = dict(
+        boundary=default_boundary, scheme=1, x_log=False, y_log=False, value_log=False
+    )
     scheme_given = False
     columns, scales = dict(x=0, y=1, z=2), dict(x=1.0, y=1.0, z=1.0)
     for token in re.split(r"[,\s]+", text.replace("OPTIONS:", "").strip()):
@@ -292,7 +294,7 @@ def number(value: object, name: str) -> float:
 
 def length_unit_m(unit: object, name: str) -> float:
     """Metres per length `unit`."""
-    if unit not in _UNIT_TO_M:
+    if not isinstance(unit, str) or unit not in _UNIT_TO_M:
         raise ModelError(f"{name} has unsupported length unit {unit!r}")
     return _UNIT_TO_M[unit]
 

@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from obdeect.ray_tracing import _core
@@ -505,9 +505,9 @@ class OpticalModel:
             np.repeat(np.array(legs, dtype=np.uint8), m),
         )
         crossing_photon = sequential[(rows % m if m else rows).astype(np.int64)]
-        crossing_obscurer = _positions(ids, id_list)
+        crossing_obscurer = _positions(ids, id_list).astype(np.int64)
         terminal_photon = np.flatnonzero(absorbed)
-        terminal_obscurer = _positions(terminal[absorbed], id_list)
+        terminal_obscurer = _positions(terminal[absorbed], id_list).astype(np.int64)
         # One entry per photon and obscurer, also if the path meets it twice.
         pairs = (
             np.unique(
@@ -520,6 +520,8 @@ class OpticalModel:
             if n
             else np.empty((0, 2), dtype=np.int64)
         )
+        # ``pairs`` holds photon and obscurer indices; numpy resolves the dtype at runtime.
+        pairs = cast(Any, pairs)
         crossings_per_photon = np.bincount(pairs[:, 0], minlength=n)
         sole = pairs[crossings_per_photon[pairs[:, 0]] == 1]
         size = len(obscurers)
@@ -609,7 +611,7 @@ class OpticalModel:
             "wavelength_nm": np.float32,
             "bunch_id": np.uint64,
         }
-        arrays = {
+        arrays: dict[str, Any] = {
             name: np.ascontiguousarray(bunches[name], dtype=dtype) for name, dtype in dtypes.items()
         }
         if "cz" in bunches:
@@ -725,7 +727,7 @@ class OpticalModel:
             wavelength_density=wavelength_density,
             wavelength_law=None
             if wavelength_law is None
-            else tuple(float(v) for v in wavelength_law),
+            else (float(wavelength_law[0]), float(wavelength_law[1])),
             roulette=roulette,
             classify_losses=classify_losses,
             normalise_transmission=normalise_transmission,
@@ -737,7 +739,9 @@ class OpticalModel:
 _LOWER_START_MARGIN_M = 1.0
 
 
-def _positions(ids: Sequence[int] | np.ndarray, id_list: Sequence[int]) -> np.ndarray:
+def _positions(
+    ids: Sequence[int] | np.ndarray, id_list: Sequence[int]
+) -> np.ndarray[Any, np.dtype[np.int64]]:
     """Index in `id_list` of each of `ids` (each must be in the list)."""
     keys = np.asarray(id_list, dtype=np.int64)
     wanted = np.asarray(ids, dtype=np.int64).reshape(-1)

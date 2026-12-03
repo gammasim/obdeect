@@ -144,8 +144,9 @@ detection area. The asphere's outer radius is the only lateral extent of a focal
 - Obscurers: those of the current leg, the first one nearer than the surface hit blocks the photon
   (ties go to the surfaces: primary, secondary, focal surface, then obscurers). Light from below
   meets the obscurers of every leg before its first reflection, as it crosses them all on its way
-  up. The secondary is tested on the incoming leg only where it blocks the sky
-  (`secondary_blocks_incoming`) or the photon comes from below.
+  up. Direct photons start on the final leg and meet its obscurers. The secondary is tested on
+  the incoming leg only where it blocks the sky (`secondary_blocks_incoming`) or the photon comes
+  from below.
 - Legs: `incoming` until the first reflection, then `after_primary` or `after_secondary` after the
   last reflection on that mirror.
 - A photon with no reflection yet that meets nothing is `missed_primary`; after a reflection on the

@@ -31,7 +31,11 @@ jobs:
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      # no-commit-to-branch guards local commits. CI checks out main on pushes to main, which
+      # would always fail, so it is skipped here.
       - name: Run repository hooks
+        env:
+          SKIP: no-commit-to-branch
         run: pre-commit run --all-files
       - name: Check C++ formatting
         run: >-

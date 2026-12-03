@@ -41,7 +41,8 @@ def end_radii(obscurer: Mapping[str, Any]) -> tuple[float, float]:
             float(obscurer["start_radius_m"]) + thickness,
             float(obscurer["end_radius_m"]) + thickness,
         )
-    return (0.5 * float(obscurer["diameter_m"]),) * 2
+    radius = 0.5 * float(obscurer["diameter_m"])
+    return (radius, radius)
 
 
 def obscurer_top_z_m(obscurer: Mapping[str, Any]) -> float:

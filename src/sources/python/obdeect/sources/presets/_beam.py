@@ -13,6 +13,7 @@ the beam POINTS TO. Sky frame: x north, y west, z up.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 Vector = tuple[float, float, float]
 
@@ -40,7 +41,8 @@ def unit_vector(zenith_deg: float, azimuth_deg: float) -> Vector:
 def travel_from_source(zenith_deg: float, azimuth_deg: float) -> Vector:
     """Direction of motion of light that comes from (zenith, azimuth): the reverse of the unit
     vector, for the sky sources (muon, shower, night-sky)."""
-    return tuple(-component for component in unit_vector(zenith_deg, azimuth_deg))
+    x, y, z = unit_vector(zenith_deg, azimuth_deg)
+    return (-x, -y, -z)
 
 
 def positive(value: float, name: str) -> float:
@@ -55,3 +57,12 @@ def non_negative(value: float, name: str) -> float:
     if not (math.isfinite(value) and value >= 0.0):
         raise ValueError(f"{name} must be finite and >= 0 (got {value})")
     return float(value)
+
+
+def position(values: Sequence[float], name: str) -> Vector:
+    """``values`` as a three-component vector of finite floats."""
+    components = tuple(float(value) for value in values)
+    if len(components) != 3 or not all(math.isfinite(value) for value in components):
+        raise ValueError(f"{name} must have three finite components (got {values})")
+    x, y, z = components
+    return (x, y, z)

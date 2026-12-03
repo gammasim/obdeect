@@ -67,7 +67,7 @@ jobs:
           path: wheelhouse/*.whl
 
   sdist:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -96,28 +96,39 @@ jobs:
             rm -rf "src/${component}/stream-src"
           done
           python -m build --outdir dist .
-      - name: Test the component sdists in a clean isolated build
-        run: |
-          python -m venv "${RUNNER_TEMP}/sdist-test"
-          for sdist in dist/obdeect_propagation-*.tar.gz dist/obdeect_sources-*.tar.gz \
-                       dist/obdeect_ray_tracing-*.tar.gz dist/obdeect_shower-*.tar.gz \
-                       dist/obdeect_camera-*.tar.gz; do
-            # No obdeect-stream installed: the build must use the bundled sources.
-            "${RUNNER_TEMP}/sdist-test/bin/pip" install --no-deps "${sdist}"
-          done
-          # The stream sdist builds on its own, with the shared CMake modules it carries.
-          python -m venv "${RUNNER_TEMP}/stream-sdist-test"
-          "${RUNNER_TEMP}/stream-sdist-test/bin/pip" install --no-deps dist/obdeect_stream-*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: sdist
           path: dist/*
 
+  # One job per component sdist, so that the C++ builds run in parallel. Each sdist is
+  # installed alone in a clean environment: the build must use only the sources it carries
+  # (the stream sources are bundled, obdeect-stream is not installed).
+  sdist-test:
+    needs: sdist
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [stream, propagation, sources, ray_tracing, shower, camera]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: sdist
+          path: dist
+      - name: Install the obdeect-${{ matrix.component }} sdist in a clean isolated build
+        run: |
+          python -m venv "${RUNNER_TEMP}/sdist-test"
+          "${RUNNER_TEMP}/sdist-test/bin/pip" install --no-deps dist/obdeect_${{ matrix.component }}-*.tar.gz
+
   # One job and GitHub environment per PyPI project: a PyPI trusted publisher is
   # registered per project, with the environment pypi-<project>.
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist]
+    needs: [wheels, sdist-test]
     strategy:
       # A misconfigured publisher must not cancel the uploads of the other projects.
       fail-fast: false
