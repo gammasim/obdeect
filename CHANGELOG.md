@@ -4,6 +4,13 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.11.2] - 2026-12-03
+
+### Fixed
+
+- Fix ray tracing of direct flasher light moving upward from inside the telescope: it is no longer blocked by the camera body obscurers of the incoming leg. (#95)
+
+
 ## [v0.11.1] - 2026-12-02
 
 ### Added
