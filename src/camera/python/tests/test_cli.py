@@ -334,12 +334,23 @@ def test_run_variations_need_a_run_number(tmp_path, model, capsys):
     assert not output.exists()
 
 
-def _write_array_stream(path):
+_EVTH = {
+    "primary_id": 14,
+    "energy_gev": 2.5,
+    "first_interaction_m": 9000.0,
+    "core_x_m": np.array([3.0]),
+    "core_y_m": np.array([-4.0]),
+}
+
+
+def _write_array_stream(path, with_evth=False):
     """Two events with positions (x_m, y_m, z_m). The telescopes point at 20 deg zenith and 1.0 rad
     azimuth (run keys); the shower direction of the events (CORSIKA: 0.5 rad) differs on purpose.
     Event 1: telescope 1 triggers, telescope 2 sees light in a gap.
-    Event 2: telescope 2 triggers."""
+    Event 2: telescope 2 triggers. ``with_evth`` adds the shower values (EVTH) to the events."""
     zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    if with_evth:
+        zenith = {**zenith, **_EVTH}
     run = {
         "run_number": 7,
         "telescope_pointing_zenith_rad": math.radians(20.0),
@@ -1353,3 +1364,192 @@ def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, c
         assert np.isnan(npz["array_central_time"][1])
         assert npz["photoelectrons_primary"][1] < 5
     assert "1 skipped" in capsys.readouterr().out
+
+
+def test_run_eventio_writes_mc_truth_from_event_records(tmp_path, model_file):
+    """Events with shower values get MC truth: a data event whose photo-electron sums are the
+    primary photo-electrons of the npz, per telescope (no night-sky background)."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    output = tmp_path / "out.npz"
+    simtel = tmp_path / "out.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--output",
+            str(output),
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+        ])
+        == 0
+    )
+    data = eventio.read(simtel)
+    with np.load(output) as npz:
+        primary = dict(zip(zip(npz["event"], npz["telescope"]), npz["photoelectrons_primary"]))
+    for event_id in (1, 2):
+        mc = data["events"][event_id - 1]["mc"]
+        assert mc is not None
+        for index, telescope in enumerate((1, 2)):
+            # a telescope without a read-out event has no primary photo-electrons
+            expected = primary.get((event_id, telescope), 0)
+            assert mc["pe_sum"]["num_pe"][index] == expected
+            # photons after the quantum efficiency are at least the photo-electrons
+            assert mc["pe_sum"]["photons_atm_qe"][index] >= expected
+    pytest.importorskip("eventio")
+    from eventio import SimTelFile
+
+    with SimTelFile(str(simtel)) as sf:
+        events = list(sf)
+    assert [event["type"] for event in events] == ["data", "data"]
+
+
+def _write_reused_shower_stream(path):
+    """Shower 1 with two array events: the first (reuse 0) triggers telescope 1, the reuse (array
+    index 1, same shower) triggers telescope 2."""
+    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5, **_EVTH}
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, **zenith})
+        writer.write(
+            "telescope", {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0}
+        )
+        writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("event", {"event_number": 1, **zenith})
+        writer.write(
+            "telescope",
+            {
+                "telescope_id": 2,
+                "frame": "camera",
+                "x_m": 100.0,
+                "y_m": 0.0,
+                "z_m": 0.0,
+                "array_index": 1,
+            },
+        )
+        writer.write_photons(2, "camera", 0, _columns(4, w=2000.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file):
+    """A reuse of a shower is its own array event with its own event number (as in sim_telarray),
+    and the shower carries the MC truth of both array events."""
+    stream = tmp_path / "reuse.pst"
+    _write_reused_shower_stream(stream)
+    simtel = tmp_path / "reuse.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+        ])
+        == 0
+    )
+    data = eventio.read(simtel)
+    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    for event in data["events"]:
+        assert event["mc"] is not None
+
+
+def test_run_eventio_writes_mc_run_header_and_tev_energies(tmp_path, model_file):
+    """The EventIO file has the MC run header (sim_telarray's shower count and energy range, TeV)
+    and the MC shower energies in TeV."""
+    pytest.importorskip("eventio")
+    from eventio import SimTelFile
+
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    simtel = tmp_path / "out.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+        ])
+        == 0
+    )
+    with SimTelFile(str(simtel), skip_non_triggered=False) as sf:
+        run_header = sf.mc_run_headers[0]
+        energies = [event["mc_shower"]["energy"] for event in sf]
+    assert run_header["n_showers"] == 2
+    assert run_header["E_range"] == pytest.approx([0.0025, 0.0025], rel=1e-6)
+    assert energies == pytest.approx([0.0025, 0.0025], rel=1e-6)
+
+
+def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file):
+    """Telescope 2 has its own camera model (a shorter readout window): its EventIO readout has
+    that window, telescope 1 keeps the positional model. A mixed array writes no npz."""
+    other = copy.deepcopy(model)
+    other["name"] = "other-camera"
+    other["electronics"]["n_samples"] = 20
+    other_file = tmp_path / "other.json"
+    other_file.write_text(json.dumps(other))
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    simtel = tmp_path / "out.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--telescope-model",
+            f"2={other_file}",
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+        ])
+        == 0
+    )
+    data = eventio.read(simtel)
+    assert data["events"][0]["telescopes"][1]["adc_samples"]["samples"].shape[-1] == 40
+    assert data["events"][1]["telescopes"][2]["adc_samples"]["samples"].shape[-1] == 20
+
+
+def test_run_mixed_array_npz_output_is_refused(tmp_path, model_file, model, capsys):
+    other = copy.deepcopy(model)
+    other["electronics"]["n_samples"] = 20
+    other_file = tmp_path / "other.json"
+    other_file.write_text(json.dumps(other))
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    output = tmp_path / "out.npz"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--telescope-model",
+            f"2={other_file}",
+            "--output",
+            str(output),
+        ])
+        == 1
+    )
+    assert "one camera model" in capsys.readouterr().err
+    assert not output.exists()

@@ -60,6 +60,9 @@ detection
                         (the ray tracing applied it). It is not applied to the night-sky rate.
                         Its efficiency status `envelope` is an error. See
                         [efficiency status](../stream/efficiency-status.md#camera-transmission).
+  pixel_cells           optional integer, default 0 = no saturation: SiPM cells per pixel. A pixel
+                        with n primary photo-electrons scales all its pulses (signal and NSB) by
+                        exp(-(n - 1) / pixel_cells), the cell saturation of sim_telarray.
 spe
   amplitude_pdf   curve over amplitude in units of the mean single-photoelectron amplitude.
                   Negative values that are negligible (|y| <= 1e-9 of the peak, e.g. the -1e-64

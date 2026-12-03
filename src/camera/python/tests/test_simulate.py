@@ -751,3 +751,50 @@ def test_skipped_status_in_array_decision():
     assert decision["readout"] == [True, False]
     failed = dict(skipped, status="failed")
     assert simulate.decide_array(config, [triggered, failed])["missing"] == [2]
+
+
+def test_sipm_cell_saturation_scales_the_pulses_of_a_crowded_pixel(model):
+    """With cells per pixel, a pixel with n primary photo-electrons scales its pulses by
+    exp(-(n - 1) / cells); the pixels without saturation are unchanged."""
+    many = photons(400, x=float(model["pixels"]["x"][0]), y=float(model["pixels"]["y"][0]), w=1.0)
+    plain = run(simulate.compile_camera(model), many)
+    saturated_model = copy.deepcopy(model)
+    saturated_model["detection"]["pixel_cells"] = 50
+    saturated = run(simulate.compile_camera(saturated_model), many)
+    # the same photons and seed: the photo-electrons are the same, the pulses are scaled
+    assert saturated.photoelectrons_primary == plain.photoelectrons_primary
+    # the pedestal is removed with a run without photons (same camera and seed)
+    pedestal = np.asarray(
+        run(
+            simulate.compile_camera(model),
+            photons(0),
+            calibration=True,
+            forced_readout_time=0.0,
+            include_nsb=False,
+        ).samples,
+        dtype=float,
+    )
+    signal_plain = float(np.asarray(plain.samples, dtype=float).sum() - pedestal.sum())
+    signal_saturated = float(np.asarray(saturated.samples, dtype=float).sum() - pedestal.sum())
+    assert signal_plain > 0.0
+    # all photons are in one pixel: its n photo-electrons scale the whole pixel signal by
+    # exp(-(n - 1) / cells), as sim_telarray's sfact
+    n = plain.photoelectrons_primary
+    assert signal_saturated == pytest.approx(
+        signal_plain * math.exp(-(n - 1) / 50),
+        rel=0.02,  # 16-bit sample rounding
+    )
+    # a huge number of cells is no saturation
+    huge = copy.deepcopy(model)
+    huge["detection"]["pixel_cells"] = 10**9
+    unchanged = run(simulate.compile_camera(huge), many)
+    assert float(np.asarray(unchanged.samples, dtype=float).sum()) == pytest.approx(
+        float(np.asarray(plain.samples, dtype=float).sum())
+    )
+
+
+def test_pixel_cells_must_be_a_non_negative_integer(model):
+    bad = copy.deepcopy(model)
+    bad["detection"]["pixel_cells"] = -1
+    with pytest.raises(ValueError, match="pixel_cells"):
+        simulate.compile_camera(bad)

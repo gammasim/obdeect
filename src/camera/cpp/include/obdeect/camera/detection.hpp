@@ -70,6 +70,9 @@ struct DetectionCounts {
   double weight_gap{};    // not in any pixel
   double weight_masked{}; // in a disabled pixel
   double weight_back{};   // incidence cosine <= 0
+  // sum of w * QE(wavelength) over all photons: the photons after the quantum efficiency (the
+  // sim_telarray photons_atm_qe of an MC shower, before the pixel-level detection factors)
+  double weight_qe{};
   std::uint64_t photoelectrons{};
 
   void add(const DetectionCounts &other) {
@@ -78,6 +81,7 @@ struct DetectionCounts {
     weight_gap += other.weight_gap;
     weight_masked += other.weight_masked;
     weight_back += other.weight_back;
+    weight_qe += other.weight_qe;
     photoelectrons += other.photoelectrons;
   }
 };
@@ -266,6 +270,7 @@ void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::P
     const double wavelength = chunk[Column::wavelength][i];
     ++counts.rows;
     counts.weight_in += w;
+    counts.weight_qe += w * m.detection.quantum_efficiency.at(wavelength);
 
     const std::int32_t hit = lookup(x, y);
     if (hit < 0) {

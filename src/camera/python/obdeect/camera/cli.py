@@ -361,6 +361,7 @@ def _telescope_blocks(path, selected, info):
             elif kind == "event":
                 event_index += 1
                 event = int(record["metadata"].get("event_number", event_index))
+                info.setdefault("events", {})[event] = dict(record["metadata"])
             elif kind == "telescope":
                 metadata = record["metadata"]
                 if "telescope_id" not in metadata:
@@ -525,6 +526,54 @@ def _cached_camera(cameras, model, args, run, telescope, zenith, envelopes, upst
     return cameras[key]
 
 
+class CameraModels:
+    """The camera model of each telescope of a run: ``--telescope-model ID=FILE`` for a telescope,
+    else the positional model. Indexing by telescope id gives its model."""
+
+    def __init__(self, default, by_id):
+        self._default = default
+        self._by_id = by_id
+
+    def __getitem__(self, telescope):
+        model = self._by_id.get(telescope, self._default)
+        if model is None:
+            raise ValueError(
+                f"no camera model for telescope {telescope}: give --telescope-model "
+                f"{telescope}=FILE (or a positional model for all telescopes)"
+            )
+        return model
+
+    def single(self):
+        """The one camera model of the run; the npz output holds one camera only."""
+        models = [m for m in [self._default, *self._by_id.values()] if m is not None]
+        first = json.dumps(models[0], sort_keys=True)
+        if any(json.dumps(m, sort_keys=True) != first for m in models[1:]):
+            raise ValueError(
+                "the npz output (--output) needs one camera model for all telescopes; "
+                "mixed arrays write EventIO (--eventio) only"
+            )
+        return models[0]
+
+
+def _load_camera_models(args) -> CameraModels:
+    """Load the positional model and the --telescope-model files (each file once)."""
+    loaded = {}
+
+    def load(path):
+        if path not in loaded:
+            loaded[path] = camera_model.load(path)
+        return loaded[path]
+
+    by_id = {}
+    for entry in args.telescope_model or []:
+        telescope, separator, path = entry.partition("=")
+        if not separator or not telescope.isdigit():
+            raise ValueError(f"--telescope-model needs ID=FILE, got {entry!r}")
+        by_id[int(telescope)] = load(path)
+    default = load(args.model) if args.model else None
+    return CameraModels(default, by_id)
+
+
 def _forced_readout_time(args, model) -> float:
     """Readout time (ns, ADC frame: trigger-time equivalent) of untriggered telescopes (see
     RUN_EPILOG)."""
@@ -545,7 +594,6 @@ def _simulate_stream(args, model, explicit, info):
     configuration (rad), else the run record's pointing is used; ``pointing`` is None without
     one. ``info`` is filled with the run record (see ``_telescope_blocks``)."""
     selected = set(args.telescope) if args.telescope else None
-    forced = _forced_readout_time(args, model) if args.readout_all else None
     cameras = {}
     results = []
     positions = {}
@@ -570,7 +618,14 @@ def _simulate_stream(args, model, explicit, info):
             envelopes = _envelopes(block["status"], telescope, arrays["wavelength"])
             upstream = _upstream_camera_transmission(block["status"])
             camera = _cached_camera(
-                cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
+                cameras,
+                model[telescope],
+                args,
+                info["run"],
+                telescope,
+                zenith,
+                envelopes,
+                upstream,
             )
             options = {
                 "seed": args.seed,
@@ -580,7 +635,9 @@ def _simulate_stream(args, model, explicit, info):
                 "first_index": first_index,
                 "include_nsb": args.nsb,
                 "allow_weighted": args.allow_weighted,
-                "forced_readout_time": forced,
+                "forced_readout_time": (
+                    _forced_readout_time(args, model[telescope]) if args.readout_all else None
+                ),
             }
             if pool is None:
                 results.append(simulate.simulate_telescope(camera, arrays, **options))
@@ -598,15 +655,15 @@ def _simulate_pedestals(args, model, info, pointing, cameras):
     run's pointing (zenith, for the NSB auto-scale), the run number and the run-level efficiency
     status, as the stream telescopes do; they have no photons, so no telescope status applies."""
     results = []
-    forced = _forced_readout_time(args, model)
     zenith = None if pointing is None else pointing[0]
     empty = {name: np.zeros(0, dtype=np.float32) for name in simulate.REQUIRED_PHOTON_COLUMNS}
     for telescope in sorted(set(args.telescope)):
         envelopes = _envelopes(info["run_status"], telescope)
         upstream = _upstream_camera_transmission(info["run_status"])
         camera = _cached_camera(
-            cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
+            cameras, model[telescope], args, info["run"], telescope, zenith, envelopes, upstream
         )
+        forced = _forced_readout_time(args, model[telescope])
         for number in range(args.pedestal_events):
             result = simulate.simulate_telescope(
                 camera,
@@ -884,23 +941,92 @@ def _apply_readout_mask(results, n_stream: int, fields: dict) -> list:
     return masked
 
 
-def _write_eventio(path, args, model, stream_results, run, array, decisions, pointing) -> int:
+# CORSIKA particle codes of the stream (EVTH) and their hessio primary ids (sim_conv2hess.c);
+# unknown particles are 99 as in sim_telarray; nuclei are 100 A + Z.
+_HESSIO_PRIMARY = {1: 0, 2: -1, 3: 1, 5: -2, 6: 2, 13: 100, 14: 101, 15: -101}
+_EVENT_KEYS = (
+    "primary_id",
+    "energy_gev",
+    "zenith_rad",
+    "azimuth_rad",
+    "first_interaction_m",
+    "core_x_m",
+    "core_y_m",
+)
+
+
+def _hessio_primary(corsika_id: int) -> int:
+    if corsika_id in _HESSIO_PRIMARY:
+        return _HESSIO_PRIMARY[corsika_id]
+    return corsika_id if corsika_id >= 100 else 99
+
+
+def _mc_truth(event, event_results, events) -> dict | None:
+    """MC truth of an array event (shower and photo-electron sums), or None.
+
+    None without an event record of the stream that has the EVTH values (see _EVENT_KEYS). The
+    shower takes the record's values (reuse 0). A telescope's photo-electrons are its primary
+    (Cherenkov or light-source) photo-electrons, without the night-sky background, as sim_telarray's
+    MC truth (sim_conv2hess.c: num_pe = photons_detected). Its photons are the photons reaching the
+    camera, and its photons_atm_qe the primary photo-electrons (one per photon that passed the
+    quantum efficiency)."""
+    record = events.get(event)
+    if record is None or any(key not in record for key in _EVENT_KEYS):
+        return None
+    primary = _hessio_primary(int(record["primary_id"]))
+    return {
+        "shower": {
+            "shower": event,
+            "primary_id": primary,
+            "energy_gev": float(record["energy_gev"]),
+            "azimuth_rad": float(record["azimuth_rad"]),
+            "altitude_rad": math.pi / 2.0 - float(record["zenith_rad"]),
+            "first_interaction_cm": 100.0 * float(record["first_interaction_m"]),
+            "core_x_cm": 100.0 * float(record["core_x_m"][0]),
+            "core_y_cm": 100.0 * float(record["core_y_m"][0]),
+        },
+        "telescopes": [int(r.telescope) for r in event_results],
+        "npe": [int(r.photoelectrons_primary) for r in event_results],
+        "photons": [float(r.weight_in) for r in event_results],
+        "photons_atm_qe": [float(r.weight_qe) for r in event_results],
+    }
+
+
+def _write_mc_run_header(writer, events) -> None:
+    """Write the MC run header: the simulated showers of the stream (one event record each) and
+    their energy range in TeV, as sim_telarray does. Without the shower energies it is not written.
+    """
+    if not events:
+        return
+    energies = [meta.get("energy_gev") for meta in events.values()]
+    if any(energy is None for energy in energies):
+        return
+    tev = [float(energy) / 1000.0 for energy in energies]
+    writer.write_mc_run_header(len(events), min(tev), max(tev))
+
+
+def _write_eventio(
+    path, args, model, stream_results, run, array, decisions, pointing, events=None
+) -> int:
     """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of events.
-    ``pointing`` is the telescope pointing (zenith, azimuth in rad)."""
-    for event, reuse in decisions:
-        if reuse != 0:
-            raise ValueError(f"EventIO output needs array index 0 (event {event} has {reuse})")
+    ``pointing`` is the telescope pointing (zenith, azimuth in rad); ``events`` the event records
+    of the stream (event number -> metadata), for the MC truth."""
     zenith, azimuth = pointing
     telescope_ids = [int(t["telescope"]) for t in array.decide["telescopes"]]
-    sampling_rate = float(model["electronics"]["sampling_rate"])
     writer = _core.EventioWriter(str(path))
     try:
         header = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
         writer.write_run(1 if run is None else run, 0, "", "", header)
+        _write_mc_run_header(writer, events)
         for telescope in telescope_ids:
-            writer.write_telescope(model, telescope, args.focal_length)
+            writer.write_telescope(model[telescope], telescope, args.focal_length)
         local_count = {}
-        for (event, _), (indices, decision) in decisions.items():
+        shower_written = set()
+        # Each array event (a shower reuse included) has its own event number, as in sim_telarray;
+        # the MC shower block of a shower is written with its first array event.
+        for array_event, ((event, _), (indices, decision)) in enumerate(decisions.items(), 1):
+            shower_block = event not in shower_written
+            shower_written.add(event)
             event_results = [stream_results[i] for i in indices]
             read_out = {
                 telescope
@@ -918,14 +1044,24 @@ def _write_eventio(path, args, model, stream_results, run, array, decisions, poi
                 readouts.append({
                     "telescope": r.telescope,
                     "local_count": count,
-                    "start_bin": int(round((r.readout_start - r.grid_origin) * sampling_rate)),
+                    "start_bin": int(
+                        round(
+                            (r.readout_start - r.grid_origin)
+                            * float(model[r.telescope]["electronics"]["sampling_rate"])
+                        )
+                    ),
                     "readout_time": float(r.readout_start + r.time_origin),
                     "relative_trigger_time": float(r.time - r.readout_start),
                     "samples": r.samples,
                 })
             event_config = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
             writer.write_event(
-                event, event_config, _summaries(event_results, array.delays), readouts
+                array_event,
+                event_config,
+                _summaries(event_results, array.delays),
+                readouts,
+                _mc_truth(event, event_results, events or {}),
+                shower_block=shower_block,
             )
     finally:
         writer.close()
@@ -933,7 +1069,7 @@ def _write_eventio(path, args, model, stream_results, run, array, decisions, poi
 
 
 def _run(args) -> int:
-    model = camera_model.load(args.model)
+    model = _load_camera_models(args)
     array = load_array_config(args.array_config) if args.array_config else None
     explicit = _explicit_pointing(args, array)
     info = {"run": None, "run_pointing": None, "run_status": {}}
@@ -965,7 +1101,8 @@ def _run(args) -> int:
     if args.array_config:
         fields = _array_fields(results, decisions)
         results = _apply_readout_mask(results, len(stream_results), fields)
-    _write_npz(args.output, results, model, args.seed, realized, run, pedestal, fields)
+    if args.output:
+        _write_npz(args.output, results, model.single(), args.seed, realized, run, pedestal, fields)
     triggered = sum(result.triggered for result in results)
     skipped = sum(result.skipped for result in results)
     read_out = sum(result.samples is not None for result in results)
@@ -975,7 +1112,15 @@ def _run(args) -> int:
     )
     if args.eventio:
         events = _write_eventio(
-            args.eventio, args, model, stream_results, run, array, decisions, pointing
+            args.eventio,
+            args,
+            model,
+            stream_results,
+            run,
+            array,
+            decisions,
+            pointing,
+            info.get("events"),
         )
         print(f"obdeect camera run: {events} array events written to {args.eventio}")
     return 0
@@ -1022,8 +1167,18 @@ def run(argv: list[str]) -> int:
         epilog=RUN_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("model", help="camera model file (.json)")
+    parser.add_argument(
+        "model",
+        nargs="?",
+        help="camera model file (.json) of the telescopes without a --telescope-model entry",
+    )
     parser.add_argument("input", help="photon stream (.pst) in the camera frame, or - for stdin")
+    parser.add_argument(
+        "--telescope-model",
+        action="append",
+        metavar="ID=FILE",
+        help="camera model file of telescope ID (repeat for each camera of a mixed array)",
+    )
     parser.add_argument("--seed", type=int, required=True, help="random seed (0 to 2^64 - 1)")
     parser.add_argument(
         "--workers",
@@ -1127,7 +1282,9 @@ def run(argv: list[str]) -> int:
         help="array configuration (schema obdeect.camera.array_trigger): telescopes with x, y, z "
         "(m), delays and groups; the array decision sets the readout (see RUN_EPILOG)",
     )
-    parser.add_argument("--output", required=True, metavar="OUT.npz", help="output file (.npz)")
+    parser.add_argument(
+        "--output", metavar="OUT.npz", help="output file (.npz; one camera model only)"
+    )
     args = parser.parse_args(argv)
     try:
         _validate_options(args)

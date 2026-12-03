@@ -149,8 +149,9 @@ the previous element (the first to 0), as `put_adcsum_differential` (`io_hess.c`
   (0); string target; string observer.
 - Camera settings v5 (hessio `io_hess.c`): int32 n pixels; float32 focal length; float32
   effective focal length (= focal length); float32 pixel x[n]; float32 pixel y[n], both rotated by
-  -rotation (x' = cos x + sin y, y' = -sin x + cos y); signed varint curved (0), parallel (1), common
-  shape (1); signed varint shape code (3 for the hexagon); float32 area; float32 size (one value each
+  -rotation (x' = cos x + sin y, y' = -sin x + cos y); signed varint curved (1 when a pixel is off the
+  plane z = 0), parallel (1 when all normals are along +z); if curved, float32 pixel z[n] (m); if not
+  parallel, float32 normal slopes nx/nz [n] and ny/nz [n]; signed varint common shape (1); signed varint shape code (3 for the hexagon); float32 area; float32 size (one value each
   for the common shape); int32 mirrors (0); float32 mirror area (0); float32 cam_rot (= rotation).
   Version 6 (separate x and y scales, `io_hess.c`) is not written.
 - Camera organisation v1: int32 n pixels, drawers, gains, sectors (0); int16 module[n]; int16 card,
@@ -261,8 +262,6 @@ event analysis. None is a physics default of the camera.
 
 The writer throws `std::invalid_argument` instead of writing an incomplete file for:
 
-- curved focal surfaces and pixel normals other than +z, because the flat camera layout (pixels
-  parallel) has no per-pixel tilt field here;
 - more than 32 telescopes in an array event (trigger pattern bits);
 - telescope ids above 32767 (int16 lists), above 255 for tracking positions, and above 65535 for
   telescope events;
@@ -428,9 +427,10 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
 ## Command line
 
 `obdeect camera run MODEL STREAM --seed N --output OUT.npz --eventio OUT.simtel [--focal-length M]`
-writes the read-out telescope events of the stream (array index 0) as EventIO. The file holds the
-run header, the camera and telescope descriptions of each telescope and one array event per stream
-event. Positions come from the telescope records of the stream (`x_m`, `y_m`, `z_m`, ground frame)
+writes the read-out telescope events of the stream as EventIO. The file holds the run header, the
+camera and telescope descriptions of each telescope and one array event per array event of the
+stream. A reuse of a shower (array index > 0) is its own array event with its own event number, as
+in sim_telarray; the MC shower block (2020) is written once per shower, with its first array event. Positions come from the telescope records of the stream (`x_m`, `y_m`, `z_m`, ground frame)
 and the pointing is the telescope pointing (`--pointing-zenith-deg`/`--pointing-azimuth-deg`, the
 array configuration or the run keys `telescope_pointing_*`; one pointing for all events). The shower
 direction of the event records is not used.

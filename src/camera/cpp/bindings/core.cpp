@@ -223,6 +223,14 @@ CameraModel to_model(nb::handle h) {
   // camera applies it (see the Python camera CLI).
   if (det.has_value("camera_transmission"))
     m.detection.camera_transmission = det.real("camera_transmission");
+  // Optional SiPM cells per pixel (absent = 0: no cell saturation).
+  if (det.has_value("pixel_cells")) {
+    const std::int64_t cells = det.integer("pixel_cells");
+    if (cells < 0 || cells > 0xffffffffLL) {
+      bad(det.where("pixel_cells"), "must be a non-negative integer");
+    }
+    m.detection.pixel_cells = static_cast<std::uint32_t>(cells);
+  }
 
   const Section spe = top.section("spe");
   m.spe.amplitude_pdf = spe.curve("amplitude_pdf");
@@ -795,6 +803,7 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   counts["weight_gap"] = nb::float_(ws.counts.weight_gap);
   counts["weight_masked"] = nb::float_(ws.counts.weight_masked);
   counts["weight_back"] = nb::float_(ws.counts.weight_back);
+  counts["weight_qe"] = nb::float_(ws.counts.weight_qe);
   counts["photoelectrons_primary"] = nb::int_(local.primary_photoelectrons);
   counts["photoelectrons_nsb"] = nb::int_(local.nsb_photoelectrons);
 
@@ -998,13 +1007,58 @@ public:
                                                 eventio_output::TrackingSetup{});
   }
 
+  // MC truth of the event before its array event (see eventio_output.hpp): ``mc`` is None, or a
+  // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad, altitude_rad,
+  // first_interaction_cm, core_x_cm, core_y_cm}, "telescopes": telescope ids, "npe", "photons",
+  // "photons_atm_qe"} with one value per listed telescope. The photo-electron sum has one entry
+  // per telescope of the array (config order); a telescope that is not listed gets zeros.
+  void write_mc(std::uint32_t event_id, nb::handle mc, const ArrayTriggerConfig &c,
+                bool shower_block) {
+    const Section top(mc, "mc");
+    only_keys(mc, "mc", {"shower", "telescopes", "npe", "photons", "photons_atm_qe"});
+    const Section sh = top.section("shower");
+    eventio_output::McShower shower;
+    shower.shower = uint32_of(sh, "shower");
+    shower.primary_id = static_cast<std::int32_t>(sh.integer("primary_id"));
+    shower.energy_gev = sh.real("energy_gev");
+    shower.azimuth_rad = sh.real("azimuth_rad");
+    shower.altitude_rad = sh.real("altitude_rad");
+    shower.first_interaction_cm = sh.real("first_interaction_cm");
+    shower.core_x_cm = sh.real("core_x_cm");
+    shower.core_y_cm = sh.real("core_y_cm");
+    const std::vector<std::uint32_t> ids = top.integers<std::uint32_t>("telescopes");
+    const std::vector<std::int32_t> npe = top.integers<std::int32_t>("npe");
+    const std::vector<double> photons = top.reals("photons");
+    const std::vector<double> qe = top.reals("photons_atm_qe");
+    if (npe.size() != ids.size() || photons.size() != ids.size() || qe.size() != ids.size()) {
+      throw nb::value_error("mc: one value per listed telescope is needed");
+    }
+    std::vector<eventio_output::McPeSum> sums(c.telescopes.size());
+    for (std::size_t i = 0; i < c.telescopes.size(); ++i) {
+      for (std::size_t j = 0; j < ids.size(); ++j) {
+        if (ids[j] == c.telescopes[i].telescope) {
+          sums[i] = eventio_output::McPeSum{npe[j], photons[j], qe[j]};
+        }
+      }
+    }
+    eventio_output::write_mc_event(out_, event_id, shower, sums, shower_block);
+  }
+
   void write_event(std::uint32_t event_id, nb::handle config, nb::handle summaries,
-                   nb::handle readouts) {
+                   nb::handle readouts, nb::handle mc, bool shower_block) {
     const ArrayTriggerConfig c = array_trigger_config(config);
     const std::vector<TelescopeSummary> s = summaries_of(summaries);
     const ArrayDecision decision = decide(c, s);
     const std::vector<eventio_output::TelescopeReadout> r = readouts_of(readouts);
+    if (!mc.is_none()) {
+      write_mc(event_id, mc, c, shower_block);
+    }
     eventio_output::write_array_event(out_, event_id, c, decision, s, r);
+  }
+
+  // MC run header (after write_run): the number of simulated showers and their energy range (TeV).
+  void write_mc_run_header(std::int32_t n_showers, double e_min_tev, double e_max_tev) {
+    eventio_output::write_mc_run_header(out_, {n_showers, e_min_tev, e_max_tev});
   }
 
   void close() { out_.close(); }
@@ -1530,9 +1584,14 @@ NB_MODULE(_core, mod) {
            "The focal lengths come from the model's optics section; focal_length (m) is needed "
            "without it and must agree with it.")
       .def("write_event", &PyEventioWriter::write_event, nb::arg("event_id"), nb::arg("config"),
-           nb::arg("summaries"), nb::arg("readouts"),
-           "One array event: the decision of decide_array, then the central event and the "
-           "telescope events of the read-out telescopes.")
+           nb::arg("summaries"), nb::arg("readouts"), nb::arg("mc") = nb::none(),
+           nb::arg("shower_block") = true,
+           "One array event: the MC truth (mc, or None) of the event, then the decision of "
+           "decide_array, the central event and the telescope events of the read-out telescopes. "
+           "shower_block: write the MC shower block (once per shower).")
+      .def("write_mc_run_header", &PyEventioWriter::write_mc_run_header,
+           nb::arg("n_showers"), nb::arg("e_min_tev"), nb::arg("e_max_tev"),
+           "MC run header: the number of simulated showers and their energy range (TeV).")
       .def("close", &PyEventioWriter::close);
   mod.def("read_eventio", &eventio_read::read_file, nb::arg("path"),
           nb::arg("skip_unsupported") = false,

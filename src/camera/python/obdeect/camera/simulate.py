@@ -66,6 +66,7 @@ class TelescopeResult:
     weight_gap: float
     weight_masked: float
     weight_back: float
+    weight_qe: float
     photoelectrons_primary: int
     photoelectrons_nsb: int
     readout_start: float | None
@@ -325,6 +326,7 @@ def simulate_telescope(
         weight_gap=float(counts["weight_gap"]),
         weight_masked=float(counts["weight_masked"]),
         weight_back=float(counts["weight_back"]),
+        weight_qe=float(counts["weight_qe"]),
         photoelectrons_primary=int(counts["photoelectrons_primary"]),
         photoelectrons_nsb=int(counts["photoelectrons_nsb"]),
         readout_start=raw["readout_start"],

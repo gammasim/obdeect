@@ -7,6 +7,8 @@ is an external reference and is skipped when pyeventio is not importable, also u
 OBDEECT_REQUIRE_TOOLS=1.
 """
 
+import json
+import math
 import struct
 
 import numpy as np
@@ -377,3 +379,108 @@ def test_focal_length_disagreeing_with_optics_is_rejected(tmp_path, model):
 def test_focal_length_is_required_without_optics(tmp_path, model):
     with pytest.raises(ValueError, match="give the focal length"):
         _write_telescope(tmp_path / "none.simtel", model, None)
+
+
+MC_SHOWER = {
+    "shower": 7,
+    "primary_id": 0,
+    "energy_gev": 1.5,
+    "azimuth_rad": 0.25,
+    "altitude_rad": 1.2,
+    "first_interaction_cm": 2.5e6,
+    "core_x_cm": 1.0e4,
+    "core_y_cm": -2.0e4,
+}
+MC_NPE = [30, 11]
+MC_PHOTONS = [1200.0, 450.0]
+MC_PHOTONS_QE = [30.0, 11.0]
+
+
+@pytest.fixture
+def written_with_mc(tmp_path_factory, model):
+    """The fixture run with the MC truth of its first event (shower, photo-electron sums)."""
+    path = tmp_path_factory.mktemp("eventio_mc") / "instrument_output_mc.simtel"
+    config = _config()
+    lit = [
+        {
+            "telescope": t,
+            "triggered": True,
+            "trigger_bits": 2,
+            "trigger_time": TRIGGER_TIMES[t],
+            "time_origin": 0.0,
+            "delay": 0.0,
+        }
+        for t in (1, 2)
+    ]
+    readouts = [
+        {
+            "telescope": t,
+            "local_count": 0,
+            "start_bin": START_BIN[t],
+            "readout_time": 5.0,
+            "relative_trigger_time": TRIGGER_TIMES[t] - 5.0,
+            "samples": _samples(t),
+        }
+        for t in (1, 2)
+    ]
+    mc = {
+        "shower": MC_SHOWER,
+        "telescopes": [1, 2],
+        "npe": MC_NPE,
+        "photons": MC_PHOTONS,
+        "photons_atm_qe": MC_PHOTONS_QE,
+    }
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "test-target", "test-observer", config)
+        writer.write_telescope(model, 1, FOCAL_LENGTH)
+        writer.write_telescope(model, 2, FOCAL_LENGTH)
+        writer.write_event(1, config, lit, readouts, mc)
+    finally:
+        writer.close()
+    return path
+
+
+def test_mc_truth_is_written_and_read_back(written_with_mc):
+    data = eventio.read(written_with_mc)
+    mc = data["events"][0]["mc"]
+    assert mc is not None
+    np.testing.assert_array_equal(mc["pe_sum"]["num_pe"], MC_NPE)
+    np.testing.assert_allclose(mc["pe_sum"]["photons"], MC_PHOTONS, rtol=1e-6)
+    np.testing.assert_allclose(mc["pe_sum"]["photons_atm_qe"], MC_PHOTONS_QE, rtol=1e-6)
+
+
+def test_pyeventio_reads_mc_event_as_data_event_with_pe_sums(written_with_mc):
+    """The external reader classifies the event by its shower block and returns the sums."""
+    eventio_ref = pytest.importorskip("eventio")
+    with eventio_ref.SimTelFile(str(written_with_mc)) as sf:
+        events = list(sf)
+    assert events[0]["type"] == "data"
+    sums = events[0]["photoelectron_sums"]
+    np.testing.assert_array_equal(sums["n_pe"], MC_NPE)
+    np.testing.assert_allclose(sums["photons"], MC_PHOTONS, rtol=1e-6)
+    np.testing.assert_allclose(sums["photons_atm_qe"], MC_PHOTONS_QE, rtol=1e-6)
+
+
+def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
+    """A camera with a curved focal surface and tilted pixels: the settings carry the flags, the
+    pixel heights and the normal slopes, and the reader returns them."""
+    curved = json.loads(json.dumps(model))
+    n = len(curved["pixels"]["x"])
+    curved["pixels"]["z"] = [0.01 * (i + 1) for i in range(n)]
+    nz = math.sqrt(1.0 - 0.1 * 0.1)  # unit normals: (0.1, 0, nz)
+    curved["pixels"]["nz"] = [nz] * n
+    curved["pixels"]["nx"] = [0.1] * n
+    curved["pixels"]["ny"] = [0.0] * n
+    path = tmp_path / "curved.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "t", "o", _config())
+        writer.write_telescope(curved, 1, FOCAL_LENGTH)
+    finally:
+        writer.close()
+    camera = eventio.read(path)["telescopes"][1]["camera"]
+    assert camera["curved_surface"] == 1
+    assert camera["pixels_parallel"] == 0
+    np.testing.assert_allclose(camera["pixel_z"], curved["pixels"]["z"], rtol=1e-6)
+    np.testing.assert_allclose(camera["pixel_nx"], [0.1 / nz] * n, rtol=1e-6)

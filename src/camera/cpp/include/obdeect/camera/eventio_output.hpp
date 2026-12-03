@@ -19,9 +19,8 @@
 // tracking angles rad, wavefront speed cm/ns (ls_comp).
 // Pixel rotation is written in the hessio layout: the pixel positions are rotated by -rotation
 // and cam_rot holds the rotation (camera settings v5).
-// Not written yet, and rejected rather than dropped: curved focal surfaces or per-pixel normals,
-// trigger types with individual times (more than one type bit per telescope), and reserved
-// trigger bits.
+// Not written yet, and rejected rather than dropped: trigger types with individual times (more
+// than one type bit per telescope), and reserved trigger bits.
 
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/model.hpp"
@@ -230,17 +229,20 @@ inline double pixel_area(PixelShape shape, double size) {
   fail("unknown pixel shape");
 }
 
-// Flat focal surface with pixel normals along +z: the only layout this writer encodes.
-inline void require_flat_camera(const CameraModel &m) {
+// Curved focal surface (any pixel off the plane z = 0) and tilted pixel normals (any normal not
+// along +z), as hessio's camera settings: the flags, then the pixel heights (m) on a curved
+// surface, then the normal slopes nx / nz and ny / nz for tilted pixels.
+inline bool camera_is_curved(const CameraModel &m) {
+  return std::any_of(m.pixels.z.begin(), m.pixels.z.end(), [](double z) { return z != 0.0; });
+}
+
+inline bool camera_has_tilted_pixels(const CameraModel &m) {
   for (std::size_t i = 0; i < m.pixels.size(); ++i) {
-    if (m.pixels.z[i] != 0.0 || m.pixels.nx[i] != 0.0 || m.pixels.ny[i] != 0.0 ||
-        m.pixels.nz[i] != 1.0) {
-      fail("camera '" + m.name +
-           "': curved focal surfaces and tilted pixel normals are not written "
-           "yet; pixel " +
-           std::to_string(i) + " is not flat");
+    if (m.pixels.nx[i] != 0.0 || m.pixels.ny[i] != 0.0) {
+      return true;
     }
   }
+  return false;
 }
 
 // Pixel shape codes in the file: 0 circle, 2 square, 3 hexagon with flat sides towards +-y. The
@@ -301,7 +303,6 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   if (!(focal.focal_m > 0.0) || !std::isfinite(focal.focal_m)) {
     fail("focal length must be a positive, finite length in m");
   }
-  require_flat_camera(m);
   const double c = std::cos(m.pixel_rotation);
   const double s = std::sin(m.pixel_rotation);
   std::vector<std::uint8_t> body;
@@ -321,8 +322,31 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   for (std::size_t i = 0; i < n; ++i) {
     put_f32(w, py[i], "pixel y");
   }
-  put_svarint(w, 0); // curved_surface
-  put_svarint(w, 1); // pixels_parallel: no per-pixel normal tilt
+  const bool curved = camera_is_curved(m);
+  const bool tilted = camera_has_tilted_pixels(m);
+  put_svarint(w, curved ? 1 : 0);
+  put_svarint(w, tilted ? 0 : 1); // pixels_parallel: 1 when all normals are along +z
+  if (curved) {
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, m.pixels.z[i], "pixel height");
+    }
+  }
+  if (tilted) {
+    std::vector<double> sx(n), sy(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!(m.pixels.nz[i] > 0.0)) {
+        fail("camera '" + m.name + "': tilted pixel " + std::to_string(i) + " needs nz > 0");
+      }
+      sx[i] = m.pixels.nx[i] / m.pixels.nz[i];
+      sy[i] = m.pixels.ny[i] / m.pixels.nz[i];
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, sx[i], "pixel normal slope x");
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, sy[i], "pixel normal slope y");
+    }
+  }
   put_svarint(w, 1); // common_pixel_shape: one shape and size for all pixels
   put_svarint(w, eventio_shape_code(m.pixel_shape));
   put_f32(w, pixel_area(m.pixel_shape, m.pixel_size), "pixel area");
@@ -811,6 +835,171 @@ inline void write_telescope_description(std::ostream &out, std::uint32_t telesco
        make_telescope_description_blocks(telescope, m, tracking)) {
     obdeect::stream::write_block(out, block);
   }
+}
+
+// MC truth of an event (hessio layout, read by eventio's SimTelFile): the shower (2020, v1) and
+// the photo-electron sum (2026, v2). A file's event starts with its shower; an array event without
+// a shower is read as a calibration event. Energies are in GeV, angles in rad and heights in cm
+// (hessio). Depth, maximum and profile fields are zero: the photon stream does not carry them.
+inline constexpr std::uint32_t mc_shower_type = 2020;
+inline constexpr std::uint32_t mc_shower_version = 1;
+inline constexpr std::uint32_t mc_pe_sum_type = 2026;
+inline constexpr std::uint32_t mc_pe_sum_version = 2;
+inline constexpr std::uint32_t mc_event_type = 2021;
+inline constexpr std::uint32_t mc_event_version = 2;
+
+struct McShower {
+  std::uint32_t shower{};    // shower number (the identifier of the block)
+  std::int32_t primary_id{}; // hessio primary id (gamma 0, proton 1, ...)
+  double energy_gev{};
+  double azimuth_rad{};
+  double altitude_rad{};
+  double first_interaction_cm{};
+  double core_x_cm{}; // shower core on the observation level (hessio cm)
+  double core_y_cm{};
+};
+
+// Photo-electron sum of one telescope of the array: primary photo-electrons (npe, without the
+// night-sky background, as sim_telarray's MC truth), photons reaching the camera (photons), and
+// photons that gave a photo-electron (photons_atm_qe; one per photon at most). Photons before the atmosphere are not separated.
+struct McPeSum {
+  std::int32_t npe{};
+  double photons{};
+  double photons_atm_qe{};
+};
+
+// MC run header (hessio 2001, version 4): the simulated showers of the file. Only the shower count
+// and the energy range (TeV) are known to obdeect; the other fields are written as zero.
+struct McRunHeader {
+  std::int32_t n_showers{};
+  double e_min_tev{};
+  double e_max_tev{};
+};
+
+inline constexpr std::uint32_t mc_run_header_type = 2001;
+inline constexpr std::uint32_t mc_run_header_version = 4;
+
+inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
+  std::vector<std::uint8_t> body;
+  obdeect::stream::ByteWriter w(body);
+  w.i32(0);                   // shower_prog_id
+  w.i32(0);                   // shower_prog_vers
+  w.i32(0);                   // shower_prog_start
+  w.i32(0);                   // detector_prog_id
+  w.i32(0);                   // detector_prog_vers
+  w.i32(0);                   // detector_prog_start
+  encoding::put_f32(w, 0.0, "MC run header observation height");
+  w.i32(h.n_showers);         // n_showers
+  w.i32(h.n_showers);         // n_use
+  w.i32(0);                   // core_pos_mode
+  for (int i = 0; i < 6; ++i) { // core_range, alt_range, az_range
+    encoding::put_f32(w, 0.0, "MC run header range");
+  }
+  w.i32(0);                   // diffuse
+  encoding::put_f32(w, 0.0, "MC run header viewcone");
+  encoding::put_f32(w, 0.0, "MC run header viewcone");
+  encoding::put_f32(w, h.e_min_tev, "MC run header energy range");
+  encoding::put_f32(w, h.e_max_tev, "MC run header energy range");
+  for (int i = 0; i < 5; ++i) { // spectral index and magnetic field
+    encoding::put_f32(w, 0.0, "MC run header spectrum");
+  }
+  w.i32(0);                   // atmosphere
+  w.i32(0);                   // corsika_iact_options
+  w.i32(0);                   // corsika_low_E_model
+  w.i32(0);                   // corsika_high_E_model
+  encoding::put_f32(w, 0.0, "MC run header bunch size");
+  encoding::put_f32(w, 0.0, "MC run header wavelength");
+  encoding::put_f32(w, 0.0, "MC run header wavelength");
+  w.i32(0);                   // corsika_low_E_detail
+  w.i32(0);                   // corsika_high_E_detail
+  return obdeect::stream::make_block(mc_run_header_type, mc_run_header_version, 0, body);
+}
+
+inline void write_mc_run_header(std::ostream &out, const McRunHeader &h) {
+  obdeect::stream::write_block(out, make_mc_run_header_block(h));
+}
+
+inline EventioBlock make_mc_shower_block(const McShower &s) {
+  encoding::require_finite(s.energy_gev, "MC shower energy");
+  // hessio stores the primary energy in TeV (the stream carries GeV).
+  encoding::require_finite(s.azimuth_rad, "MC shower azimuth");
+  encoding::require_finite(s.altitude_rad, "MC shower altitude");
+  encoding::require_finite(s.first_interaction_cm, "MC shower first interaction height");
+  std::vector<std::uint8_t> body;
+  obdeect::stream::ByteWriter w(body);
+  w.i32(s.primary_id);
+  encoding::put_f32(w, s.energy_gev / 1000.0, "MC shower energy");
+  encoding::put_f32(w, s.azimuth_rad, "MC shower azimuth");
+  encoding::put_f32(w, s.altitude_rad, "MC shower altitude");
+  encoding::put_f32(w, 0.0, "MC shower depth");
+  encoding::put_f32(w, s.first_interaction_cm, "MC shower first interaction height");
+  encoding::put_f32(w, 0.0, "MC shower xmax");
+  encoding::put_f32(w, 0.0, "MC shower hmax");
+  encoding::put_f32(w, 0.0, "MC shower emax");
+  encoding::put_f32(w, 0.0, "MC shower cmax");
+  w.i16(0); // no longitudinal profiles
+  return obdeect::stream::make_block(mc_shower_type, mc_shower_version, s.shower, body);
+}
+
+// MC event (2021, v2, hessio `write_simtel_mc_event`): the shower number, the core position (cm)
+// and the array weight (1: the event is one use of its shower). Identifier = event id. It starts
+// the event for eventio's reader, so it comes after the shower and before the other MC blocks.
+inline EventioBlock make_mc_event_block(std::uint32_t event_id, const McShower &s) {
+  std::vector<std::uint8_t> body;
+  obdeect::stream::ByteWriter w(body);
+  w.i32(static_cast<std::int32_t>(s.shower));
+  encoding::put_f32(w, s.core_x_cm, "MC event core x");
+  encoding::put_f32(w, s.core_y_cm, "MC event core y");
+  encoding::put_f32(w, 1.0, "MC event array weight");
+  return obdeect::stream::make_block(mc_event_type, mc_event_version, event_id, body);
+}
+
+// One entry per telescope of the array, in the order of the array's telescopes (the reader maps
+// the index to the telescope). Photons after the atmosphere are the photons reaching the camera:
+// the atmosphere is applied upstream. The 3-6 eV and 400 nm photon counts are not tracked: zero.
+inline EventioBlock make_mc_pe_sum_block(std::uint32_t shower, std::uint32_t event_id,
+                                         const std::vector<McPeSum> &telescopes) {
+  const std::size_t n = telescopes.size();
+  if (n > 0x7fffffffU) {
+    encoding::fail("too many telescopes for a photo-electron sum");
+  }
+  std::vector<std::uint8_t> body;
+  obdeect::stream::ByteWriter w(body);
+  w.i32(static_cast<std::int32_t>(shower));
+  w.i32(static_cast<std::int32_t>(n));
+  for (const McPeSum &t : telescopes) {
+    w.i32(t.npe);
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    w.i32(0); // pixel-level data is not written
+  }
+  for (const McPeSum &t : telescopes) {
+    encoding::put_f32(w, t.photons, "photons");
+  }
+  for (const McPeSum &t : telescopes) {
+    encoding::put_f32(w, t.photons, "photons (atmosphere applied upstream)");
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    encoding::put_f32(w, 0.0, "photons (3-6 eV)");
+  }
+  for (const McPeSum &t : telescopes) {
+    encoding::put_f32(w, t.photons_atm_qe, "photons after QE");
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    encoding::put_f32(w, 0.0, "photons (400 nm)");
+  }
+  return obdeect::stream::make_block(mc_pe_sum_type, mc_pe_sum_version, event_id, body);
+}
+
+// The MC shower block is written once per shower: a reused shower (its later array events)
+// carries only the MC event and the photo-electron sum, as in sim_telarray.
+inline void write_mc_event(std::ostream &out, std::uint32_t event_id, const McShower &shower,
+                           const std::vector<McPeSum> &telescopes, bool shower_block) {
+  if (shower_block) {
+    obdeect::stream::write_block(out, make_mc_shower_block(shower));
+  }
+  obdeect::stream::write_block(out, make_mc_event_block(event_id, shower));
+  obdeect::stream::write_block(out, make_mc_pe_sum_block(shower.shower, event_id, telescopes));
 }
 
 inline void write_array_event(std::ostream &out, std::uint32_t event_id,

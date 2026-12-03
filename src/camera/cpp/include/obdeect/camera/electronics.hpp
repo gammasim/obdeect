@@ -550,7 +550,13 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
       continue;
     }
     const auto pixel = static_cast<std::uint32_t>(p);
-    const double gain = m.pixels.gain_scale[p];
+    // SiPM cell saturation: the primary photo-electrons of the pixel scale all its pulses.
+    const std::size_t n_primary = start[p + 1] - start[p];
+    const double saturation =
+        (m.detection.pixel_cells > 0 && n_primary > 1)
+            ? std::exp(-static_cast<double>(n_primary - 1) / m.detection.pixel_cells)
+            : 1.0;
+    const double gain = m.pixels.gain_scale[p] * saturation;
     const double offset = m.pixels.time_offset[p]; // NSB pulses only (see below)
     // Event-level transit-time spread of this pixel, one draw for all its primary PEs
     // Drawn once per pixel and event.
