@@ -15,9 +15,12 @@ import dataclasses
 import json
 import math
 import sys
+from argparse import Namespace
 from collections import deque
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from typing import Any
 
 import numpy as np
 from obdeect.camera import _core, simulate
@@ -200,7 +203,7 @@ def _position(metadata):
     return None
 
 
-def _status_entries(metadata) -> dict[str, dict]:
+def _status_entries(metadata) -> dict[str, dict[str, Any]]:
     """Factor -> {state, wavelength_nm, value} of an efficiency_status record (the reader has
     checked the record; a factor without a state is pending)."""
     names = [name.strip() for name in str(metadata.get("factors", "")).split(",") if name.strip()]
@@ -324,7 +327,7 @@ def _envelope_key(envelopes: dict) -> tuple:
     )
 
 
-def _telescope_blocks(path, selected, info):
+def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """Yield the telescope blocks of a stream.
 
     Each block is a dict with event, telescope, reuse, position (x, y, z in m, None if absent)
@@ -338,8 +341,8 @@ def _telescope_blocks(path, selected, info):
     skipped. Photon records must be in the camera frame.
     """
     event_index = -1
-    event = None
-    block = None
+    event: int | None = None
+    block: dict[str, Any] | None = None
     runs = 0
     with Reader(path) as reader:
         for record in reader:
@@ -440,7 +443,7 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         result.samples is not None and (is_pedestal or not result.triggered)
         for result, is_pedestal in zip(results, pedestal)
     ]
-    arrays = {
+    arrays: dict[str, Any] = {
         "seed": np.uint64(seed),
         "realized": np.bool_(realized),
         "run": np.int64(-1 if run is None else run),
@@ -496,7 +499,13 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
 
 
 def _compiled_camera(
-    model, args, run, telescope, zenith=None, envelopes=None, upstream_transmission=False
+    model,
+    args: Namespace,
+    run,
+    telescope,
+    zenith=None,
+    envelopes=None,
+    upstream_transmission=False,
 ):
     """Compile the camera of one telescope: realized with the stream's run (see RUN_EPILOG). The
     NSB scale is --nsb-scale, or the auto-scale at the zenith (--zenith-deg, else ``zenith``, rad).
@@ -509,13 +518,24 @@ def _compiled_camera(
         zenith = math.radians(args.zenith_deg)
     if args.nsb_scale is not None:
         zenith = None
-    scale = {"nsb_scale": args.nsb_scale, "zenith": zenith, "envelopes": envelopes or None}
+    scale: dict[str, Any] = {
+        "nsb_scale": args.nsb_scale,
+        "zenith": zenith,
+        "envelopes": envelopes or None,
+    }
     if args.nominal:
         return simulate.compile_camera(model, nominal=True, **scale)
     if run is None:
         # Without a run number only a model without active variations compiles (nominal).
         return simulate.compile_camera(model, **scale)
-    return simulate.compile_camera(model, seed=args.seed, run=run, telescope=telescope, **scale)
+    seed = int(args.seed) if args.seed is not None else None
+    return simulate.compile_camera(
+        model,
+        seed=seed,
+        run=int(run),
+        telescope=None if telescope is None else int(telescope),
+        **scale,
+    )
 
 
 def _cached_camera(cameras, model, args, run, telescope, zenith, envelopes, upstream):
@@ -572,14 +592,14 @@ def _simulate_stream(args, model, explicit, info):
             camera = _cached_camera(
                 cameras, model, args, info["run"], telescope, zenith, envelopes, upstream
             )
-            options = {
+            options: dict[str, Any] = {
                 "seed": args.seed,
                 "event": block["event"],
                 "telescope": telescope,
                 "reuse": block["reuse"],
                 "first_index": first_index,
-                "include_nsb": args.nsb,
-                "allow_weighted": args.allow_weighted,
+                "include_nsb": bool(args.nsb),
+                "allow_weighted": bool(args.allow_weighted),
                 "forced_readout_time": forced,
             }
             if pool is None:

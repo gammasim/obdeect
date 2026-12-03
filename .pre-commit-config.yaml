@@ -21,6 +21,12 @@ repos:
   - id: ruff-check
     args: [--fix]
   - id: ruff-format
+- repo: https://github.com/astral-sh/ty-pre-commit
+  rev: v1.1.0
+  hooks:
+  - id: ty
+    args: [--no-project]
+    additional_dependencies: ["astropy", "matplotlib>=3.8", "numpy>=2.3", "pyyaml"]
 # Github action
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12

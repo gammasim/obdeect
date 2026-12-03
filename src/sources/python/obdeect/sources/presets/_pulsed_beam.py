@@ -40,9 +40,17 @@ from __future__ import annotations
 
 import argparse
 import math
+from typing import Any, cast
 
 from obdeect.sources.presets import _common
-from obdeect.sources.presets._beam import non_negative, positive, unit_vector
+from obdeect.sources.presets._beam import (
+    non_negative,
+    positive,
+    unit_vector,
+)
+from obdeect.sources.presets._beam import (
+    position as position_tuple,
+)
 
 #: Planck constant [J s], exact SI value; the speed of light is shared with the other presets.
 PLANCK_J_S = 6.62607015e-34
@@ -179,7 +187,8 @@ def _start_on_beam(position, beam, height) -> tuple[tuple[float, float, float], 
     beam, above it for an upward one; never below the observation level. No height: the laser.
     """
     if height is None:
-        return tuple(position), 0.0
+        x, y, z = position
+        return (x, y, z), 0.0
     along = (height - position[2]) * beam[2]
     if not (math.isfinite(height) and height >= 0.0 and along > 0.0):
         raise ValueError(
@@ -188,7 +197,7 @@ def _start_on_beam(position, beam, height) -> tuple[tuple[float, float, float], 
             "it for an upward one)"
         )
     path = (height - position[2]) / beam[2]  # > 0
-    start = tuple(position[i] + beam[i] * path for i in range(2)) + (height,)
+    start = (position[0] + beam[0] * path, position[1] + beam[1] * path, height)
     return start, path / SPEED_OF_LIGHT_M_NS
 
 
@@ -234,7 +243,11 @@ def build(args: argparse.Namespace, position) -> dict:
             if args.start_distance is None
             else non_negative(args.start_distance, "start distance")
         )
-        start = tuple(position[i] + beam[i] * distance for i in range(3))
+        start = (
+            position[0] + beam[0] * distance,
+            position[1] + beam[1] * distance,
+            position[2] + beam[2] * distance,
+        )
         time_offset_ns = distance / SPEED_OF_LIGHT_M_NS
     else:
         if args.start_distance is not None:
@@ -254,20 +267,22 @@ def build(args: argparse.Namespace, position) -> dict:
         telescopes = args.telescope
     else:
         telescopes = [{"position_m": [0.0, 0.0, 0.0], "radius_m": args.telescope_radius}]
+    spheres: list[tuple[Vector, float]] = []
     for number, telescope in enumerate(telescopes, start=1):
-        positive(telescope["radius_m"], f"telescope {number} radius")
+        radius = positive(cast(Any, telescope)["radius_m"], f"telescope {number} radius")
+        spheres.append((position_tuple(telescope["position_m"], f"telescope {number}"), radius))
 
     tan_half = math.tan(math.radians(0.5 * divergence))
     if not args.allow_direct_beam:
-        for number, telescope in enumerate(telescopes, start=1):
-            hit = direct_hit(start, beam, telescope["position_m"], telescope["radius_m"], tan_half)
+        for number, (centre, radius) in enumerate(spheres, start=1):
+            hit = direct_hit(start, beam, centre, radius, tan_half)
             if hit is not None:
                 along, distance, beam_radius = hit
                 raise ValueError(
                     f"the direct laser beam hits telescope {number}: its closest approach is "
                     f"{distance:.3g} m from the centre, {along:.3g} m along the beam, where the "
                     f"beam radius is {beam_radius:.3g} m (telescope radius "
-                    f"{telescope['radius_m']:g} m). Move the telescope or the beam, or pass "
+                    f"{radius:g} m). Move the telescope or the beam, or pass "
                     "--allow-direct-beam"
                 )
 

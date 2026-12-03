@@ -24,7 +24,10 @@ def _version(data: object, name: str) -> None:
 
 
 def _number(value: object, name: str) -> float:
-    if type(value) not in (int, float) or not math.isfinite(value):
+    # bool is an int subclass: reject it explicitly, as the JSON schema does.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    if not math.isfinite(value):
         raise ValueError(f"{name} must be a finite number")
     return float(value)
 

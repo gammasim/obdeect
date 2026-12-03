@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
+from typing import Any, cast
 
 import numpy as np
 import obdeect.stream as obdeect_stream
@@ -51,10 +52,13 @@ def efficiency_status_record(
             raise ValueError(
                 f"efficiency status factor '{name}': wavelength_nm and value go together"
             )
-        if "value" in entry and np.size(entry["value"]) != np.size(entry["wavelength_nm"]):
-            raise ValueError(
-                f"efficiency status factor '{name}': wavelength_nm and value differ in length"
-            )
+        if "value" in entry:
+            value, wavelength_nm = entry["value"], entry["wavelength_nm"]
+            # The reader has checked the record; numpy accepts any array-like here.
+            if np.size(cast(Any, value)) != np.size(cast(Any, wavelength_nm)):
+                raise ValueError(
+                    f"efficiency status factor '{name}': wavelength_nm and value differ in length"
+                )
         for field in _EFFICIENCY_STATUS_FIELDS:
             if field in entry:
                 metadata[f"{name}.{field}"] = entry[field]
@@ -140,6 +144,8 @@ def transform(
             if kind == "stream":
                 continue
             if efficiency_status_pending and kind in ("event", "run_end"):
+                # ``efficiency_status_pending`` is only set when ``entry`` exists (see below).
+                assert entry is not None
                 _check_advances(run_states, entry)
                 writer.write("efficiency_status", entry)
                 efficiency_status_pending = False

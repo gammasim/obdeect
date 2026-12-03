@@ -83,9 +83,10 @@ class SatelliteLaser:
         path = ray_ellipsoid_intersection(self.position_ecef_m, self.direction_ecef)
         if path is None:
             return None
-        return tuple(
-            origin + path * direction
-            for origin, direction in zip(self.position_ecef_m, self.direction_ecef, strict=True)
+        return (
+            float(self.position_ecef_m[0] + path * self.direction_ecef[0]),
+            float(self.position_ecef_m[1] + path * self.direction_ecef[1]),
+            float(self.position_ecef_m[2] + path * self.direction_ecef[2]),
         )
 
     def __post_init__(self):

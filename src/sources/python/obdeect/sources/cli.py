@@ -122,7 +122,7 @@ def _preset_names() -> str:
 def _add_common(parser: argparse.ArgumentParser, command: str, *, preset: bool) -> None:
     """Options of ``run`` and ``check``. A preset defines its own --seed (its run seed), so the
     shared --seed is only for run files; any other clash with a preset option is an error."""
-    options = [
+    options: list[tuple[tuple[str, ...], dict[str, Any]]] = [
         (
             ("--set",),
             {
