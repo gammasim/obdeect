@@ -238,6 +238,15 @@ void direct_photons() {
   rod.legs = Leg::incoming;
   m.obscurers = Obscurers({rod}, {});
   CHECK(flash(0.1).status == Status::detected);
+  // Direct light moving up begins on the final leg, not below the whole telescope.
+  const auto upward = [&m]() {
+    return trace_photon(m, {{0.0, 0.1, 0.5}, {0.0, 0.0, 1.0}}, 400.0, 1.0, 1.0, 0, 1,
+                        {.direct = true, .from_below = true});
+  };
+  CHECK(upward().status == Status::detected);
+  rod.legs = Leg::after_primary;
+  m.obscurers = Obscurers({rod}, {});
+  CHECK(upward().status == Status::blocked);
   // Dual mirror: from between the mirrors down to the focal surface at z = 0.
   r = trace_photon(folded_paraboloid(), {{0.1, 0.0, 2.0}, {0.0, 0.0, -1.0}}, 400.0, 0.0, 1.0, 0, 1,
                    {.direct = true});

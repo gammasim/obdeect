@@ -676,3 +676,37 @@ def test_emitter_spectrum_and_invalid_density():
     assert np.all((photons["wavelength_nm"] >= 300) & (photons["wavelength_nm"] <= 500))
     with pytest.raises((ValueError, RuntimeError)):
         model.star_photons(10, seed=7, spectrum=([0.0, 500.0], [1.0, 1.0]))
+
+
+def test_direct_flasher_ignores_incoming_camera_shadow():
+    model = model_of(
+        segmented(
+            focus_offset=record(
+                "focus_offset", [6.55, 20.0, 0.0, 0.0], ["cm", "deg", "null", "null"]
+            )
+        )
+    )
+    camera = model.focal_surface_z_m
+    photons = model.emitter_photons(
+        2e5,
+        seed=3,
+        position_m=(0.0, 0.0, 0.0),
+        intensity=([0.0, 2.0, 2.001], [1.0, 1.0, 0.0]),
+        disk=((0.0, 0.0, camera), (0.0, 0.0, 1.0), 0.3),
+    )
+    arrivals = model.trace(photons, seed=3, direct=True)
+    assert np.count_nonzero((arrivals["status"] == DETECTED) & (arrivals["weight"] > 0)) > 1000
+    normal = model.trace(photons, seed=3)
+    assert np.all(normal["status"] == STATUS_NAMES.index("blocked"))
+
+    document = model.document
+    shadow = dict(document["optics"]["obscurers"][0])
+    shadow["id"] = max(o["id"] for o in document["optics"]["obscurers"]) + 1000
+    shadow["name"] = "structure"
+    shadow["group"] = "structure"
+    shadow["legs"] = ["after_primary"]
+    document["optics"]["obscurers"].append(shadow)
+    document["sha256"] = model_hash(document)
+    blocked = OpticalModel(document).trace(photons, seed=3, direct=True)
+    assert np.all(blocked["status"] == STATUS_NAMES.index("blocked"))
+    assert np.all(blocked["terminal_surface"] == shadow["id"])
