@@ -2,8 +2,10 @@
 
 // Photon detection: photons in the camera frame (C) to primary photoelectrons (PEs) of one
 // telescope and event. The kernel is a template on a pixel lookup, so it does not depend on the
-// geometry implementation: `lookup(x, y)` returns the pixel index for a focal-surface point (m,
-// C frame) or -1 for a gap.
+// geometry implementation: `locate(x, y, z, cx, cy, cz)` returns the pixel a photon reaches (see
+// PixelIndex::locate, a PixelLanding) with -1 for a gap. The photon starts at (x, y, z) in the C
+// frame: z is the optional z column of the chunk (hit height on a curved focal surface), 0 when the
+// column is absent (a hit on the camera plane).
 //
 // Sampling contract (per photon row, weight w, detection probability p):
 //   - w an integer n <= 2048 (a bunch of n photons): Binomial(n, p) by n Bernoulli trials, one
@@ -17,6 +19,7 @@
 //
 // Units: lengths m, times ns, wavelengths nm, angles rad. Weights are photons.
 
+#include "obdeect/camera/geometry.hpp"
 #include "obdeect/camera/model.hpp"
 #include "obdeect/camera/random.hpp"
 #include "obdeect/stream/format.hpp"
@@ -71,6 +74,10 @@ struct DetectionCounts {
   double weight_masked{}; // in a disabled pixel
   double weight_back{};   // incidence cosine <= 0
   std::uint64_t photoelectrons{};
+  // sum of w * qe_weight(wavelength) over all photons: the photons after the angle-independent
+  // quantum efficiency (the sim_telarray photons_atm_qe of an MC shower, before the pixel-level
+  // and angle-dependent detection factors)
+  double weight_qe{};
 
   void add(const DetectionCounts &other) {
     rows += other.rows;
@@ -78,6 +85,7 @@ struct DetectionCounts {
     weight_gap += other.weight_gap;
     weight_masked += other.weight_masked;
     weight_back += other.weight_back;
+    weight_qe += other.weight_qe;
     photoelectrons += other.photoelectrons;
   }
 };
@@ -90,11 +98,9 @@ struct DetectionCounts {
 }
 
 // Cover projection of a filter table: the maximum over the incidence angle of the transmission at
-// each wavelength node, a curve over wavelength (nm). This is the envelope of a 2-D camera
-// filter over the incidence angle. The QE table is multiplied by this curve and the per-photon
-// factor filter(theta, lambda) / cover(lambda) is applied to the photon. The two factors
-// multiply to the table itself, so detection_probability applies the table directly. The cover
-// is wavelength-only, so it is the QE-side factor only, not a separate response.
+// each wavelength node, a curve over wavelength (nm). This is the angle-independent envelope of a
+// 2-D camera filter. It is used only for the photon sum of the quantum efficiency (qe_weight);
+// detection_probability applies the full table q(theta, lambda) per photon.
 [[nodiscard]] inline Curve filter_cover(const Table2D &filter) {
   Curve cover;
   cover.x = filter.v;
@@ -106,6 +112,28 @@ struct DetectionCounts {
     }
   }
   return cover;
+}
+
+// Angle-independent filter envelope of a camera model (filter_cover of its filter table), or an
+// empty curve when the model has no filter. CompiledCamera precomputes it once.
+[[nodiscard]] inline Curve camera_filter_envelope(const CameraModel &m) {
+  return m.detection.filter.u.empty() ? Curve{} : filter_cover(m.detection.filter);
+}
+
+// sim_telarray photons_atm_qe weight of one photon of wavelength (nm): QE(lambda) x
+// envelope(lambda) x collection_efficiency x camera_transmission. These are the angle-independent
+// factors that sim_telarray folds into the quantum-efficiency table of the telescope; the
+// light-guide and the angle-dependent filter factor are not included. An empty envelope is
+// factor 1. The envelope is evaluated at the wavelength clamped to its range, as
+// detection_probability clamps the filter.
+[[nodiscard]] inline double qe_weight(const CameraModel &m, const Curve &envelope,
+                                      double wavelength_nm) {
+  double q = m.detection.quantum_efficiency.at(wavelength_nm) * m.detection.collection_efficiency *
+             m.detection.camera_transmission;
+  if (!envelope.x.empty()) {
+    q *= envelope.at(std::clamp(wavelength_nm, envelope.x.front(), envelope.x.back()));
+  }
+  return q;
 }
 
 // Efficiency bound of a factor at a wavelength (nm). The factor is applied divided by it, so the
@@ -245,12 +273,14 @@ inline void check_photons(const obdeect::stream::PhotonChunk &chunk) {
 // probability below 0 or above 1, or a mean above max_photoelectron_mean. Input checks run before
 // any output is written, so `out` and `counts` change only for valid chunks.
 //
-// All PEs of one photon share its arrival time: t + (z_pixel / cz) / c + time_offset[pixel].
-// Photons are given on the focal surface; z_pixel is the axial offset of the sensitive surface
-// from it, and the photon propagates over that offset.
-template <class Lookup>
-void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::PhotonChunk &chunk,
-            const EventKey &key, PhotoElectrons &out, DetectionCounts &counts) {
+// All PEs of one photon share its arrival time: t + path / c + time_offset[pixel], with the path
+// (PixelLanding::path) from the photon's start point along its direction to the sensitive surface
+// of its pixel.
+// `envelope` is camera_filter_envelope(m), passed in so that a camera computes it once.
+template <class Locate>
+void detect(const CameraModel &m, const Curve &envelope, const Locate &locate,
+            const obdeect::stream::PhotonChunk &chunk, const EventKey &key, PhotoElectrons &out,
+            DetectionCounts &counts) {
   using obdeect::stream::Column;
   check_photons(chunk);
   const std::size_t n = chunk.rows();
@@ -262,21 +292,23 @@ void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::P
     const double cx = chunk[Column::cx][i];
     const double cy = chunk[Column::cy][i];
     const double cz = detail::photon_cz(chunk, i);
+    const double z = chunk.has(Column::z) ? static_cast<double>(chunk[Column::z][i]) : 0.0;
     const double t = chunk[Column::t][i];
     const double wavelength = chunk[Column::wavelength][i];
     ++counts.rows;
     counts.weight_in += w;
+    counts.weight_qe += w * qe_weight(m, envelope, wavelength);
 
-    const std::int32_t hit = lookup(x, y);
-    if (hit < 0) {
+    const PixelLanding hit = locate(x, y, z, cx, cy, cz);
+    if (hit.pixel < 0) {
       counts.weight_gap += w;
       continue;
     }
-    if (static_cast<std::size_t>(hit) >= n_pixels) {
+    if (static_cast<std::size_t>(hit.pixel) >= n_pixels) {
       throw std::out_of_range(
           "obdeect::camera::detect: lookup returned a pixel outside the camera");
     }
-    const auto pixel = static_cast<std::size_t>(hit);
+    const auto pixel = static_cast<std::size_t>(hit.pixel);
     if (m.pixels.enabled[pixel] == 0) {
       counts.weight_masked += w;
       continue;
@@ -325,9 +357,8 @@ void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::P
       n_pe = detail::poisson_inversion(mu, photon_uniforms(key, Stream::detection, photon)[0]);
     }
 
-    // Flight over the axial pixel offset from the focal surface, then the pixel time offset.
-    const double arrival =
-        t + (m.pixels.z[pixel] / cz) / speed_of_light + m.pixels.time_offset[pixel];
+    // Flight from the start point to the pixel surface, then the pixel time offset.
+    const double arrival = t + hit.path / speed_of_light + m.pixels.time_offset[pixel];
     for (std::uint64_t k = 0; k < n_pe; ++k) {
       out.pixel.push_back(static_cast<std::uint32_t>(pixel));
       out.time.push_back(arrival);
@@ -335,6 +366,14 @@ void detect(const CameraModel &m, const Lookup &lookup, const obdeect::stream::P
     }
     counts.photoelectrons += n_pe;
   }
+}
+
+// detect with the filter envelope computed from the model (one chunk; a camera passes its
+// precomputed envelope to the overload above).
+template <class Locate>
+void detect(const CameraModel &m, const Locate &locate, const obdeect::stream::PhotonChunk &chunk,
+            const EventKey &key, PhotoElectrons &out, DetectionCounts &counts) {
+  detect(m, camera_filter_envelope(m), locate, chunk, key, out, counts);
 }
 
 } // namespace obdeect::camera

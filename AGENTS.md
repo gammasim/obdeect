@@ -129,6 +129,7 @@ other move with it; reinstall all six in one command instead of a single compone
 
 Ruff uses a 100-character line limit (root `pyproject.toml`). Run `ruff format` before
 `ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
+Before a push, run the checks under "Checks before a push" in `docs/user-guide/installation.md`.
 After renames, grep the Python files for removed symbols and run the focused tests first.
 
 Native tests carry the component as a ctest label, and the label `slow` when they take longer

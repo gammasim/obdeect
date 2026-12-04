@@ -180,6 +180,25 @@ using Vec = std::array<double, 3>;
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
+// A photon in the camera frame C: position [m] and direction.
+struct CameraPhoton {
+  Vec position;
+  Vec direction;
+};
+
+// The camera frame C of a telescope-frame (T) photon (docs/stream/format.md, camera frame
+// convention). A dual mirror's camera frame is T rotated by 180 deg about x (y, cy and cz change
+// sign), so that light enters the camera with cz > 0; a single mirror is unchanged. The z of the
+// position is measured from `vertex_z` (the focal-surface vertex in T; the camera plane is z = 0
+// in C). Every producer of camera-frame photons uses this function: trace-stream and
+// OpticalModel.trace_emitter_blocks(frame="camera").
+[[nodiscard]] inline CameraPhoton to_camera_frame(const Vec &position, const Vec &direction,
+                                                  bool dual, double vertex_z) {
+  const double flip = dual ? -1.0 : 1.0;
+  return {{position[0], flip * position[1], flip * (position[2] - vertex_z)},
+          {direction[0], flip * direction[1], flip * direction[2]}};
+}
+
 // Highest z [m] of one obscurer record.
 [[nodiscard]] inline double obscurer_top_z(const Value &obscurer) {
   if (const Value *vertices = obscurer.find("vertices_m")) {
@@ -1605,18 +1624,19 @@ private:
       out_.telescope_id = telescope.id;
       out_.frame = obdeect::stream::Frame::camera;
       out_.first_index = telescope.out_index;
-      // Dual mirror: the camera frame is the telescope frame rotated by 180 deg about its x axis
-      // (y -> -y, z -> -z), so that light enters the camera with cz > 0 (format.md, C convention).
-      const double flip = optics.model->model.secondary ? -1.0 : 1.0;
+      const bool dual = static_cast<bool>(model.secondary);
       for (std::size_t k = 0; k < n; ++k) {
         const std::size_t i = start + k;
-        out_[Column::x][k] = static_cast<float>(position[3 * i]);
-        out_[Column::y][k] = static_cast<float>(flip * position[3 * i + 1]);
+        const CameraPhoton photon = to_camera_frame(
+            {position[3 * i], position[3 * i + 1], position[3 * i + 2]},
+            {direction[3 * i], direction[3 * i + 1], direction[3 * i + 2]}, dual, vertex_z);
+        out_[Column::x][k] = static_cast<float>(photon.position[0]);
+        out_[Column::y][k] = static_cast<float>(photon.position[1]);
         if (with_sag)
-          out_[Column::z][k] = static_cast<float>(flip * (position[3 * i + 2] - vertex_z));
-        out_[Column::cx][k] = static_cast<float>(direction[3 * i]);
-        out_[Column::cy][k] = static_cast<float>(flip * direction[3 * i + 1]);
-        out_[Column::cz][k] = static_cast<float>(flip * direction[3 * i + 2]);
+          out_[Column::z][k] = static_cast<float>(photon.position[2]);
+        out_[Column::cx][k] = static_cast<float>(photon.direction[0]);
+        out_[Column::cy][k] = static_cast<float>(photon.direction[1]);
+        out_[Column::cz][k] = static_cast<float>(photon.direction[2]);
         out_[Column::t][k] = static_cast<float>(t_out[i]);
         out_[Column::w][k] = static_cast<float>(weight[i]);
         out_[Column::wavelength][k] = static_cast<float>(wavelength_out[i]);

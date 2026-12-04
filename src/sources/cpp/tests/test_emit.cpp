@@ -95,7 +95,7 @@ Line sphere_line(const Angular &angular) {
   return l;
 }
 
-const SphereTarget sphere_15{{0.0, 0.0, 0.0}, 15.0};
+const SphereTarget sphere_15{.centre = {0.0, 0.0, 0.0}, .radius_m = 15.0};
 
 // Distance from the sphere centre to the ray of photon i (infinite line, through the photon).
 double ray_distance_to_centre(const Photons &c, std::size_t i, const SphereTarget &sphere) {
@@ -113,10 +113,10 @@ void line_fixed_angle_no_target() {
   l.direction = normalised({0.2, -0.1, -1.0});
   l.length_m = 100.0;
   l.beta = 0.5;
-  l.angular = FixedAngle{1.0 - std::cos(theta)};
+  l.angular = FixedAngle{.u0 = 1.0 - std::cos(theta)};
   Source s = line_source(l, 2000.0);
-  s.pulse = Fixed{5.0};
-  s.spectrum = InverseSquare{300.0, 600.0};
+  s.pulse = Fixed{.value = 5.0};
+  s.spectrum = InverseSquare{.low = 300.0, .high = 600.0};
   const std::size_t n = 2000;
   const auto c = emit_all(s, 21, n);
   CHECK(c.rows() == n); // nothing is dropped without a target
@@ -138,7 +138,7 @@ void line_fixed_angle_no_target() {
   const double mean_s = sum_s / n, sd_s = std::sqrt(l.length_m * l.length_m / 12.0);
   CHECK(std::abs(mean_s - 0.5 * l.length_m) <= 4.0 * sd_s / std::sqrt(static_cast<double>(n)));
   // Wavelength moments of the 1/lambda^2 law within 4 sigma.
-  const InverseSquare law{300.0, 600.0};
+  const InverseSquare law{.low = 300.0, .high = 600.0};
   const double mean = s1 / n, var = s2 / n - mean * mean;
   CHECK(std::abs(mean - law.mean()) <= 4.0 * std::sqrt(law.variance() / n));
   CHECK(std::abs(var - law.variance()) <= 4.0 * law.variance() * std::sqrt(2.0 / n));
@@ -147,11 +147,12 @@ void line_fixed_angle_no_target() {
 void point_disc_preparation_preserves_seeded_photons() {
   Source s;
   s.photons = 256.0;
-  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   const auto &disc = std::get<DiscTarget>(s.target);
   for (const double half_angle : {0.01, 0.08}) {
-    s.geometry = Point{
-        {0.0, 0.0, 100.0}, normalised({0.01, 0.0, -1.0}), FilledCone{1.0 - std::cos(half_angle)}};
+    s.geometry = Point{{0.0, 0.0, 100.0},
+                       normalised({0.01, 0.0, -1.0}),
+                       FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
     const auto &point = std::get<Point>(s.geometry);
     const Prepared prepared = prepare(s);
     const auto region = disc_region(point, disc);
@@ -179,7 +180,7 @@ void line_sphere_fixed_angle() {
   // Fixed-angle cone from a line that passes the sphere at the side: only candidates whose cone
   // hits the sphere are kept, each within R of the centre, with weight = arc fraction (half / pi)
   // over the reference (largest arc fraction of the scan, so weights are at most ~1).
-  const Line l = sphere_line(FixedAngle{1.0 - std::cos(5.0 * pi / 180.0)});
+  const Line l = sphere_line(FixedAngle{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)});
   const double reference = line_reference_fraction(l, sphere_15);
   CHECK(reference > 0.0 && reference <= 1.0);
   const std::size_t n = 20000;
@@ -227,7 +228,7 @@ void line_sphere_missed_by_fixed_angle_line() {
   // A fixed-angle line whose cone never reaches the sphere has reference 0 and no expected photons;
   // emitting candidates anyway drops every row (no NaN weights from 0 / 0). (An isotropic line
   // always has a sphere fraction above zero: its 4 pi cap, so it cannot reach this guard.)
-  Line l = sphere_line(FixedAngle{1.0 - std::cos(5.0 * pi / 180.0)});
+  Line l = sphere_line(FixedAngle{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)});
   l.start = {100.0, 0.0, 300.0}; // 100 m from the axis of the sphere of radius 15 m
   const Source s = line_source(l, 1000.0, sphere_15);
   CHECK(line_reference(s) == 0.0);
@@ -264,8 +265,8 @@ void line_profile() {
 void rows_independent_of_chunk() {
   // Dropped rows included: the same rows for chunks of 1000 and 65536 candidates.
   const std::size_t n = 5000;
-  const Source fixed =
-      line_source(sphere_line(FixedAngle{1.0 - std::cos(5.0 * pi / 180.0)}), double(n), sphere_15);
+  const Source fixed = line_source(sphere_line(FixedAngle{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)}),
+                                   double(n), sphere_15);
   const auto whole = emit_all(fixed, 25, n, 1 << 16);
   CHECK(whole.rows() > 0 && whole.rows() < n);
   CHECK(same_chunk(whole, emit_all(fixed, 25, n, 1000)));
@@ -306,7 +307,7 @@ void arc_matches_brute_force() {
   const Vec3 start{20.0, -5.0, 1000.0};
   const Vec3 direction = normalised({-0.2, 0.1, -1.0});
   const double cos_theta = std::cos(19.0 * pi / 180.0);
-  const SphereTarget sphere{{0.0, 0.0, 0.0}, 15.0};
+  const SphereTarget sphere{.centre = {0.0, 0.0, 0.0}, .radius_m = 15.0};
   const double s = 400.0;
   const Vec3 point = start + direction * s;
   const Arc arc = detail::arc_towards(point, direction, cos_theta, sphere);
@@ -329,7 +330,7 @@ void arc_on_axis() {
   // Point on the axis above the sphere: all azimuths hit if the cone is inside asin(R / d).
   const Vec3 start{0.0, 0.0, 3000.0};
   const Vec3 down{0.0, 0.0, -1.0};
-  const SphereTarget sphere{{0.0, 0.0, 0.0}, 15.0};
+  const SphereTarget sphere{.centre = {0.0, 0.0, 0.0}, .radius_m = 15.0};
   const auto inside = detail::arc_towards(start, down, std::cos(0.2 * pi / 180.0), sphere);
   CHECK(inside.hit);
   CHECK_NEAR(inside.half, pi, 1e-12);
@@ -365,7 +366,7 @@ void line_validation() {
   std::get<Line>(bad.geometry).profile = LinearDensity({0.0, 20.0}, {1.0, 1.0});
   CHECK(throws_with([&] { validate(bad); }, "profile")); // profile beyond the length
   bad = base();
-  bad.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  bad.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   CHECK(throws_with([&] { validate(bad); }, "takes no disc target")); // a line takes no disc target
   bad = base();
   std::get<Line>(bad.geometry).angular = Lambertian{};
@@ -392,7 +393,12 @@ void plane_wave_start_distance() {
   // moves along -x, and reaches the disc centre's perpendicular plane at t = 0.
   Source horizontal;
   horizontal.photons = static_cast<double>(n);
-  horizontal.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 2.0, 0.0, std::nullopt, 30.0};
+  horizontal.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                                  .distance_m = inf,
+                                  .disc_radius_m = 2.0,
+                                  .disc_z_m = 0.0,
+                                  .start_z_m = std::nullopt,
+                                  .start_distance_m = 30.0};
   CHECK(accepts([&] { validate(horizontal); }));
   const auto h = emit_all(horizontal, 5, n);
   CHECK(h.rows() == n);
@@ -411,7 +417,12 @@ void plane_wave_start_distance() {
   Source up;
   up.photons = static_cast<double>(n);
   const Vec3 towards = normalised({0.6, 0.0, -0.8});
-  up.geometry = PlaneWave{towards, inf, 2.0, 0.0, std::nullopt, 30.0};
+  up.geometry = PlaneWave{.towards_source = towards,
+                          .distance_m = inf,
+                          .disc_radius_m = 2.0,
+                          .disc_z_m = 0.0,
+                          .start_z_m = std::nullopt,
+                          .start_distance_m = 30.0};
   CHECK(accepts([&] { validate(up); }));
   const auto u = emit_all(up, 6, n);
   CHECK(u.rows() == n);
@@ -426,10 +437,20 @@ void plane_wave_start_distance() {
   // Vertical beam from above: start_distance = start_z - disc_z gives the same photons.
   Source by_z;
   by_z.photons = static_cast<double>(n);
-  by_z.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 1.5, 31.5, std::nullopt};
+  by_z.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                            .distance_m = inf,
+                            .disc_radius_m = 5.0,
+                            .disc_z_m = 1.5,
+                            .start_z_m = 31.5,
+                            .start_distance_m = std::nullopt};
   Source by_distance;
   by_distance.photons = static_cast<double>(n);
-  by_distance.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 1.5, std::nullopt, 30.0};
+  by_distance.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                                   .distance_m = inf,
+                                   .disc_radius_m = 5.0,
+                                   .disc_z_m = 1.5,
+                                   .start_z_m = std::nullopt,
+                                   .start_distance_m = 30.0};
   const auto z = emit_all(by_z, 9, n);
   const auto d = emit_all(by_distance, 9, n);
   CHECK(z.rows() == d.rows());
@@ -442,9 +463,19 @@ void plane_wave_start_distance() {
   // No start key: start_z_m = 0 (the same photons as an explicit 0).
   Source none;
   none.photons = static_cast<double>(n);
-  none.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 0.0, std::nullopt, std::nullopt};
+  none.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                            .distance_m = inf,
+                            .disc_radius_m = 5.0,
+                            .disc_z_m = 0.0,
+                            .start_z_m = std::nullopt,
+                            .start_distance_m = std::nullopt};
   Source zero = none;
-  zero.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 0.0, 0.0, std::nullopt};
+  zero.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                            .distance_m = inf,
+                            .disc_radius_m = 5.0,
+                            .disc_z_m = 0.0,
+                            .start_z_m = 0.0,
+                            .start_distance_m = std::nullopt};
   const auto no_key = emit_all(none, 12, n);
   const auto zero_key = emit_all(zero, 12, n);
   CHECK(no_key.rows() == zero_key.rows() && no_key.rows() == n);
@@ -459,7 +490,12 @@ void plane_wave_start_distance() {
   const Vec3 source = towards_fin * 100.0;
   Source fin;
   fin.photons = static_cast<double>(n);
-  fin.geometry = PlaneWave{towards_fin, 100.0, 2.0, 0.0, std::nullopt, 30.0};
+  fin.geometry = PlaneWave{.towards_source = towards_fin,
+                           .distance_m = 100.0,
+                           .disc_radius_m = 2.0,
+                           .disc_z_m = 0.0,
+                           .start_z_m = std::nullopt,
+                           .start_distance_m = 30.0};
   const auto f = emit_all(fin, 3, n);
   CHECK(f.rows() == n);
   for (std::size_t i = 0; i < f.rows(); ++i) {
@@ -468,7 +504,12 @@ void plane_wave_start_distance() {
     CHECK_NEAR(f[Column::t][i], (norm(start - source) - 100.0) / c, 1e-3);
   }
   Source beyond = fin;
-  beyond.geometry = PlaneWave{towards_fin, 100.0, 2.0, 0.0, std::nullopt, 150.0};
+  beyond.geometry = PlaneWave{.towards_source = towards_fin,
+                              .distance_m = 100.0,
+                              .disc_radius_m = 2.0,
+                              .disc_z_m = 0.0,
+                              .start_z_m = std::nullopt,
+                              .start_distance_m = 150.0};
   const auto b = emit_all(beyond, 3, 10);
   for (std::size_t i = 0; i < b.rows(); ++i) {
     CHECK_NEAR(b[Column::x][i], source.x, 1e-3);

@@ -59,8 +59,15 @@ class EventioWriter:
     def write_telescope(
         self, model: dict, telescope: int, focal_length: float | None = None
     ) -> None: ...
+    def write_mc_run_header(self, n_showers: int, e_min_tev: float, e_max_tev: float) -> None: ...
     def write_event(
-        self, event_id: int, config: object, summaries: object, readouts: object
+        self,
+        event_id: int,
+        config: object,
+        summaries: object,
+        readouts: object,
+        mc: object = None,
+        shower_block: bool = True,
     ) -> None: ...
     def close(self) -> None: ...
 

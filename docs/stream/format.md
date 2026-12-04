@@ -184,10 +184,11 @@ z < 0; light enters the camera from there.
   rejects cz <= 0). Reflected photons from `obdeect ray-tracing` have cz > 0 in this frame
   ([](../ray-tracing/photon-stream.md#output-frame-c)). For a dual mirror the focal surface lies
   above the optics, so the camera frame of a dual mirror (mirror class 2) is the camera-definition
-  file frame rotated by 180 deg about x (y -> -y, z -> -z, cy -> -cy, cz -> -cz). Every producer of
-  class-2 camera-frame data that starts from camera-file coordinates applies this rule (the
-  tracer, the camera-file pixel tables of simtools, source presets that take camera-file
-  positions); `obdeect stream to-simtel` applies the inverse for mode 2. Single mirror: no rotation.
+  file frame rotated by 180 deg about x (y -> -y, z -> -z, cy -> -cy, cz -> -cz). The rule has one
+  implementation, `to_camera_frame` in `stream_trace.hpp`. trace-stream applies it to its output,
+  and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
+  through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.
+  `obdeect stream to-simtel` applies the inverse for mode 2. Single mirror: no rotation.
 - Consistency: a photon emitted at (x_s, y_s, z_s), z_s < 0, with direction (cx, cy, cz) reaches
   the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the path -z_s / cz. Sources
   that move photons to the plane (`to_plane_z0`) apply this rule.

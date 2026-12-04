@@ -73,3 +73,20 @@ def hex7() -> dict:
 @pytest.fixture
 def model() -> dict:
     return hex7()
+
+
+@pytest.fixture
+def camera_filter() -> dict:
+    """A 2-D camera filter table (u: incidence angle rad, v: wavelength nm, row-major values).
+
+    The transmission depends on the angle, so its cover (the maximum over the angle) is not the
+    transmission of any single incidence angle.
+    """
+    angles = [0.0, 0.3, 0.6, 0.9, math.pi / 2]
+    wavelengths = [300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0]
+    values = [
+        0.6 + 0.3 * ((i + 2 * j) % 5) / 4
+        for i in range(len(angles))
+        for j in range(len(wavelengths))
+    ]
+    return {"u": angles, "v": wavelengths, "values": values}

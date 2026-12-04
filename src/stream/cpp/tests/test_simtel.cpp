@@ -286,7 +286,7 @@ void test_camera_map_parsing() {
 }
 
 void test_invalid_camera_map() {
-  const CameraMap zero{{0, CameraTelescope{1, 0.0}}};
+  const CameraMap zero{{0, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::vector<Record> synthetic{record_of(RecordType::run, light_source_run()),
                                       record_of(RecordType::run_end)};
   const std::vector<Record> raw{record_of(RecordType::run, light_source_run()),
@@ -295,11 +295,13 @@ void test_invalid_camera_map() {
   CHECK(throws_error([&] { run_adapter(raw, zero); }));
   for (double rotation :
        {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
-    const CameraMap bad{{1, CameraTelescope{2, rotation}}};
+    const CameraMap bad{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = rotation}}};
     CHECK(throws_error([&] { run_adapter({}, bad); }));
     PhotonChunk chunk = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-    CHECK(
-        throws_error([&] { camera_to_bypass_convention(chunk, CameraTelescope{2, rotation}, 2); }));
+    CHECK(throws_error([&] {
+      camera_to_bypass_convention(chunk,
+                                  CameraTelescope{.mirror_class = 2, .rotation_deg = rotation}, 2);
+    }));
   }
 }
 
@@ -313,14 +315,14 @@ void test_invalid_camera_map() {
 //                  cy' = cyi cos r - cx sin r = 0.1232050808
 void test_camera_conversion() {
   PhotonChunk single = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(single, CameraTelescope{1, 30.0}, 1);
+  camera_to_bypass_convention(single, CameraTelescope{.mirror_class = 1, .rotation_deg = 30.0}, 1);
   CHECK_NEAR(single[Column::x][0], 0.5, 1e-6);
   CHECK_NEAR(single[Column::y][0], -0.2, 1e-6);
   CHECK_NEAR(single[Column::cx][0], 0.1, 1e-6);
   CHECK_NEAR(single[Column::cy][0], 0.2, 1e-6);
 
   PhotonChunk dual = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(dual, CameraTelescope{2, 30.0}, 2);
+  camera_to_bypass_convention(dual, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}, 2);
   CHECK_NEAR(dual[Column::x][0], 0.3330127019, 1e-6);
   CHECK_NEAR(dual[Column::y][0], -0.4232050808, 1e-6);
   CHECK_NEAR(dual[Column::cx][0], 0.1866025404, 1e-6);
@@ -328,7 +330,7 @@ void test_camera_conversion() {
 
   // Dual mirror with no rotation: only the 180 deg flip is undone (y -> -y, cy -> -cy).
   PhotonChunk identity = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
-  camera_to_bypass_convention(identity, CameraTelescope{2, 0.0}, 2);
+  camera_to_bypass_convention(identity, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}, 2);
   CHECK_NEAR(identity[Column::x][0], 0.5, 1e-6);
   CHECK_NEAR(identity[Column::y][0], -0.2, 1e-6);
   CHECK_NEAR(identity[Column::cx][0], 0.1, 1e-6);
@@ -337,7 +339,7 @@ void test_camera_conversion() {
 
 // Adapter output for a camera-frame telescope: cm, rotated, labelled ground for sim_telarray.
 void test_camera_frame_through_adapter() {
-  const CameraMap camera{{2, CameraTelescope{2, 30.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const std::vector<Record> records = {
       record_of(RecordType::run, light_source_run()),
       record_of(RecordType::event, Metadata{{"event_number", std::int64_t{1}}}),
@@ -396,7 +398,7 @@ void test_camera_zem_added() {
   // Through the adapter: zem in cm in the bunch.
   PhotonChunk source = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
   source[Column::zem].clear();
-  const CameraMap camera{{2, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::vector<Record> records = {
       record_of(RecordType::run, light_source_run()),
       record_of(RecordType::event, Metadata{{"event_number", std::int64_t{1}}}),
@@ -426,7 +428,7 @@ void test_camera_zem_added() {
 
 // TELPOS z is zeroed for camera-map telescopes in mode 1 (see simtel.hpp); ground frame keeps it.
 void test_telpos_zeroed_for_camera_only() {
-  const CameraMap camera{{1, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::vector<Record> records = {
       record_of(RecordType::run, light_source_run()),
       blob_of(telpos_block({2000.0, 2100.0})),
@@ -493,7 +495,7 @@ std::string run_adapter_with(const std::vector<Record> &records, SimtelOptions o
 
 // Mode 3 (--bypass-optics 3): TELPOS heights of camera-map telescopes are kept, the check stays.
 void test_telpos_height_kept_with_option() {
-  const CameraMap camera{{1, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::vector<Record> records = {
       record_of(RecordType::run, light_source_run()),
       blob_of(telpos_block({2000.0, 2100.0})),
@@ -526,7 +528,7 @@ void test_telpos_height_kept_with_option() {
 
   // A camera-map telescope missing from the TELPOS block is still an error.
   SimtelOptions missing_options;
-  missing_options.camera = CameraMap{{3, CameraTelescope{1, 0.0}}};
+  missing_options.camera = CameraMap{{3, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   missing_options.bypass_optics = 3;
   const std::vector<Record> missing = {
       record_of(RecordType::run, light_source_run()),
@@ -550,7 +552,7 @@ void test_synthesised_telpos_heights() {
   };
   for (int mode : {1, 3}) {
     SimtelOptions options;
-    options.camera = {{1, CameraTelescope{1, 0.0}}};
+    options.camera = {{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
     options.bypass_optics = mode;
     bool checked = false;
     for (const EventioBlock &block : read_blocks(run_adapter_with(records, options))) {
@@ -640,7 +642,7 @@ void test_telescope_zem_kept() {
 }
 
 void test_telescope_frame_through_adapter() {
-  const CameraMap camera{{1, CameraTelescope{2, 30.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const double t_out = 3.0 + 0.625 / 0.299792458;
   const std::vector<Bunch> down = first_bunches(
       run_adapter(telescope_frame_records(
@@ -676,7 +678,7 @@ void test_telescope_frame_through_adapter() {
 
 // Bypass_Optics=1 is reported for a telescope-frame telescope; the camera rotation is unused.
 void test_telescope_frame_report_and_telpos() {
-  const CameraMap camera{{1, CameraTelescope{2, 30.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const std::vector<Record> records = telescope_frame_records(
       1, telescope_chunk(1, {0.1}, {0.2}, {0.5}, {0.6}, {0.0}, {-0.8}, {3.0}));
   std::ostringstream warnings;
@@ -698,8 +700,8 @@ void test_telescope_frame_report_and_telpos() {
     }
   }
   // Rotation 0 and 30 deg give the same bunches.
-  const std::vector<Bunch> other =
-      first_bunches(run_adapter(records, {{1, CameraTelescope{2, 0.0}}}));
+  const std::vector<Bunch> other = first_bunches(
+      run_adapter(records, {{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}}));
   const std::vector<Bunch> rotated = first_bunches(bytes);
   CHECK(other.size() == 1 && rotated.size() == 1);
   if (other.size() == 1 && rotated.size() == 1) {
@@ -724,8 +726,8 @@ bool rejected_with(const std::vector<Record> &records, const CameraMap &camera,
 // Upward (cz > 0), horizontal (cz = 0) and non-finite cz are rejected in every frame, and the
 // rejection names the frame. Downward cz is written as before.
 void test_non_downward_cz_rejected() {
-  const CameraMap dual{{1, CameraTelescope{2, 0.0}}};
-  const CameraMap camera{{2, CameraTelescope{2, 30.0}}};
+  const CameraMap dual{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const std::string telescope_msg = "telescope-frame photon must move downwards";
   const std::string ground_msg = "ground-frame photon must move downwards";
   // Telescope frame: upward (cx = 0.6, cz = 0.8), horizontal (cx = 1, cz = 0), NaN cz.
@@ -766,13 +768,19 @@ void test_non_downward_cz_rejected() {
 void test_telescope_frame_rejected() {
   const PhotonChunk tframe = telescope_chunk(1, {0.1}, {0.2}, {0.5}, {0.6}, {0.0}, {-0.8}, {3.0});
   const std::vector<Record> records = telescope_frame_records(1, tframe);
-  CHECK(throws_error([&] { run_adapter(records, {}); }));                             // no entry
-  CHECK(throws_error([&] { run_adapter(records, {{1, CameraTelescope{1, 0.0}}}); })); // single
-  CHECK(throws_error([&] { run_adapter(records, {{2, CameraTelescope{2, 0.0}}}); })); // other id
-  CHECK(!throws_error([&] { run_adapter(records, {{1, CameraTelescope{2, 0.0}}}); }));
+  CHECK(throws_error([&] { run_adapter(records, {}); })); // no entry
+  CHECK(throws_error([&] {
+    run_adapter(records, {{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}});
+  })); // single
+  CHECK(throws_error([&] {
+    run_adapter(records, {{2, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}});
+  })); // other id
+  CHECK(!throws_error([&] {
+    run_adapter(records, {{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}});
+  }));
 
   // A photon parallel to the plane z = 0, and a chunk without z, are errors.
-  const CameraMap dual{{1, CameraTelescope{2, 0.0}}};
+  const CameraMap dual{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}};
   CHECK(throws_error([&] {
     run_adapter(telescope_frame_records(
                     1, telescope_chunk(1, {0.1}, {0.2}, {0.5}, {1.0}, {0.0}, {0.0}, {3.0})),
@@ -1121,7 +1129,13 @@ void test_no_warnings_with_corsika_headers() {
   std::ostringstream output;
   std::ostringstream warnings;
   stream_to_simtel(stream_in, output,
-                   SimtelOptions{CameraMap{}, std::nullopt, &warnings, {}, {}, std::nullopt, {}});
+                   SimtelOptions{.camera = CameraMap{},
+                                 .atmprof = std::nullopt,
+                                 .warnings = &warnings,
+                                 .allow_pending = {},
+                                 .scaled = {},
+                                 .bypass_optics = std::nullopt,
+                                 .unity = {}});
   CHECK(output.str() == input);
   CHECK(warnings.str().empty());
 }
@@ -1318,7 +1332,7 @@ efficiency_status_run(Frame frame, const std::vector<Metadata> &run_efficiency_s
 // to itself in each frame, and which ones must be applied upstream. Camera-frame fixtures carry
 // `atmosphere` applied, because sim_telarray does not apply the atmosphere in that frame.
 void test_efficiency_status_rules() {
-  const CameraMap camera{{2, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::set<std::string> constant_allowed{"telescope_transmission_constant"};
   const std::string constant = "telescope_transmission_constant";
   const Metadata atmosphere = efficiency_status_of("atmosphere", "applied");
@@ -1536,7 +1550,7 @@ void test_efficiency_status_rules() {
 // Without the option an applied camera_transmission is an error (sim_telarray would apply it
 // again).
 void test_unity_factor_rules() {
-  const CameraMap camera{{2, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const std::set<std::string> unity{"camera_transmission"};
   const Metadata atmosphere = efficiency_status_of("atmosphere", "applied");
   const Metadata applied = efficiency_status_of("camera_transmission", "applied");
@@ -1587,8 +1601,8 @@ void test_unity_factor_rules() {
 }
 
 void test_efficiency_status_atmosphere_missing() {
-  const CameraMap camera{{2, CameraTelescope{1, 0.0}}};
-  const CameraMap telescope_frame{{2, CameraTelescope{2, 0.0}}};
+  const CameraMap camera{{2, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
+  const CameraMap telescope_frame{{2, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}};
   const std::set<std::string> allow_atmosphere{"atmosphere"};
   // One event with telescope 2 (class 2) in telescope frame, with the given efficiency status.
   auto telescope_run = [](const std::vector<Metadata> &run_status) {
@@ -1682,7 +1696,7 @@ void test_round_trip_byte_identical() {
 // Camera-frame photons without the wavelength column are refused (sim_telarray would sample a
 // Cherenkov spectrum); the zero column is accepted.
 void test_missing_wavelength_rejected() {
-  const CameraMap camera{{1, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const auto records_with = [](const PhotonChunk &chunk) {
     return std::vector<Record>{
         record_of(RecordType::run, light_source_run()),
@@ -1705,7 +1719,7 @@ void test_missing_wavelength_rejected() {
 // The efficiency status of a telescope is checked in every event: when its own records change
 // between events, the second check runs and refuses the factor that sim_telarray applies twice.
 void test_efficiency_checked_in_every_event() {
-  const CameraMap camera{{1, CameraTelescope{1, 0.0}}};
+  const CameraMap camera{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
   const auto status = [](const std::string &state) {
     return record_of(RecordType::efficiency_status,
                      Metadata{{"factors", std::string("qe")}, {"qe.state", state}});
@@ -1768,8 +1782,8 @@ std::vector<double> telpos_z(const std::string &bytes) {
 // Bypass_Optics modes: a mode is required with camera- or telescope-frame photons and must match
 // each telescope; mode 3 keeps the TELPOS heights of the camera map, modes 1 and 2 set them to 0.
 void test_bypass_optics_modes() {
-  const CameraMap single{{1, CameraTelescope{1, 0.0}}};
-  const CameraMap dual{{1, CameraTelescope{2, 30.0}}};
+  const CameraMap single{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
+  const CameraMap dual{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const std::vector<Record> camera = camera_records(1);
   const std::vector<Record> telescope = telescope_frame_records(
       1, telescope_chunk(1, {0.1}, {0.2}, {0.5}, {0.6}, {0.0}, {-0.8}, {3.0}));
@@ -1862,7 +1876,7 @@ void test_curved_camera_rebased_to_vertex_plane() {
   chunk[Column::t] = {3.0F};
 
   SimtelOptions options;
-  options.camera = {{1, CameraTelescope{2, 0.0}}};
+  options.camera = {{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}};
   for (const int mode : {2, 3}) {
     options.bypass_optics = mode;
     const auto bunches = first_bunches(run_adapter_with(records, options));

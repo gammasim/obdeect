@@ -203,7 +203,11 @@ std::string stage_geometry(const std::string &input,
 
 // Analytic cases: the row function in double precision.
 void analytic_cases() {
-  GroundPlane plane{100.0, -50.0, 0.0, site_m, nullptr};
+  GroundPlane plane{.telescope_x_m = 100.0,
+                    .telescope_y_m = -50.0,
+                    .telescope_z_m = 0.0,
+                    .observation_m = site_m,
+                    .profile = nullptr};
   double x = 0.0, y = 0.0, z = 0.0, t = 0.0;
 
   // Vertical photon, 300 m above the plane: s = 300 m, sky position directly above.
@@ -221,7 +225,11 @@ void analytic_cases() {
   CHECK_NEAR(t, 10.0 - 1000.0 / c_m_per_ns, 1e-9);
 
   // Telescope offset in z: h_t = 2025 m, so the path starts at the telescope plane.
-  GroundPlane raised{0.0, 0.0, 25.0, site_m, nullptr};
+  GroundPlane raised{.telescope_x_m = 0.0,
+                     .telescope_y_m = 0.0,
+                     .telescope_z_m = 25.0,
+                     .observation_m = site_m,
+                     .profile = nullptr};
   CHECK(ground_to_sky_row(raised, 1.0, 2.0, 0.0, 0.0, 2100.0, 0.0, x, y, z, t));
   CHECK_NEAR(x, 1.0, 1e-9);
   CHECK_NEAR(y, 2.0, 1e-9);
@@ -239,7 +247,11 @@ void analytic_cases() {
 // Time inversion with a profile: the stage's straight-path air delay is subtracted.
 void time_with_profile() {
   const AtmosphereProfile profile = ecmwf_profile();
-  GroundPlane plane{100.0, -50.0, 0.0, site_m, &profile};
+  GroundPlane plane{.telescope_x_m = 100.0,
+                    .telescope_y_m = -50.0,
+                    .telescope_z_m = 0.0,
+                    .observation_m = site_m,
+                    .profile = &profile};
   double x = 0.0, y = 0.0, z = 0.0, t = 0.0;
   const double cx = 0.6;
   const double cz_magnitude = 0.8;
@@ -279,8 +291,13 @@ void dropped_rows() {
   };
   const PhotonChunk input = make_chunk(Frame::ground, 2, first, 7, row_of, true);
   std::uint64_t dropped = 0;
-  const auto pieces =
-      ground_to_sky(input, GroundPlane{-50.0, 300.0, 0.0, site_m, nullptr}, dropped);
+  const auto pieces = ground_to_sky(input,
+                                    GroundPlane{.telescope_x_m = -50.0,
+                                                .telescope_y_m = 300.0,
+                                                .telescope_z_m = 0.0,
+                                                .observation_m = site_m,
+                                                .profile = nullptr},
+                                    dropped);
   // Rows 1 (downward, at the observation level), 3 (NaN) and 6 (horizontal) are dropped; row 4 is
   // an upward row below the plane and is converted.
   CHECK(dropped == 3);
@@ -311,7 +328,11 @@ void chunk_size_independence() {
   const std::size_t n = 300;
   const PhotonChunk whole =
       make_chunk(Frame::ground, 1, 1000, n, [&](std::size_t r) { return row_of(r); }, true);
-  const GroundPlane plane{100.0, 0.0, 0.0, site_m, nullptr};
+  const GroundPlane plane{.telescope_x_m = 100.0,
+                          .telescope_y_m = 0.0,
+                          .telescope_z_m = 0.0,
+                          .observation_m = site_m,
+                          .profile = nullptr};
 
   using Output = std::array<float, 8>;
   const auto collect = [](const std::vector<PhotonChunk> &chunks) {
@@ -382,7 +403,8 @@ void chunk_size_independence() {
 void rejected_inputs() {
   const PhotonChunk good = make_chunk(Frame::ground, 1, 0, 3, ground_row, true);
   const auto ok_stream = [&](const obdeect::stream::Metadata &run) {
-    return build_stream(run, {TelescopeData{1, Frame::ground, {}, {good}}});
+    return build_stream(
+        run, {TelescopeData{.id = 1, .frame = Frame::ground, .keys = {}, .chunks = {good}}});
   };
   const auto convert = [](const std::string &bytes, const std::optional<AtmosphereProfile> &p) {
     std::istringstream in(bytes);
@@ -408,7 +430,9 @@ void rejected_inputs() {
   // Telescope record in frame sky (or T): not G.
   CHECK(throws_with(
       [&] {
-        convert(build_stream(run_keys(0), {TelescopeData{1, Frame::sky, {}, {good}}}),
+        convert(build_stream(
+                    run_keys(0),
+                    {TelescopeData{.id = 1, .frame = Frame::sky, .keys = {}, .chunks = {good}}}),
                 std::nullopt);
       },
       "frame G"));
@@ -418,23 +442,30 @@ void rejected_inputs() {
   wrong_position["x_m"] = 999.0;
   CHECK(throws_with(
       [&] {
-        convert(
-            build_stream(run_keys(0), {TelescopeData{1, Frame::ground, wrong_position, {good}}}),
-            std::nullopt);
+        convert(build_stream(run_keys(0), {TelescopeData{.id = 1,
+                                                         .frame = Frame::ground,
+                                                         .keys = wrong_position,
+                                                         .chunks = {good}}}),
+                std::nullopt);
       },
       "differs from the run"));
   // Telescope record whose position agrees is accepted.
   obdeect::stream::Metadata right_position;
   right_position["x_m"] = 100.0;
   CHECK(accepts([&] {
-    convert(build_stream(run_keys(0), {TelescopeData{1, Frame::ground, right_position, {good}}}),
+    convert(build_stream(
+                run_keys(0),
+                {TelescopeData{
+                    .id = 1, .frame = Frame::ground, .keys = right_position, .chunks = {good}}}),
             std::nullopt);
   }));
 
   // Telescope id outside the run.
   CHECK(throws_with(
       [&] {
-        convert(build_stream(run_keys(0), {TelescopeData{3, Frame::ground, {}, {good}}}),
+        convert(build_stream(
+                    run_keys(0),
+                    {TelescopeData{.id = 3, .frame = Frame::ground, .keys = {}, .chunks = {good}}}),
                 std::nullopt);
       },
       "outside the run"));
@@ -449,7 +480,11 @@ void rejected_inputs() {
 
   // Sky-frame photons and photons without zem are rejected at chunk level.
   std::uint64_t dropped = 0;
-  const GroundPlane plane{100.0, -50.0, 0.0, site_m, nullptr};
+  const GroundPlane plane{.telescope_x_m = 100.0,
+                          .telescope_y_m = -50.0,
+                          .telescope_z_m = 0.0,
+                          .observation_m = site_m,
+                          .profile = nullptr};
   const PhotonChunk sky = make_chunk(Frame::sky, 1, 0, 2, sky_row, true);
   CHECK(throws_with([&] { ground_to_sky(sky, plane, dropped); },
                     "ground_to_sky needs photons in frame G"));
@@ -476,7 +511,10 @@ void round_trip(bool with_profile) {
   std::vector<TelescopeData> sky_telescopes;
   for (std::uint32_t id : {std::uint32_t{1}, std::uint32_t{2}}) {
     sky_telescopes.push_back(
-        TelescopeData{id, Frame::sky, {}, {make_chunk(Frame::sky, id, 0, 400, sky_row, true)}});
+        TelescopeData{.id = id,
+                      .frame = Frame::sky,
+                      .keys = {},
+                      .chunks = {make_chunk(Frame::sky, id, 0, 400, sky_row, true)}});
   }
   const std::string sky_stream = build_stream(run_keys(refraction), sky_telescopes);
 

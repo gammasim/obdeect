@@ -469,7 +469,7 @@ void trailing_payload_bytes_rejected() {
   CHECK(throws([&] { (void)decode_float_block(block); }));
   CHECK(decode_float_block(make_float_block(iact::runh, 1, values)).size() == 2);
 
-  EventioBlock telpos = make_telpos_block(TelPos{{1.0}, {2.0}, {3.0}, {4.0}});
+  EventioBlock telpos = make_telpos_block(TelPos{.x = {1.0}, .y = {2.0}, .z = {3.0}, .r = {4.0}});
   telpos.body.insert(telpos.body.end(), {0, 0, 0, 0});
   CHECK(throws([&] { (void)decode_telpos(telpos); }));
 
@@ -482,7 +482,14 @@ void trailing_payload_bytes_rejected() {
   CHECK(throws([&] { (void)decode_teloff(teloff); }));
 
   TelPhotons photons;
-  photons.bunches = {Bunch{1.0F, 2.0F, 0.0F, 0.0F, 3.0F, 4.0F, 1.0F, 500.0F}};
+  photons.bunches = {Bunch{.x = 1.0F,
+                           .y = 2.0F,
+                           .cx = 0.0F,
+                           .cy = 0.0F,
+                           .ctime = 3.0F,
+                           .zem = 4.0F,
+                           .photons = 1.0F,
+                           .lambda = 500.0F}};
   EventioBlock long_block = make_photons_block(photons);
   long_block.body.insert(long_block.body.end(), {0, 0, 0, 0});
   CHECK(throws([&] { (void)decode_photons(long_block); }));

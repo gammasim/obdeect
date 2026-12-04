@@ -45,9 +45,9 @@ inline Curve test_pulse() {
 
 // Electronics, detection and trigger settings shared by the fixtures.
 inline void set_common(CameraModel &m) {
-  m.detection.quantum_efficiency = Curve{{300.0, 400.0, 600.0}, {0.2, 0.3, 0.1}};
+  m.detection.quantum_efficiency = Curve{.x = {300.0, 400.0, 600.0}, .y = {0.2, 0.3, 0.1}};
   m.detection.collection_efficiency = 1.0;
-  m.spe.amplitude_pdf = Curve{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}}; // triangle, mean 1
+  m.spe.amplitude_pdf = Curve{.x = {0.0, 1.0, 2.0}, .y = {0.0, 1.0, 0.0}}; // triangle, mean 1
   m.spe.time_jitter = 0.0;
   Electronics &e = m.electronics;
   e.sampling_rate = 1.0;
@@ -56,8 +56,16 @@ inline void set_common(CameraModel &m) {
   e.analog_step = 0.25;
   e.trace_start = -20.0;
   e.trace_length = 120.0;
-  e.gains = {GainChannel{test_pulse(), 10.0, 400.0, 0.0, 4095.0},
-             GainChannel{test_pulse(), 0.5, 400.0, 0.0, 4095.0}};
+  e.gains = {GainChannel{.pulse_shape = test_pulse(),
+                         .amplitude = 10.0,
+                         .pedestal = 400.0,
+                         .noise = 0.0,
+                         .max_signal = 4095.0},
+             GainChannel{.pulse_shape = test_pulse(),
+                         .amplitude = 0.5,
+                         .pedestal = 400.0,
+                         .noise = 0.0,
+                         .max_signal = 4095.0}};
   Trigger &t = m.trigger;
   t.kind = TriggerKind::analog_sum;
   t.pulse_shape = test_pulse();

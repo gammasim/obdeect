@@ -240,9 +240,18 @@ def test_missing_and_unknown_photon_columns(camera):
     with pytest.raises(ValueError, match="wavelength"):
         run(camera, ph)
     ph = photons(3)
-    ph["z"] = np.zeros(3, np.float32)
+    ph["energy"] = np.zeros(3, np.float32)
     with pytest.raises(ValueError, match="unknown"):
         run(camera, ph)
+
+
+def test_optional_z_column_on_the_camera_plane_is_neutral(camera):
+    ph = photons(3)
+    base = run(camera, ph)
+    with_z = dict(ph, z=np.zeros(3, np.float32))
+    res = run(camera, with_z)
+    assert res.photoelectrons_primary == base.photoelectrons_primary
+    assert np.array_equal(res.pixel_photoelectrons, base.pixel_photoelectrons)
 
 
 def test_non_contiguous_columns_are_copied(camera):
@@ -680,6 +689,38 @@ def test_skipped_telescope_is_not_read_out_even_when_forced(model):
     assert result.samples is None
 
 
+@pytest.mark.parametrize("with_filter", [False, True])
+def test_skipped_event_counts_qe_weighted_photons(model, camera_filter, with_filter):
+    # Photons below the photon cut are not detected, but photons_atm_qe (weight_qe) still sums
+    # w * QE(wavelength) * cover(wavelength), the cover of the 2-D filter (the maximum over the
+    # angle) when the model has one. Wavelengths sit on the QE and filter nodes (300, 400, 600
+    # nm), so the tables are exact and the product order matches the kernel.
+    if with_filter:
+        model = copy.deepcopy(model)
+        model["detection"]["filter"] = camera_filter
+    ph = photons(5)
+    ph["w"] = np.array([1.0, 2.5, 3.0, 1.0, 2.0], np.float32)
+    ph["wavelength"] = np.array([300.0, 400.0, 600.0, 400.0, 300.0], np.float32)
+    wavelength = ph["wavelength"].astype(np.float64)
+    table = model["detection"]["quantum_efficiency"]
+    qe = np.interp(wavelength, table["x"], table["y"])
+    cover = np.ones_like(wavelength)
+    if with_filter:
+        v = np.asarray(camera_filter["v"], float)
+        values = np.asarray(camera_filter["values"], float).reshape(len(camera_filter["u"]), v.size)
+        cover = np.interp(wavelength, v, values.max(axis=0))
+    expected = np.cumsum(ph["w"].astype(np.float64) * (qe * cover))[-1]
+    skipped = run(_with_trigger(model, min_photons=1000.0), ph)
+    assert skipped.skipped
+    assert skipped.weight_in == pytest.approx(9.5)
+    assert skipped.photoelectrons_primary == 0
+    assert math.isclose(skipped.weight_qe, expected, rel_tol=0.0, abs_tol=0.0)
+    # The same photons, not skipped, have the same photons after QE.
+    kept = run(_with_trigger(model, min_photons=0.0), ph)
+    assert not kept.skipped
+    assert math.isclose(kept.weight_qe, expected, rel_tol=0.0, abs_tol=0.0)
+
+
 def test_nsb_spectrum_changes_nsb_only_and_not_signal(model):
     base = copy.deepcopy(model)
     for index in range(len(base["pixels"]["nsb_rate"])):
@@ -751,3 +792,50 @@ def test_skipped_status_in_array_decision():
     assert decision["readout"] == [True, False]
     failed = dict(skipped, status="failed")
     assert simulate.decide_array(config, [triggered, failed])["missing"] == [2]
+
+
+def test_sipm_cell_saturation_scales_the_pulses_of_a_crowded_pixel(model):
+    """With cells per pixel, a pixel with n primary photo-electrons scales its pulses by
+    exp(-(n - 1) / cells); the pixels without saturation are unchanged."""
+    many = photons(400, x=float(model["pixels"]["x"][0]), y=float(model["pixels"]["y"][0]), w=1.0)
+    plain = run(simulate.compile_camera(model), many)
+    saturated_model = copy.deepcopy(model)
+    saturated_model["detection"]["pixel_cells"] = 50
+    saturated = run(simulate.compile_camera(saturated_model), many)
+    # the same photons and seed: the photo-electrons are the same, the pulses are scaled
+    assert saturated.photoelectrons_primary == plain.photoelectrons_primary
+    # the pedestal is removed with a run without photons (same camera and seed)
+    pedestal = np.asarray(
+        run(
+            simulate.compile_camera(model),
+            photons(0),
+            calibration=True,
+            forced_readout_time=0.0,
+            include_nsb=False,
+        ).samples,
+        dtype=float,
+    )
+    signal_plain = float(np.asarray(plain.samples, dtype=float).sum() - pedestal.sum())
+    signal_saturated = float(np.asarray(saturated.samples, dtype=float).sum() - pedestal.sum())
+    assert signal_plain > 0.0
+    # all photons are in one pixel: its n photo-electrons scale the whole pixel signal by
+    # exp(-(n - 1) / cells), as sim_telarray's sfact
+    n = plain.photoelectrons_primary
+    assert signal_saturated == pytest.approx(
+        signal_plain * math.exp(-(n - 1) / 50),
+        rel=0.02,  # 16-bit sample rounding
+    )
+    # a huge number of cells is no saturation
+    huge = copy.deepcopy(model)
+    huge["detection"]["pixel_cells"] = 10**9
+    unchanged = run(simulate.compile_camera(huge), many)
+    assert float(np.asarray(unchanged.samples, dtype=float).sum()) == pytest.approx(
+        float(np.asarray(plain.samples, dtype=float).sum())
+    )
+
+
+def test_pixel_cells_must_be_a_non_negative_integer(model):
+    bad = copy.deepcopy(model)
+    bad["detection"]["pixel_cells"] = -1
+    with pytest.raises(ValueError, match="pixel_cells"):
+        simulate.compile_camera(bad)

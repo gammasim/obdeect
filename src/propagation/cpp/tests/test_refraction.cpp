@@ -133,7 +133,7 @@ int main() {
     CHECK(low.x < 0. && low.cx > 0. && low.cx < std::sin(75. * kPi / 180.));
 
     // A direction beyond the unit circle (upward or horizontal) is not handled.
-    Photon upward{1.1, 0., 0., 0., 0.};
+    Photon upward{.cx = 1.1, .cy = 0., .x = 0., .y = 0., .t = 0.};
     CHECK(!obdeect::propagation::bend(tables, 20000., upward.cx, upward.cy, upward.x, upward.y,
                                       upward.t));
 

@@ -65,7 +65,7 @@ struct Simulated {
 
 Simulated simulate(const CompiledCamera &camera, std::uint32_t telescope, std::uint32_t event,
                    const std::vector<PhotonChunk> &chunks, std::uint32_t local_count) {
-  const EventKey key{11, event, telescope, 0};
+  const EventKey key{.seed = 11, .event = event, .telescope = telescope, .reuse = 0};
   TelescopeWorkspace ws;
   begin_task(ws);
   for (const PhotonChunk &c : chunks) {
@@ -163,9 +163,10 @@ int main() {
     const std::size_t n_pixels = camera.model().pixels.size();
 
     ArrayTriggerConfig config;
-    config.telescopes = {ArrayTelescope{tel_a, 0.0, 0.0, 0.0},
-                         ArrayTelescope{tel_b, 40.0, 0.0, 0.0}};
-    config.groups = {CoincidenceGroup{{tel_a, tel_b}, 2, 20.0, false}};
+    config.telescopes = {ArrayTelescope{.telescope = tel_a, .x = 0.0, .y = 0.0, .z = 0.0},
+                         ArrayTelescope{.telescope = tel_b, .x = 40.0, .y = 0.0, .z = 0.0}};
+    config.groups = {CoincidenceGroup{
+        .telescopes = {tel_a, tel_b}, .multiplicity = 2, .window = 20.0, .hard_stereo = false}};
     config.pointing_azimuth = 0.0;
     config.pointing_zenith = 0.0;
     const double altitude = std::numbers::pi / 2.0; // zenith distance 0
@@ -672,7 +673,7 @@ int main() {
       CHECK(throws_with<std::runtime_error>([&] { (void)read_instrument(v6_in); }, "version 6"));
 
       std::istringstream v6_allowed(bytes_of({camera_v6}));
-      const InstrumentFile f = read_instrument(v6_allowed, ReadOptions{true});
+      const InstrumentFile f = read_instrument(v6_allowed, ReadOptions{.skip_unsupported = true});
       CHECK(f.unsupported.at({out::camera_settings_type, 6}) == 1);
       CHECK(f.telescopes.empty()); // nothing decoded from the unknown version
     }
@@ -801,10 +802,20 @@ int main() {
 
     // Inputs that cannot be written faithfully are rejected, not dropped.
     {
+      // A curved focal surface is written (its heights are in the camera settings).
       CameraModel curved = camera.model();
       curved.pixels.z[1] = 0.01;
+      std::ostringstream curved_out;
+      write_camera(curved_out, tel_a, curved, focal_m);
+      CHECK(!curved_out.str().empty());
+
+      // A normal along -z cannot be written (the reader would rebuild it as +z).
+      CameraModel downward = camera.model();
+      downward.pixels.nx[1] = 0.0;
+      downward.pixels.ny[1] = 0.0;
+      downward.pixels.nz[1] = -1.0;
       std::ostringstream sink;
-      CHECK(rejected([&] { write_camera(sink, tel_a, curved, focal_m); }));
+      CHECK(rejected([&] { write_camera(sink, tel_a, downward, focal_m); }));
       CHECK(rejected([&] { (void)make_readout(tel_a, camera.model(), 0.0, 0.0, 1, {1, 2, 3}); }));
 
       TelescopeSummary two_types = a1.summary;

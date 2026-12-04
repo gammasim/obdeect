@@ -8,7 +8,7 @@ standard library.
 | Header | Role |
 | --- | --- |
 | `model.hpp`, `curve.hpp` | Immutable camera model and tabulated response curves |
-| `geometry.hpp` | Pixel lookup in the focal-surface x/y projection (`PixelIndex`) |
+| `geometry.hpp` | Pixel lookup: the photon's crossing with the pixel planes (`PixelIndex::locate`) |
 | `detection.hpp` | Photons to primary photoelectrons, with loss accounting |
 | `electronics.hpp` | Single-photoelectron amplitudes, jitter, NSB, analog signals, FADC samples, ADC sums |
 | `trigger.hpp` | Local trigger: analog sum, discriminator majority, digital sum |
@@ -22,12 +22,13 @@ standard library.
    `min_photons`; below it the photons are checked but not detected. Otherwise the primary
    photoelectrons are compared with `min_photoelectrons` after detection. A skipped event runs no
    electronics, NSB, trigger or readout (also not a forced readout), and reports `skipped`.
-1. `add_photons`: for each chunk, find the pixel, compute the incidence angle on the pixel
-   normal, and the detection probability QE(λ) · qe_scale · filter(θ, λ) · light_guide(θ) ·
-   collection efficiency. The filter angle θ is the pixel-normal angle or, with `filter_angle`
-   `camera_axis`, the camera-axis angle of the photon (`docs/camera/model.md`, "Detection filter"). Photons are given on the focal surface of the optical model; the
-   flight time z / (cz c) over the pixel's axial offset z from that surface is added together
-   with the pixel time offset.
+1. `add_photons`: for each chunk, locate the pixel the photon reaches (`PixelIndex::locate`,
+   `docs/camera/model.md`, "Pixel assignment"), compute the incidence angle on the pixel normal,
+   and the detection probability QE(λ) · qe_scale · filter(θ, λ) · light_guide(θ) · collection
+   efficiency. The filter angle θ is the pixel-normal angle or, with `filter_angle`
+   `camera_axis`, the camera-axis angle of the photon (`docs/camera/model.md`, "Detection filter").
+   The flight time is the path from the photon's start to the pixel plane divided by c, added
+   together with the pixel time offset.
 
    Efficiency status (`obdeect camera run`, [efficiency status](../stream/efficiency-status.md)):
    the run-level and telescope-level status of each telescope event (telescope overrides run per

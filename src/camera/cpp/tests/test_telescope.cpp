@@ -57,7 +57,7 @@ Run run(const CompiledCamera &camera, const std::vector<PhotonChunk> &chunks, co
 
 int main() {
   return run_checks([] {
-    const EventKey key{11, 3, 1, 0};
+    const EventKey key{.seed = 11, .event = 3, .telescope = 1, .reuse = 0};
     const CompiledCamera camera(camera_fixtures::hex7());
     const std::size_t n_samples = camera.model().electronics.n_samples;
     const std::size_t per_gain = camera.model().pixels.size() * n_samples;
@@ -139,7 +139,8 @@ int main() {
 
     // Another event key gives another realization.
     {
-      const Run other = run(camera, one, EventKey{11, 4, 1, 0}, false);
+      const Run other =
+          run(camera, one, EventKey{.seed = 11, .event = 4, .telescope = 1, .reuse = 0}, false);
       CHECK(other.samples != lit.samples);
     }
 
@@ -218,18 +219,18 @@ int main() {
     // ns, when the window is moved; with the window at the trace start (0 ns) there is no trigger.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf = Curve{{0.999999, 1.0, 1.000001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.999999, 1.0, 1.000001}, .y = {0.0, 1.0, 0.0}};
       m.electronics.trace_start = 0.0;
       m.electronics.trace_length = 20.0;
       m.electronics.n_samples = 20; // the readout lies in the 20 ns trace
-      m.trigger.pulse_shape = Curve{{-1.0, 0.0, 1.0}, {0.0, 1.0, 0.0}};
+      m.trigger.pulse_shape = Curve{.x = {-1.0, 0.0, 1.0}, .y = {0.0, 1.0, 0.0}};
       m.trigger.amplitude = 100.0;
       m.trigger.threshold = 40.0;
       m.trigger.time_step = 0.25;
       // Geometry in the event's grid frame: the PE sits 2.5 ns before the grid origin. The grid
       // origin of a calibration event is -fadc_delay + trace_start (no photoelectron dependence),
       // so the case is the same for every event key.
-      const EventKey key{1, 1, 0, 0};
+      const EventKey key{.seed = 1, .event = 1, .telescope = 0, .reuse = 0};
       const auto local_for = [&m, &key](double offset) {
         CameraModel c = m;
         c.electronics.trigger_path_offset = offset;
@@ -272,7 +273,7 @@ int main() {
       e.gains[0].amplitude = 4.0;
       e.gains[0].noise = 0.0;
       e.gains[0].max_signal = 10000.0;
-      e.gains[0].pulse_shape = Curve{{0.0, 10.0}, {1.0, 1.0}}; // area 10 ns
+      e.gains[0].pulse_shape = Curve{.x = {0.0, 10.0}, .y = {1.0, 1.0}}; // area 10 ns
       for (double &rate : m.pixels.nsb_rate) {
         rate = 0.5;
       }
@@ -281,7 +282,7 @@ int main() {
       m.trigger.threshold = 0.0;
       m.trigger.clipping = 0.0;
       const CompiledCamera dc(m);
-      const EventKey k{99, 3, 1, 0};
+      const EventKey k{.seed = 99, .event = 3, .telescope = 1, .reuse = 0};
       const std::size_t n_pix = m.pixels.size();
       const std::size_t n = 1000;
 
@@ -334,6 +335,13 @@ int main() {
       std::vector<double> dark;
       digital_pedestal(m, no_nsb, dark);
       CHECK_NEAR(dark[0], 100.0, 1e-12);
+      // SiPM saturation scales the NSB pulses of the pixel, so it scales the baseline too:
+      // saturation 0.5 gives a DC pedestal of 100 + 0.5 x 20 = 110.
+      pulses.saturation.assign(n_pix, 1.0);
+      pulses.saturation[0] = 0.5;
+      digital_pedestal(m, pulses, pedestal);
+      CHECK_NEAR(pedestal[0], 110.0, 1e-12);
+      CHECK_NEAR(pedestal[1], 120.0, 1e-12);
     }
 
     // Time origin (median photoelectron time minus fadc_delay). The median: odd n the
@@ -358,7 +366,7 @@ int main() {
     {
       const CompiledCamera camera(camera_fixtures::hex7());
       const CameraModel &m = camera.model();
-      const EventKey key{5, 9, 2, 0};
+      const EventKey key{.seed = 5, .event = 9, .telescope = 2, .reuse = 0};
       const double delay = fadc_delay(m, key);
       const double interval = 1.0 / m.electronics.sampling_rate;
       const double bins = std::round(m.electronics.trace_length * m.electronics.sampling_rate);
@@ -392,16 +400,16 @@ int main() {
       m.electronics.n_samples = 40;
       m.electronics.gains[0].pedestal = 400.0;
       m.electronics.gains[0].noise = 1.0;
-      m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.999, 1.0, 1.001}, .y = {0.0, 1.0, 0.0}};
       m.trigger.kind = TriggerKind::analog_sum;
       m.trigger.time_step = 0.25;
       m.trigger.threshold = 20.0;
-      m.trigger.pulse_shape = Curve{{-4.0, 0.0, 4.0}, {0.0, 1.0, 0.0}};
+      m.trigger.pulse_shape = Curve{.x = {-4.0, 0.0, 4.0}, .y = {0.0, 1.0, 0.0}};
       m.trigger.amplitude = 2.0;
       m.electronics.trigger_path_offset = -2.0;
       m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
       const CompiledCamera camera(m);
-      const EventKey key{31, 4, 1, 0};
+      const EventKey key{.seed = 31, .event = 4, .telescope = 1, .reuse = 0};
       const auto shower = [](double t) {
         std::vector<PhotonChunk> chunks;
         chunks.push_back(photons(150, 0.0, 0.0, t, 0));
@@ -437,7 +445,7 @@ int main() {
     // (-0.2 mV here) per pixel. Its time average must be zero within the shot noise (~0.02 mV).
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf = Curve{{0.799999, 0.8, 0.800001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.799999, 0.8, 0.800001}, .y = {0.0, 1.0, 0.0}};
       m.electronics.disc_ac_coupled = true;
       m.electronics.fadc_ac_coupled = true;
       m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
@@ -450,7 +458,7 @@ int main() {
         rate = 0.2;
       }
       const CompiledCamera camera(m);
-      const EventKey k{71, 2, 0, 0};
+      const EventKey k{.seed = 71, .event = 2, .telescope = 0, .reuse = 0};
       TelescopeWorkspace ws;
       begin_task(ws);
       const LocalTrigger nsb_only = local_trigger(camera, k, true, ws);
@@ -491,8 +499,8 @@ int main() {
     // counts.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf = Curve{{0.999999, 1.0, 1.000001}, {0.0, 1.0, 0.0}};
-      m.spe.amplitude_pdf_nsb = Curve{{0.799999, 0.8, 0.800001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.999999, 1.0, 1.000001}, .y = {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf_nsb = Curve{.x = {0.799999, 0.8, 0.800001}, .y = {0.0, 1.0, 0.0}};
       m.electronics.disc_ac_coupled = true;
       m.electronics.fadc_ac_coupled = true;
       m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
@@ -505,7 +513,7 @@ int main() {
         rate = 0.2;
       }
       const CompiledCamera camera(m);
-      const EventKey k{72, 2, 0, 0};
+      const EventKey k{.seed = 72, .event = 2, .telescope = 0, .reuse = 0};
       TelescopeWorkspace ws;
       begin_task(ws);
       const LocalTrigger nsb_only = local_trigger(camera, k, true, ws);
@@ -554,15 +562,15 @@ int main() {
     // mean (1.0), not the NSB mean (0.5).
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
-      m.spe.amplitude_pdf_nsb = Curve{{0.499, 0.5, 0.501}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.999, 1.0, 1.001}, .y = {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf_nsb = Curve{.x = {0.499, 0.5, 0.501}, .y = {0.0, 1.0, 0.0}};
       m.electronics.fadc_ac_coupled = false;
       m.electronics.nsb_autoscale_airmass = {0.0, 0.0};
       for (double &rate : m.pixels.nsb_rate) {
         rate = 0.3;
       }
       const CompiledCamera camera(m);
-      const EventKey k{73, 1, 0, 0};
+      const EventKey k{.seed = 73, .event = 1, .telescope = 0, .reuse = 0};
       PixelPulses pulses;
       build_pulses(m, camera.spe(), camera.nsb_spe(), nullptr, nullptr, 0, k, true, 0.0, pulses);
       std::vector<double> pedestal;

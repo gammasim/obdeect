@@ -971,7 +971,16 @@ void test_sky_plane_validation() {
   const obdeect::propagation::CurvedRefractionTables upper(profile, R, site_m + 10.0, false,
                                                            build_threads());
   const auto sky_one = [] {
-    return sky_chunk(1, 0, {SkyPhoton{0.0, 0.0, 5000.0, 0.0, 0.0, 1.0, false, 0.0}}, 1);
+    return sky_chunk(1, 0,
+                     {SkyPhoton{.x = 0.0,
+                                .y = 0.0,
+                                .z = 5000.0,
+                                .cx = 0.0,
+                                .cy = 0.0,
+                                .w = 1.0,
+                                .upward = false,
+                                .wavelength = 0.0}},
+                     1);
   };
   const auto plane = [&](bool with_profile) {
     obdeect::propagation::SkyPlane p;

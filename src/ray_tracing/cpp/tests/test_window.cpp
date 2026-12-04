@@ -63,7 +63,7 @@ void flat_plate_shift_and_weight() {
   auto with_window = direct_model(0.0, thickness, n, tau);
   auto without_window = with_window;
   without_window.camera_window.reset();
-  const Ray ray{{0.0, 0.0, -1.0}, {std::sin(theta), 0.0, std::cos(theta)}};
+  const Ray ray{.origin = {0.0, 0.0, -1.0}, .direction = {std::sin(theta), 0.0, std::cos(theta)}};
   const auto actual = trace_photon(with_window, ray, 400.0, 0.0, 1.0, 0, 1,
                                    {.apply_responses = true, .direct = true});
   const auto reference = trace_photon(without_window, ray, 400.0, 0.0, 1.0, 0, 1,
@@ -122,7 +122,7 @@ void negative_z_window_transport() {
 void obscurers_are_retested_on_each_side_of_the_window() {
   constexpr double theta = 0.6;
   constexpr double n = 1.5;
-  const Ray ray{{0.0, 0.0, -1.0}, {std::sin(theta), 0.0, std::cos(theta)}};
+  const Ray ray{.origin = {0.0, 0.0, -1.0}, .direction = {std::sin(theta), 0.0, std::cos(theta)}};
   const double unbent_x = std::tan(theta) * 1.5;
   const double refracted_x =
       std::tan(theta) + std::tan(std::asin(std::sin(theta) / n)) * 0.1 + std::tan(theta) * 0.4;
@@ -231,7 +231,7 @@ void flat_plate_focus_shift() {
   const auto shift_at = [&model](double theta) {
     const double s = std::sin(theta);
     const double c = std::cos(theta);
-    const Ray ray{{-2.0 * std::tan(theta), 0.0, -1.0}, {s, 0.0, c}};
+    const Ray ray{.origin = {-2.0 * std::tan(theta), 0.0, -1.0}, .direction = {s, 0.0, c}};
     const auto result =
         trace_photon(model, ray, 400.0, 0.0, 1.0, 0, 1, {.apply_responses = true, .direct = true});
     CHECK(result.status == Status::detected);
@@ -257,7 +257,8 @@ void curved_shell_focus_shift_lst_geometry() {
       {0.35, -0.5619972912839222e-3},
   };
   for (const auto &[theta, expected_x] : reference) {
-    const Ray ray{{-std::tan(theta), 0.0, 27.0}, {std::sin(theta), 0.0, std::cos(theta)}};
+    const Ray ray{.origin = {-std::tan(theta), 0.0, 27.0},
+                  .direction = {std::sin(theta), 0.0, std::cos(theta)}};
     const auto result =
         trace_photon(model, ray, 400.0, 0.0, 1.0, 0, 1, {.apply_responses = true, .direct = true});
     CHECK(result.status == Status::detected);

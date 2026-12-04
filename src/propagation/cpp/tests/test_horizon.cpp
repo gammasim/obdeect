@@ -242,7 +242,7 @@ int main() {
       // accurate to float precision (x ~ 3e4 m, t ~ 1.6e6 ns).
       float fcx = static_cast<float>(std::sin(88. * kPi / 180.)), fcy = 0.f, fx = 0.f, fy = 0.f,
             ft = 0.f;
-      Photon d{static_cast<double>(fcx), 0., 0., 0., 0.};
+      Photon d{.cx = static_cast<double>(fcx), .cy = 0., .x = 0., .y = 0., .t = 0.};
       CHECK(bend_quadrature(tables, 20000., d.cx, d.cy, d.x, d.y, d.t));
       CHECK(bend_quadrature(tables, 20000.f, fcx, fcy, fx, fy, ft));
       CHECK_NEAR(static_cast<double>(fx), d.x, 1e-2);
@@ -273,9 +273,9 @@ int main() {
     }
     {
       // Direction upward or horizontal, and emission below the observation level.
-      Photon upward{1.1, 0., 0., 0., 0.};
+      Photon upward{.cx = 1.1, .cy = 0., .x = 0., .y = 0., .t = 0.};
       CHECK(!bend_quadrature(tables, 20000., upward.cx, upward.cy, upward.x, upward.y, upward.t));
-      Photon horizontal{1., 0., 0., 0., 0.};
+      Photon horizontal{.cx = 1., .cy = 0., .x = 0., .y = 0., .t = 0.};
       CHECK(!bend_quadrature(tables, 20000., horizontal.cx, horizontal.cy, horizontal.x,
                              horizontal.y, horizontal.t));
       Photon below = start(88.);

@@ -37,8 +37,9 @@ st::Metadata traced_run(const st::Metadata &run,
   CHECK(file.good());
   std::stringstream text;
   text << file.rdbuf();
-  auto run_optics = make_run_optics({ModelSource{std::nullopt, text.str()}}, std::nullopt,
-                                    stream_trace_detail::TransmissionPart::full, "test");
+  auto run_optics =
+      make_run_optics({ModelSource{.telescope = std::nullopt, .text = text.str()}}, std::nullopt,
+                      stream_trace_detail::TransmissionPart::full, "test");
   StreamTraceSettings settings;
   settings.seed = 7;
   settings.version = "test";
@@ -100,11 +101,40 @@ void test_no_pointing_writes_no_keys() {
   CHECK(out.count("telescope_pointing_azimuth_rad") == 0);
 }
 
+// Camera frame, hand-computed. A telescope-frame photon at (0.3, -0.2, 1.5) m moving with
+// (0.1, 0.2, -0.97) (away from the sky, towards the optics) and the focal vertex at z = 0.5 m.
+// Dual mirror: rotation by 180 deg about x, so y, cy, cz change sign and z is relative to the
+// vertex: (0.3, 0.2, -1.0) m, (0.1, -0.2, 0.97). Single mirror: only the vertex shift acts.
+void test_dual_mirror_camera_frame_oracle() {
+  const std::array<double, 3> position{0.3, -0.2, 1.5};
+  const std::array<double, 3> direction{0.1, 0.2, -0.97};
+  const auto dual = stream_trace_detail::to_camera_frame(position, direction, true, 0.5);
+  CHECK_NEAR(dual.position[0], 0.3, 1e-15);
+  CHECK_NEAR(dual.position[1], 0.2, 1e-15);
+  CHECK_NEAR(dual.position[2], -1.0, 1e-15);
+  CHECK_NEAR(dual.direction[0], 0.1, 1e-15);
+  CHECK_NEAR(dual.direction[1], -0.2, 1e-15);
+  CHECK_NEAR(dual.direction[2], 0.97, 1e-15);
+  CHECK(dual.direction[2] > 0.0);
+}
+
+void test_single_mirror_camera_frame_is_unchanged() {
+  const std::array<double, 3> position{0.3, -0.2, 1.5};
+  const std::array<double, 3> direction{0.1, 0.2, 0.97};
+  const auto single = stream_trace_detail::to_camera_frame(position, direction, false, 0.0);
+  for (std::size_t i = 0; i < 3; ++i) {
+    CHECK_NEAR(single.position[i], position[i], 0.0);
+    CHECK_NEAR(single.direction[i], direction[i], 0.0);
+  }
+}
+
 void all_tests() {
   test_run_keys_are_written_as_used();
   test_command_line_overrides_run_keys();
   test_command_line_without_run_keys();
   test_no_pointing_writes_no_keys();
+  test_dual_mirror_camera_frame_oracle();
+  test_single_mirror_camera_frame_is_unchanged();
 }
 
 } // namespace

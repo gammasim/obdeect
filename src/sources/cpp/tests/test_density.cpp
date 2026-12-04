@@ -128,27 +128,29 @@ void tabulated_density() {
   // Tabulated density sampling reproduces its own mean: triangle on [0, 2] peaking at 1.
   const LinearDensity triangle({0.0, 1.0, 2.0}, {0.0, 1.0, 0.0});
   check_moments("triangle (table)", 1.0, 1.0 / 6.0,
-                [&](std::uint64_t i) { return Tabulated{triangle}.sample(draw(i)); });
+                [&](std::uint64_t i) { return Tabulated{.density = triangle}.sample(draw(i)); });
   // Triangle cdf: x^2 / 2 on [0, 1], 1 - (2 - x)^2 / 2 on [1, 2].
   check_cdf(
-      "triangle (table) cdf", [&](std::uint64_t i) { return Tabulated{triangle}.sample(draw(i)); },
+      "triangle (table) cdf",
+      [&](std::uint64_t i) { return Tabulated{.density = triangle}.sample(draw(i)); },
       [](double x) { return x <= 1.0 ? 0.5 * x * x : 1.0 - 0.5 * (2.0 - x) * (2.0 - x); });
 }
 
 void one_dimensional_shapes() {
-  check_moments("fixed", 2.5, 0.0, [](std::uint64_t i) { return Fixed{2.5}.sample(draw(i)); });
-  const UniformRange flat{-1.25, 1.25};
+  check_moments("fixed", 2.5, 0.0,
+                [](std::uint64_t i) { return Fixed{.value = 2.5}.sample(draw(i)); });
+  const UniformRange flat{.low = -1.25, .high = 1.25};
   check_moments("uniform", 0.0, 2.5 * 2.5 / 12.0,
                 [&](std::uint64_t i) { return flat.sample(draw(i)); });
   check_cdf(
       "uniform cdf", [&](std::uint64_t i) { return flat.sample(draw(i)); },
       [&](double x) { return std::clamp((x - flat.low) / (flat.high - flat.low), 0.0, 1.0); });
-  const GaussianShape gauss{3.0, 0.7};
+  const GaussianShape gauss{.mean_value = 3.0, .sigma = 0.7};
   check_moments("gaussian", 3.0, 0.49, [&](std::uint64_t i) { return gauss.sample(draw(i)); });
   check_cdf(
       "gaussian cdf", [&](std::uint64_t i) { return gauss.sample(draw(i)); },
       [&](double x) { return 0.5 * std::erfc(-(x - 3.0) / (0.7 * std::sqrt(2.0))); });
-  const Exponential exp_shape{1.5, 2.0};
+  const Exponential exp_shape{.mean_value = 1.5, .tau = 2.0};
   check_moments("exponential", 1.5, 4.0,
                 [&](std::uint64_t i) { return exp_shape.sample(draw(i)); });
   // Leading edge at mean - tau: x - mean = tau (E - 1) with E exponential of unit mean.
@@ -158,11 +160,11 @@ void one_dimensional_shapes() {
         const double e = (x - exp_shape.mean_value) / exp_shape.tau + 1.0;
         return e <= 0.0 ? 0.0 : 1.0 - std::exp(-e);
       });
-  const ComplexPulse complex{2.0, 1.0, 1.0, 0.5};
+  const ComplexPulse complex{.flat_width = 2.0, .gauss_rms = 1.0, .decay = 1.0, .delay = 0.5};
   check_moments("complex pulse", 0.5, complex.variance(),
                 [&](std::uint64_t i) { return complex.sample(draw(i)); });
   // Cherenkov spectrum: density 1/lambda^2 on [300, 600] nm (option "Cherenkov:").
-  const InverseSquare cherenkov{300.0, 600.0};
+  const InverseSquare cherenkov{.low = 300.0, .high = 600.0};
   const double mean = std::log(2.0) / (1.0 / 300.0 - 1.0 / 600.0);
   CHECK_NEAR(cherenkov.mean(), mean, 1e-9);
   check_moments("inverse square", mean, cherenkov.variance(),
@@ -203,7 +205,7 @@ void angular_profiles() {
     CHECK_NEAR(std::visit([p](const auto &a) { return a.cdf(a.quantile(p)); }, lambert), p, 1e-12);
   // Filled cone of half angle 10 deg: uniform on [0, u0].
   const double u0 = 1.0 - std::cos(10.0 * pi / 180.0);
-  const Angular cone = FilledCone{u0};
+  const Angular cone = FilledCone{.u0 = u0};
   check_moments("filled cone u", 0.5 * u0, u0 * u0 / 12.0,
                 [&](std::uint64_t i) { return angle_quantile(cone, draw(i)[0]); });
   check_cdf(
@@ -211,7 +213,7 @@ void angular_profiles() {
       [u0](double u) { return std::clamp(u / u0, 0.0, 1.0); });
   // Gaussian (table) and Rayleigh (table): moments against midpoint integration of the table.
   for (const auto &table : {gaussian_angular_table(10.0 * pi / 180.0), rayleigh_angular_table()}) {
-    const Angular a = TabulatedAngular{table};
+    const Angular a = TabulatedAngular{.density = table};
     const auto [mean_u, var_u] = numeric_moments_u(a);
     check_moments("tabulated u", mean_u, var_u,
                   [&](std::uint64_t i) { return angle_quantile(a, draw(i)[0]); });
@@ -237,7 +239,7 @@ void angular_profiles() {
     const double frac = t - k;
     return (cumulative[k] + frac * (cumulative[k + 1] - cumulative[k])) / total;
   };
-  const Angular gauss_table = TabulatedAngular{gaussian_angular_table(sigma)};
+  const Angular gauss_table = TabulatedAngular{.density = gaussian_angular_table(sigma)};
   check_cdf(
       "gaussian table cdf",
       [&](std::uint64_t i) { return angle_quantile(gauss_table, draw(i)[0]); },

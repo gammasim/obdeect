@@ -37,7 +37,8 @@ int main() {
     // nodes: peak 1 at 4 ns; walking down in 0.25 ns steps the lowest point with |S| >= 1e-3 is
     // 0.25 ns (S = 0.001125, scipy CubicSpline with zero end slopes gives the same), so the onset
     // is 0.5 ns. The linear curve would give 1.5 ns (linear S(1.25) = 0.01 and S(1.0) = 0).
-    const Curve bump{{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, {0.0, 0.0, 0.04, 0.5, 1.0, 0.5, 0.0}};
+    const Curve bump{.x = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0},
+                     .y = {0.0, 0.0, 0.04, 0.5, 1.0, 0.5, 0.0}};
     const SplineCurve bump_spline(bump);
     CHECK_NEAR(bump_spline.at(0.25), 0.001125, 1e-12);
     CHECK_NEAR(bump_spline.at(1.0), 0.0, 1e-12);
@@ -48,9 +49,9 @@ int main() {
     CHECK_NEAR(discriminator_shape_onset(bump_spline, 0.25), 0.5, 1e-12);
     // Fewer than four nodes: linear. Triangle peak 1 at 1 ns; S(0.25) = 0.25 is the lowest
     // qualifying point, so the onset is 0.5 ns.
-    CHECK_NEAR(
-        discriminator_shape_onset(SplineCurve(Curve{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}}), 0.25), 0.5,
-        1e-12);
+    CHECK_NEAR(discriminator_shape_onset(
+                   SplineCurve(Curve{.x = {0.0, 1.0, 2.0}, .y = {0.0, 1.0, 0.0}}), 0.25),
+               0.5, 1e-12);
     CHECK(throws_with([&] { (void)discriminator_shape_onset(bump_spline, 0.0); }, "sub_step"));
     CHECK(throws_with(
         [&] {
@@ -67,7 +68,7 @@ int main() {
       phased.offsets = {0, 4};
       phased.time = {-2.0, -0.31, 0.0, 3.25};
       phased.amplitude = {0.5, 1.25, 2.0, 0.75};
-      const Curve pulse_shape{{-1.0, 0.0, 1.0, 2.0}, {0.25, 1.0, 0.5, 0.125}};
+      const Curve pulse_shape{.x = {-1.0, 0.0, 1.0, 2.0}, .y = {0.25, 1.0, 0.5, 0.125}};
       constexpr double origin = -1.0;
       constexpr double interval = 0.5;
       const double t0 = fadc_phase_time(0.0, origin, interval) - 2.0;
@@ -93,7 +94,7 @@ int main() {
     one_pe.time = {1.6};
     one_pe.amplitude = {2.0};
     one_pe.is_nsb = {0};
-    const Curve tri_step{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}};
+    const Curve tri_step{.x = {0.0, 1.0, 2.0}, .y = {0.0, 1.0, 0.0}};
     std::vector<double> disc(12, 0.0);
     accumulate_discriminator_pulses(one_pe, 0, SplineCurve(tri_step), 0.0, 1.5, 0.0, 1.0, 0.0, 0.25,
                                     12, disc.data());
@@ -109,7 +110,7 @@ int main() {
     CHECK(disc == disc_shifted);
 
     // SpeSampler: triangle pdf on [0, 2] has mean 1 and median 1.
-    const Curve triangle{{0.0, 1.0, 2.0}, {0.0, 1.0, 0.0}};
+    const Curve triangle{.x = {0.0, 1.0, 2.0}, .y = {0.0, 1.0, 0.0}};
     const SpeSampler tri(triangle);
     CHECK_NEAR(tri.mean(), 1.0, 1e-3);
     constexpr int n_draws = 100000;
@@ -123,26 +124,28 @@ int main() {
     // The values are not rescaled to mean 1: the mean is the mean of the table as the sampler
     // builds it. Reference
     // values from the same algorithm in simtools (simtools/camera/native_model_spe.py).
-    const SpeSampler unnormalised(Curve{{0.0, 1.0, 2.0, 3.0, 4.0}, {0.0, 2.0, 1.0, 0.5, 0.0}});
+    const SpeSampler unnormalised(
+        Curve{.x = {0.0, 1.0, 2.0, 3.0, 4.0}, .y = {0.0, 2.0, 1.0, 0.5, 0.0}});
     CHECK_NEAR(unnormalised.mean(), 1.5714285675, 1e-9);
     const SpeSampler stepped(
-        Curve{{0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0}, {0.1, 0.9, 1.0, 0.6, 0.3, 0.1, 0.0}});
+        Curve{.x = {0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0}, .y = {0.1, 0.9, 1.0, 0.6, 0.3, 0.1, 0.0}});
     CHECK_NEAR(stepped.mean(), 1.0666666666666669, 1e-9);
     double unnormalised_sum = 0.0;
     for (int i = 0; i < n_draws; ++i) {
       unnormalised_sum += unnormalised.sample((i + 0.5) / n_draws);
     }
     CHECK_NEAR(unnormalised_sum / n_draws, unnormalised.mean(), 2e-3);
-    CHECK(
-        throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0}, {0.0, 0.0}}); }, "positive integral"));
-    CHECK(throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0}, {-1.0, 1.0}}); }, "negative"));
+    CHECK(throws_with([] { (void)SpeSampler(Curve{.x = {0.0, 1.0}, .y = {0.0, 0.0}}); },
+                      "positive integral"));
+    CHECK(throws_with([] { (void)SpeSampler(Curve{.x = {0.0, 1.0}, .y = {-1.0, 1.0}}); },
+                      "negative"));
 
     // One primary PE, delta-like SPE pdf, no noise, no NSB: pedestal + round(amplitude * shape).
     CameraModel m = camera_fixtures::hex7();
-    const Curve delta{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
+    const Curve delta{.x = {0.999, 1.0, 1.001}, .y = {0.0, 1.0, 0.0}};
     m.spe.amplitude_pdf = delta;
     const SpeSampler delta_sampler(delta);
-    const EventKey key{42, 1, 3, 0};
+    const EventKey key{.seed = 42, .event = 1, .telescope = 3, .reuse = 0};
     // Time origin 0: the FADC grid starts at trace_start. The PE sits on the grid origin, and the
     // hand values below are relative to it.
     const double grid0 = m.electronics.trace_start;
@@ -255,7 +258,8 @@ int main() {
     double square = 0.0;
     std::size_t count = 0;
     for (std::uint32_t e = 0; e < 200; ++e) {
-      digitize(m, none, 0, none.grid_origin, EventKey{7, e, 3, 0}, samples);
+      digitize(m, none, 0, none.grid_origin,
+               EventKey{.seed = 7, .event = e, .telescope = 3, .reuse = 0}, samples);
       for (const std::uint16_t s : samples) {
         const double d = static_cast<double>(s) - 400.0;
         mean += d;
@@ -290,7 +294,8 @@ int main() {
     bool times_in_window = true;
     PixelPulses nsb_pulses;
     for (std::uint32_t e = 0; e < n_events; ++e) {
-      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, true, 0.0,
+      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0,
+                   EventKey{.seed = 42, .event = e, .telescope = 3, .reuse = 0}, true, 0.0,
                    nsb_pulses);
       nsb_count_pixel0 += static_cast<double>(nsb_pulses.offsets[1] - nsb_pulses.offsets[0]);
       nsb_count_disabled += nsb_pulses.offsets[4] - nsb_pulses.offsets[3];
@@ -298,7 +303,8 @@ int main() {
         times_in_window = times_in_window && t >= window.begin && t < window.end;
         nsb_count_before_trace += t < nsb.electronics.trace_start ? 1.0 : 0.0;
       }
-      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0, EventKey{42, e, 3, 0}, false, 0.0,
+      build_pulses(nsb, nsb_sampler, nullptr, nullptr, 0,
+                   EventKey{.seed = 42, .event = e, .telescope = 3, .reuse = 0}, false, 0.0,
                    nsb_pulses);
       nsb_count_off += nsb_pulses.time.size();
     }
@@ -337,7 +343,7 @@ int main() {
         PixelPulses pulses;
         std::vector<std::uint16_t> samples;
         for (std::uint32_t e = 0; e < n_stat; ++e) {
-          const EventKey k{43, e, 3, 0};
+          const EventKey k{.seed = 43, .event = e, .telescope = 3, .reuse = 0};
           build_pulses(base, base_sampler, nullptr, nullptr, 0, k, true, 0.0, pulses);
           digitize(base, pulses, 0, pulses.grid_origin, k, samples);
           for (std::size_t i = 0; i < n; ++i) {
@@ -360,7 +366,7 @@ int main() {
       for (double &r : plain.pixels.nsb_rate) {
         r = 0.5;
       }
-      const Curve nsb_pdf{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      const Curve nsb_pdf{.x = {0.0, 0.5, 1.0}, .y = {0.0, 1.0, 0.0}};
       CameraModel split = plain;
       split.spe.amplitude_pdf_nsb = nsb_pdf;
       const SpeSampler signal(plain.spe.amplitude_pdf);
@@ -372,12 +378,15 @@ int main() {
       PixelPulses refused;
       CHECK(throws_with(
           [&] {
-            build_pulses(split, signal, none_pixel, none_time, 1, EventKey{61, 0, 3, 0}, true, 0.0,
+            build_pulses(split, signal, none_pixel, none_time, 1,
+                         EventKey{.seed = 61, .event = 0, .telescope = 3, .reuse = 0}, true, 0.0,
                          refused);
           },
           "amplitude_pdf_nsb"));
       CHECK(throws_with(
-          [&] { (void)SpeSampler(Curve{{0.0, 1.0}, {-1.0, 1.0}}, "spe.amplitude_pdf_nsb"); },
+          [&] {
+            (void)SpeSampler(Curve{.x = {0.0, 1.0}, .y = {-1.0, 1.0}}, "spe.amplitude_pdf_nsb");
+          },
           "spe.amplitude_pdf_nsb must not be negative"));
 
       const std::uint32_t pe_pixel[] = {0, 0};
@@ -389,7 +398,7 @@ int main() {
       std::size_t nsb_n = 0;
       bool signal_same = true;
       for (std::uint32_t e = 0; e < 400; ++e) {
-        const EventKey k{61, e, 3, 0};
+        const EventKey k{.seed = 61, .event = e, .telescope = 3, .reuse = 0};
         build_pulses(plain, signal, pe_pixel, pe_time, 2, k, true, 0.0, a);
         build_pulses(split, signal, nsb_sampler, pe_pixel, pe_time, 2, k, true, 0.0, b);
         // Same arrival times and the same primary draws; only the NSB amplitudes change.
@@ -425,7 +434,8 @@ int main() {
       // Without the spectrum the NSB amplitudes are the signal amplitudes (delta at 1).
       bool nsb_plain_is_one = true;
       for (std::uint32_t e = 0; e < 20; ++e) {
-        build_pulses(plain, signal, pe_pixel, pe_time, 2, EventKey{61, e, 3, 0}, true, 0.0, a);
+        build_pulses(plain, signal, pe_pixel, pe_time, 2,
+                     EventKey{.seed = 61, .event = e, .telescope = 3, .reuse = 0}, true, 0.0, a);
         for (std::size_t j = 0; j < a.time.size(); ++j) {
           if (a.is_nsb[j] != 0) {
             nsb_plain_is_one = nsb_plain_is_one && std::abs(a.amplitude[j] - 1.0) < 1e-3;
@@ -441,7 +451,7 @@ int main() {
     {
       CameraModel base = camera_fixtures::hex7();
       base.spe.amplitude_pdf = delta;
-      base.spe.amplitude_pdf_nsb = Curve{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      base.spe.amplitude_pdf_nsb = Curve{.x = {0.0, 0.5, 1.0}, .y = {0.0, 1.0, 0.0}};
       for (double &r : base.pixels.nsb_rate) {
         r = 0.5;
       }
@@ -462,7 +472,7 @@ int main() {
         PixelPulses pulses;
         std::vector<std::uint16_t> samples;
         for (std::uint32_t e = 0; e < n_stat; ++e) {
-          const EventKey k{44, e, 3, 0};
+          const EventKey k{.seed = 44, .event = e, .telescope = 3, .reuse = 0};
           build_pulses(base, base_signal, base_nsb, nullptr, nullptr, 0, k, true, 0.0, pulses);
           digitize(base, pulses, 0, pulses.grid_origin, k, samples);
           for (std::size_t i = 0; i < n; ++i) {
@@ -482,9 +492,12 @@ int main() {
     std::vector<std::uint16_t> first;
     std::vector<std::uint16_t> repeat;
     std::vector<std::uint16_t> other;
-    digitize(noisy, pulses, 0, pulses.grid_origin, EventKey{42, 5, 3, 0}, first);
-    digitize(noisy, pulses, 0, pulses.grid_origin, EventKey{42, 5, 3, 0}, repeat);
-    digitize(noisy, pulses, 0, pulses.grid_origin, EventKey{42, 6, 3, 0}, other);
+    digitize(noisy, pulses, 0, pulses.grid_origin,
+             EventKey{.seed = 42, .event = 5, .telescope = 3, .reuse = 0}, first);
+    digitize(noisy, pulses, 0, pulses.grid_origin,
+             EventKey{.seed = 42, .event = 5, .telescope = 3, .reuse = 0}, repeat);
+    digitize(noisy, pulses, 0, pulses.grid_origin,
+             EventKey{.seed = 42, .event = 6, .telescope = 3, .reuse = 0}, other);
     CHECK(first == repeat);
     CHECK(first != other);
 
@@ -505,8 +518,10 @@ int main() {
     const double time_b[] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
     PixelPulses a;
     PixelPulses b;
-    build_pulses(ordered, sampler, pix_a, time_a, 5, EventKey{9, 4, 1, 0}, true, 0.0, a);
-    build_pulses(ordered, sampler, pix_b, time_b, 8, EventKey{9, 4, 1, 0}, true, 0.0, b);
+    build_pulses(ordered, sampler, pix_a, time_a, 5,
+                 EventKey{.seed = 9, .event = 4, .telescope = 1, .reuse = 0}, true, 0.0, a);
+    build_pulses(ordered, sampler, pix_b, time_b, 8,
+                 EventKey{.seed = 9, .event = 4, .telescope = 1, .reuse = 0}, true, 0.0, b);
     CHECK(pixel_slice(a.time, a, 0) == pixel_slice(b.time, b, 0));
     CHECK(pixel_slice(a.amplitude, a, 0) == pixel_slice(b.amplitude, b, 0));
     CHECK(pixel_slice(a.is_nsb, a, 0) == pixel_slice(b.is_nsb, b, 0));
@@ -568,7 +583,8 @@ int main() {
       const NsbWindow window = nsb_window(m, m.electronics.trace_start);
       CHECK_NEAR(window.begin, -32.0, 1e-12);
       PixelPulses background;
-      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, 0.0,
+      build_pulses(m, window_sampler, nullptr, nullptr, 0,
+                   EventKey{.seed = 5, .event = 1, .telescope = 0, .reuse = 0}, true, 0.0,
                    background);
       double early = 0.0;
       double earliest = 0.0;
@@ -583,7 +599,8 @@ int main() {
       m.electronics.trigger_path_offset = 0.0;
       CHECK_NEAR(nsb_window(m, m.electronics.trace_start).begin, -29.0, 1e-12);
       PixelPulses none_early;
-      build_pulses(m, window_sampler, nullptr, nullptr, 0, EventKey{5, 1, 0, 0}, true, 0.0,
+      build_pulses(m, window_sampler, nullptr, nullptr, 0,
+                   EventKey{.seed = 5, .event = 1, .telescope = 0, .reuse = 0}, true, 0.0,
                    none_early);
       double earliest_no_offset = 0.0;
       for (const double t : none_early.time) {
@@ -665,7 +682,7 @@ int main() {
         PixelPulses pulses;
         std::vector<std::uint16_t> samples;
         for (std::uint32_t e = 0; e < n_stat; ++e) {
-          const EventKey k{44, e, 3, 0};
+          const EventKey k{.seed = 44, .event = e, .telescope = 3, .reuse = 0};
           build_pulses(long_shape, sampler, nullptr, nullptr, 0, k, true, 0.0, pulses);
           digitize(long_shape, pulses, 0, pulses.grid_origin, k, samples);
           for (std::size_t i = 0; i < n; ++i) {
@@ -682,13 +699,14 @@ int main() {
     // SPE tables: negligible negative tails (measured tables, e.g. -1e-64) are read as 0 and do
     // not change the distribution; clearly negative values are rejected.
     {
-      const Curve tail{{0.0, 1.0, 2.0, 3.0}, {0.0, 1.0, -1e-64, 0.0}};
+      const Curve tail{.x = {0.0, 1.0, 2.0, 3.0}, .y = {0.0, 1.0, -1e-64, 0.0}};
       const SpeSampler clipped(tail);
-      const SpeSampler reference(Curve{{0.0, 1.0, 2.0, 3.0}, {0.0, 1.0, 0.0, 0.0}});
+      const SpeSampler reference(Curve{.x = {0.0, 1.0, 2.0, 3.0}, .y = {0.0, 1.0, 0.0, 0.0}});
       CHECK_NEAR(clipped.mean(), reference.mean(), 1e-12);
       CHECK_NEAR(clipped.sample(0.7), reference.sample(0.7), 1e-12);
-      CHECK(throws_with([] { (void)SpeSampler(Curve{{0.0, 1.0, 2.0}, {0.0, -0.1, 1.0}}); },
-                        "negative"));
+      CHECK(
+          throws_with([] { (void)SpeSampler(Curve{.x = {0.0, 1.0, 2.0}, .y = {0.0, -0.1, 1.0}}); },
+                      "negative"));
     }
 
     // The readout window must lie in the trace: n_samples may not exceed trace_length x rate.
@@ -711,7 +729,8 @@ int main() {
       double sum = 0.0;
       double sum2 = 0.0;
       for (int i = 0; i < n_events; ++i) {
-        const EventKey key{123, static_cast<std::uint32_t>(i), 2, 0};
+        const EventKey key{
+            .seed = 123, .event = static_cast<std::uint32_t>(i), .telescope = 2, .reuse = 0};
         const double phase = fadc_sampling_phase(key, dt);
         const double u = phase / dt + 0.5;
         CHECK(u > 0.0 && u < 1.0);
@@ -729,12 +748,14 @@ int main() {
         CHECK(std::abs(count - n / n_bins) < 5.0 * std::sqrt(n * 0.1 * 0.9));
       }
       // Deterministic per key; a different telescope or reuse draws a different phase.
-      const EventKey k{9, 4, 1, 0};
+      const EventKey k{.seed = 9, .event = 4, .telescope = 1, .reuse = 0};
       CHECK(fadc_sampling_phase(k, dt) == fadc_sampling_phase(k, dt));
       // fadc_delay = (0.2 fadc_bins + 1.5) I + phase + photon_delay (fadc_bins = 120 here).
       CHECK_NEAR(fadc_delay(m, k), (0.2 * 120.0 + 1.5) * dt + fadc_sampling_phase(k, dt), 1e-12);
-      CHECK(fadc_sampling_phase(EventKey{9, 4, 2, 0}, dt) != fadc_sampling_phase(k, dt));
-      CHECK(fadc_sampling_phase(EventKey{9, 4, 1, 1}, dt) != fadc_sampling_phase(k, dt));
+      CHECK(fadc_sampling_phase(EventKey{.seed = 9, .event = 4, .telescope = 2, .reuse = 0}, dt) !=
+            fadc_sampling_phase(k, dt));
+      CHECK(fadc_sampling_phase(EventKey{.seed = 9, .event = 4, .telescope = 1, .reuse = 1}, dt) !=
+            fadc_sampling_phase(k, dt));
     }
 
     // Summed-pulse peak in the photon frame is unbiased over the clock phase. One PE at 5 ns, a
@@ -746,14 +767,14 @@ int main() {
     // 5 - fadc_delay (mean phase 0) + trace_start.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf = Curve{{0.999, 1.0, 1.001}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf = Curve{.x = {0.999, 1.0, 1.001}, .y = {0.0, 1.0, 0.0}};
       m.electronics.sampling_rate = 1.0;
       m.electronics.trace_start = -10.0;
       m.electronics.trace_length = 40.0;
       m.electronics.n_samples = 30;
       m.electronics.gains.resize(1);
       GainChannel &g = m.electronics.gains[0];
-      g.pulse_shape = Curve{{-2.0, 0.0, 2.0}, {0.0, 1.0, 0.0}};
+      g.pulse_shape = Curve{.x = {-2.0, 0.0, 2.0}, .y = {0.0, 1.0, 0.0}};
       g.amplitude = 1000.0;
       g.pedestal = 0.0;
       g.noise = 0.0;
@@ -767,7 +788,8 @@ int main() {
       double sum_err2 = 0.0;
       double sum_origin = 0.0;
       for (int i = 0; i < n_events; ++i) {
-        const EventKey key{77, static_cast<std::uint32_t>(i), 1, 0};
+        const EventKey key{
+            .seed = 77, .event = static_cast<std::uint32_t>(i), .telescope = 1, .reuse = 0};
         PixelPulses p;
         const double origin = t_pe - fadc_delay(m, key);
         build_pulses(m, sampler, pixel, pe_time, 1, key, false, origin, p);

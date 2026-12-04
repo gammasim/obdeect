@@ -54,8 +54,15 @@ _DETECTION = {
     "light_guide",
     "collection_efficiency",
     "camera_transmission",
+    "pixel_cells",
 }
-_DETECTION_OPTIONAL = {"filter", "filter_angle", "light_guide", "camera_transmission"}
+_DETECTION_OPTIONAL = {
+    "filter",
+    "filter_angle",
+    "light_guide",
+    "camera_transmission",
+    "pixel_cells",
+}
 FILTER_ANGLES = ("pixel_normal", "camera_axis")
 _SPE = {"amplitude_pdf", "time_jitter", "amplitude_pdf_nsb"}
 _SPE_OPTIONAL = frozenset({"amplitude_pdf_nsb"})
