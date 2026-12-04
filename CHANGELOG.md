@@ -4,6 +4,49 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.12.0] - 2026-12-04
+
+### Added
+
+- Camera run, EventIO output and ray tracing:
+
+  - EventIO output carries the MC truth of each event (MC shower, MC event and photo-electron sums)
+    and an MC run header with the number of simulated showers and their energy range. Reused showers
+    are separate array events with their own event numbers, the MC shower block is written once per
+    shower, and shower energies are in TeV.
+  - SiPM cell saturation in the camera model (`pixel_cells`): the photon pulses of a pixel are scaled
+    by exp(-(n-1)/pixel_cells) for n primary photo-electrons in the pixel.
+  - `obdeect camera run` takes one camera model per telescope (`--telescope-model`), so that mixed
+    arrays of different telescope types run in one job.
+  - One camera-frame implementation for emitter blocks in the ray tracer, selected with
+    `trace_emitter_blocks(frame="camera")`; `frame="telescope"` returns telescope-frame photons.
+
+  (#99)
+
+### Fixed
+
+- Camera detection and MC truth:
+
+  - Pixel assignment follows the photon to the sensitive plane of the pixel it reaches, so
+    module-tilted pixels of a curved focal surface (SST) pick the module the photon hits.
+    The x/y lookup on the camera plane overstated the SST photoelectrons by about 6 %.
+    Flat cameras are unchanged.
+  - The quantum-efficiency weighted photon sum (`photons_atm_qe`, `weight_qe`) applies the
+    angle-independent cover of the camera filter, the collection efficiency and the camera
+    transmission, for read-out and skipped events.
+  - `obdeect camera run --array-config` fails with an error when the stream contains a telescope that
+    the array configuration does not list.
+
+  (#99)
+
+### Maintenance
+
+- Improve efficiency of sdist CI and run PyPI in parallel. (#97)
+- Add type stubs for the native extensions (`_core`) of all six components and fix the
+  library-level type errors found by `ty check`. The stubs ship in the wheels and let a type
+  checker verify the Python-to-C++ boundary instead of treating every native symbol as `object`. (#98)
+
+
 ## [v0.11.2] - 2026-12-03
 
 ### Fixed
