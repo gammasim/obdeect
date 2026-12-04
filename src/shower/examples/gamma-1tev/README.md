@@ -10,7 +10,7 @@ from this directory (from the repository root: `obdeect shower run
 src/shower/examples/gamma-1tev/run.json -o gamma-1tev.pst`). The result is a
 photon stream of weighted photons in the sky frame for one 1 TeV gamma-ray
 shower and four telescope targets; it feeds the propagation, ray tracing and
-camera stages as described in the [shower documentation](../../../docs/shower/index.md).
+camera stages as described in the [shower documentation](https://gammasim.github.io/obdeect/shower/index.html).
 
 ## Values
 

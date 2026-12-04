@@ -6,6 +6,7 @@ from importlib import resources
 from pathlib import Path
 
 import numpy as np
+import pytest
 from obdeect.shower.cli import run
 from obdeect.stream import Reader
 
@@ -48,3 +49,12 @@ def test_example_model_matches_package_model():
         resources.files("obdeect.shower") / "models" / "de-naurois-rolland-v1.json"
     ).read_bytes()
     assert example_model == package_model
+
+
+def test_example_is_installed_with_package():
+    package_root = Path(str(resources.files("obdeect.shower")))
+    if package_root == EXAMPLE.parents[1] / "python" / "obdeect" / "shower":
+        pytest.skip("source-tree layout: the install rule only applies to built wheels")
+    installed = package_root / "examples" / "gamma-1tev"
+    for name in ("run.json", "atmosphere.dat", "de-naurois-rolland-v1.json", "README.md"):
+        assert (installed / name).is_file(), name
