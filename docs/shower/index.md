@@ -9,6 +9,22 @@ arrival delays, hadronic showers and trigger efficiencies are outside the model.
 Assess the model's suitability for image-shape and timing studies against an appropriate
 reference simulation.
 
+## Example
+
+The repository ships a self-contained example in
+`src/shower/examples/gamma-1tev/` with typical values: one 1 TeV gamma at
+20° zenith, a compact four-telescope array (LST-, MST- and SST-class
+radii), and a standard atmosphere. Run it with a single command:
+
+```sh
+obdeect shower run src/shower/examples/gamma-1tev/run.json -o gamma-1tev.pst
+```
+
+from the repository root, or `obdeect shower run run.json -o emission.pst`
+from the example directory. Installed packages carry the same directory
+under `obdeect/shower/examples/`. The `README.md` there lists each value
+and its provenance; the stream it produces feeds the pipeline below.
+
 ## Run configuration
 
 Use a version 1 JSON file. Input artifact paths are relative to that file.

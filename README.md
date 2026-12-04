@@ -13,6 +13,7 @@ The chain is made of modules that exchange photons as photon streams:
 | Component | Package | Command |
 |---|---|---|
 | atmospheric propagation | `obdeect-propagation` | `obdeect propagation ...` |
+| gamma-ray showers | `obdeect-shower` | `obdeect shower ...` |
 | light sources | `obdeect-sources` | `obdeect sources ...` |
 | ray tracing | `obdeect-ray-tracing` | `obdeect ray-tracing ...` |
 | camera simulation (in development) | `obdeect-camera` | `obdeect camera ...` |
@@ -68,8 +69,8 @@ which keeps the telescope heights. `obdeect stream to-simtel` prints the mode of
 
 ```sh
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-pip install ./src/stream ./src/propagation ./src/sources ./src/ray_tracing ./src/camera
-for c in stream propagation sources ray_tracing camera; do pytest src/$c/python/tests; done
+pip install ./src/stream ./src/propagation ./src/shower ./src/sources ./src/ray_tracing ./src/camera
+for c in stream propagation shower sources ray_tracing camera; do pytest src/$c/python/tests; done
 ```
 
 Requires Python 3.14 or higher, a C++20 compiler, and CMake 3.20 or higher.

@@ -79,6 +79,8 @@ if(OBDEECT_SHOWER_BUILD_PYTHON_API)
   obdeect_shower_enable_warnings(_shower)
   install(TARGETS _shower LIBRARY DESTINATION obdeect/shower)
   install(DIRECTORY models/ DESTINATION obdeect/shower/models)
+  # Self-contained, labeled example (config + atmosphere + model copy); runnable as-is.
+  install(DIRECTORY examples/ DESTINATION obdeect/shower/examples)
 endif()
 
 if(OBDEECT_SHOWER_BUILD_TESTING)

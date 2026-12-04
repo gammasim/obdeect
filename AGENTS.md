@@ -124,6 +124,9 @@ xargs -0 clang-format --dry-run --Werror
 pre-commit run --all-files
 ```
 
+If the repository's git state changes, the dev versions the components pin against each
+other move with it; reinstall all six in one command instead of a single component.
+
 Ruff uses a 100-character line limit (root `pyproject.toml`). Run `ruff format` before
 `ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
 After renames, grep the Python files for removed symbols and run the focused tests first.
