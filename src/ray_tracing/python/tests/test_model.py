@@ -756,3 +756,73 @@ def test_direct_flasher_ignores_incoming_camera_shadow():
     blocked = OpticalModel(document).trace(photons, seed=3, direct=True)
     assert np.all(blocked["status"] == STATUS_NAMES.index("blocked"))
     assert np.all(blocked["terminal_surface"] == shadow["id"])
+
+
+def test_camera_frame_of_a_dual_mirror_photon_by_hand():
+    # Telescope frame: position (0.3, -0.2, 1.5) m, direction (0.1, 0.2, -0.97), vertex at 0.5 m.
+    # Rotation by 180 deg about x: y and z flip (relative to the vertex), cy and cz flip.
+    position, direction = _core.camera_frame(
+        np.array([[0.3, -0.2, 1.5]]), np.array([[0.1, 0.2, -0.97]]), dual=True, vertex_z_m=0.5
+    )
+    np.testing.assert_allclose(position, [[0.3, 0.2, -1.0]], rtol=0, atol=1e-15)
+    np.testing.assert_allclose(direction, [[0.1, -0.2, 0.97]], rtol=0, atol=1e-15)
+
+
+def test_camera_frame_of_a_single_mirror_photon_is_unchanged():
+    position, direction = _core.camera_frame(
+        np.array([[0.3, -0.2, 1.5]]), np.array([[0.1, 0.2, 0.97]]), dual=False
+    )
+    np.testing.assert_array_equal(position, [[0.3, -0.2, 1.5]])
+    np.testing.assert_array_equal(direction, [[0.1, 0.2, 0.97]])
+
+
+def test_camera_frame_needs_matching_rows():
+    with pytest.raises(ValueError, match="same number of rows"):
+        _core.camera_frame(np.zeros((2, 3)), np.zeros((1, 3)), dual=True)
+
+
+@pytest.mark.parametrize("records_files", [segmented(), dual()], ids=["single", "dual"])
+def test_camera_frame_emitter_is_the_plane_projection_in_the_camera_frame(records_files):
+    model = model_of(records_files)
+    camera = model.focal_surface_z_m
+    emitter = {
+        "seed": 3,
+        "position_m": (0.05, 0.0, 0.0),
+        "intensity": ([0.0, 2.0, 2.001], [1.0, 1.0, 0.0]),
+        "disk": ((0.0, 0.0, camera), (0.0, 0.0, 1.0), 0.5),
+        "first_id": 0,
+        "direct": True,
+    }
+    telescope = model.trace_emitter(2e6, **emitter)
+    camera_photons = model.trace_emitter(2e6, frame="camera", **emitter)
+    assert len(telescope["weight"]) > 0
+    # Oracle: move each telescope-frame photon along its direction to z = camera, add the
+    # flight time at the group index, then rotate (y, z, cy, cz change sign) for a dual mirror.
+    path = (camera - telescope["position_m"][:, 2]) / telescope["direction"][:, 2]
+    position = telescope["position_m"] + path[:, None] * telescope["direction"]
+    speed_m_per_ns = 0.299792458
+    time_ns = telescope["time_ns"] + path * model.propagation_group_index / speed_m_per_ns
+    dual_mirror = model.document["optics"].get("secondary") is not None
+    flip = -1.0 if dual_mirror else 1.0
+    expected_position = np.column_stack([
+        position[:, 0],
+        flip * position[:, 1],
+        0.0 * position[:, 2],
+    ])
+    expected_direction = telescope["direction"] * np.array([1.0, flip, flip])
+    np.testing.assert_allclose(camera_photons["position_m"], expected_position, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(camera_photons["direction"], expected_direction, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(camera_photons["time_ns"], time_ns, rtol=0, atol=1e-9)
+    np.testing.assert_array_equal(camera_photons["weight"], telescope["weight"])
+    np.testing.assert_array_equal(camera_photons["wavelength_nm"], telescope["wavelength_nm"])
+    np.testing.assert_array_equal(camera_photons["position_m"][:, 2], 0.0)
+
+
+def test_emitter_frame_must_be_known():
+    model = model_of(segmented())
+    with pytest.raises(ModelError, match="frame must be one of"):
+        next(
+            model.trace_emitter_blocks(
+                1.0, seed=1, position_m=(0, 0, 0), intensity=([0, 90], [1, 1]), frame="sky"
+            )
+        )

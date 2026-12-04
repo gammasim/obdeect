@@ -1,8 +1,12 @@
 #pragma once
 
-// Pixel geometry in the x/y projection of the C frame: point-in-pixel tests and an immutable grid
-// index over the pixels of a validated camera model. Units: m for positions and sizes, rad for
-// rotations. The pixel shapes are defined in model.hpp (PixelShape, pixel_size, pixel_rotation).
+// Pixel geometry of the C frame: point-in-pixel tests and an immutable grid index over the pixels
+// of a validated camera model. A pixel is a flat sensitive surface through its centre (x, y, z)
+// with unit normal (nx, ny, nz). A photon starts at (x, y, z), a point of the camera frame (z = 0
+// on the camera plane, or its hit height on a curved focal surface), and is followed along its
+// direction to the sensitive surface of the pixel it reaches. Units: m for positions and sizes, rad
+// for rotations. The pixel shapes are defined in model.hpp (PixelShape, pixel_size,
+// pixel_rotation).
 
 #include "obdeect/camera/model.hpp"
 
@@ -95,22 +99,49 @@ namespace detail {
                                 std::cos(m.pixel_rotation), std::sin(m.pixel_rotation), x, y);
 }
 
-// Immutable spatial index over the pixels of a validated camera model. Built once; find() does not
-// allocate. The index copies the pixel positions and the shape parameters, so it does not keep
-// a reference to the model.
+// Pixel reached by a photon: index (-1 for none) and the path length (m) from the photon's start
+// point to the pixel's sensitive surface along the photon direction.
+struct PixelLanding {
+  std::int32_t pixel{-1};
+  double path{};
+};
+
+// Immutable spatial index over the pixels of a validated camera model. Built once; find(),
+// nearest() and locate() do not allocate. The index copies the pixel geometry and the shape
+// parameters, so it does not keep a reference to the model.
 //
 // Grid: the bounding box of the pixel centres, expanded by the pixel circumradius, is divided into
 // square cells of at least twice the circumradius (and at most 1024 cells per axis). Each cell
 // lists, in ascending order, the pixels whose bounding box overlaps the cell (CSR layout).
 class PixelIndex {
 public:
+  // Bound on the pixel changes of one locate() (a photon crossing module planes of different
+  // height). A photon that has not settled within this many steps is in no pixel.
+  static constexpr int max_locate_steps = 16;
+
   // Validates `m` (throws std::invalid_argument) and builds the index.
   explicit PixelIndex(const CameraModel &m);
 
-  // Lowest index of a pixel containing (x, y), or -1 in a gap, outside the grid or for non-finite
-  // input. Pixels::enabled is ignored. Gives the same result as a brute-force loop over
-  // pixel_contains in ascending index order.
+  // Lowest index of a pixel whose footprint in the x/y projection contains (x, y), or -1 in a gap,
+  // outside the grid or for non-finite input. Pixels::enabled is ignored. Gives the same result as
+  // a brute-force loop over the x/y footprints in ascending index order.
   [[nodiscard]] std::int32_t find(double x, double y) const;
+
+  // Index of the pixel whose centre is nearest to (x, y) (lowest index on ties), or -1 for
+  // non-finite input or an empty camera. Inside the grid this is the exact nearest centre. A point
+  // outside the grid is clamped onto it first, so the result is the nearest centre to the clamped
+  // point (the search start of locate()), not the exact nearest centre.
+  [[nodiscard]] std::int32_t nearest(double x, double y) const;
+
+  // Pixel reached by the photon at (x, y, z) with direction (cx, cy, cz), cz > 0 (any length). The
+  // pixel planes are followed from the nearest pixel: the photon is intersected with the plane of
+  // the current pixel; if the crossing lies inside that pixel's shape (in the plane) the photon is
+  // detected there, otherwise the crossing is looked up again and the search repeats until it
+  // settles or max_locate_steps is reached. Pixel rotation and shape apply in the pixel plane. For
+  // flat pixels (normal along z, centre on z = 0) and a photon on z = 0 the crossing is (x, y)
+  // itself, so this is the x/y lookup of find() with path 0.
+  [[nodiscard]] PixelLanding locate(double x, double y, double z, double cx, double cy,
+                                    double cz) const;
 
   // Number of indexed pixels.
   [[nodiscard]] std::size_t size() const { return x_.size(); }
@@ -128,6 +159,10 @@ private:
   std::size_t ny_{};
   std::vector<double> x_;
   std::vector<double> y_;
+  std::vector<double> z_;
+  std::vector<double> normal_x_;
+  std::vector<double> normal_y_;
+  std::vector<double> normal_z_;
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
@@ -142,6 +177,10 @@ inline PixelIndex::PixelIndex(const CameraModel &m)
   }
   x_ = m.pixels.x;
   y_ = m.pixels.y;
+  z_ = m.pixels.z;
+  normal_x_ = m.pixels.nx;
+  normal_y_ = m.pixels.ny;
+  normal_z_ = m.pixels.nz;
 
   // The padding (1e-9 m) is far above rounding and far below any pixel, so the cell ranges of a
   // pixel always cover every point the pixel contains.
@@ -215,6 +254,111 @@ inline std::int32_t PixelIndex::find(double x, double y) const {
     }
   }
   return -1;
+}
+
+inline std::int32_t PixelIndex::nearest(double x, double y) const {
+  if (!std::isfinite(x) || !std::isfinite(y) || x_.empty()) {
+    return -1;
+  }
+  const double x_end = origin_x_ + static_cast<double>(nx_) * cell_;
+  const double y_end = origin_y_ + static_cast<double>(ny_) * cell_;
+  const double xc = std::clamp(x, origin_x_, x_end);
+  const double yc = std::clamp(y, origin_y_, y_end);
+  const auto ix0 = static_cast<std::ptrdiff_t>(std::min(
+      static_cast<double>(nx_ - 1), std::max(0.0, detail::cell_coord(xc, origin_x_, cell_))));
+  const auto iy0 = static_cast<std::ptrdiff_t>(std::min(
+      static_cast<double>(ny_ - 1), std::max(0.0, detail::cell_coord(yc, origin_y_, cell_))));
+  const auto nxl = static_cast<std::ptrdiff_t>(nx_);
+  const auto nyl = static_cast<std::ptrdiff_t>(ny_);
+
+  std::int32_t best = -1;
+  double best_d2 = std::numeric_limits<double>::infinity();
+  const std::ptrdiff_t rmax = std::max(nxl, nyl);
+  // Ring r holds the cells at Chebyshev distance r from the cell of (xc, yc). A pixel listed in a
+  // cell of ring r + 1 or further has its centre at least r * cell - radius from the point, so the
+  // search stops once the best centre is closer than that.
+  for (std::ptrdiff_t r = 0; r <= rmax; ++r) {
+    for (std::ptrdiff_t iy = iy0 - r; iy <= iy0 + r; ++iy) {
+      if (iy < 0 || iy >= nyl) {
+        continue;
+      }
+      const bool full_row = (iy == iy0 - r || iy == iy0 + r);
+      for (std::ptrdiff_t ix = ix0 - r; ix <= ix0 + r; ++ix) {
+        if (ix < 0 || ix >= nxl || (!full_row && ix != ix0 - r && ix != ix0 + r)) {
+          continue;
+        }
+        const auto k = static_cast<std::size_t>(iy) * nx_ + static_cast<std::size_t>(ix);
+        for (std::size_t j = offsets_[k]; j < offsets_[k + 1]; ++j) {
+          const std::uint32_t p = indices_[j];
+          const double dx = x_[p] - xc;
+          const double dy = y_[p] - yc;
+          const double d2 = dx * dx + dy * dy;
+          if (d2 < best_d2 || (d2 == best_d2 && static_cast<std::int32_t>(p) < best)) {
+            best_d2 = d2;
+            best = static_cast<std::int32_t>(p);
+          }
+        }
+      }
+    }
+    if (best >= 0 && std::sqrt(best_d2) <= static_cast<double>(r) * cell_ - radius_) {
+      break;
+    }
+  }
+  return best;
+}
+
+inline PixelLanding PixelIndex::locate(double x, double y, double z, double cx, double cy,
+                                       double cz) const {
+  const double length = std::sqrt(cx * cx + cy * cy + cz * cz);
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(length) ||
+      !(length > 0.0)) {
+    return {};
+  }
+  const double ux = cx / length;
+  const double uy = cy / length;
+  const double uz = cz / length;
+  std::int32_t candidate = nearest(x, y);
+  for (int step = 0; step < max_locate_steps && candidate >= 0; ++step) {
+    const auto i = static_cast<std::size_t>(candidate);
+    const double nx = normal_x_[i];
+    const double ny = normal_y_[i];
+    const double nz = normal_z_[i];
+    const double facing = ux * nx + uy * ny + uz * nz;
+    if (facing == 0.0) {
+      return {};
+    }
+    // Crossing of the photon line (through (x, y, z)) with the plane of pixel i.
+    const double path = ((x_[i] - x) * nx + (y_[i] - y) * ny + (z_[i] - z) * nz) / facing;
+    const double lx = x + path * ux;
+    const double ly = y + path * uy;
+    const double lz = z + path * uz;
+    // Orthonormal in-plane axes: e_x = (x_hat - nx n) / |...|, e_y = n x e_x.
+    const double gx = 1.0 - nx * nx;
+    if (!(gx > 0.0)) {
+      return {};
+    }
+    const double norm_x = std::sqrt(gx);
+    const double ex0 = gx / norm_x;
+    const double ex1 = -nx * ny / norm_x;
+    const double ex2 = -nx * nz / norm_x;
+    const double ey0 = ny * ex2 - nz * ex1;
+    const double ey1 = nz * ex0 - nx * ex2;
+    const double ey2 = nx * ex1 - ny * ex0;
+    const double dx = lx - x_[i];
+    const double dy = ly - y_[i];
+    const double dz = lz - z_[i];
+    const double u = dx * ex0 + dy * ex1 + dz * ex2;
+    const double v = dx * ey0 + dy * ey1 + dz * ey2;
+    if (detail::contains_frame(shape_, size_, 0.0, 0.0, cos_, sin_, u, v)) {
+      return {candidate, path};
+    }
+    const std::int32_t next = nearest(lx, ly);
+    if (next == candidate) {
+      return {};
+    }
+    candidate = next;
+  }
+  return {};
 }
 
 } // namespace obdeect::camera

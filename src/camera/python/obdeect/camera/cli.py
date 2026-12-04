@@ -994,14 +994,15 @@ def _core_at_reuse(record, key, reuse, event) -> float:
 def _mc_truth(event, event_results, events) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
-    None without an event record of the stream that has the EVTH values (see _EVENT_KEYS). The
+    None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
+    missing or None value counts as absent, as in _write_mc_run_header. The
     shower takes the record's values, its core at the array index of the reuse of the array event.
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
     without the night-sky background, as sim_telarray's MC truth (sim_conv2hess.c: num_pe =
     photons_detected). Its photons are the photons reaching the camera, and its photons_atm_qe the
     photons after the quantum efficiency (sum of w * QE(wavelength))."""
     record = events.get(event)
-    if record is None or any(key not in record for key in _EVENT_KEYS):
+    if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
         return None
     reuse = event_results[0].reuse if event_results else 0
     primary = _hessio_primary(int(record["primary_id"]))

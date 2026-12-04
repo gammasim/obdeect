@@ -3,5 +3,5 @@
 Keep in sync with ``src/shower/cpp/bindings/``.
 """
 
-def write_run(run: object, path: str) -> dict:
-    """Write a simulated shower run to a photon-stream file; returns the summary."""
+def write_run(config: dict, path: str) -> None:
+    """Write a simulated shower run to a photon-stream file ('-' = stdout)."""

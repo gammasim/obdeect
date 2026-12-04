@@ -5,7 +5,6 @@ bindings' docstrings, so ``ty`` checks Python call sites against the native cont
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -129,22 +128,22 @@ def satellite_scatter(
     cx: npt.NDArray[np.float32],
     cy: npt.NDArray[np.float32],
     cz: npt.NDArray[np.float32],
-    t: npt.NDArray[np.float32],
-    w: npt.NDArray[np.float32],
+    time: npt.NDArray[np.float32],
+    weight: npt.NDArray[np.float32],
     wavelength: npt.NDArray[np.float32],
     table: ScatteringTable,
-    laser_position_m: Any,
-    polarization: Any,
-    telescope_position_m: Any,
-    basis: Any,
-    telescope_radius_m: float,
-    earth_radius_m: float,
+    origin: Sequence[float],
+    polarization: Sequence[float] | None,
+    centre: Sequence[float],
+    local_axes: Sequence[Sequence[float]],
+    receiver_radius: float,
+    earth_radius: float,
     seed: int,
     event: int,
     telescope: int,
-    first_index: int,
+    first: int,
     points: int,
-    air_profile: AtmosphereProfile | None = None,
+    air_profile: AtmosphereProfile | None,
 ) -> dict:
     """Scatter laser photons towards a telescope receiver."""
 

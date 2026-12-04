@@ -20,8 +20,9 @@ import numpy as np
 from obdeect.camera import _core
 from obdeect.camera import model as camera_model
 
-PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
-REQUIRED_PHOTON_COLUMNS = PHOTON_COLUMNS
+REQUIRED_PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
+# Optional: hit height on a curved focal surface (0 on the camera plane when absent).
+PHOTON_COLUMNS = (*REQUIRED_PHOTON_COLUMNS, "z")
 MAX_CHUNK_ROWS = 65536
 MAX_REUSE = 4095
 

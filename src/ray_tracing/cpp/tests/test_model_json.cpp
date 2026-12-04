@@ -123,8 +123,13 @@ Traced trace_bunches_of(const OpticalModel &model, const BunchBlock &in, const B
     wavelength.resize(rows);
     bunch.resize(rows);
     sub.resize(rows);
-    return BunchResult{out.position.data(), direction.data(), time.data(), weight.data(),
-                       wavelength.data(),   bunch.data(),     sub.data()};
+    return BunchResult{.position_m = out.position.data(),
+                       .direction = direction.data(),
+                       .time_ns = time.data(),
+                       .weight = weight.data(),
+                       .wavelength_nm = wavelength.data(),
+                       .bunch_index = bunch.data(),
+                       .sub_photon = sub.data()};
   };
   out.rows = trace_bunches(model, in, frame, BunchOptions{}, 7, pool, allocate);
   return out;
@@ -152,8 +157,16 @@ void axes_offset_is_applied_by_the_tracer() {
     y[i] = static_cast<float>(-0.4 + 0.8 * static_cast<double>((37 * i) % n) / n);
     ids[i] = i;
   }
-  const BunchBlock in{x.data(),    y.data(),    zero.data(),       zero.data(), time.data(),
-                      zero.data(), size.data(), wavelength.data(), ids.data(),  n};
+  const BunchBlock in{.x = x.data(),
+                      .y = y.data(),
+                      .cx = zero.data(),
+                      .cy = zero.data(),
+                      .time_ns = time.data(),
+                      .zem = zero.data(),
+                      .size = size.data(),
+                      .wavelength_nm = wavelength.data(),
+                      .bunch_id = ids.data(),
+                      .n = n};
   BunchFrame origin;
   origin.plane_z = 30.0;
   BunchFrame explicit_offset = origin;

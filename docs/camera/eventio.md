@@ -308,7 +308,9 @@ rejected or counted, trailing bytes rejected. The test runs the real camera path
 Python `src/camera/python/tests/test_eventio_output.py` writes a file with `EventioWriter` from
 known inputs and reads it with `eventio.read`; `test_cli.py` checks that `obdeect camera run
 --eventio` output equals the npz samples and the model's pixel positions. Both need no external
-tool.
+tool. `test_eventio_independent.py` checks the MC photo-electron sums against numpy values computed
+from the stream, the QE table and the filter cover of the model, read with pyeventio (required, not
+skipped).
 
 Optional cross-check: `test_pyeventio_cross_check` reads the same file with pyeventio's
 `SimTelFile`. pyeventio is an external reference, not a dependency: the test is skipped when it is

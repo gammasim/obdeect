@@ -332,8 +332,11 @@ void test_round_trip() {
   const PhotonChunk original = chunk;
   const DropCounts lost = obdeect::propagation::sky_to_ground(chunk, plane);
   CHECK(lost.total() == 0);
-  const GroundPlane ground{plane.telescope_x_m, plane.telescope_y_m, plane.telescope_z_m, kObs,
-                           &profile};
+  const GroundPlane ground{.telescope_x_m = plane.telescope_x_m,
+                           .telescope_y_m = plane.telescope_y_m,
+                           .telescope_z_m = plane.telescope_z_m,
+                           .observation_m = kObs,
+                           .profile = &profile};
   std::uint64_t dropped = 0;
   const auto pieces = obdeect::propagation::ground_to_sky(chunk, ground, dropped);
   CHECK(dropped == 0);

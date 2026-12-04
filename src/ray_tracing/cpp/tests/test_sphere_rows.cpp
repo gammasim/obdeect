@@ -83,9 +83,13 @@ Output run(const OpticalModel &model, const Columns &in, const BunchFrame &frame
     out.wavelength.resize(rows);
     out.index.resize(rows);
     out.sub.resize(rows);
-    return BunchResult{out.position.data(), out.direction.data(),  out.time.data(),
-                       out.weight.data(),   out.wavelength.data(), out.index.data(),
-                       out.sub.data()};
+    return BunchResult{.position_m = out.position.data(),
+                       .direction = out.direction.data(),
+                       .time_ns = out.time.data(),
+                       .weight = out.weight.data(),
+                       .wavelength_nm = out.wavelength.data(),
+                       .bunch_index = out.index.data(),
+                       .sub_photon = out.sub.data()};
   };
   const std::size_t written =
       trace_bunches(model, in.block(with_z), frame, options, seed, pool, allocate);
@@ -337,12 +341,31 @@ void sphere_row_path_is_carried() {
   const float zem = 0.0F, size = 1.0F, nm = 400.0F;
   const double path_in = 5.0;
   const std::uint64_t id = 0;
-  BunchBlock in{&x, &y, &cx, &cy, &t, &zem, &size, &nm, &id, 1, &cz, &z, &path_in};
+  BunchBlock in{.x = &x,
+                .y = &y,
+                .cx = &cx,
+                .cy = &cy,
+                .time_ns = &t,
+                .zem = &zem,
+                .size = &size,
+                .wavelength_nm = &nm,
+                .bunch_id = &id,
+                .n = 1,
+                .cz = &cz,
+                .z = &z,
+                .path_m = &path_in};
   ThreadPool pool(1);
   double position[3], direction[3], time_ns = 0.0, weight = 0.0, wavelength = 0.0, path = 0.0;
   std::uint64_t index = 0;
   std::uint32_t sub = 0;
-  BunchResult out{position, direction, &time_ns, &weight, &wavelength, &index, &sub, &path};
+  BunchResult out{.position_m = position,
+                  .direction = direction,
+                  .time_ns = &time_ns,
+                  .weight = &weight,
+                  .wavelength_nm = &wavelength,
+                  .bunch_index = &index,
+                  .sub_photon = &sub,
+                  .path_m = &path};
   const std::size_t written = trace_bunches(model, in, identity_frame(0.0), BunchOptions{},
                                             {1, 1, 1}, pool, [&](std::size_t) { return out; });
   CHECK(written == 1);

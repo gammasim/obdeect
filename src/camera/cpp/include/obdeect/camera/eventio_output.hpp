@@ -11,7 +11,8 @@
 // event header 2011 (v4), ADC sums 2012 (v3) and ADC samples 2013 (v3, all gains, not
 // zero-suppressed), and a tracking position 2100 + telescope id (v0). The framing is the stream
 // component's EventIO code (obdeect/stream/eventio.hpp); only the payloads are encoded here.
-// The MC run header 2001 is not written (SimTelFile does not require it).
+// The MC run header 2001 (per file, when the shower energies are known) and the MC truth blocks
+// (shower, MC event and photo-electron sum, see below) are written per array event.
 //
 // Everything is little-endian and a pure function of its inputs (no clock, no random numbers).
 // Units in the file (hessio io_hess.h, field comments): positions m, telescope positions in the
@@ -841,8 +842,9 @@ inline void write_telescope_description(std::ostream &out, std::uint32_t telesco
 
 // MC truth of an event (hessio layout, read by eventio's SimTelFile): the shower (2020, v1) and
 // the photo-electron sum (2026, v2). A file's event starts with its shower; an array event without
-// a shower is read as a calibration event. Energies are in GeV, angles in rad and heights in cm
-// (hessio). Depth, maximum and profile fields are zero: the photon stream does not carry them.
+// a shower is read as a calibration event. Energies are in TeV (the stream carries GeV; the block
+// is converted), angles in rad and heights in cm (hessio). Depth, maximum and profile fields are
+// zero: the photon stream does not carry them.
 inline constexpr std::uint32_t mc_shower_type = 2020;
 inline constexpr std::uint32_t mc_shower_version = 1;
 inline constexpr std::uint32_t mc_pe_sum_type = 2026;

@@ -52,7 +52,10 @@ Variations all_active() {
   v.discriminator_time_over_threshold_sigma = 0.1;
   v.transit_time_sigma = 0.2;
   v.pedestal_event_sigma = {1.0, 1.0};
-  v.voltage = VoltageRelation{20.0, 9.7, 0.27, 4.0};
+  v.voltage = VoltageRelation{.transit_time = 20.0,
+                              .transit_time_first_dynode = 9.7,
+                              .first_dynode_fraction = 0.27,
+                              .gain_index = 4.0};
   return v;
 }
 
@@ -283,7 +286,8 @@ int main() {
     // run-level Philox draws of parameters 6 (error) and 7 (compensation error) of the pixel.
     {
       const std::size_t n = 2000;
-      const realize_detail::Draws d(EventKey{seed, 13, 2, 0});
+      const realize_detail::Draws d(
+          EventKey{.seed = seed, .event = 13, .telescope = 2, .reuse = 0});
       CameraModel nominal = grid_camera(n);
       nominal.variations = Variations{};
       nominal.variations.transit_time_error = 0.5;
@@ -326,7 +330,8 @@ int main() {
     // output_amplitude x percent / 100 for majority triggers only.
     {
       const std::size_t n = 2000;
-      const realize_detail::Draws d(EventKey{seed, 14, 1, 0});
+      const realize_detail::Draws d(
+          EventKey{.seed = seed, .event = 14, .telescope = 1, .reuse = 0});
       CameraModel nominal = grid_camera(n);
       nominal.trigger.kind = TriggerKind::majority;
       nominal.trigger.output_amplitude = 42.0;
@@ -362,7 +367,11 @@ int main() {
       m.pixels.nsb_rate = {0.5, 0.1, 0.1, 0.1};
       m.pixels.gain_scale = {1.0, 1.0, 6.0, 1.0};
       m.pixels.enabled = {1, 1, 1, 0};
-      m.electronics.pixel_current = PixelCurrentLimit{true, 0.8, 1.0e4, 1.0, 1.609e-19};
+      m.electronics.pixel_current = PixelCurrentLimit{.active = true,
+                                                      .limit_ua = 0.8,
+                                                      .pm_gain = 1.0e4,
+                                                      .spe_norm = 1.0,
+                                                      .elementary_charge_c = 1.609e-19};
       const CameraModel r = realize_run(m, seed, 15, 0);
       // Pixel 0: 0.8045 uA >= 0.8 (off). Pixel 1: 0.161 uA. Pixel 2: 0.9654 uA >= 0.8 (off).
       // Pixel 3 is off.
@@ -430,7 +439,11 @@ int main() {
     CHECK(throws_with(
         [] {
           CameraModel m = grid_camera(4);
-          m.electronics.pixel_current = PixelCurrentLimit{true, 0.0, 1.0e4, 1.0, 1.609e-19};
+          m.electronics.pixel_current = PixelCurrentLimit{.active = true,
+                                                          .limit_ua = 0.0,
+                                                          .pm_gain = 1.0e4,
+                                                          .spe_norm = 1.0,
+                                                          .elementary_charge_c = 1.609e-19};
           m.validate();
         },
         "pixel_current"));
@@ -494,14 +507,18 @@ int main() {
       m.electronics.gains[0].max_signal = 65535.0;
       const SpeSampler spe(m.spe.amplitude_pdf);
       PixelPulses pulses;
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, true, 0.0, pulses);
+      build_pulses(m, spe, nullptr, nullptr, 0,
+                   EventKey{.seed = seed, .event = 1, .telescope = 0, .reuse = 0}, true, 0.0,
+                   pulses);
       CHECK(pulses.nsb_included);
 
       std::vector<std::uint16_t> dc;
       std::vector<std::uint16_t> ac;
-      digitize_samples(m, pulses, 0, 0, m.electronics.n_samples, EventKey{seed, 1, 0, 0}, dc);
+      digitize_samples(m, pulses, 0, 0, m.electronics.n_samples,
+                       EventKey{.seed = seed, .event = 1, .telescope = 0, .reuse = 0}, dc);
       m.electronics.fadc_ac_coupled = true;
-      digitize_samples(m, pulses, 0, 0, m.electronics.n_samples, EventKey{seed, 1, 0, 0}, ac);
+      digitize_samples(m, pulses, 0, 0, m.electronics.n_samples,
+                       EventKey{.seed = seed, .event = 1, .telescope = 0, .reuse = 0}, ac);
       double diff = 0.0;
       for (std::size_t i = 0; i < dc.size(); ++i) {
         diff += static_cast<double>(dc[i]) - static_cast<double>(ac[i]);
@@ -511,9 +528,12 @@ int main() {
 
       // Without NSB in the pulses there is nothing to subtract.
       PixelPulses none;
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 1, 0, 0}, false, 0.0, none);
+      build_pulses(m, spe, nullptr, nullptr, 0,
+                   EventKey{.seed = seed, .event = 1, .telescope = 0, .reuse = 0}, false, 0.0,
+                   none);
       std::vector<std::uint16_t> ac_none;
-      digitize_samples(m, none, 0, 0, m.electronics.n_samples, EventKey{seed, 1, 0, 0}, ac_none);
+      digitize_samples(m, none, 0, 0, m.electronics.n_samples,
+                       EventKey{.seed = seed, .event = 1, .telescope = 0, .reuse = 0}, ac_none);
       for (const std::uint16_t v : ac_none) {
         CHECK(v == 400);
       }
@@ -531,10 +551,14 @@ int main() {
       const std::uint32_t pix[] = {0, 0, 0, 1};
       const double tm[] = {5.0, 6.0, 7.0, 5.0};
       PixelPulses nominal_pulses;
-      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, 0.0, nominal_pulses);
+      build_pulses(m, spe, pix, tm, 4,
+                   EventKey{.seed = seed, .event = 3, .telescope = 1, .reuse = 0}, false, 0.0,
+                   nominal_pulses);
       m.variations.transit_time_sigma = 0.5;
       PixelPulses shifted;
-      build_pulses(m, spe, pix, tm, 4, EventKey{seed, 3, 1, 0}, false, 0.0, shifted);
+      build_pulses(m, spe, pix, tm, 4,
+                   EventKey{.seed = seed, .event = 3, .telescope = 1, .reuse = 0}, false, 0.0,
+                   shifted);
       const double d0 = shifted.time[0] - nominal_pulses.time[0];
       CHECK(std::abs(d0) > 0.0);
       CHECK_NEAR(shifted.time[1] - nominal_pulses.time[1], d0, 1e-12);
@@ -554,9 +578,12 @@ int main() {
       m.variations.pedestal_event_sigma = {30.0, 30.0};
       PixelPulses none;
       const SpeSampler spe(m.spe.amplitude_pdf);
-      build_pulses(m, spe, nullptr, nullptr, 0, EventKey{seed, 2, 0, 0}, false, 0.0, none);
+      build_pulses(m, spe, nullptr, nullptr, 0,
+                   EventKey{.seed = seed, .event = 2, .telescope = 0, .reuse = 0}, false, 0.0,
+                   none);
       std::vector<std::uint16_t> s;
-      digitize_samples(m, none, 0, 0, m.electronics.n_samples, EventKey{seed, 2, 0, 0}, s);
+      digitize_samples(m, none, 0, 0, m.electronics.n_samples,
+                       EventKey{.seed = seed, .event = 2, .telescope = 0, .reuse = 0}, s);
       const std::uint16_t first = s[0];
       CHECK(first != 400);
       for (const std::uint16_t v : s) {

@@ -110,6 +110,20 @@ class Emitter:
 def ground_to_telescope_rotation(zenith_deg: float, azimuth_deg: float) -> Any:
     """Rotation matrix from the ground to the telescope frame."""
 
+def camera_frame(
+    position_m: FloatArray,
+    direction: FloatArray,
+    *,
+    dual: bool,
+    vertex_z_m: float = 0.0,
+) -> tuple[FloatArray, FloatArray]:
+    """Camera frame (C) of telescope-frame photons, rows of (n, 3) arrays.
+
+    A dual mirror is rotated by 180 deg about x (y, cy and cz change sign); a single mirror is
+    unchanged. z is measured from vertex_z_m; the camera plane is z = 0. Returns
+    (position, direction).
+    """
+
 def input_planes(model: str, zenith_deg: float, azimuth_deg: float) -> tuple[float, float]:
     """Input planes of a model at a pointing."""
 

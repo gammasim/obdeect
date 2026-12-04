@@ -164,7 +164,7 @@ def test_run_writes_npz(tmp_path, model, model_file):
         camera = simulate.compile_camera(model)
         photons = {
             name: np.concatenate([_columns(2)[name], _columns(1)[name]])
-            for name in simulate.PHOTON_COLUMNS
+            for name in simulate.REQUIRED_PHOTON_COLUMNS
         }
         expected = simulate.simulate_telescope(
             camera, photons, seed=9, event=1, telescope=1, first_index=0
@@ -348,7 +348,8 @@ def _write_array_stream(path, with_evth=False):
     """Two events with positions (x_m, y_m, z_m). The telescopes point at 20 deg zenith and 1.0 rad
     azimuth (run keys); the shower direction of the events (CORSIKA: 0.5 rad) differs on purpose.
     Event 1: telescope 1 triggers, telescope 2 sees light in a gap.
-    Event 2: telescope 2 triggers. ``with_evth`` adds the shower values (EVTH) to the events."""
+    Event 2: telescope 2 triggers. ``with_evth`` adds the shower values (EVTH) to the events.
+    Returns the photon columns written per (event number, telescope id)."""
     zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
     if with_evth:
         zenith = {**zenith, **_EVTH}
@@ -357,19 +358,22 @@ def _write_array_stream(path, with_evth=False):
         "telescope_pointing_zenith_rad": math.radians(20.0),
         "telescope_pointing_azimuth_rad": 1.0,
     }
+    written = {}
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", run)
         writer.write("event", {"event_number": 1, **zenith})
         writer.write(
             "telescope", {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0}
         )
-        writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+        written[(1, 1)] = _columns(4, w=2000.0)
+        writer.write_photons(1, "camera", 0, written[(1, 1)])
         writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
         writer.write(
             "telescope",
             {"telescope_id": 2, "frame": "camera", "x_m": 100.0, "y_m": 0.0, "z_m": 0.0},
         )
-        writer.write_photons(2, "camera", 0, _columns(1, x=5.0, w=100.0))
+        written[(1, 2)] = _columns(1, x=5.0, w=100.0)
+        writer.write_photons(2, "camera", 0, written[(1, 2)])
         writer.write("telescope_end", {"telescope_id": 2, "photons": 100.0})
         writer.write("event_end", {})
         writer.write("event", {"event_number": 2, **zenith})
@@ -377,10 +381,29 @@ def _write_array_stream(path, with_evth=False):
             "telescope",
             {"telescope_id": 2, "frame": "camera", "x_m": 100.0, "y_m": 0.0, "z_m": 0.0},
         )
-        writer.write_photons(2, "camera", 0, _columns(2, w=2000.0))
+        written[(2, 2)] = _columns(2, w=2000.0)
+        writer.write_photons(2, "camera", 0, written[(2, 2)])
         writer.write("telescope_end", {"telescope_id": 2, "photons": 4000.0})
         writer.write("event_end", {})
         writer.write("run_end", {})
+    return written
+
+
+def _qe_table(model, wavelength):
+    """photons_atm_qe weight (numpy): the quantum efficiency of the model table (linear between
+    the nodes, zero outside) times the angle-independent filter cover (the maximum over the
+    incidence angle of the filter table, linear in wavelength; 1 without a filter)."""
+    table = model["detection"]["quantum_efficiency"]
+    x = np.asarray(table["x"], float)
+    y = np.asarray(table["y"], float)
+    inside = (wavelength >= x[0]) & (wavelength <= x[-1])
+    qe = np.where(inside, np.interp(wavelength, x, y), 0.0)
+    camera_filter = model["detection"].get("filter")
+    if camera_filter is None:
+        return qe
+    v = np.asarray(camera_filter["v"], float)
+    values = np.asarray(camera_filter["values"], float).reshape(len(camera_filter["u"]), v.size)
+    return qe * np.interp(wavelength, v, values.max(axis=0))
 
 
 def test_run_nsb_scale_and_zenith(tmp_path, model, capsys):
@@ -1367,11 +1390,20 @@ def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, c
     assert "1 skipped" in capsys.readouterr().out
 
 
-def test_run_eventio_writes_mc_truth_from_event_records(tmp_path, model_file):
+@pytest.mark.parametrize("with_filter", [False, True])
+def test_run_eventio_writes_mc_truth_from_event_records(
+    tmp_path, model, camera_filter, with_filter
+):
     """Events with shower values get MC truth: a data event whose photo-electron sums are the
-    primary photo-electrons of the npz, per telescope (no night-sky background)."""
+    primary photo-electrons of the npz, per telescope (no night-sky background). With a 2-D camera
+    filter, photons_atm_qe applies its cover."""
+    if with_filter:
+        model = copy.deepcopy(model)
+        model["detection"]["filter"] = camera_filter
+    model_file = tmp_path / "camera.json"
+    model_file.write_text(json.dumps(model), encoding="utf-8")
     stream = tmp_path / "array.pst"
-    _write_array_stream(stream, with_evth=True)
+    written = _write_array_stream(stream, with_evth=True)
     output = tmp_path / "out.npz"
     simtel = tmp_path / "out.simtel"
     assert (
@@ -1399,8 +1431,15 @@ def test_run_eventio_writes_mc_truth_from_event_records(tmp_path, model_file):
             # a telescope without a read-out event has no primary photo-electrons
             expected = primary.get((event_id, telescope), 0)
             assert mc["pe_sum"]["num_pe"][index] == expected
-            # photons after the quantum efficiency are at least the photo-electrons
-            assert mc["pe_sum"]["photons_atm_qe"][index] >= expected
+            # sum(w * QE(wavelength)) over the photons the stream gives the telescope
+            columns = written.get((event_id, telescope))
+            expected_qe = 0.0
+            if columns is not None:
+                qe = _qe_table(model, columns["wavelength"].astype(float))
+                expected_qe = np.sum(columns["w"].astype(float) * qe)
+            assert mc["pe_sum"]["photons_atm_qe"][index] == pytest.approx(
+                float(expected_qe), rel=1e-6, abs=1e-6
+            )
     pytest.importorskip("eventio")
     from eventio import SimTelFile
 

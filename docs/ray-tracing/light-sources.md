@@ -66,6 +66,13 @@ The candidate count is Poisson distributed and weights lie in [0, 1]. Keeping ea
 candidate with the probability of its weight gives the photons crossing the target disk;
 the sum of weights estimates their mean number.
 
+`trace_emitter_blocks` (and `trace_emitter`) return the telescope frame by default. With
+`frame="camera"` they return the camera frame of [](../stream/format.md#camera-frame-convention),
+as trace-stream writes it: each photon is moved along its path to the camera plane
+`z = focal_surface_z_m` (flight time added), and a dual mirror is rotated by 180 deg about x.
+The position z is then 0. The rotation is `camera_frame` (`_core`), the function trace-stream
+uses, so both give the same camera-frame photons.
+
 ## Photons from below
 
 Photons may move up as well as down. `towards_source` may have any nonzero z component: a

@@ -101,7 +101,15 @@ Row direction_row(double cos_n, bool upward, double x, double y, double z, doubl
                   double lambda) {
   const double cx = static_cast<float>(std::sqrt(1.0 - cos_n * cos_n));
   const double cz = std::sqrt(std::max(0.0, 1.0 - cx * cx));
-  Row row{x, y, z, cx, 0.0, upward ? cz : -cz, 0.0, path, lambda};
+  Row row{.x = x,
+          .y = y,
+          .z = z,
+          .cx = cx,
+          .cy = 0.0,
+          .cz = upward ? cz : -cz,
+          .zem = 0.0,
+          .path = path,
+          .lambda = lambda};
   return row;
 }
 
@@ -358,7 +366,8 @@ void test_sphere_rows_match_plane_rows(const TransmissionTable &table) {
       plane[Column::zem][r] = static_cast<float>(curved_rows[r].zem);
       plane[Column::wavelength][r] = static_cast<float>(curved_rows[r].lambda);
     }
-    const CurvedPath path{kR, h_t, 0.0, 0.0, 1.0};
+    const CurvedPath path{
+        .earth_radius_m = kR, .telescope_altitude_m = h_t, .nx = 0.0, .ny = 0.0, .nz = 1.0};
     std::vector<double> p_plane(curved_rows.size(), 0.0), p_sphere(curved_rows.size(), 0.0);
     obdeect::propagation::atmospheric_acceptance_curved<double>(plane, table, depths, path,
                                                                 p_plane);
@@ -379,8 +388,15 @@ void test_sphere_rows_match_plane_rows(const TransmissionTable &table) {
 // rule along the chord from E = Q - L d (d normalised in double), with the altitudes from the
 // vector norms (no chord.hpp code).
 void test_sphere_row_chord_normalised(const TransmissionTable &table) {
-  const Row row{-8.1801405, 9.4517355, 0.0,        0.654408336, -0.756141305,
-                0.0,        2031.0896, 3714.27661, 401.269989};
+  const Row row{.x = -8.1801405,
+                .y = 9.4517355,
+                .z = 0.0,
+                .cx = 0.654408336,
+                .cy = -0.756141305,
+                .cz = 0.0,
+                .zem = 2031.0896,
+                .path = 3714.27661,
+                .lambda = 401.269989};
   const PhotonChunk chunk = sphere_chunk({row});
   const double x = chunk[Column::x][0], y = chunk[Column::y][0], z = chunk[Column::z][0];
   const double cx = chunk[Column::cx][0], cy = chunk[Column::cy][0], cz = chunk[Column::cz][0];

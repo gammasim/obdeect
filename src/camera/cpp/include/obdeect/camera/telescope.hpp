@@ -38,6 +38,7 @@ class CompiledCamera {
 public:
   explicit CompiledCamera(CameraModel model)
       : model_(validated(std::move(model))), index_(model_),
+        filter_envelope_(camera_filter_envelope(model_)),
         spe_(model_.spe.amplitude_pdf, "spe.amplitude_pdf"),
         nsb_spe_(model_.spe.amplitude_pdf_nsb.x.empty()
                      ? spe_
@@ -62,6 +63,8 @@ public:
 
   [[nodiscard]] const CameraModel &model() const { return model_; }
   [[nodiscard]] const PixelIndex &index() const { return index_; }
+  // Angle-independent filter envelope of the model (empty without a filter), for qe_weight.
+  [[nodiscard]] const Curve &filter_envelope() const { return filter_envelope_; }
   [[nodiscard]] const SpeSampler &spe() const { return spe_; }
   [[nodiscard]] const SpeSampler &nsb_spe() const { return nsb_spe_; }
   [[nodiscard]] std::size_t trigger_steps() const { return n_trigger_steps_; }
@@ -85,6 +88,7 @@ private:
 
   CameraModel model_;
   PixelIndex index_;
+  Curve filter_envelope_;
   SpeSampler spe_;
   SpeSampler nsb_spe_;
   std::size_t n_trigger_steps_{};
@@ -203,8 +207,11 @@ inline void add_photons(const CompiledCamera &camera, const obdeect::stream::Pho
   }
   const PixelIndex &index = camera.index();
   detect(
-      camera.model(), [&index](double x, double y) { return index.find(x, y); }, chunk, key,
-      ws.photoelectrons, ws.counts);
+      camera.model(), camera.filter_envelope(),
+      [&index](double x, double y, double z, double cx, double cy, double cz) {
+        return index.locate(x, y, z, cx, cy, cz);
+      },
+      chunk, key, ws.photoelectrons, ws.counts);
 }
 
 // Signals, NSB and the local trigger of the photoelectrons added so far. Photoelectrons are put

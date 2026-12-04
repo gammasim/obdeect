@@ -63,7 +63,7 @@ void target_geometry_boundaries() {
            std::tuple{Vec3{3.0, -4.0, 5.0}, 2.0, 0.1}, std::tuple{Vec3{5.0, -4.0, 5.0}, 2.0, 0.0},
            std::tuple{Vec3{5.0, -4.0, 5.0}, 2.0, 0.2}, std::tuple{Vec3{6.0, -4.0, 5.0}, 2.0, 0.0},
            std::tuple{Vec3{6.0, -4.0, 5.0}, 2.0, 1.0}}) {
-    const TelescopeTarget target{centre, radius, 1};
+    const TelescopeTarget target{.centre_m = centre, .radius_m = radius, .telescope_id = 1};
     const Vec3 vector = target.centre_m - source;
     const double distance = obdeect::stream::norm(vector);
     const double half_angle = distance <= radius
@@ -144,7 +144,7 @@ int main() {
     }
 
     input.refraction_margin_rad = 0.02;
-    TelescopeTarget telescope{{0.0, 0.0, 0.0}, 12.0, 3};
+    TelescopeTarget telescope{.centre_m = {0.0, 0.0, 0.0}, .radius_m = 12.0, .telescope_id = 3};
     std::vector<CherenkovPhoton> targeted;
     sample_targeted(input, profile, telescope,
                     [&](const CherenkovPhoton &photon) { targeted.push_back(photon); });
@@ -155,7 +155,9 @@ int main() {
       CHECK_NEAR(obdeect::stream::norm(photon.direction), 1.0, 1e-12);
     }
     const PreparedTargetedShower prepared(input, profile);
-    for (const auto &target : {telescope, TelescopeTarget{{100.0, 0.0, 0.0}, 12.0, 4}}) {
+    for (const auto &target :
+         {telescope,
+          TelescopeTarget{.centre_m = {100.0, 0.0, 0.0}, .radius_m = 12.0, .telescope_id = 4}}) {
       std::vector<CherenkovPhoton> streamed, cached;
       sample_targeted(input, profile, target,
                       [&](const CherenkovPhoton &photon) { streamed.push_back(photon); });
@@ -185,8 +187,9 @@ int main() {
     input.depth_strata = 8;
     input.candidates_per_band_stratum = 1500;
     for (const double offset_m : {50.0, 100.0, 150.0}) {
-      TelescopeTarget target{
-          {offset_m, 0.0, 0.0}, 100.0, static_cast<std::uint32_t>(offset_m / 50.0)};
+      TelescopeTarget target{.centre_m = {offset_m, 0.0, 0.0},
+                             .radius_m = 100.0,
+                             .telescope_id = static_cast<std::uint32_t>(offset_m / 50.0)};
       WeightedSum forward_sum, targeted_sum, forward_late, targeted_late;
       const auto collect = [&](const CherenkovPhoton &photon, WeightedSum &all, WeightedSum &late) {
         const double distance = sphere_entry_distance(photon, target);

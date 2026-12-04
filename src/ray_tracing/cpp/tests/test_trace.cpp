@@ -58,11 +58,27 @@ Asphere prepared(Asphere a) {
 // focus to the vertex plane z = 0, where an asphere focal surface sits.
 OpticalModel folded_paraboloid() {
   OpticalModel m;
-  m.primary.asphere = prepared(Asphere{1, 0.0, 1.0, 6.0, 1.0, {0.0, 1.0 / 40.0}});
+  m.primary.asphere = prepared(Asphere{.id = 1,
+                                       .vertex_z = 0.0,
+                                       .inner_radius = 1.0,
+                                       .outer_radius = 6.0,
+                                       .scale = 1.0,
+                                       .coefficients = {0.0, 1.0 / 40.0}});
   Mirror secondary;
-  secondary.asphere = prepared(Asphere{2, 5.0, 0.0, 3.0, 1.0, {0.0}});
+  secondary.asphere = prepared(Asphere{.id = 2,
+                                       .vertex_z = 5.0,
+                                       .inner_radius = 0.0,
+                                       .outer_radius = 3.0,
+                                       .scale = 1.0,
+                                       .coefficients = {0.0}});
   m.secondary = secondary;
-  m.focal_surface = {3, 0.0, prepared(Asphere{3, 0.0, 0.0, 0.5, 1.0, {0.0}})};
+  m.focal_surface = {3, 0.0,
+                     prepared(Asphere{.id = 3,
+                                      .vertex_z = 0.0,
+                                      .inner_radius = 0.0,
+                                      .outer_radius = 0.5,
+                                      .scale = 1.0,
+                                      .coefficients = {0.0}})};
   return m;
 }
 
@@ -70,11 +86,27 @@ OpticalModel folded_paraboloid() {
 // (r <= 3 m) at z = 5 facing down, and a focal asphere far below (never reached).
 OpticalModel flat_dual() {
   OpticalModel m;
-  m.primary.asphere = prepared(Asphere{1, 0.0, 1.0, 6.0, 1.0, {0.0}});
+  m.primary.asphere = prepared(Asphere{.id = 1,
+                                       .vertex_z = 0.0,
+                                       .inner_radius = 1.0,
+                                       .outer_radius = 6.0,
+                                       .scale = 1.0,
+                                       .coefficients = {0.0}});
   Mirror secondary;
-  secondary.asphere = prepared(Asphere{2, 5.0, 0.0, 3.0, 1.0, {0.0}});
+  secondary.asphere = prepared(Asphere{.id = 2,
+                                       .vertex_z = 5.0,
+                                       .inner_radius = 0.0,
+                                       .outer_radius = 3.0,
+                                       .scale = 1.0,
+                                       .coefficients = {0.0}});
   m.secondary = secondary;
-  m.focal_surface = {3, 0.0, prepared(Asphere{3, -1000.0, 50.0, 60.0, 1.0, {0.0}})};
+  m.focal_surface = {3, 0.0,
+                     prepared(Asphere{.id = 3,
+                                      .vertex_z = -1000.0,
+                                      .inner_radius = 50.0,
+                                      .outer_radius = 60.0,
+                                      .scale = 1.0,
+                                      .coefficients = {0.0}})};
   return m;
 }
 
@@ -106,7 +138,13 @@ OpticalModel facing_flats(double height) {
                               Aperture::circle});
   secondary.grid = FacetGrid(secondary.facets);
   m.secondary = secondary;
-  m.focal_surface = {3, 0.0, Asphere{3, -1000.0, 50.0, 60.0, 1.0, {0.0}}};
+  m.focal_surface = {3, 0.0,
+                     Asphere{.id = 3,
+                             .vertex_z = -1000.0,
+                             .inner_radius = 50.0,
+                             .outer_radius = 60.0,
+                             .scale = 1.0,
+                             .coefficients = {0.0}}};
   return m;
 }
 
@@ -210,8 +248,13 @@ void obscurer_legs() {
 // the leg to the focal surface.
 void direct_photons() {
   auto m = single_facet(10.0, 0.5);
-  m.telescope_transmission = TelescopeTransmission{0.5, 0.0, 1.0, 2.0, 1.0};
-  m.primary.reflectivity = Response{300.0, 100.0, 3, {0.0}, {0.9, 0.8, 0.7}};
+  m.telescope_transmission = TelescopeTransmission{
+      .on_axis = 0.5, .amplitude = 0.0, .angular_scale_rad = 1.0, .power = 2.0, .outer_power = 1.0};
+  m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                    .wavelength_step_nm = 100.0,
+                                    .wavelength_count = 3,
+                                    .incidence_deg = {0.0},
+                                    .values = {0.9, 0.8, 0.7}};
   const auto flash = [&m](double y) {
     return trace_photon(m, {{0.0, y, 0.5}, {0.0, 0.0, 1.0}}, 400.0, 1.0, 1.0, 0, 1,
                         {.direct = true});
@@ -413,13 +456,13 @@ void classify_losses_option() {
     direction[3 * i + 1] = rays[i].direction.y;
     direction[3 * i + 2] = rays[i].direction.z;
   }
-  const PhotonBlock in{position.data(),
-                       direction.data(),
-                       wavelength.data(),
-                       time.data(),
-                       weight.data(),
-                       id.data(),
-                       n};
+  const PhotonBlock in{.position = position.data(),
+                       .direction = direction.data(),
+                       .wavelength_nm = wavelength.data(),
+                       .time_ns = time.data(),
+                       .weight = weight.data(),
+                       .photon_id = id.data(),
+                       .size = n};
   std::vector<std::uint8_t> status(n);
   ResultBlock out{};
   out.status = status.data();
@@ -436,8 +479,13 @@ void classify_losses_option() {
 
 void responses_and_timing() {
   auto m = single_facet(10.0, 0.5);
-  m.primary.reflectivity = Response{300.0, 100.0, 3, {0.0}, {0.9, 0.8, 0.7}};
-  m.telescope_transmission = TelescopeTransmission{0.5, 0.0, 1.0, 2.0, 1.0};
+  m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                    .wavelength_step_nm = 100.0,
+                                    .wavelength_count = 3,
+                                    .incidence_deg = {0.0},
+                                    .values = {0.9, 0.8, 0.7}};
+  m.telescope_transmission = TelescopeTransmission{
+      .on_axis = 0.5, .amplitude = 0.0, .angular_scale_rad = 1.0, .power = 2.0, .outer_power = 1.0};
   m.propagation_group_index = 1.0003;
   const auto r = shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1});
   CHECK_NEAR(r.weight, 0.5 * 0.8, 1e-12); // 400 nm on the 300/400/500 nm grid.
@@ -461,7 +509,8 @@ void camera_transmission_factor() {
   m.camera_transmission = 0.8;
   CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}).weight, 0.8, 1e-12);
   CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}, 0, false).weight, 1.0, 0.0);
-  m.telescope_transmission = TelescopeTransmission{0.5, 0.0, 1.0, 2.0, 1.0};
+  m.telescope_transmission = TelescopeTransmission{
+      .on_axis = 0.5, .amplitude = 0.0, .angular_scale_rad = 1.0, .power = 2.0, .outer_power = 1.0};
   CHECK_NEAR(shoot(m, {0.1, 0.0, 30.0}, {0, 0, -1}).weight, 0.4, 1e-12);
   const auto flash =
       trace_photon(m, {{0.0, 0.1, 0.5}, {0.0, 0.0, 1.0}}, 400.0, 1.0, 1.0, 0, 1, {.direct = true});
@@ -472,12 +521,23 @@ void camera_transmission_factor() {
 // RMS deviation of reflected rays from a flat mirror per axis equals sigma.
 void per_element_optics() {
   OpticalModel m = single_facet(10.0, 1.0);
-  m.primary.scatter = Scatter{0.0, 0.0, 0.0, false};
-  m.primary.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.9}};
-  m.primary.facets[0].optics.scatter = Scatter{0.002, 0.0, 0.0, false};
-  m.primary.facets[0].optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+  m.primary.scatter =
+      Scatter{.sigma1_rad = 0.0, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = false};
+  m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                    .wavelength_step_nm = 100.0,
+                                    .wavelength_count = 1,
+                                    .incidence_deg = {0.0},
+                                    .values = {0.9}};
+  m.primary.facets[0].optics.scatter =
+      Scatter{.sigma1_rad = 0.002, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = false};
+  m.primary.facets[0].optics.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                                     .wavelength_step_nm = 100.0,
+                                                     .wavelength_count = 1,
+                                                     .incidence_deg = {0.0},
+                                                     .values = {0.4}};
   bool failed = false;
-  const auto hit = detail::intersect_mirror(m.primary, Ray{{0, 0, 10}, {0, 0, -1}}, failed);
+  const auto hit = detail::intersect_mirror(
+      m.primary, Ray{.origin = {0, 0, 10}, .direction = {0, 0, -1}}, failed);
   CHECK(hit.has_value() && !failed);
   if (!hit)
     return;
@@ -490,7 +550,12 @@ void per_element_optics() {
   CHECK(reflected.x == inherited.x && reflected.y == inherited.y && reflected.z == inherited.z);
   CHECK(detail::mirror_response(m.primary, *hit, 400.0, 0.0) == 0.4);
   Mirror segmented;
-  segmented.asphere = prepared(Asphere{3, 0.0, 0.0, 5.0, 1.0, {0.0}});
+  segmented.asphere = prepared(Asphere{.id = 3,
+                                       .vertex_z = 0.0,
+                                       .inner_radius = 0.0,
+                                       .outer_radius = 5.0,
+                                       .scale = 1.0,
+                                       .coefficients = {0.0}});
   Segment sector;
   sector.shape = Segment::Shape::annular_sector;
   sector.inner_radius = 1.0;
@@ -508,7 +573,11 @@ void per_element_optics() {
     segment.half_width = 0.5;
     if (i == 0)
       segment.figure_error_m[0] = 1e-6;
-    segment.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.2 + 0.5 * i}};
+    segment.optics.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                           .wavelength_step_nm = 100.0,
+                                           .wavelength_count = 1,
+                                           .incidence_deg = {0.0},
+                                           .values = {0.2 + 0.5 * i}};
     segmented.segments.push_back(segment);
     segmented.segment_frames.push_back(segment.tangent_frame(*segmented.asphere));
   }
@@ -516,7 +585,7 @@ void per_element_optics() {
       SegmentGrid(segmented.segments, segmented.segment_frames, *segmented.asphere);
   for (int i = 0; i < 2; ++i) {
     const auto segment_hit = detail::intersect_mirror(
-        segmented, Ray{{i == 0 ? -1.0 : 1.0, 0.0, 5.0}, {0, 0, -1}}, failed);
+        segmented, Ray{.origin = {i == 0 ? -1.0 : 1.0, 0.0, 5.0}, .direction = {0, 0, -1}}, failed);
     CHECK(segment_hit.has_value() && !failed);
     if (segment_hit) {
       CHECK_NEAR(detail::mirror_response(segmented, *segment_hit, 400.0, 0.0), 0.2 + 0.5 * i,
@@ -530,7 +599,7 @@ void per_element_optics() {
       SegmentGrid(segmented.segments, segmented.segment_frames, *segmented.asphere);
   for (int i = 0; i < 2; ++i) {
     const auto segment_hit = detail::intersect_mirror(
-        segmented, Ray{{i == 0 ? -1.0 : 1.0, 0.0, 5.0}, {0, 0, -1}}, failed);
+        segmented, Ray{.origin = {i == 0 ? -1.0 : 1.0, 0.0, 5.0}, .direction = {0, 0, -1}}, failed);
     CHECK(segment_hit.has_value() && !failed);
     if (segment_hit) {
       CHECK_NEAR(detail::mirror_response(segmented, *segment_hit, 400.0, 0.0), 0.2 + 0.5 * i,
@@ -544,7 +613,12 @@ void scatter_widths() {
   for (const bool slopes : {false, true}) {
     OpticalModel m;
     if (slopes) {
-      m.primary.asphere = Asphere{1, 0.0, 0.0, 10.0, 1.0, {0.0}};
+      m.primary.asphere = Asphere{.id = 1,
+                                  .vertex_z = 0.0,
+                                  .inner_radius = 0.0,
+                                  .outer_radius = 10.0,
+                                  .scale = 1.0,
+                                  .coefficients = {0.0}};
     } else {
       m.primary.facets.push_back({1,
                                   {0, 0, 0},
@@ -558,7 +632,8 @@ void scatter_widths() {
                                   Aperture::circle});
       m.primary.grid = FacetGrid(m.primary.facets);
     }
-    m.primary.scatter = Scatter{0.002, 0.0, 0.0, slopes};
+    m.primary.scatter =
+        Scatter{.sigma1_rad = 0.002, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = slopes};
     m.focal_surface = {2, 10.0, std::nullopt};
     double sxx = 0.0;
     const int n = 50000;
@@ -623,14 +698,20 @@ void scatter_shape() {
   constexpr int n = 100000;
   constexpr double sigma = 0.002;
   const double critical = kolmogorov_limit_1e4 / std::sqrt(static_cast<double>(n));
-  const auto single = scatter_angles(Scatter{sigma, 0.0, 0.0, false}, n);
+  const auto single = scatter_angles(
+      Scatter{.sigma1_rad = sigma, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = false},
+      n);
   CHECK(single.size() == static_cast<std::size_t>(n));
   const auto gaussian_cdf = [&](double x) { return rayleigh_cdf(x, sigma); };
   CHECK(ks_statistic(single, gaussian_cdf) < critical);
 
   // Double Gaussian: a fraction 0.3 of the reflections uses the wider width.
   constexpr double sigma1 = 0.001, fraction2 = 0.3, sigma2 = 0.004;
-  const auto mixture = scatter_angles(Scatter{sigma1, fraction2, sigma2, false}, n);
+  const auto mixture = scatter_angles(Scatter{.sigma1_rad = sigma1,
+                                              .fraction2 = fraction2,
+                                              .sigma2_rad = sigma2,
+                                              .surface_slopes = false},
+                                      n);
   CHECK(mixture.size() == static_cast<std::size_t>(n));
   const auto mixture_cdf = [&](double x) {
     return (1.0 - fraction2) * rayleigh_cdf(x, sigma1) + fraction2 * rayleigh_cdf(x, sigma2);
@@ -662,7 +743,8 @@ void scatter_on_curved_facet() {
                            0.3,
                            radius,
                            Aperture::circle});
-  mirror.scatter = Scatter{sigma, 0.0, 0.0, false};
+  mirror.scatter =
+      Scatter{.sigma1_rad = sigma, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = false};
   const Vec3 point{x, 0.0, radius - std::sqrt(radius * radius - x * x)};
   detail::MirrorHit hit;
   hit.hit = {1.0, point, (Vec3{0.0, 0.0, radius} - point) * (1.0 / radius), 0};
@@ -686,10 +768,12 @@ void scatter_on_curved_facet() {
 void sub_photon_index() {
   for (const bool dual : {false, true}) {
     auto m = dual ? folded_paraboloid() : single_facet(10.0, 0.5);
-    m.primary.scatter = Scatter{0.002, 0.0, 0.0, dual};
+    m.primary.scatter =
+        Scatter{.sigma1_rad = 0.002, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = dual};
     if (dual)
-      m.secondary->scatter = Scatter{0.002, 0.0, 0.0, true};
-    const Ray ray{{dual ? 3.0 : 0.05, 0.1, 30.0}, {0, 0, -1}};
+      m.secondary->scatter =
+          Scatter{.sigma1_rad = 0.002, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = true};
+    const Ray ray{.origin = {dual ? 3.0 : 0.05, 0.1, 30.0}, .direction = {0, 0, -1}};
     int differ = 0;
     for (std::uint64_t id = 0; id < 100; ++id) {
       const auto a = trace_photon(m, ray, 400.0, 0.0, 1.0, id, 7);
@@ -707,12 +791,18 @@ void sub_photon_index() {
 
 void block_invariance() {
   auto m = single_facet(10.0, 0.5);
-  m.primary.scatter = Scatter{0.001, 0.3, 0.004, false};
+  m.primary.scatter =
+      Scatter{.sigma1_rad = 0.001, .fraction2 = 0.3, .sigma2_rad = 0.004, .surface_slopes = false};
   const std::size_t n = 50000;
   std::vector<double> position(3 * n), direction(3 * n), wavelength(n, 400.0), time(n, 0.0),
       weight(n, 1.0);
   std::vector<std::uint64_t> id(n);
-  const PointSource star{{0, 0, 1}, kInfinity, 0.6, 0.0, 30.0, 400.0};
+  const PointSource star{.towards_source = {0, 0, 1},
+                         .distance_m = kInfinity,
+                         .disk_radius_m = 0.6,
+                         .disk_z_m = 0.0,
+                         .start_z_m = 30.0,
+                         .wavelength_nm = 400.0};
   for (std::size_t i = 0; i < n; ++i) {
     id[i] = 1000 + i;
     const auto p = sample_source(star, id[i], 4);
@@ -736,13 +826,13 @@ void block_invariance() {
               p2.data(),     a1.data(),       a2.data(), af.data()};
     }
   };
-  const PhotonBlock in{position.data(),
-                       direction.data(),
-                       wavelength.data(),
-                       time.data(),
-                       weight.data(),
-                       id.data(),
-                       n};
+  const PhotonBlock in{.position = position.data(),
+                       .direction = direction.data(),
+                       .wavelength_nm = wavelength.data(),
+                       .time_ns = time.data(),
+                       .weight = weight.data(),
+                       .photon_id = id.data(),
+                       .size = n};
   Out one(n);
   trace_block(m, in, one.block(), 4, true, 1);
   // Threads take chunks dynamically; every field must still agree bit for bit.
@@ -811,8 +901,11 @@ void block_invariance() {
   // Without incidence-angle outputs the angles are not computed, yet an angle-dependent
   // reflectivity still sees them: the weights are the same.
   auto angular = m;
-  angular.primary.reflectivity =
-      Response{300.0, 100.0, 3, {0.0, 60.0}, {0.9, 0.5, 0.8, 0.4, 0.7, 0.3}};
+  angular.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                          .wavelength_step_nm = 100.0,
+                                          .wavelength_count = 3,
+                                          .incidence_deg = {0.0, 60.0},
+                                          .values = {0.9, 0.5, 0.8, 0.4, 0.7, 0.3}};
   Out with_angles(n);
   trace_block(angular, in, with_angles.block(), 4, true, 2);
   std::vector<double> only_weight(n);
@@ -850,9 +943,19 @@ void block_invariance() {
     bool responses, direct, detected_only;
   };
   const std::array<Case, 5> cases{
-      Case{&m, n, true, false, false}, Case{&angular, 10001, true, false, true},
-      Case{&m, 0, true, false, false}, Case{&angular, 777, false, false, false},
-      Case{&m, 4096, true, false, true}};
+      Case{.model = &m, .size = n, .responses = true, .direct = false, .detected_only = false},
+      Case{.model = &angular,
+           .size = 10001,
+           .responses = true,
+           .direct = false,
+           .detected_only = true},
+      Case{.model = &m, .size = 0, .responses = true, .direct = false, .detected_only = false},
+      Case{.model = &angular,
+           .size = 777,
+           .responses = false,
+           .direct = false,
+           .detected_only = false},
+      Case{.model = &m, .size = 4096, .responses = true, .direct = false, .detected_only = true}};
   std::vector<std::unique_ptr<Out>> separate, together;
   std::vector<BlockRequest> requests;
   std::vector<std::size_t> expected_rows;
@@ -955,9 +1058,20 @@ void bunch_survivor_allocation() {
   std::vector<std::uint64_t> ids(n);
   for (std::size_t i = 0; i < n; ++i)
     ids[i] = i;
-  BunchBlock in{zero.data(), zero.data(), zero.data(),       zero.data(), zero.data(),
-                zero.data(), size.data(), wavelength.data(), ids.data(),  n};
-  const Map2D acceptance{{100.0, 1000.0}, {0.0, 1.0}, std::vector<double>(4, 0.2), false};
+  BunchBlock in{.x = zero.data(),
+                .y = zero.data(),
+                .cx = zero.data(),
+                .cy = zero.data(),
+                .time_ns = zero.data(),
+                .zem = zero.data(),
+                .size = size.data(),
+                .wavelength_nm = wavelength.data(),
+                .bunch_id = ids.data(),
+                .n = n};
+  const Map2D acceptance{.x_m = {100.0, 1000.0},
+                         .y_m = {0.0, 1.0},
+                         .values = std::vector<double>(4, 0.2),
+                         .zero_outside = false};
   BunchOptions options;
   options.acceptance = &acceptance;
   BunchFrame frame;
@@ -992,8 +1106,13 @@ void bunch_survivor_allocation() {
       lambda.resize(rows);
       bunch.resize(rows);
       sub.resize(rows);
-      return BunchResult{position.data(), direction.data(), time.data(), weight.data(),
-                         lambda.data(),   bunch.data(),     sub.data()};
+      return BunchResult{.position_m = position.data(),
+                         .direction = direction.data(),
+                         .time_ns = time.data(),
+                         .weight = weight.data(),
+                         .wavelength_nm = lambda.data(),
+                         .bunch_index = bunch.data(),
+                         .sub_photon = sub.data()};
     };
     const auto written = trace_bunches(model, in, frame, options, seed, pool, allocate);
     CHECK(std::abs(static_cast<double>(allocated) - static_cast<double>(expected)) <= tolerance);
@@ -1067,7 +1186,7 @@ void bunch_option_validation() {
   options.wavelength_density = &from_below;
   CHECK(throws_invalid_argument([&] { run(options); }));
 
-  const InverseSquareLaw from_sub_nm{0.5, 0.75};
+  const InverseSquareLaw from_sub_nm{.lo_nm = 0.5, .hi_nm = 0.75};
   options.wavelength_density = nullptr;
   options.wavelength_law = &from_sub_nm;
   CHECK(throws_invalid_argument([&] { run(options); }));
@@ -1078,7 +1197,8 @@ void bunch_option_validation() {
                              std::pair{std::vector<double>{1000.0, 100.0}, ok},
                              std::pair{ok, std::vector<double>{0.0, nan}},
                              std::pair{std::vector<double>{100.0, kInfinity}, ok}}) {
-    const Map2D acceptance{x, y, std::vector<double>(4, 0.5), false};
+    const Map2D acceptance{
+        .x_m = x, .y_m = y, .values = std::vector<double>(4, 0.5), .zero_outside = false};
     BunchOptions bad;
     bad.acceptance = &acceptance;
     CHECK(throws_invalid_argument([&] { run(bad); }));
@@ -1086,7 +1206,11 @@ void bunch_option_validation() {
 
   // An unsupported telescope transmission is rejected with ModelError before any bunch is traced.
   auto unsupported = model;
-  unsupported.telescope_transmission = TelescopeTransmission{1.0, -1.0, 0.1, 2.0, 1.0};
+  unsupported.telescope_transmission = TelescopeTransmission{.on_axis = 1.0,
+                                                             .amplitude = -1.0,
+                                                             .angular_scale_rad = 0.1,
+                                                             .power = 2.0,
+                                                             .outer_power = 1.0};
   bool model_error = false;
   try {
     trace_bunches(unsupported, in, frame, BunchOptions{}, 1, pool, allocate);
@@ -1100,30 +1224,50 @@ void bunch_option_validation() {
 // intersect_any_side() reports them, and the normal of a hit points to the reflecting side.
 void two_sided_facets() {
   const Vec3 up{0, 0, 1}, down{0, 0, -1};
-  Facet flat{7,         {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0},
-             {1, 0, 0}, {0, 1, 0}, 0.5,       0.0,       Aperture::circle};
-  const Ray from_below{{0.1, 0.0, -5.0}, up};
+  Facet flat{.id = 7,
+             .centre = {0, 0, 0},
+             .normal = {0, 0, 1},
+             .u = {1, 0, 0},
+             .v = {0, 1, 0},
+             .map_u = {1, 0, 0},
+             .map_v = {0, 1, 0},
+             .half_width = 0.5,
+             .radius = 0.0,
+             .shape = Aperture::circle};
+  const Ray from_below{.origin = {0.1, 0.0, -5.0}, .direction = up};
   CHECK(!flat.intersect(from_below, kMinDistanceM));
   const auto back = flat.intersect_any_side(from_below, kMinDistanceM);
   CHECK(back && back->id == 7);
   CHECK(back && std::abs(back->t - 5.0) < 1e-12);
   CHECK(back && dot(up, back->normal) > 0.0); // Back face: the normal points up, against the ray.
-  const auto front = flat.intersect(Ray{{0.1, 0.0, 5.0}, down}, kMinDistanceM);
+  const auto front =
+      flat.intersect(Ray{.origin = {0.1, 0.0, 5.0}, .direction = down}, kMinDistanceM);
   CHECK(front && dot(down, front->normal) < 0.0);
-  CHECK(flat.intersect_any_side(Ray{{0.1, 0.0, 5.0}, down}, kMinDistanceM)->t == front->t);
-  CHECK(
-      !flat.intersect_any_side(Ray{{0.6, 0.0, -5.0}, up}, kMinDistanceM)); // Outside the aperture.
-  CHECK(!flat.intersect_any_side(Ray{{0.1, 0.0, -5.0}, {1, 0, 0}}, kMinDistanceM)); // Parallel.
+  CHECK(flat.intersect_any_side(Ray{.origin = {0.1, 0.0, 5.0}, .direction = down}, kMinDistanceM)
+            ->t == front->t);
+  CHECK(!flat.intersect_any_side(Ray{.origin = {0.6, 0.0, -5.0}, .direction = up},
+                                 kMinDistanceM)); // Outside the aperture.
+  CHECK(!flat.intersect_any_side(Ray{.origin = {0.1, 0.0, -5.0}, .direction = {1, 0, 0}},
+                                 kMinDistanceM)); // Parallel.
 
   // Curved cap of radius 20 (centre at z = 20): from below, the hit is on the cap's back.
-  const Facet curved{8,         {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0},
-                     {1, 0, 0}, {0, 1, 0}, 0.5,       20.0,      Aperture::circle};
+  const Facet curved{.id = 8,
+                     .centre = {0, 0, 0},
+                     .normal = {0, 0, 1},
+                     .u = {1, 0, 0},
+                     .v = {0, 1, 0},
+                     .map_u = {1, 0, 0},
+                     .map_v = {0, 1, 0},
+                     .half_width = 0.5,
+                     .radius = 20.0,
+                     .shape = Aperture::circle};
   CHECK(!curved.intersect(from_below, kMinDistanceM));
   const auto cap = curved.intersect_any_side(from_below, kMinDistanceM);
   CHECK(cap && std::abs(cap->point.z - (20.0 - std::sqrt(400.0 - 0.01))) < 1e-9);
   CHECK(cap && std::abs(cap->t - (5.0 + cap->point.z)) < 1e-9);
   CHECK(cap && dot(up, cap->normal) > 0.0);
-  const auto cap_front = curved.intersect(Ray{{0.1, 0.0, 5.0}, down}, kMinDistanceM);
+  const auto cap_front =
+      curved.intersect(Ray{.origin = {0.1, 0.0, 5.0}, .direction = down}, kMinDistanceM);
   CHECK(cap_front && dot(down, cap_front->normal) < 0.0);
 }
 
@@ -1239,8 +1383,17 @@ void mixed_direction_bunches() {
     cz[i] = static_cast<float>(i % 2 ? s : -s);
     ids[i] = i;
   }
-  BunchBlock in{x.data(),    y.data(),          cx.data(),  cy.data(), zero.data(), zero.data(),
-                size.data(), wavelength.data(), ids.data(), n,         cz.data()};
+  BunchBlock in{.x = x.data(),
+                .y = y.data(),
+                .cx = cx.data(),
+                .cy = cy.data(),
+                .time_ns = zero.data(),
+                .zem = zero.data(),
+                .size = size.data(),
+                .wavelength_nm = wavelength.data(),
+                .bunch_id = ids.data(),
+                .n = n,
+                .cz = cz.data()};
   BunchFrame frame;
   frame.plane_z = 20.0;
   frame.lower_plane_z = -5.0;
@@ -1262,9 +1415,13 @@ void mixed_direction_bunches() {
       out.lambda.resize(rows);
       out.bunch.resize(rows);
       out.sub.resize(rows);
-      return BunchResult{out.position.data(), out.direction.data(), out.time.data(),
-                         out.weight.data(),   out.lambda.data(),    out.bunch.data(),
-                         out.sub.data()};
+      return BunchResult{.position_m = out.position.data(),
+                         .direction = out.direction.data(),
+                         .time_ns = out.time.data(),
+                         .weight = out.weight.data(),
+                         .wavelength_nm = out.lambda.data(),
+                         .bunch_index = out.bunch.data(),
+                         .sub_photon = out.sub.data()};
     };
     const auto written = trace_bunches(model, block, frame, BunchOptions{}, 7, p, allocate);
     CHECK(written <= out.rows);
@@ -1297,9 +1454,17 @@ void mixed_direction_bunches() {
   }
   const std::vector<float> down_zero(down_ids.size(), 0.0F), down_size(down_ids.size(), 1.0F),
       down_wavelength(down_ids.size(), 400.0F);
-  BunchBlock down{down_x.data(),    down_y.data(),    down_cx.data(),   down_cy.data(),
-                  down_zero.data(), down_zero.data(), down_size.data(), down_wavelength.data(),
-                  down_ids.data(),  down_ids.size(),  down_cz.data()};
+  BunchBlock down{.x = down_x.data(),
+                  .y = down_y.data(),
+                  .cx = down_cx.data(),
+                  .cy = down_cy.data(),
+                  .time_ns = down_zero.data(),
+                  .zem = down_zero.data(),
+                  .size = down_size.data(),
+                  .wavelength_nm = down_wavelength.data(),
+                  .bunch_id = down_ids.data(),
+                  .n = down_ids.size(),
+                  .cz = down_cz.data()};
   const Output only_down = trace(down, pool);
   CHECK(only_down.rows == all.rows);
   for (std::size_t r = 0; r < all.rows && r < only_down.rows; ++r) {
@@ -1316,9 +1481,17 @@ void mixed_direction_bunches() {
   std::vector<float> rx(x.rbegin(), x.rend()), ry(y.rbegin(), y.rend()),
       rcx(cx.rbegin(), cx.rend()), rcy(cy.rbegin(), cy.rend()), rcz(cz.rbegin(), cz.rend());
   std::vector<std::uint64_t> rids(ids.rbegin(), ids.rend());
-  BunchBlock reversed{rx.data(),   ry.data(),   rcx.data(),  rcy.data(),
-                      zero.data(), zero.data(), size.data(), wavelength.data(),
-                      rids.data(), n,           rcz.data()};
+  BunchBlock reversed{.x = rx.data(),
+                      .y = ry.data(),
+                      .cx = rcx.data(),
+                      .cy = rcy.data(),
+                      .time_ns = zero.data(),
+                      .zem = zero.data(),
+                      .size = size.data(),
+                      .wavelength_nm = wavelength.data(),
+                      .bunch_id = rids.data(),
+                      .n = n,
+                      .cz = rcz.data()};
   const Output back = trace(reversed, pool);
   CHECK(back.rows == all.rows);
   std::map<std::uint64_t, std::size_t> row_of;
@@ -1382,8 +1555,14 @@ void bunch_direction_validation() {
     bunch.resize(rows);
     sub.resize(rows);
     path.resize(rows);
-    return BunchResult{position.data(), direction.data(), time.data(), weight.data(),
-                       lambda.data(),   bunch.data(),     sub.data(),  path.data()};
+    return BunchResult{.position_m = position.data(),
+                       .direction = direction.data(),
+                       .time_ns = time.data(),
+                       .weight = weight.data(),
+                       .wavelength_nm = lambda.data(),
+                       .bunch_index = bunch.data(),
+                       .sub_photon = sub.data(),
+                       .path_m = path.data()};
   };
   in.path_m = &ok_path;
   CHECK(!throws_invalid_argument(
@@ -1408,7 +1587,17 @@ void tilted_telescope_from_behind() {
   frame.plane_z = 20.0;
   const float x = 0.1F, zero = 0.0F, cz = -1.0F, one = 1.0F, nm = 400.0F;
   const std::uint64_t id = 0;
-  BunchBlock in{&x, &zero, &zero, &zero, &zero, &zero, &one, &nm, &id, 1, &cz};
+  BunchBlock in{.x = &x,
+                .y = &zero,
+                .cx = &zero,
+                .cy = &zero,
+                .time_ns = &zero,
+                .zem = &zero,
+                .size = &one,
+                .wavelength_nm = &nm,
+                .bunch_id = &id,
+                .n = 1,
+                .cz = &cz};
   ThreadPool pool(1);
   const auto allocate = [](std::size_t) { return BunchResult{}; };
   // Nothing is detected: the photon is blocked by the back of the dish.
@@ -1503,7 +1692,13 @@ void facing_flats_bounce_limit() {
 // above the light passes the camera (no mirror on its way).
 void camera_extent() {
   OpticalModel m;
-  m.focal_surface = {4, 10.0, prepared(Asphere{4, 10.0, 0.0, 0.5, 1.0, {0.0}})};
+  m.focal_surface = {4, 10.0,
+                     prepared(Asphere{.id = 4,
+                                      .vertex_z = 10.0,
+                                      .inner_radius = 0.0,
+                                      .outer_radius = 0.5,
+                                      .scale = 1.0,
+                                      .coefficients = {0.0}})};
   const auto up = [&](double x) {
     return trace_photon(m, {{x, 0.0, -5.0}, {0, 0, 1}}, 400.0, 0.0, 1.0, 0, 1,
                         {.from_below = true});
@@ -1565,20 +1760,33 @@ void sequential_regression() {
   std::vector<OpticalModel> models;
   {
     auto m = single_facet(10.0, 0.5);
-    m.primary.reflectivity =
-        Response{300.0, 100.0, 3, {0.0, 30.0, 60.0}, {0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7}};
-    m.primary.scatter = Scatter{0.002, 0.3, 0.01, false};
-    m.telescope_transmission = TelescopeTransmission{0.9, 0.1, 0.08, 2.0, 1.0};
+    m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                      .wavelength_step_nm = 100.0,
+                                      .wavelength_count = 3,
+                                      .incidence_deg = {0.0, 30.0, 60.0},
+                                      .values = {0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7}};
+    m.primary.scatter =
+        Scatter{.sigma1_rad = 0.002, .fraction2 = 0.3, .sigma2_rad = 0.01, .surface_slopes = false};
+    m.telescope_transmission = TelescopeTransmission{.on_axis = 0.9,
+                                                     .amplitude = 0.1,
+                                                     .angular_scale_rad = 0.08,
+                                                     .power = 2.0,
+                                                     .outer_power = 1.0};
     m.obscurers = Obscurers({rod}, {});
     models.push_back(m);
   }
   {
     auto m = folded_paraboloid();
     m.secondary_blocks_incoming = true;
-    m.primary.scatter = Scatter{0.003, 0.0, 0.0, true};
-    m.secondary->scatter = Scatter{0.002, 0.5, 0.02, false};
-    m.secondary->reflectivity =
-        Response{300.0, 100.0, 3, {0.0, 30.0, 60.0}, {0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7}};
+    m.primary.scatter =
+        Scatter{.sigma1_rad = 0.003, .fraction2 = 0.0, .sigma2_rad = 0.0, .surface_slopes = true};
+    m.secondary->scatter =
+        Scatter{.sigma1_rad = 0.002, .fraction2 = 0.5, .sigma2_rad = 0.02, .surface_slopes = false};
+    m.secondary->reflectivity = Response{.wavelength_min_nm = 300.0,
+                                         .wavelength_step_nm = 100.0,
+                                         .wavelength_count = 3,
+                                         .incidence_deg = {0.0, 30.0, 60.0},
+                                         .values = {0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7}};
     m.obscurers = Obscurers({rod, rod2}, {});
     models.push_back(m);
   }
@@ -1610,7 +1818,7 @@ void sequential_regression() {
     Vec3 dir{0.2 * (u[2] - 0.5), 0.2 * (u[3] - 0.5), -1.0};
     if (flasher)
       dir = Vec3{0.6 * (u[3] - 0.5), 0.6 * (u[2] - 0.5), u[1] < 0.5 ? 1.0 : -1.0};
-    const Ray ray{origin, normalized(dir)};
+    const Ray ray{.origin = origin, .direction = normalized(dir)};
     return trace_photon(m, ray, 400.0, 1.0, 1.0, i, key,
                         {.apply_responses = i % 3 != 0,
                          .direct = flasher,
@@ -1674,8 +1882,8 @@ void multi_bounce_invariance() {
     const bool from_below = i % 2 == 1;
     const double x = 2.5 * (u[0] - 0.5), y = 0.5 * (u[1] - 0.5);
     const double k = 0.3 * (u[2] - 0.5);
-    const Ray r = from_below ? Ray{{x, y, -5.0}, normalized({k, 0.0, 1.0})}
-                             : Ray{{x, y, 20.0}, normalized({k, 0.0, -1.0})};
+    const Ray r = from_below ? Ray{.origin = {x, y, -5.0}, .direction = normalized({k, 0.0, 1.0})}
+                             : Ray{.origin = {x, y, 20.0}, .direction = normalized({k, 0.0, -1.0})};
     id[i] = i;
     position[3 * i] = r.origin.x;
     position[3 * i + 1] = r.origin.y;
@@ -1713,15 +1921,20 @@ void multi_bounce_invariance() {
       return b;
     }
   };
-  const PhotonBlock in{position.data(),
-                       direction.data(),
-                       wavelength.data(),
-                       time.data(),
-                       weight.data(),
-                       id.data(),
-                       n};
-  const PhotonBlock reversed_block{
-      rpos.data(), rdir.data(), wavelength.data(), time.data(), weight.data(), rid.data(), n};
+  const PhotonBlock in{.position = position.data(),
+                       .direction = direction.data(),
+                       .wavelength_nm = wavelength.data(),
+                       .time_ns = time.data(),
+                       .weight = weight.data(),
+                       .photon_id = id.data(),
+                       .size = n};
+  const PhotonBlock reversed_block{.position = rpos.data(),
+                                   .direction = rdir.data(),
+                                   .wavelength_nm = wavelength.data(),
+                                   .time_ns = time.data(),
+                                   .weight = weight.data(),
+                                   .photon_id = rid.data(),
+                                   .size = n};
   Out one(n);
   trace_block(m, in, one.block(), 11, true, 1);
   std::array<std::size_t, kStatusCount> counts{};
@@ -1769,13 +1982,19 @@ void multi_bounce_invariance() {
 // first coefficient so that the band must be centred on the sag at the axis), and a ray that starts
 // on the surface and satisfies single_crossing meets the surface nowhere else.
 void asphere_prefilter() {
-  const Asphere a = prepared(Asphere{5, 1.5, 0.5, 2.0, 1.0, {0.3, 0.08, -0.02}});
+  const Asphere a = prepared(Asphere{.id = 5,
+                                     .vertex_z = 1.5,
+                                     .inner_radius = 0.5,
+                                     .outer_radius = 2.0,
+                                     .scale = 1.0,
+                                     .coefficients = {0.3, 0.08, -0.02}});
   const RandomKey key(13);
   std::size_t hits = 0, skipped = 0, crossings = 0;
   for (std::uint64_t i = 0; i < 40000; ++i) {
     const auto u = uniform4(key, i, Stream::source);
     const Vec3 origin{6.0 * (u[0] - 0.5), 6.0 * (u[1] - 0.5), 1.5 + 4.0 * (u[2] - 0.5)};
-    const Ray ray{origin, normalized({4.0 * (u[3] - 0.5), 4.0 * (u[2] - 0.5), u[1] - 0.5})};
+    const Ray ray{.origin = origin,
+                  .direction = normalized({4.0 * (u[3] - 0.5), 4.0 * (u[2] - 0.5), u[1] - 0.5})};
     bool failed = false;
     const auto hit = a.intersect(ray, kMinDistanceM, [](const Vec3 &) { return true; }, failed);
     if (hit) {
@@ -1787,7 +2006,8 @@ void asphere_prefilter() {
     // A point on the surface (inside the annulus) and a direction that crosses the surface once.
     const double r = 0.5 + 1.5 * u[0], phi = 6.283185307179586 * u[1];
     const Vec3 on{r * std::cos(phi), r * std::sin(phi), a.sag(r)};
-    const Ray leaving{on, normalized({0.5 * (u[2] - 0.5), 0.5 * (u[3] - 0.5), 1.0})};
+    const Ray leaving{.origin = on,
+                      .direction = normalized({0.5 * (u[2] - 0.5), 0.5 * (u[3] - 0.5), 1.0})};
     if (a.single_crossing(leaving.direction)) {
       ++crossings;
       bool failed2 = false;
@@ -1799,7 +2019,12 @@ void asphere_prefilter() {
 
 void rigid_segment_pose() {
   Mirror mirror;
-  mirror.asphere = prepared(Asphere{10, 0.0, 0.0, 2.0, 1.0, {0.0}});
+  mirror.asphere = prepared(Asphere{.id = 10,
+                                    .vertex_z = 0.0,
+                                    .inner_radius = 0.0,
+                                    .outer_radius = 2.0,
+                                    .scale = 1.0,
+                                    .coefficients = {0.0}});
   Segment segment;
   segment.id = 11;
   segment.shape = Segment::Shape::circle;
@@ -1810,7 +2035,7 @@ void rigid_segment_pose() {
   mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
   mirror.segment_grid = SegmentGrid(mirror.segments, mirror.segment_frames, *mirror.asphere);
   bool failed = false;
-  const Ray ray{{1.4, 0.0, 2.0}, {0.0, 0.0, -1.0}};
+  const Ray ray{.origin = {1.4, 0.0, 2.0}, .direction = {0.0, 0.0, -1.0}};
   const auto hit = detail::intersect_mirror(mirror, ray, failed);
   CHECK(!failed && hit.has_value());
   if (hit) {
@@ -1847,11 +2072,19 @@ void rigid_segment_pose() {
   CHECK_NEAR(focal_hit.position.z, 1.0, 1e-12);
 
   Mirror mapped_mirror;
-  mapped_mirror.asphere = prepared(Asphere{12, 0.0, 0.0, 2.0, 1.0, {0.0}});
+  mapped_mirror.asphere = prepared(Asphere{.id = 12,
+                                           .vertex_z = 0.0,
+                                           .inner_radius = 0.0,
+                                           .outer_radius = 2.0,
+                                           .scale = 1.0,
+                                           .coefficients = {0.0}});
   mapped_mirror.pose.translation = {1.0, 0.0, 0.0};
   mapped_mirror.pose.enabled = true;
-  mapped_mirror.degradation = Map2D{{-2.0, 2.0}, {-1.0, 1.0}, {0.0, 0.0, 1.0, 1.0}, false};
-  const Ray map_ray{{1.5, 0.0, 2.0}, {0.0, 0.0, -1.0}};
+  mapped_mirror.degradation = Map2D{.x_m = {-2.0, 2.0},
+                                    .y_m = {-1.0, 1.0},
+                                    .values = {0.0, 0.0, 1.0, 1.0},
+                                    .zero_outside = false};
+  const Ray map_ray{.origin = {1.5, 0.0, 2.0}, .direction = {0.0, 0.0, -1.0}};
   const auto mapped_hit = detail::intersect_mirror(mapped_mirror, map_ray, failed);
   CHECK(mapped_hit.has_value());
   if (mapped_hit)
@@ -1861,7 +2094,12 @@ void rigid_segment_pose() {
 void segment_figure_error_root_isolation() {
   const auto make_mirror = [](std::vector<Segment> segments, std::vector<double> coefficients) {
     Mirror mirror;
-    mirror.asphere = prepared(Asphere{1, 0.0, 0.0, 1.0, 1.0, std::move(coefficients)});
+    mirror.asphere = prepared(Asphere{.id = 1,
+                                      .vertex_z = 0.0,
+                                      .inner_radius = 0.0,
+                                      .outer_radius = 1.0,
+                                      .scale = 1.0,
+                                      .coefficients = std::move(coefficients)});
     mirror.segments = std::move(segments);
     for (const auto &segment : mirror.segments)
       mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
@@ -1874,10 +2112,14 @@ void segment_figure_error_root_isolation() {
   circle.shape = Segment::Shape::circle;
   circle.half_width = 0.5;
   circle.figure_error_m[0] = 1e-6;
-  circle.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+  circle.optics.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                        .wavelength_step_nm = 100.0,
+                                        .wavelength_count = 1,
+                                        .incidence_deg = {0.0},
+                                        .values = {0.4}};
   Mirror mirror = make_mirror({circle}, {0.0});
   bool failed = false;
-  const Ray axial{{0.1, 0.1, 1.0}, {0.0, 0.0, -1.0}};
+  const Ray axial{.origin = {0.1, 0.1, 1.0}, .direction = {0.0, 0.0, -1.0}};
   const auto hit = detail::intersect_mirror(mirror, axial, failed);
   CHECK(!failed && hit && hit->hit.id == circle.id);
   if (hit) {
@@ -1885,7 +2127,7 @@ void segment_figure_error_root_isolation() {
     CHECK_NEAR(hit->hit.point.z, error[0], 1e-12);
     CHECK_NEAR(detail::mirror_response(mirror, *hit, 400.0, 0.0), 0.4, 1e-14);
   }
-  const Ray oblique{{0.1, 0.1, 1.0}, normalized({0.01, 0.0, -1.0})};
+  const Ray oblique{.origin = {0.1, 0.1, 1.0}, .direction = normalized({0.01, 0.0, -1.0})};
   const auto oblique_hit = detail::intersect_mirror(mirror, oblique, failed);
   CHECK(!failed && oblique_hit.has_value());
   if (oblique_hit) {
@@ -1893,15 +2135,16 @@ void segment_figure_error_root_isolation() {
         mirror.segments[0].figure_error_at(mirror.segment_frames[0], oblique_hit->hit.point);
     CHECK_NEAR(oblique_hit->hit.point.z, error[0], 1e-12);
   }
-  CHECK(!detail::intersect_mirror(mirror, Ray{{0.8, 0.0, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!detail::intersect_mirror(mirror, Ray{.origin = {0.8, 0.0, 1.0}, .direction = {0, 0, -1}},
+                                  failed));
   CHECK(!failed);
 
   mirror.segments[0].figure_error_m = {};
-  mirror.segments[0].residual_map =
-      BicubicHeightMap{{-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
-                       {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
-                       {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6, 2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6,
-                        3.5e-6, 4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
+  mirror.segments[0].residual_map = BicubicHeightMap{
+      .x_m = {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+      .y_m = {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+      .values_m = {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6, 2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6,
+                   3.5e-6, 4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
   const auto mapped_hit = detail::intersect_mirror(mirror, axial, failed);
   CHECK(!failed && mapped_hit.has_value());
   if (mapped_hit) {
@@ -1920,8 +2163,8 @@ void segment_figure_error_root_isolation() {
   right.figure_error_m[0] = -2e-6;
   right.residual_map.reset();
   Mirror seam = make_mirror({left, right}, {0.0});
-  CHECK(!detail::intersect_mirror(seam, Ray{{-0.01, 0.0, 1.0}, normalized({0.01, 0.0, -1.0})},
-                                  failed));
+  CHECK(!detail::intersect_mirror(
+      seam, Ray{.origin = {-0.01, 0.0, 1.0}, .direction = normalized({0.01, 0.0, -1.0})}, failed));
   CHECK(failed);
 
   Segment polygon;
@@ -1931,13 +2174,15 @@ void segment_figure_error_root_isolation() {
   polygon.vertices = {{{-0.5, -0.5}}, {{0.5, -0.5}}, {{0.5, 0.5}}, {{-0.5, 0.5}}};
   polygon.figure_error_m[0] = 1e-6;
   Mirror polygon_mirror = make_mirror({polygon}, {0.0});
-  const auto polygon_hit =
-      detail::intersect_mirror(polygon_mirror, Ray{{0.1, 0.1, 1.0}, {0, 0, -1}}, failed);
+  const auto polygon_hit = detail::intersect_mirror(
+      polygon_mirror, Ray{.origin = {0.1, 0.1, 1.0}, .direction = {0, 0, -1}}, failed);
   CHECK(!failed && polygon_hit.has_value());
-  CHECK(!detail::intersect_mirror(polygon_mirror, Ray{{0.8, 0.1, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!detail::intersect_mirror(polygon_mirror,
+                                  Ray{.origin = {0.8, 0.1, 1.0}, .direction = {0, 0, -1}}, failed));
   CHECK(!failed);
-  CHECK(!detail::intersect_mirror(polygon_mirror, Ray{{0.49, 0.1, 1.0}, normalized({0.01, 0, -1})},
-                                  failed));
+  CHECK(!detail::intersect_mirror(
+      polygon_mirror, Ray{.origin = {0.49, 0.1, 1.0}, .direction = normalized({0.01, 0, -1})},
+      failed));
   CHECK(failed);
 
   Segment sector;
@@ -1949,18 +2194,20 @@ void segment_figure_error_root_isolation() {
   sector.span = 1.5707963267948966;
   sector.figure_error_m[0] = 1e-6;
   Mirror sector_mirror = make_mirror({sector}, {0.0});
-  const auto sector_hit =
-      detail::intersect_mirror(sector_mirror, Ray{{0.3, 0.1, 1.0}, {0, 0, -1}}, failed);
+  const auto sector_hit = detail::intersect_mirror(
+      sector_mirror, Ray{.origin = {0.3, 0.1, 1.0}, .direction = {0, 0, -1}}, failed);
   CHECK(!failed && sector_hit.has_value());
-  CHECK(!detail::intersect_mirror(sector_mirror, Ray{{-0.3, 0.1, 1.0}, {0, 0, -1}}, failed));
+  CHECK(!detail::intersect_mirror(
+      sector_mirror, Ray{.origin = {-0.3, 0.1, 1.0}, .direction = {0, 0, -1}}, failed));
   CHECK(!failed);
-  CHECK(!detail::intersect_mirror(sector_mirror, Ray{{0.3, -0.2, 1.0}, normalized({0, 0.2, -1})},
-                                  failed));
+  CHECK(!detail::intersect_mirror(
+      sector_mirror, Ray{.origin = {0.3, -0.2, 1.0}, .direction = normalized({0, 0.2, -1})},
+      failed));
   CHECK(failed);
 
   Mirror folded = make_mirror({circle}, {0.0, 0.2});
-  CHECK(!detail::intersect_mirror(folded, Ray{{0.1, 0.0, 1.0}, normalized({1.0, 0.0, -0.01})},
-                                  failed));
+  CHECK(!detail::intersect_mirror(
+      folded, Ray{.origin = {0.1, 0.0, 1.0}, .direction = normalized({1.0, 0.0, -0.01})}, failed));
   CHECK(failed);
 }
 
@@ -1970,10 +2217,14 @@ void posed_facet_figure_error_and_element_response() {
   model.primary.pose.enabled = true;
   auto &facet = model.primary.facets[0];
   facet.figure_error_m[0] = 2e-6;
-  facet.optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.4}};
+  facet.optics.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                       .wavelength_step_nm = 100.0,
+                                       .wavelength_count = 1,
+                                       .incidence_deg = {0.0},
+                                       .values = {0.4}};
 
   bool failed = false;
-  const Ray ray{{0.6, -0.2, 1.03}, {0.0, 0.0, -1.0}};
+  const Ray ray{.origin = {0.6, -0.2, 1.03}, .direction = {0.0, 0.0, -1.0}};
   const auto hit = detail::intersect_mirror(model.primary, ray, failed);
   CHECK(!failed && hit.has_value());
   if (!hit)
@@ -1993,8 +2244,18 @@ void posed_facet_figure_error_and_element_response() {
 // the mean output weight is the exact sum of the traced weights, within statistical errors.
 void bunch_roulette_unbiased() {
   OpticalModel m = single_facet(10.0, 0.5);
-  m.primary.reflectivity = Response{300.0, 100.0, 3, {0.0}, {0.5, 0.5, 0.5}};
-  m.focal_surface = {2, 10.0, prepared(Asphere{2, 10.0, 0.0, 1.0, 1.0, {0.0}})};
+  m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                    .wavelength_step_nm = 100.0,
+                                    .wavelength_count = 3,
+                                    .incidence_deg = {0.0},
+                                    .values = {0.5, 0.5, 0.5}};
+  m.focal_surface = {2, 10.0,
+                     prepared(Asphere{.id = 2,
+                                      .vertex_z = 10.0,
+                                      .inner_radius = 0.0,
+                                      .outer_radius = 1.0,
+                                      .scale = 1.0,
+                                      .coefficients = {0.0}})};
   constexpr std::size_t n = 2000;
   std::vector<float> x(n), y(n), cz(n), zero(n, 0.0F), one(n, 1.0F), nm(n, 400.0F);
   std::vector<std::uint64_t> id(n);
@@ -2011,8 +2272,8 @@ void bunch_roulette_unbiased() {
     cz[i] = upward ? 1.0F : -1.0F;
     id[i] = i;
     const double z = upward ? -5.0 : 20.0;
-    const Ray ray{{static_cast<double>(x[i]), static_cast<double>(y[i]), z},
-                  {0.0, 0.0, upward ? 1.0 : -1.0}};
+    const Ray ray{.origin = {static_cast<double>(x[i]), static_cast<double>(y[i]), z},
+                  .direction = {0.0, 0.0, upward ? 1.0 : -1.0}};
     const auto r = trace_photon(m, ray, 400.0, 0.0, 1.0, i, 1,
                                 {.incidence_angles = false, .from_below = upward});
     exact += r.weight;
@@ -2024,8 +2285,17 @@ void bunch_roulette_unbiased() {
   BunchFrame frame;
   frame.plane_z = 20.0;
   frame.lower_plane_z = -5.0;
-  BunchBlock in{x.data(),   y.data(),  zero.data(), zero.data(), zero.data(), zero.data(),
-                one.data(), nm.data(), id.data(),   n,           cz.data()};
+  BunchBlock in{.x = x.data(),
+                .y = y.data(),
+                .cx = zero.data(),
+                .cy = zero.data(),
+                .time_ns = zero.data(),
+                .zem = zero.data(),
+                .size = one.data(),
+                .wavelength_nm = nm.data(),
+                .bunch_id = id.data(),
+                .n = n,
+                .cz = cz.data()};
   ThreadPool pool(1);
   constexpr int seeds = 300;
   std::vector<double> totals(seeds);
@@ -2041,8 +2311,14 @@ void bunch_roulette_unbiased() {
       wl.assign(rows, 0.0);
       index.assign(rows, 0);
       sub.assign(rows, 0);
-      return BunchResult{position.data(), direction.data(), time.data(), weight.data(),
-                         wl.data(),       index.data(),     sub.data(),  nullptr};
+      return BunchResult{.position_m = position.data(),
+                         .direction = direction.data(),
+                         .time_ns = time.data(),
+                         .weight = weight.data(),
+                         .wavelength_nm = wl.data(),
+                         .bunch_index = index.data(),
+                         .sub_photon = sub.data(),
+                         .path_m = nullptr};
     };
     const auto rows = trace_bunches(m, in, frame, BunchOptions{}, 100 + s, pool, allocate);
     double total = 0.0;

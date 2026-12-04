@@ -240,9 +240,18 @@ def test_missing_and_unknown_photon_columns(camera):
     with pytest.raises(ValueError, match="wavelength"):
         run(camera, ph)
     ph = photons(3)
-    ph["z"] = np.zeros(3, np.float32)
+    ph["energy"] = np.zeros(3, np.float32)
     with pytest.raises(ValueError, match="unknown"):
         run(camera, ph)
+
+
+def test_optional_z_column_on_the_camera_plane_is_neutral(camera):
+    ph = photons(3)
+    base = run(camera, ph)
+    with_z = dict(ph, z=np.zeros(3, np.float32))
+    res = run(camera, with_z)
+    assert res.photoelectrons_primary == base.photoelectrons_primary
+    assert np.array_equal(res.pixel_photoelectrons, base.pixel_photoelectrons)
 
 
 def test_non_contiguous_columns_are_copied(camera):
@@ -678,6 +687,38 @@ def test_skipped_telescope_is_not_read_out_even_when_forced(model):
     result = run(camera, photons(4, w=100.0), forced_readout_time=5.0)
     assert result.skipped
     assert result.samples is None
+
+
+@pytest.mark.parametrize("with_filter", [False, True])
+def test_skipped_event_counts_qe_weighted_photons(model, camera_filter, with_filter):
+    # Photons below the photon cut are not detected, but photons_atm_qe (weight_qe) still sums
+    # w * QE(wavelength) * cover(wavelength), the cover of the 2-D filter (the maximum over the
+    # angle) when the model has one. Wavelengths sit on the QE and filter nodes (300, 400, 600
+    # nm), so the tables are exact and the product order matches the kernel.
+    if with_filter:
+        model = copy.deepcopy(model)
+        model["detection"]["filter"] = camera_filter
+    ph = photons(5)
+    ph["w"] = np.array([1.0, 2.5, 3.0, 1.0, 2.0], np.float32)
+    ph["wavelength"] = np.array([300.0, 400.0, 600.0, 400.0, 300.0], np.float32)
+    wavelength = ph["wavelength"].astype(np.float64)
+    table = model["detection"]["quantum_efficiency"]
+    qe = np.interp(wavelength, table["x"], table["y"])
+    cover = np.ones_like(wavelength)
+    if with_filter:
+        v = np.asarray(camera_filter["v"], float)
+        values = np.asarray(camera_filter["values"], float).reshape(len(camera_filter["u"]), v.size)
+        cover = np.interp(wavelength, v, values.max(axis=0))
+    expected = np.cumsum(ph["w"].astype(np.float64) * (qe * cover))[-1]
+    skipped = run(_with_trigger(model, min_photons=1000.0), ph)
+    assert skipped.skipped
+    assert skipped.weight_in == pytest.approx(9.5)
+    assert skipped.photoelectrons_primary == 0
+    assert math.isclose(skipped.weight_qe, expected, rel_tol=0.0, abs_tol=0.0)
+    # The same photons, not skipped, have the same photons after QE.
+    kept = run(_with_trigger(model, min_photons=0.0), ph)
+    assert not kept.skipped
+    assert math.isclose(kept.weight_qe, expected, rel_tol=0.0, abs_tol=0.0)
 
 
 def test_nsb_spectrum_changes_nsb_only_and_not_signal(model):

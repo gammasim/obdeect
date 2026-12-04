@@ -131,9 +131,18 @@ void test_complete_transport_and_phase_weight_ratio() {
   const ReceiverSphere receiver = receiver_sphere({earth_a + 10000.0, 50000.0, 10000.0}, 100.0);
   const Vec3 k{0.0, 1.0, 0.0};
   const Vec3 polarization{0.0, 0.0, 1.0};
-  const SatellitePrimary unpolarized{
-      {earth_a + 10000.0, 0.0, 0.0}, k, 12.0, 3.0, 400.0, std::nullopt};
-  const SatellitePrimary polarized{unpolarized.origin, k, 12.0, 3.0, 400.0, polarization};
+  const SatellitePrimary unpolarized{.origin = {earth_a + 10000.0, 0.0, 0.0},
+                                     .direction = k,
+                                     .emission_time_ns = 12.0,
+                                     .weight = 3.0,
+                                     .wavelength_nm = 400.0,
+                                     .polarization = std::nullopt};
+  const SatellitePrimary polarized{.origin = unpolarized.origin,
+                                   .direction = k,
+                                   .emission_time_ns = 12.0,
+                                   .weight = 3.0,
+                                   .wavelength_nm = 400.0,
+                                   .polarization = polarization};
   const obdeect::stream::DrawKey key{0x12345678, 17, 4, 2, 99, 0};
   std::vector<std::array<double, 11>> averaged, linear;
   const auto capture = [](auto &out) { return [&out](const auto &row) { out.push_back(row); }; };
@@ -166,8 +175,12 @@ void test_complete_transport_and_phase_weight_ratio() {
 
 void test_wgs84_occulted_outgoing_leg() {
   const auto table = molecular_table();
-  const SatellitePrimary primary{
-      {earth_a + 10000.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, 0.0, 1.0, 400.0, std::nullopt};
+  const SatellitePrimary primary{.origin = {earth_a + 10000.0, 0.0, 0.0},
+                                 .direction = {0.0, 1.0, 0.0},
+                                 .emission_time_ns = 0.0,
+                                 .weight = 1.0,
+                                 .wavelength_nm = 400.0,
+                                 .polarization = std::nullopt};
   const double incoming_entry =
       obdeect::propagation::satellite::ellipsoid_entry(primary.origin, {-1.0, 0.0, 0.0});
   CHECK_NEAR(incoming_entry, 10000.0, 1e-8);

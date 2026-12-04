@@ -26,6 +26,9 @@ DETECTED = STATUS_NAMES.index("detected")
 # Path segments of obscurers (obdeect::ray_tracing::Leg bits).
 _LEGS = {"incoming": 1, "after_primary": 2, "after_secondary": 4}
 ThreadPool = _core.ThreadPool
+# As obdeect::stream::speed_of_light_m_per_ns.
+_SPEED_OF_LIGHT_M_PER_NS = 0.299792458
+_EMITTER_FRAMES = ("telescope", "camera")
 
 
 class OpticalModel:
@@ -294,6 +297,7 @@ class OpticalModel:
         direct: bool = False,
         threads: int = 0,
         block_size: int = 250_000,
+        frame: str = "telescope",
     ) -> Iterator[dict[str, np.ndarray]]:
         """Make and trace the photons of a point emitter, `block_size` photons at a time.
 
@@ -302,9 +306,18 @@ class OpticalModel:
         one), the photons reaching the focal surface with a positive weight:
         position_m, direction, time_ns and weight of the trace, and
         wavelength_nm. The photons do not depend on `block_size`.
+
+        `frame` sets the frame of the yielded photons. "telescope" (default):
+        the telescope frame T, on the focal surface. "camera": the camera frame C
+        (docs/stream/format.md), as trace-stream writes them: each photon is moved
+        along its path to the camera plane z = `focal_surface_z_m` (flight time
+        added with `propagation_group_index`), then rotated for a dual mirror
+        (`_core.camera_frame`). Its position z is 0.
         """
         if block_size < 1:
             raise ModelError("block_size must be positive")
+        if frame not in _EMITTER_FRAMES:
+            raise ModelError(f"frame must be one of {_EMITTER_FRAMES}, not {frame!r}")
         source = self._emitter(position_m, intensity, axis, pulse, wavelength_nm, disk)
         count = _emitter_count(source, emitted, seed, first_id)
         for start in range(0, count, block_size) or [0]:
@@ -312,10 +325,21 @@ class OpticalModel:
             _apply_spectrum(photons, spectrum, first_id + start, seed)
             traced = self.trace(photons, seed=seed, direct=direct, threads=threads)
             kept = (traced["status"] == DETECTED) & (traced["weight"] > 0.0)
-            yield {name: traced[name][kept] for name in ("position_m", "direction", "time_ns")} | {
-                "weight": traced["weight"][kept],
-                "wavelength_nm": photons["wavelength_nm"][kept],
-            }
+            block = {name: traced[name][kept] for name in ("position_m", "direction", "time_ns")}
+            block["weight"] = traced["weight"][kept]
+            block["wavelength_nm"] = photons["wavelength_nm"][kept]
+            yield self._camera_block(block) if frame == "camera" else block
+
+    def _camera_block(self, block: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """Move telescope-frame photons to the camera plane and return them in the camera frame."""
+        plane_z = self.focal_surface_z_m
+        position, direction = block["position_m"], block["direction"]
+        path = (plane_z - position[:, 2]) / direction[:, 2]
+        position = position + path[:, None] * direction
+        time_ns = block["time_ns"] + path * self.propagation_group_index / _SPEED_OF_LIGHT_M_PER_NS
+        dual = self._document["optics"].get("secondary") is not None
+        position, direction = _core.camera_frame(position, direction, dual=dual, vertex_z_m=plane_z)
+        return block | {"position_m": position, "direction": direction, "time_ns": time_ns}
 
     def _emitter(self, position_m, intensity, axis, pulse, wavelength_nm, disk) -> _core.Emitter:
         if disk is None:

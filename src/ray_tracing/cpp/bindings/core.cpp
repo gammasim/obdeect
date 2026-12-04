@@ -691,6 +691,28 @@ nb::object ground_rotation(double zenith_deg, double azimuth_deg) {
   return out;
 }
 
+// Camera frame of telescope-frame photons (rows of position [m] and direction), the function
+// trace-stream uses (stream_trace_detail::to_camera_frame). Returns (position, direction).
+nb::tuple camera_frame(In3 position, In3 direction, bool dual, double vertex_z) {
+  if (position.shape(0) != direction.shape(0))
+    throw nb::value_error("position_m and direction need the same number of rows");
+  const std::size_t rows = position.shape(0);
+  nb::object out_position = owned_array<double>(rows, 3);
+  nb::object out_direction = owned_array<double>(rows, 3);
+  double *out_p = data_of<double>(out_position);
+  double *out_d = data_of<double>(out_direction);
+  const double *in_p = position.data();
+  const double *in_d = direction.data();
+  for (std::size_t i = 0; i < rows; ++i) {
+    const auto photon = obdeect::ray_tracing::stream_trace_detail::to_camera_frame(
+        {in_p[3 * i], in_p[3 * i + 1], in_p[3 * i + 2]},
+        {in_d[3 * i], in_d[3 * i + 1], in_d[3 * i + 2]}, dual, vertex_z);
+    std::copy(photon.position.begin(), photon.position.end(), out_p + 3 * i);
+    std::copy(photon.direction.begin(), photon.direction.end(), out_d + 3 * i);
+  }
+  return nb::make_tuple(out_position, out_direction);
+}
+
 } // namespace
 
 NB_MODULE(_core, module) {
@@ -724,6 +746,8 @@ NB_MODULE(_core, module) {
              "telescope_transmission"_a = std::string("full"));
   module.def("input_planes", &input_planes, "model"_a, "zenith_deg"_a, "azimuth_deg"_a);
   module.def("ground_to_telescope_rotation", &ground_rotation, "zenith_deg"_a, "azimuth_deg"_a);
+  module.def("camera_frame", &camera_frame, "position_m"_a, "direction"_a, nb::kw_only(), "dual"_a,
+             "vertex_z_m"_a = 0.0);
   nb::class_<Emitter>(module, "Emitter")
       .def(nb::init<In1<double>, In1<double>, In1<double>, In1<double>, In1<double>, In1<double>,
                     In1<double>, In1<double>, double, double>(),

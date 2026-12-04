@@ -8,9 +8,10 @@ import math
 import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel
+from obdeect.ray_tracing._core import camera_frame
 from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.formats import ModelError
-from obdeect.ray_tracing.model import _obscurer_support
+from obdeect.ray_tracing.model import STATUS_NAMES, _obscurer_support
 from obdeect.ray_tracing.psf import containment
 from obdeect.ray_tracing.stream import (
     CONSTANT_FACTOR,
@@ -1399,3 +1400,54 @@ def test_single_wavelength_run_draws_from_one_nanometre_above_that_wavelength(
     wavelength = camera_photons(output, obdeect_stream)["wavelength"]
     assert wavelength.size > 0
     assert np.all((wavelength >= 400.0) & (wavelength < 401.0))
+
+
+def test_stream_and_optical_model_camera_frames_agree_for_a_dual_mirror(
+    dual_model, tmp_path, obdeect_stream
+):
+    # The stream and the optical model trace the same telescope-frame photons to the same hits.
+    # Their camera frames come from one function (camera_frame, as trace_emitter_blocks uses), so
+    # every stream photon equals a detected photon of the model in the camera frame. The stream
+    # keeps a subset of the model's detections, in input order (see the count check).
+    count = 2000
+    height = minimum_input_plane_height_m(dual_model, 0.0)
+    photons = dict(beam(count, (0.0, 0.0), radius_m=2.0), z=np.full(count, height, np.float32))
+    counts, columns, _ = focus(
+        dual_model, tmp_path, obdeect_stream, photons, frame=2, pointing=None, name="both"
+    )
+    traced = dual_model.trace(
+        {
+            "position_m": np.column_stack([
+                photons["x"],
+                photons["y"],
+                np.full(count, height),
+            ]).astype(np.float64),
+            "direction": np.tile([0.0, 0.0, -1.0], (count, 1)),
+            "wavelength_nm": np.full(count, 400.0),
+            "time_ns": np.zeros(count),
+            "weight": np.ones(count),
+            "photon_id": np.arange(count, dtype=np.uint64),
+        },
+        seed=SEED,
+        apply_responses=False,
+    )
+    detected = traced["status"] == STATUS_NAMES.index("detected")
+    expected_position, expected_direction = camera_frame(
+        traced["position_m"][detected],
+        traced["direction"][detected],
+        dual=True,
+        vertex_z_m=dual_model.focal_surface_z_m,
+    )
+    stream_position = np.column_stack([columns["x"], columns["y"], columns["z"]]).astype(float)
+    matched, j = [], 0
+    for row in stream_position:
+        while j < len(expected_position) and np.max(np.abs(expected_position[j] - row)) > 1e-5:
+            j += 1
+        assert j < len(expected_position), "a stream photon is not a detected photon of the model"
+        matched.append(j)
+        j += 1
+    matched = np.asarray(matched)
+    assert counts["photons_out"] == len(matched) > 0
+    np.testing.assert_allclose(stream_position, expected_position[matched], rtol=0, atol=1e-6)
+    stream_direction = np.column_stack([columns["cx"], columns["cy"], columns["cz"]]).astype(float)
+    np.testing.assert_allclose(stream_direction, expected_direction[matched], rtol=0, atol=1e-6)

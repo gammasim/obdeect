@@ -461,6 +461,8 @@ using Photons = nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::
 // Every accepted column is required, including cz for the camera-frame direction.
 constexpr std::array<const char *, 8> kSimulationColumns{"x",  "y", "cx", "cy",
                                                          "cz", "t", "w",  "wavelength"};
+// Optional photon column: hit height on a curved focal surface (0 on the camera plane when absent).
+constexpr const char *kOptionalPhotonColumn = "z";
 
 bool in_list(const std::string &name, const auto &names) {
   return std::find(names.begin(), names.end(), name) != names.end();
@@ -488,7 +490,7 @@ PhotonColumns photon_columns(const nb::dict &photons) {
   for (auto item : photons) {
     const auto name = nb::cast<std::string>(item.first);
     const auto column = column_of(name);
-    if (!in_list(name, kSimulationColumns) || !column) {
+    if ((!in_list(name, kSimulationColumns) && name != kOptionalPhotonColumn) || !column) {
       throw nb::value_error(("unknown photon column '" + name + "'").c_str());
     }
     Photons array;
@@ -693,6 +695,19 @@ double photon_weight_sum(const PhotonColumns &cols) {
   return total;
 }
 
+// Photons of a skipped chunk are not detected, but photons_atm_qe still counts them: adds the
+// sum of w * qe_weight(wavelength) of the chunk to counts.weight_qe, as detect() does. The chunk
+// has passed check_photons.
+void add_skipped_qe(const CompiledCamera &cam, const obdeect::stream::PhotonChunk &chunk,
+                    DetectionCounts &counts) {
+  using obdeect::stream::Column;
+  for (std::size_t i = 0; i < chunk.rows(); ++i) {
+    const double w = chunk[Column::w][i];
+    const double wavelength = chunk[Column::wavelength][i];
+    counts.weight_qe += w * qe_weight(cam.model(), cam.filter_envelope(), wavelength);
+  }
+}
+
 // Per-pixel truth of a skipped event: the primary photoelectrons of the detection (none when the
 // photons were not detected); no NSB photoelectrons and no pulse times.
 PixelTruth detected_truth(const CompiledCamera &cam, const TelescopeWorkspace &ws) {
@@ -745,7 +760,9 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
     if (cut && below_min_photons(trig, photons_in)) {
       for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
         const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
-        check_photons(photon_chunk(cols, begin, rows, first_index + begin, telescope));
+        const auto chunk = photon_chunk(cols, begin, rows, first_index + begin, telescope);
+        check_photons(chunk);
+        add_skipped_qe(cam, chunk, ws.counts);
       }
       ws.counts.rows = cols.rows;
       ws.counts.weight_in = photons_in;
@@ -1011,7 +1028,8 @@ public:
   // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad, altitude_rad,
   // first_interaction_cm, core_x_cm, core_y_cm}, "telescopes": telescope ids, "npe", "photons",
   // "photons_atm_qe"} with one value per listed telescope. The photo-electron sum has one entry
-  // per telescope of the array (config order); a telescope that is not listed gets zeros.
+  // per telescope of the array (config order); a telescope of the array that is not listed gets
+  // zeros. A listed telescope that is not in the array is rejected, not dropped.
   void write_mc(std::uint32_t event_id, nb::handle mc, const ArrayTriggerConfig &c,
                 bool shower_block) {
     const Section top(mc, "mc");
@@ -1032,6 +1050,19 @@ public:
     const std::vector<double> qe = top.reals("photons_atm_qe");
     if (npe.size() != ids.size() || photons.size() != ids.size() || qe.size() != ids.size()) {
       throw nb::value_error("mc: one value per listed telescope is needed");
+    }
+    for (const std::uint32_t id : ids) {
+      if (!std::any_of(c.telescopes.begin(), c.telescopes.end(),
+                       [id](const ArrayTelescope &t) { return t.telescope == id; })) {
+        std::string configured;
+        for (const ArrayTelescope &t : c.telescopes) {
+          configured += (configured.empty() ? "" : ", ") + std::to_string(t.telescope);
+        }
+        const std::string message =
+            "mc: telescope " + std::to_string(id) +
+            " is not in the array config (configured telescopes: " + configured + ")";
+        throw nb::value_error(message.c_str());
+      }
     }
     std::vector<eventio_output::McPeSum> sums(c.telescopes.size());
     for (std::size_t i = 0; i < c.telescopes.size(); ++i) {
