@@ -169,6 +169,21 @@ int main() {
       }
       CHECK(oracle_pixel(bm, Photon{c.x0, 0.0, c.cx, 0.0, c.cz}) == c.pixel);
     }
+    // A pixel whose normal is parallel to x has a valid in-plane basis (y, z): a photon along +x
+    // lands on it inside the square footprint and misses it outside.
+    CameraModel sideways;
+    sideways.name = "test-normal-along-x (hand-computed)";
+    sideways.pixel_shape = PixelShape::square;
+    sideways.pixel_size = 0.006;
+    sideways.pixel_rotation = 0.0;
+    camera_fixtures::add_pixel(sideways, 0.0, 0.0, 0.010, 1.0, 0.0, 0.0);
+    camera_fixtures::set_common(sideways);
+    const PixelIndex sindex(sideways);
+    const PixelLanding side_hit = sindex.locate(-0.005, 0.0, 0.012, 1.0, 0.0, 0.0);
+    CHECK(side_hit.pixel == 0);
+    CHECK_NEAR(side_hit.path, 0.005, 1e-12);
+    CHECK(sindex.locate(-0.005, 0.0, 0.015, 1.0, 0.0, 0.0).pixel == -1);
+
     // A photon that starts above the camera plane (hit height z = 4 mm on a curved surface) is
     // followed from there: to flat pixel B (plane at 10 mm) the path is 6 mm.
     const PixelLanding above = bindex.locate(0.0045, 0.0, 0.004, 0.0, 0.0, 1.0);

@@ -41,6 +41,12 @@ struct PixelPulses {
   std::vector<double> time;           // ns, after transit-time jitter and pixel time offset
   std::vector<double> amplitude;      // mean-PE units, from SPE pdf * gain_scale[pixel]
   std::vector<std::uint8_t> is_nsb;   // 1 for NSB photoelectrons (truth)
+  // Per-pixel SiPM cell saturation factor of the event (1 without saturation). It scales every
+  // pulse of the pixel, so the NSB baselines carry it too.
+  std::vector<double> saturation;
+  [[nodiscard]] double saturation_of(std::size_t p) const {
+    return p < saturation.size() ? saturation[p] : 1.0;
+  }
   // True when the NSB background was generated (build_pulses include_nsb). AC coupling subtracts
   // the expected NSB baseline only then.
   bool nsb_included{false};
@@ -523,6 +529,7 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
   }
 
   out.offsets.assign(n_pix + 1, 0);
+  out.saturation.assign(n_pix, 1.0);
   out.nsb_included = include_nsb;
   out.signal_spe_mean = spe.mean();
   out.time_origin = time_origin;
@@ -556,6 +563,7 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
         (m.detection.pixel_cells > 0 && n_primary > 1)
             ? std::exp(-static_cast<double>(n_primary - 1) / m.detection.pixel_cells)
             : 1.0;
+    out.saturation[p] = saturation;
     const double gain = m.pixels.gain_scale[p] * saturation;
     const double offset = m.pixels.time_offset[p]; // NSB pulses only (see below)
     // Event-level transit-time spread of this pixel, one draw for all its primary PEs
@@ -672,8 +680,9 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
       accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
                  signal.data());
       if (m.electronics.fadc_ac_coupled && pulses.nsb_included) {
-        baseline_shift = nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p],
-                                                 pixel_nsb_rate(m, p), pulses.signal_spe_mean);
+        baseline_shift =
+            nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p] * pulses.saturation_of(p),
+                                    pixel_nsb_rate(m, p), pulses.signal_spe_mean);
       }
     } else {
       std::fill(signal.begin(), signal.end(), 0.0);

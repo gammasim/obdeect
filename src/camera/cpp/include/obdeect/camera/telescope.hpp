@@ -140,8 +140,8 @@ inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
       out[p] += m.pixels.pedestal_offset[0][p];
     }
     if (dc_nsb && m.pixels.enabled[p] != 0) {
-      out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p], pixel_nsb_rate(m, p),
-                                        pulses.signal_spe_mean);
+      out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p] * pulses.saturation_of(p),
+                                        pixel_nsb_rate(m, p), pulses.signal_spe_mean);
     }
   }
 }
@@ -288,8 +288,9 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
         if (m.pixels.enabled[p] == 0 || !(pixel_nsb_rate(m, p) > 0.0)) {
           continue;
         }
-        const double shift = nsb_baseline(t.amplitude, area, m.pixels.gain_scale[p],
-                                          pixel_nsb_rate(m, p), ws.pulses.signal_spe_mean);
+        const double shift =
+            nsb_baseline(t.amplitude, area, m.pixels.gain_scale[p] * ws.pulses.saturation_of(p),
+                         pixel_nsb_rate(m, p), ws.pulses.signal_spe_mean);
         double *row = ws.trigger_signal.data() + p * n_steps;
         for (std::size_t k = 0; k < n_steps; ++k) {
           row[k] -= shift;

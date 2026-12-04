@@ -335,6 +335,13 @@ int main() {
       std::vector<double> dark;
       digital_pedestal(m, no_nsb, dark);
       CHECK_NEAR(dark[0], 100.0, 1e-12);
+      // SiPM saturation scales the NSB pulses of the pixel, so it scales the baseline too:
+      // saturation 0.5 gives a DC pedestal of 100 + 0.5 x 20 = 110.
+      pulses.saturation.assign(n_pix, 1.0);
+      pulses.saturation[0] = 0.5;
+      digital_pedestal(m, pulses, pedestal);
+      CHECK_NEAR(pedestal[0], 110.0, 1e-12);
+      CHECK_NEAR(pedestal[1], 120.0, 1e-12);
     }
 
     // Time origin (median photoelectron time minus fadc_delay). The median: odd n the
