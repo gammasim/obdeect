@@ -44,6 +44,8 @@ def convex_hull_exhaustive(vertices: list[list[float]]) -> list[list[float]]:
     whose vertices already lie on a found face, and a plane equal to a found one, are skipped.
     This is the reference definition of the planes and their order.
     """
+    if len(vertices) < 4:
+        raise ModelError(NO_VOLUME)
     points = np.asarray(vertices, dtype=float)
     scale = max(math.dist(a, b) for a in vertices for b in vertices)
     if not scale > 0.0:
@@ -270,22 +272,47 @@ def _face_triples(
     tolerance: float,
     min_length: float,
 ) -> set[tuple[int, int, int]]:
-    """Vertex triples that can propose a face: for each facet, all triples of the vertices within
-    ``_CANDIDATE_BAND`` tolerances of the facet's plane. A vertex that is nearly on a face takes
-    part in the plane of a triple, so these triples are the candidates; the lexicographic loop in
-    convex_hull then decides which of them are faces."""
+    """Vertex triples that can propose a face.
+
+    For each facet the vertices within ``_CANDIDATE_BAND`` tolerances of its plane take part. The
+    lexicographic loop in convex_hull skips every triple whose vertices lie on a plane found
+    before, so of the triples of vertices within one tolerance of the facet (the core) only the
+    first one that defines a plane is needed, however many vertices the face has, provided they all
+    lie within one tolerance of that plane (otherwise all triples of the core are kept). A vertex
+    between one and ``_CANDIDATE_BAND`` tolerances from the facet (an extra) can change the plane
+    of a triple, so every triple with an extra vertex is kept. The number of candidates is ``O(h)``
+    plus ``O(e * m^2)`` for ``e`` extras and ``m`` vertices on a facet, not ``O(m^3)``.
+    """
     triples: set[tuple[int, int, int]] = set()
-    on_faces: set[tuple[int, ...]] = set()
+    seen: set[tuple[int, ...]] = set()
     for facet in facets:
         plane = _triple_plane(vertices, points, facet, tolerance, min_length)
         if plane is None:
             continue
-        distance = plane[0] * points[:, 0] + plane[1] * points[:, 1] + plane[2] * points[:, 2]
-        members = tuple(
-            np.flatnonzero(np.abs(distance - plane[3]) <= _CANDIDATE_BAND * tolerance).tolist()
+        distance = np.abs(
+            plane[0] * points[:, 0] + plane[1] * points[:, 1] + plane[2] * points[:, 2] - plane[3]
         )
-        if len(members) < 3 or members in on_faces:
+        members = tuple(np.flatnonzero(distance <= _CANDIDATE_BAND * tolerance).tolist())
+        if len(members) < 3 or members in seen:
             continue
-        on_faces.add(members)
-        triples.update(itertools.combinations(members, 3))
+        seen.add(members)
+        core = [v for v in members if distance[v] <= tolerance]
+        for triple in itertools.combinations(members, 3):
+            first = _triple_plane(vertices, points, triple, tolerance, min_length)
+            if first is not None:
+                break
+        else:
+            continue
+        triples.add(triple)
+        flat = np.abs(points[core] @ np.array(first[:3]) - first[3]) <= tolerance
+        if not flat.all():
+            # Noise at the tolerance scale: the vertices of the face are not all on the plane of
+            # the first triple, so later triples can define planes of their own.
+            triples.update(itertools.combinations(core, 3))
+        extras = [v for v in members if distance[v] > tolerance]
+        for extra in extras:
+            others = [v for v in members if v != extra]
+            for a, b in itertools.combinations(others, 2):
+                i, j, k = sorted((a, b, extra))
+                triples.add((i, j, k))
     return triples

@@ -279,6 +279,30 @@ def test_shuffled_vertices_give_the_reference_hull_of_that_order(hull, seed):
     assert hull(vertices) == reference_hull(vertices)
 
 
+@pytest.mark.parametrize("hull", ALGORITHMS)
+@pytest.mark.parametrize("vertices", [[], [[0.0, 0.0, 0.0]], [[0.0] * 3, [1.0, 0, 0], [0, 1.0, 0]]])
+def test_fewer_than_four_vertices_have_no_volume(hull, vertices):
+    with pytest.raises(ModelError, match="no volume"):
+        hull(vertices)
+
+
+def test_many_coplanar_vertices_per_face_give_few_candidates():
+    # A cube with a 7 x 7 grid of vertices on every face: 7**3 - 5**3 = 218 vertices, 49 or more on
+    # each face. All triples of a face would be tens of thousands.
+    grid = [float(v) / 6 for v in range(7)]
+    vertices = [
+        [x, y, z]
+        for x, y, z in itertools.product(grid, repeat=3)
+        if 0.0 in (x, y, z) or 1.0 in (x, y, z)
+    ]
+    points = np.array(vertices)
+    surface = hull_module._surface_triangles(points, 1e-9 * math.sqrt(3.0))
+    triples = hull_module._face_triples(vertices, points, surface, 1e-9 * math.sqrt(3.0), 1e-12 * 3)
+    assert len(triples) < 100
+    assert convex_hull_incremental(vertices) == convex_hull_exhaustive(vertices)
+    assert len(convex_hull_incremental(vertices)) == 6
+
+
 def test_convex_hull_switches_algorithm_at_the_limit(monkeypatch):
     calls = []
     monkeypatch.setattr(hull_module, "convex_hull_exhaustive", lambda v: calls.append("e"))
