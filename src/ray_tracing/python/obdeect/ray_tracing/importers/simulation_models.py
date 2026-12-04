@@ -17,10 +17,10 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import Any
 
-import numpy as np
 from obdeect.ray_tracing.bounds import optics_top_z_m
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.hashing import model_hash
+from obdeect.ray_tracing.importers.hull import convex_hull
 from obdeect.ray_tracing.importers.sim_telarray import (
     SHAPES,
     components,
@@ -1196,65 +1196,6 @@ def _structure(p: _Parameters, first_id: int) -> list[dict[str, Any]]:
         else:
             raise ModelError(f"{where}: unsupported shape {row['shape']}")
     return obscurers
-
-
-def convex_hull(vertices: list[list[float]]) -> list[list[float]]:
-    """Face planes [nx, ny, nz, d] (outward unit normal, n.x <= d inside) of the convex hull of a
-    few points, in the order of their first vertex triple (i < j < k, lexicographic).
-
-    Every triple of vertices that is not collinear proposes the plane through it; it is a face if
-    all vertices lie on one side. A triple whose vertices already lie on a found face gives that
-    face again and is skipped. The side tests are vectorised over the vertices.
-    """
-    points = np.asarray(vertices, dtype=float)
-
-    def dot(a, b):
-        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-    scale = max(math.dist(a, b) for a in vertices for b in vertices)
-    tolerance = 1e-9 * scale
-    planes: list[list[float]] = []
-    count = len(vertices)
-    for i in range(count):
-        for j in range(i + 1, count):
-            for k in range(j + 1, count):
-                a, b, c = vertices[i], vertices[j], vertices[k]
-                if any(
-                    all(abs(dot(plane[:3], vertices[v]) - plane[3]) <= tolerance for v in (i, j, k))
-                    for plane in planes
-                ):
-                    continue
-                e, f = (
-                    [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-                    [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-                )
-                normal = [
-                    e[1] * f[2] - e[2] * f[1],
-                    e[2] * f[0] - e[0] * f[2],
-                    e[0] * f[1] - e[1] * f[0],
-                ]
-                length = math.sqrt(dot(normal, normal))
-                if length <= 1e-12 * scale * scale:
-                    continue
-                normal = [v / length for v in normal]
-                offset = dot(normal, a)
-                sides = (
-                    normal[0] * points[:, 0] + normal[1] * points[:, 1] + normal[2] * points[:, 2]
-                ) - offset
-                if np.all(sides <= tolerance):
-                    plane = [*normal, offset]
-                elif np.all(sides >= -tolerance):
-                    plane = [-normal[0], -normal[1], -normal[2], -offset]
-                else:
-                    continue
-                if not any(
-                    dot(plane[:3], q[:3]) > 1 - 1e-12 and abs(plane[3] - q[3]) <= tolerance
-                    for q in planes
-                ):
-                    planes.append(plane)
-    if len(planes) < 4:
-        raise ModelError("a structure element has no volume (its vertices are coplanar)")
-    return planes
 
 
 @dataclass(frozen=True)

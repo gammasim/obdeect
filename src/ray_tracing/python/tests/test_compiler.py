@@ -386,6 +386,18 @@ def test_convex_hull():
         convex_hull([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
 
 
+# Hash of segmented(telescope_structure=STRUCTURE), compiled with the original cubic convex_hull
+# (obdeect commit 614c9c9, before the faster hull of issue #84). The hull planes are part of the
+# hashed model, so the faster hull must give the same planes in the same order.
+STRUCTURE_MODEL_HASH = "e43f4dac7aba382f4083588b52c8d3c9c4e0389566457a1d07bb21868362a7f9"
+
+
+def test_structure_model_hash_is_the_original_hull_hash():
+    model = build(segmented(telescope_structure=STRUCTURE))
+    assert model["sha256"] == STRUCTURE_MODEL_HASH
+    assert model_hash(model) == STRUCTURE_MODEL_HASH
+
+
 def test_response_grid():
     table = {
         "x": [300.0, 400.0],
