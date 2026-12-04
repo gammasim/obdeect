@@ -10,13 +10,27 @@ Schema `obdeect.camera.model`, version `0.1.0`. Readers reject other major versi
 
 Lengths in m, times in ns, wavelengths in nm, angles in rad, rates in GHz (photoelectrons per
 ns). Analog trigger amplitudes and thresholds use the trigger-path unit (mV); digital sums use
-FADC counts. Photon streams in the C frame give x, y and t at the photon's hit point on the
-focal surface of the optical model (a plane or an asphere; z is implied by the surface). Pixel
-x, y are the pixel centres on that surface (telescope axes), and pixel z is the axial offset of
-the sensitive surface from the focal surface (0 when the pixels sit on it). The camera adds the
-flight time z / (cz c) of that offset and looks pixels up by x, y. Pixel normals point along the travel direction of the detected light, as
-photon directions in the C frame (`cz > 0` towards the camera), so `cos(incidence) = d · n`.
-The C-frame convention is in [](../stream/format.md#camera-frame-convention).
+FADC counts. A photon starts at (x, y, z) in the C frame with direction (cx, cy, cz), `cz > 0`
+towards the camera, and time t at that point. The optional z column is the hit height on a curved
+focal surface; without it z = 0 (a hit on the camera plane). Pixel x, y, z are the pixel centres
+(telescope axes, z the height of the centre above the camera plane). Each pixel's sensitive surface
+is the plane through its centre with the unit normal (nx, ny, nz), so `cos(incidence) = d · n`.
+The camera follows the photon along its direction to the pixel plane it reaches: the pixel is the
+one whose plane crossing lies inside its shape (see [](#pixel-assignment)), and the flight time
+from the start to that crossing, path / c, is added to t together with the pixel time offset.
+For flat pixels on the camera plane the crossing is the photon's own x, y and the path is 0. The
+C-frame convention is in [](../stream/format.md#camera-frame-convention).
+
+(pixel-assignment)=
+### Pixel assignment
+
+The photon is intersected with the plane of the nearest pixel centre; if the crossing lies inside
+that pixel's shape in the plane, the pixel is hit. Otherwise the crossing is looked up again and
+the search repeats (at most 16 steps; a photon that does not settle is in no pixel). A crossing
+behind the start is accepted, as in sim_telarray, since a hit on a curved surface can lie slightly
+behind its tangent plane. Module-tilted pixels of a curved focal surface (simtools exports one
+normal per module, the tangent at the module centre, and the module's mean height) therefore pick
+the module plane the photon actually reaches, as sim_telarray does for `pixels_parallel` 2.
 
 Pixel shapes: `size` is the flat-to-flat width of a hexagon, the side of a square and the
 diameter of a circle. At `pixel_rotation = 0` a hexagon has two vertices on the x axis and a
@@ -60,6 +74,12 @@ detection
                         (the ray tracing applied it). It is not applied to the night-sky rate.
                         Its efficiency status `envelope` is an error. See
                         [efficiency status](../stream/efficiency-status.md#camera-transmission).
+  pixel_cells           optional integer, default 0 = no saturation: SiPM cells per pixel. A pixel
+                        with n primary photo-electrons scales all its pulses (signal and NSB) by
+                        exp(-(n - 1) / pixel_cells), the cell saturation of sim_telarray. The NSB
+                        baseline is the event-independent unsaturated expectation, so a saturated
+                        pixel shows a negative residual (sat - 1) x baseline in AC-coupled traces
+                        and triggers, with sat the scale factor above.
 spe
   amplitude_pdf   curve over amplitude in units of the mean single-photoelectron amplitude.
                   Negative values that are negligible (|y| <= 1e-9 of the peak, e.g. the -1e-64
@@ -73,7 +93,8 @@ spe
                   and discriminator AC coupling, digital-sum pedestal) use the mean of
                   `amplitude_pdf` (the signal, prompt spectrum), as the reference does. With AC
                   coupling the NSB pulses then leave a residual of (NSB mean - signal mean) in the
-                  signal.
+                  signal. The NSB baseline is the event-independent unsaturated expectation, so a
+                  saturated pixel (`pixel_cells`) shows a negative residual (sat - 1) x baseline.
   time_jitter     ns (Gaussian sigma)
 electronics
   sampling_rate   GHz
@@ -300,7 +321,8 @@ AC coupling of the trigger path (`electronics.disc_ac_coupled`) subtracts the me
 baseline from the trigger-path signal in the telescope task, before every trigger kind. The
 baseline is `amplitude x signal_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
 `signal_mean` the mean of `amplitude_pdf` (the signal spectrum), the same convention as the FADC and
-digital-sum baselines. Not
+digital-sum baselines. The baseline is event-independent and unsaturated, so a saturated pixel
+(`pixel_cells`) gives a negative residual (sat - 1) x baseline in the trigger path. Not
 implemented: a shaping file with a centre of gravity (the exporter must pass `dsum_shape_offset` and
 `asum_offset`), and pixel trigger times. The analog and majority paths do not use `dsum_*`.
 
@@ -316,9 +338,31 @@ The reference of the filter is the camera-filter table of the telescope, a 2-D f
   the angle of the photon to the camera axis; no change when the cover is zero, where the
   efficiency is set to 0.
 
-The product is `QE x cover x q / cover = QE x q`. obdeect applies `q` directly, so the QE curve
-must not contain the cover factor: the exporter writes `quantum_efficiency` as it is and the full
-2-D table as `filter`. `filter_cover` (C++, `detection.hpp`) gives the cover projection.
+The detection probability applies `q` directly, so the QE curve must not contain the cover factor:
+the exporter writes `quantum_efficiency` as it is and the full 2-D table as `filter`. The
+photon-sum weight applies the cover once, as described under "Photon-sum weight". `filter_cover`
+(C++, `detection.hpp`) gives the cover projection.
+
+### Photon-sum weight
+
+`photons_atm_qe` (`weight_qe` in the camera output) is the sum over the photons of a telescope of
+
+    w x QE(lambda) x cover(lambda) x collection_efficiency x camera_transmission
+
+These are the angle-independent factors that sim_telarray folds into the quantum-efficiency table
+of the telescope, applied to the photons after the atmosphere (the weight `w`). `cover` is the
+envelope of the camera filter (`filter_cover`), or 1 without a filter. It is evaluated at the photon
+wavelength, linear between the nodes of the QE table and of the cover, and held at the edges of the
+filter table. The light guide, the pixel factor `qe_scale` and the angle-dependent filter factor
+are not included. The weight is written for every photon of the telescope, including photons that
+are not detected (gaps, disabled pixels, photons from behind a pixel) and photons of skipped
+events.
+
+Bin convention: sim_telarray evaluates its table at the integer wavelength `i` nm for QE and at
+`i + 0.5` nm for the filter cover. obdeect evaluates both at the photon wavelength. For a
+monochromatic line the two differ by the change of the cover over 0.5 nm, so a line can differ by
+about half a per cent for a filter slope of about 1 % per nm. Broadband spectra average out this
+difference. The continuous evaluation is kept on purpose.
 
 Angle reference: `filter_angle` selects the angle in `q`. `pixel_normal` (default) uses the angle
 between the photon and the pixel normal. `camera_axis` uses `atan2(sqrt(cx^2 + cy^2), cz)` of the

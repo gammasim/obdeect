@@ -66,6 +66,14 @@ relative to `t0`; the caller then applies `t0`. If the model has no transmission
 `t0` is not positive, the divisor is 1. The expected weight of a bunch equals the sum of
 weights of a full trace.
 
+With `roulette=True` the roulette also thins the photon count. The number of output photons
+is a binomial draw whose mean is the sum of the weights that
+`OpticalModel.trace(..., apply_responses=True)` gives the detected photons. For example, 1406
+detected photons with weight 0.96 each give a mean of 1349.8 output photons, with a standard
+deviation of about 7. When comparing detected photons with a stream from `trace-stream` or
+`trace_stream`, compare summed weights, or use the detected count of `trace` with
+`apply_responses=False`. A count difference of a few percent is then the expected scatter.
+
 ## Transmission convention
 
 The telescope transmission is a response of the model. With the default

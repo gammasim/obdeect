@@ -20,8 +20,9 @@ import numpy as np
 from obdeect.camera import _core
 from obdeect.camera import model as camera_model
 
-PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
-REQUIRED_PHOTON_COLUMNS = PHOTON_COLUMNS
+REQUIRED_PHOTON_COLUMNS = ("x", "y", "cx", "cy", "cz", "t", "w", "wavelength")
+# Optional: hit height on a curved focal surface (0 on the camera plane when absent).
+PHOTON_COLUMNS = (*REQUIRED_PHOTON_COLUMNS, "z")
 MAX_CHUNK_ROWS = 65536
 MAX_REUSE = 4095
 
@@ -66,6 +67,7 @@ class TelescopeResult:
     weight_gap: float
     weight_masked: float
     weight_back: float
+    weight_qe: float
     photoelectrons_primary: int
     photoelectrons_nsb: int
     readout_start: float | None
@@ -325,6 +327,7 @@ def simulate_telescope(
         weight_gap=float(counts["weight_gap"]),
         weight_masked=float(counts["weight_masked"]),
         weight_back=float(counts["weight_back"]),
+        weight_qe=float(counts["weight_qe"]),
         photoelectrons_primary=int(counts["photoelectrons_primary"]),
         photoelectrons_nsb=int(counts["photoelectrons_nsb"]),
         readout_start=raw["readout_start"],

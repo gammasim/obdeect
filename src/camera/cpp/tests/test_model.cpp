@@ -13,7 +13,7 @@ using namespace obdeect::camera;
 int main() {
   return run_checks([] {
     // Curve: linear inside, zero outside, exact at nodes.
-    const Curve c{{1.0, 2.0, 4.0}, {10.0, 20.0, 0.0}};
+    const Curve c{.x = {1.0, 2.0, 4.0}, .y = {10.0, 20.0, 0.0}};
     c.validate("c");
     CHECK_NEAR(c.at(1.0), 10.0, 0.0);
     CHECK_NEAR(c.at(1.5), 15.0, 1e-12);
@@ -21,11 +21,12 @@ int main() {
     CHECK_NEAR(c.at(4.0), 0.0, 0.0);
     CHECK(c.at(0.999) == 0.0);
     CHECK(c.at(4.001) == 0.0);
-    CHECK(throws_with([] { Curve{{1.0, 1.0}, {0.0, 0.0}}.validate("bad"); }, "increasing"));
-    CHECK(throws_with([] { Curve{{1.0}, {}}.validate("bad"); }, "bad"));
+    CHECK(
+        throws_with([] { Curve{.x = {1.0, 1.0}, .y = {0.0, 0.0}}.validate("bad"); }, "increasing"));
+    CHECK(throws_with([] { Curve{.x = {1.0}, .y = {}}.validate("bad"); }, "bad"));
 
     // Table2D: bilinear.
-    const Table2D t{{0.0, 1.0}, {0.0, 2.0}, {0.0, 2.0, 1.0, 3.0}};
+    const Table2D t{.u = {0.0, 1.0}, .v = {0.0, 2.0}, .values = {0.0, 2.0, 1.0, 3.0}};
     t.validate("t");
     CHECK_NEAR(t.at(0.5, 1.0), 1.5, 1e-12);
     CHECK_NEAR(t.at(1.0, 2.0), 3.0, 1e-12);
@@ -109,27 +110,30 @@ int main() {
     }
 
     // Random keys: distinct streams, reuses and pixels give distinct draws; same key repeats.
-    const EventKey e{42, 7, 3, 0};
+    const EventKey e{.seed = 42, .event = 7, .telescope = 3, .reuse = 0};
     std::set<double> seen;
     seen.insert(photon_uniforms(e, Stream::detection, 5)[0]);
     seen.insert(photon_uniforms(e, Stream::nsb, 5)[0]);
-    seen.insert(photon_uniforms(EventKey{42, 7, 3, 1}, Stream::detection, 5)[0]);
+    seen.insert(photon_uniforms(EventKey{.seed = 42, .event = 7, .telescope = 3, .reuse = 1},
+                                Stream::detection, 5)[0]);
     seen.insert(pixel_uniforms(e, Stream::nsb, 1, 0)[0]);
     seen.insert(pixel_uniforms(e, Stream::nsb, 2, 0)[0]);
     seen.insert(pixel_uniforms(e, Stream::nsb, 1, std::uint64_t{1} << 24)[0]);
     CHECK(seen.size() == 6);
     CHECK(photon_uniforms(e, Stream::detection, 5) == photon_uniforms(e, Stream::detection, 5));
-    CHECK(throws_with<std::out_of_range>(
-        [] { (void)photon_uniforms(EventKey{1, 1, 1, max_reuse + 1}, Stream::detection, 0); }));
+    CHECK(throws_with<std::out_of_range>([] {
+      (void)photon_uniforms(EventKey{.seed = 1, .event = 1, .telescope = 1, .reuse = max_reuse + 1},
+                            Stream::detection, 0);
+    }));
     CHECK(throws_with<std::out_of_range>(
         [] { (void)pixel_uniforms(EventKey{}, Stream::nsb, max_pixel + 1, 0); }));
 
     // Optional NSB amplitude distribution and telescope skip cut: validated when given.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.spe.amplitude_pdf_nsb = Curve{{0.0, 0.5, 1.0}, {0.0, 1.0, 0.0}};
+      m.spe.amplitude_pdf_nsb = Curve{.x = {0.0, 0.5, 1.0}, .y = {0.0, 1.0, 0.0}};
       m.validate();
-      m.spe.amplitude_pdf_nsb = Curve{{1.0, 0.5}, {0.0, 1.0}};
+      m.spe.amplitude_pdf_nsb = Curve{.x = {1.0, 0.5}, .y = {0.0, 1.0}};
       CHECK(throws_with([&] { m.validate(); }, "amplitude_pdf_nsb"));
       m = camera_fixtures::hex7();
       m.trigger.min_photons = -1.0;

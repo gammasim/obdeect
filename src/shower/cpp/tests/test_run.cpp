@@ -20,7 +20,11 @@ int main() {
     target.radius_m = 12.;
     const auto sample = [](const auto &, const auto &, auto emit) {
       for (const double weight : {2., 3., 4.})
-        emit(CherenkovPhoton{{0., 0., 100.}, {0., 0., -1.}, -333., 400., weight});
+        emit(CherenkovPhoton{.position_m = {0., 0., 100.},
+                             .direction = {0., 0., -1.},
+                             .emission_time_ns = -333.,
+                             .wavelength_nm = 400.,
+                             .weight_photons = weight});
     };
 
     std::stringstream buffer;

@@ -52,36 +52,32 @@ PhotonChunk make_chunk(std::uint64_t first_index, const std::vector<TestPhoton> 
   return chunk;
 }
 
-// Test lookups: a point belongs to pixel i if it lies within `radius` of the centre (disc) or
-// within `half` of it in both x and y (box). Otherwise -1 (gap).
+// Test lookup on the camera plane (flat pixels, path 0): a point belongs to pixel i if it lies
+// within `radius` of the centre. Otherwise -1 (gap).
 auto disc_lookup(const CameraModel &m, double radius) {
-  return [&m, radius](double x, double y) -> std::int32_t {
+  return [&m, radius](double x, double y, double, double, double, double) {
     for (std::size_t i = 0; i < m.pixels.size(); ++i) {
       if (std::hypot(x - m.pixels.x[i], y - m.pixels.y[i]) <= radius) {
-        return static_cast<std::int32_t>(i);
+        return PixelLanding{.pixel = static_cast<std::int32_t>(i), .path = 0.0};
       }
     }
-    return -1;
+    return PixelLanding{};
   };
 }
 
-auto box_lookup(const CameraModel &m, double half) {
-  return [&m, half](double x, double y) -> std::int32_t {
-    for (std::size_t i = 0; i < m.pixels.size(); ++i) {
-      if (std::abs(x - m.pixels.x[i]) <= half && std::abs(y - m.pixels.y[i]) <= half) {
-        return static_cast<std::int32_t>(i);
-      }
-    }
-    return -1;
+// Lookup through the geometry index (plane-based, returns the path to the pixel surface).
+auto locate_with(const PixelIndex &index) {
+  return [&index](double x, double y, double z, double cx, double cy, double cz) {
+    return index.locate(x, y, z, cx, cy, cz);
   };
 }
 
 // Quantum efficiency flat at v over 300-600 nm.
 void set_flat_qe(CameraModel &m, double v) {
-  m.detection.quantum_efficiency = Curve{{300.0, 600.0}, {v, v}};
+  m.detection.quantum_efficiency = Curve{.x = {300.0, 600.0}, .y = {v, v}};
 }
 
-const EventKey key{1234, 7, 2, 0};
+const EventKey key{.seed = 1234, .event = 7, .telescope = 2, .reuse = 0};
 
 } // namespace
 
@@ -101,8 +97,9 @@ int main() {
     // At theta = 0.5 rad, 400 nm: filter = mean of the rows at 400 nm = (1.7 - 0.4 / 3) / 2;
     // light guide = 1 - 0.5 * 0.5 = 0.75.
     CameraModel g = camera_fixtures::hex7();
-    g.detection.filter = Table2D{{0.0, 1.0}, {300.0, 600.0}, {0.9, 0.7, 0.8, 0.6}};
-    g.detection.light_guide = Curve{{0.0, 1.0}, {1.0, 0.5}};
+    g.detection.filter =
+        Table2D{.u = {0.0, 1.0}, .v = {300.0, 600.0}, .values = {0.9, 0.7, 0.8, 0.6}};
+    g.detection.light_guide = Curve{.x = {0.0, 1.0}, .y = {1.0, 0.5}};
     g.validate();
     CHECK_NEAR(detection_probability(g, 0, 400.0, 0.5),
                0.3 * 0.75 * ((0.9 - 0.2 / 3.0) + (0.8 - 0.2 / 3.0)) / 2.0, 1e-12);
@@ -180,8 +177,14 @@ int main() {
       const std::uint64_t n_total = 200000;
       const std::uint64_t per_chunk = 50000;
       for (std::uint64_t first = 0; first < n_total; first += per_chunk) {
-        const std::vector<TestPhoton> photons(per_chunk,
-                                              TestPhoton{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 400.0});
+        const std::vector<TestPhoton> photons(per_chunk, TestPhoton{.x = 0.0,
+                                                                    .y = 0.0,
+                                                                    .cx = 0.0,
+                                                                    .cy = 0.0,
+                                                                    .cz = 1.0,
+                                                                    .t = 0.0,
+                                                                    .w = 1.0,
+                                                                    .wavelength = 400.0});
         detect(m, lookup, make_chunk(first, photons), key, out, counts);
       }
       const double n = static_cast<double>(n_total);
@@ -198,8 +201,14 @@ int main() {
       CameraModel m = camera_fixtures::hex7();
       const auto lookup = disc_lookup(m, 0.024);
       const std::size_t n = 20000;
-      const std::vector<TestPhoton> photons(n,
-                                            TestPhoton{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.5, 400.0});
+      const std::vector<TestPhoton> photons(n, TestPhoton{.x = 0.0,
+                                                          .y = 0.0,
+                                                          .cx = 0.0,
+                                                          .cy = 0.0,
+                                                          .cz = 1.0,
+                                                          .t = 0.0,
+                                                          .w = 2.5,
+                                                          .wavelength = 400.0});
       PhotoElectrons out;
       DetectionCounts counts;
       detect(m, lookup, make_chunk(0, photons), key, out, counts);
@@ -235,8 +244,14 @@ int main() {
         const double cy = 0.1 * std::cos(static_cast<double>(i));
         const double cz = std::sqrt(1.0 - cx * cx - cy * cy);
         const double w = (i % 3 == 0) ? 1.0 : (i % 3 == 1 ? 2.0 : 0.7);
-        photons.push_back(TestPhoton{0.03 * std::sin(0.37 * i), 0.03 * std::cos(0.91 * i), cx, cy,
-                                     cz, 0.1 * i, w, 350.0 + 50.0 * (i % 5)});
+        photons.push_back(TestPhoton{.x = 0.03 * std::sin(0.37 * i),
+                                     .y = 0.03 * std::cos(0.91 * i),
+                                     .cx = cx,
+                                     .cy = cy,
+                                     .cz = cz,
+                                     .t = 0.1 * i,
+                                     .w = w,
+                                     .wavelength = 350.0 + 50.0 * (i % 5)});
       }
       PhotoElectrons whole;
       PhotoElectrons parts;
@@ -260,7 +275,8 @@ int main() {
     {
       CameraModel m = camera_fixtures::square4_curved();
       set_flat_qe(m, 1.0);
-      const auto lookup = box_lookup(m, 0.003);
+      const PixelIndex curved_index(m);
+      const auto lookup = locate_with(curved_index);
       const double cx = 0.1;
       const double cy = 0.0;
       const double cz = std::sqrt(1.0 - cx * cx - cy * cy);
@@ -271,14 +287,18 @@ int main() {
              counts);
       CHECK(out.size() == 1);
       CHECK(out.pixel.size() == 1 && out.pixel[0] == 0);
+      // The photon starts on the camera plane at the pixel's x/y and reaches the pixel plane after
+      // the path z n_z / (d . n) (the centre lies at height z above the plane).
+      const double facing = cx * m.pixels.nx[0] + cy * m.pixels.ny[0] + cz * m.pixels.nz[0];
+      const double path = m.pixels.z[0] * m.pixels.nz[0] / facing;
       if (out.size() == 1) {
-        CHECK_NEAR(out.time[0], 2.0 + m.pixels.z[0] / cz / speed_of_light, 1e-9);
+        CHECK_NEAR(out.time[0], 2.0 + path / speed_of_light, 1e-9);
       }
       CHECK(m.pixels.z[0] > 0.0);
 
       // Light guide accepts only theta <= 0.002 rad. Pixel 3 is at (h, h) with normal n tilted by
       // about 0.0045 rad from the optical axis.
-      m.detection.light_guide = Curve{{0.0, 0.002}, {1.0, 0.0}};
+      m.detection.light_guide = Curve{.x = {0.0, 0.002}, .y = {1.0, 0.0}};
       m.validate();
       CHECK_NEAR(detection_probability(m, 3, 400.0, 0.0), 1.0, 1e-12);
       CHECK_NEAR(detection_probability(m, 3, 400.0, std::acos(m.pixels.nz[3])), 0.0, 0.0);
@@ -361,13 +381,26 @@ int main() {
       DetectionCounts counts;
       detect(m, lookup, make_chunk(0, {}), key, out, counts);
       CHECK(counts.rows == 0 && out.size() == 0);
-      DetectionCounts a{1, 2.0, 0.5, 0.25, 0.125, 3};
-      a.add(DetectionCounts{2, 1.0, 0.5, 0.0, 0.25, 4});
+      DetectionCounts a{.rows = 1,
+                        .weight_in = 2.0,
+                        .weight_gap = 0.5,
+                        .weight_masked = 0.25,
+                        .weight_back = 0.125,
+                        .photoelectrons = 3,
+                        .weight_qe = 0.5};
+      a.add(DetectionCounts{.rows = 2,
+                            .weight_in = 1.0,
+                            .weight_gap = 0.5,
+                            .weight_masked = 0.0,
+                            .weight_back = 0.25,
+                            .photoelectrons = 4,
+                            .weight_qe = 1.5});
       CHECK(a.rows == 3 && a.photoelectrons == 7);
       CHECK_NEAR(a.weight_in, 3.0, 0.0);
       CHECK_NEAR(a.weight_gap, 1.0, 0.0);
       CHECK_NEAR(a.weight_masked, 0.25, 0.0);
       CHECK_NEAR(a.weight_back, 0.375, 0.0);
+      CHECK_NEAR(a.weight_qe, 2.0, 0.0);
       out.reserve(8);
       CHECK(out.size() == 0);
       out.pixel.push_back(0);
@@ -383,7 +416,8 @@ int main() {
     {
       CameraModel m = camera_fixtures::hex7();
       set_flat_qe(m, 1.0);
-      m.detection.filter = Table2D{{0.0, 1.0}, {300.0, 600.0}, {1.0, 1.0, 0.0, 0.0}};
+      m.detection.filter =
+          Table2D{.u = {0.0, 1.0}, .v = {300.0, 600.0}, .values = {1.0, 1.0, 0.0, 0.0}};
       for (std::size_t i = 0; i < m.pixels.size(); ++i) {
         m.pixels.nx[i] = std::sin(0.2);
         m.pixels.ny[i] = 0.0;
@@ -403,8 +437,8 @@ int main() {
 
       // Photon path: detected with probability 1 for the pixel-normal angle (0.1 rad, filter 1)
       // and not at all for the camera-axis angle (0.3 rad, filter 0 beyond 0.2001 rad).
-      m.detection.filter =
-          Table2D{{0.0, 0.2, 0.2001}, {300.0, 600.0}, {1.0, 1.0, 1.0, 1.0, 0.0, 0.0}};
+      m.detection.filter = Table2D{
+          .u = {0.0, 0.2, 0.2001}, .v = {300.0, 600.0}, .values = {1.0, 1.0, 1.0, 1.0, 0.0, 0.0}};
       const auto lookup = disc_lookup(m, 0.024);
       const std::vector<TestPhoton> photon = {
           {0.0, 0.0, std::sin(0.3), 0.0, std::cos(0.3), 0.0, 1.0, 400.0}};
@@ -424,7 +458,8 @@ int main() {
     // Cover projection: max over the angle at each wavelength, linear in wavelength.
     // Rows (angle 0, 0.5, 1 rad) at 300 and 600 nm: 0.2 0.9 / 0.6 0.3 / 0.1 0.4.
     {
-      const Table2D f{{0.0, 0.5, 1.0}, {300.0, 600.0}, {0.2, 0.9, 0.6, 0.3, 0.1, 0.4}};
+      const Table2D f{
+          .u = {0.0, 0.5, 1.0}, .v = {300.0, 600.0}, .values = {0.2, 0.9, 0.6, 0.3, 0.1, 0.4}};
       const Curve cover = filter_cover(f);
       CHECK_NEAR(cover.at(300.0), 0.6, 1e-12);
       CHECK_NEAR(cover.at(600.0), 0.9, 1e-12);
@@ -441,7 +476,8 @@ int main() {
     // The filter table is extended by its edge values.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.detection.filter = Table2D{{0.0, 0.2}, {300.0, 600.0}, {0.9, 0.8, 0.5, 0.4}};
+      m.detection.filter =
+          Table2D{.u = {0.0, 0.2}, .v = {300.0, 600.0}, .values = {0.9, 0.8, 0.5, 0.4}};
       m.validate();
       const double inside = detection_probability(m, 0, 400.0, 0.2);
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.5), inside, 1e-12);
@@ -457,25 +493,62 @@ int main() {
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.5 * plain, 1e-12);
     }
 
+    // Photon-sum weight (weight_qe, sim_telarray photons_atm_qe): QE x filter cover x collection
+    // efficiency x camera transmission. It is angle-independent; the filter is clamped to its
+    // range.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      set_flat_qe(m, 0.3);
+      CHECK_NEAR(qe_weight(m, camera_filter_envelope(m), 400.0), 0.3, 1e-12);
+      // Cover of rows (0.2 0.9 / 0.6 0.3 / 0.1 0.4) at 300 and 600 nm: 0.6 and 0.9; 0.75 at 450 nm.
+      m.detection.filter = Table2D{
+          .u = {0.0, 0.5, 1.0}, .v = {300.0, 600.0}, .values = {0.2, 0.9, 0.6, 0.3, 0.1, 0.4}};
+      m.validate();
+      const Curve env = camera_filter_envelope(m);
+      CHECK_NEAR(qe_weight(m, env, 450.0), 0.3 * 0.75, 1e-12);
+      // The QE is zero outside its range, whatever the cover.
+      CHECK_NEAR(qe_weight(m, env, 700.0), 0.0, 0.0);
+      // Filter table on 350 to 550 nm: cover 0.5 and 0.8 at its edges; outside it the edge value.
+      m.detection.filter =
+          Table2D{.u = {0.0, 1.0}, .v = {350.0, 550.0}, .values = {0.5, 0.8, 0.5, 0.8}};
+      m.validate();
+      const Curve edge = camera_filter_envelope(m);
+      CHECK_NEAR(qe_weight(m, edge, 320.0), 0.3 * 0.5, 1e-12);
+      CHECK_NEAR(qe_weight(m, edge, 580.0), 0.3 * 0.8, 1e-12);
+      m.detection.collection_efficiency = 0.5;
+      m.detection.camera_transmission = 0.8;
+      CHECK_NEAR(qe_weight(m, edge, 580.0), 0.3 * 0.8 * 0.5 * 0.8, 1e-12);
+      // detect sums w * qe_weight over all rows, whether or not the photon reaches a pixel.
+      const auto lookup = disc_lookup(m, 0.024);
+      PhotoElectrons out;
+      DetectionCounts counts;
+      detect(m, lookup,
+             make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 400.0},
+                            {0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 3.0, 400.0}}),
+             key, out, counts);
+      CHECK_NEAR(counts.weight_qe, 5.0 * qe_weight(m, edge, 400.0), 1e-12);
+    }
+
     // Efficiency bounds (stream envelope): QE and filter are applied divided by their bound at
     // the wavelength. A wavelength outside the bound throws; a probability above 1 is an error.
     {
       CameraModel m = camera_fixtures::hex7();
-      m.detection.quantum_efficiency_bound = Curve{{300.0, 600.0}, {0.6, 0.6}};
+      m.detection.quantum_efficiency_bound = Curve{.x = {300.0, 600.0}, .y = {0.6, 0.6}};
       CHECK_NEAR(detection_probability(m, 0, 400.0, 0.0), 0.3 / 0.6, 1e-12);
-      m.detection.quantum_efficiency_bound = Curve{{300.0, 350.0}, {0.6, 0.6}};
+      m.detection.quantum_efficiency_bound = Curve{.x = {300.0, 350.0}, .y = {0.6, 0.6}};
       CHECK(throws_with<std::out_of_range>([&] { (void)detection_probability(m, 0, 400.0, 0.0); }));
 
       CameraModel f = camera_fixtures::hex7();
-      f.detection.filter = Table2D{{0.0, 1.0}, {300.0, 600.0}, {0.9, 0.7, 0.8, 0.6}};
+      f.detection.filter =
+          Table2D{.u = {0.0, 1.0}, .v = {300.0, 600.0}, .values = {0.9, 0.7, 0.8, 0.6}};
       f.validate();
       const double plain = detection_probability(f, 0, 400.0, 0.5);
-      f.detection.filter_bound = Curve{{300.0, 600.0}, {0.5, 0.5}};
+      f.detection.filter_bound = Curve{.x = {300.0, 600.0}, .y = {0.5, 0.5}};
       CHECK_NEAR(detection_probability(f, 0, 400.0, 0.5), plain / 0.5, 1e-12);
 
       CameraModel above = camera_fixtures::hex7();
       set_flat_qe(above, 0.3);
-      above.detection.quantum_efficiency_bound = Curve{{300.0, 600.0}, {0.2, 0.2}};
+      above.detection.quantum_efficiency_bound = Curve{.x = {300.0, 600.0}, .y = {0.2, 0.2}};
       const auto lookup = disc_lookup(above, 0.024);
       PhotoElectrons out;
       DetectionCounts counts;

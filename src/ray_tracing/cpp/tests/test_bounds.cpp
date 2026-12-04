@@ -32,11 +32,27 @@ OpticalModel single_facet(double f, double half_width) {
 // Paraboloid primary, flat secondary folding the focus to z = 0.
 OpticalModel folded_paraboloid() {
   OpticalModel m;
-  m.primary.asphere = Asphere{1, 0.0, 1.0, 6.0, 1.0, {0.0, 1.0 / 40.0}};
+  m.primary.asphere = Asphere{.id = 1,
+                              .vertex_z = 0.0,
+                              .inner_radius = 1.0,
+                              .outer_radius = 6.0,
+                              .scale = 1.0,
+                              .coefficients = {0.0, 1.0 / 40.0}};
   Mirror secondary;
-  secondary.asphere = Asphere{2, 5.0, 0.0, 3.0, 1.0, {0.0}};
+  secondary.asphere = Asphere{.id = 2,
+                              .vertex_z = 5.0,
+                              .inner_radius = 0.0,
+                              .outer_radius = 3.0,
+                              .scale = 1.0,
+                              .coefficients = {0.0}};
   m.secondary = secondary;
-  m.focal_surface = {3, 0.0, Asphere{3, 0.0, 0.0, 0.5, 1.0, {0.0}}};
+  m.focal_surface = {3, 0.0,
+                     Asphere{.id = 3,
+                             .vertex_z = 0.0,
+                             .inner_radius = 0.0,
+                             .outer_radius = 0.5,
+                             .scale = 1.0,
+                             .coefficients = {0.0}}};
   return m;
 }
 
@@ -45,7 +61,11 @@ OpticalModel folded_paraboloid() {
 // incidence reach the bound.
 Response angle_response(double p) {
   const auto row = [](double v) { return std::vector<double>{v, v, 0.6 * v, 0.3 * v}; };
-  Response r{250.0, 150.0, 4, {0.0, p, 2 * p, 4 * p}, {}};
+  Response r{.wavelength_min_nm = 250.0,
+             .wavelength_step_nm = 150.0,
+             .wavelength_count = 4,
+             .incidence_deg = {0.0, p, 2 * p, 4 * p},
+             .values = {}};
   for (const double v : {0.90, 0.95, 0.85, 0.70}) {
     const auto values = row(v);
     r.values.insert(r.values.end(), values.begin(), values.end());
@@ -105,7 +125,11 @@ void bounds_single_mirror() {
   m.primary.degradation = map(0.8, 1.0, 0.6);
   check_model(m, 0.45, 12);
 
-  m.telescope_transmission = TelescopeTransmission{0.9, 3.0, 0.02, 2.0, 1.5};
+  m.telescope_transmission = TelescopeTransmission{.on_axis = 0.9,
+                                                   .amplitude = 3.0,
+                                                   .angular_scale_rad = 0.02,
+                                                   .power = 2.0,
+                                                   .outer_power = 1.5};
   check_model(m, 0.45, 13);
 }
 
@@ -114,14 +138,22 @@ void bounds_camera_transmission() {
   m.primary.reflectivity = angle_response(2.0);
   m.camera_transmission = 0.8;
   check_model(m, 0.45, 14);
-  m.telescope_transmission = TelescopeTransmission{0.9, 3.0, 0.02, 2.0, 1.5};
+  m.telescope_transmission = TelescopeTransmission{.on_axis = 0.9,
+                                                   .amplitude = 3.0,
+                                                   .angular_scale_rad = 0.02,
+                                                   .power = 2.0,
+                                                   .outer_power = 1.5};
   check_model(m, 0.45, 15);
 }
 
 void bounds_window_and_camera_transmission() {
   auto m = single_facet(10.0, 0.5);
   Window window;
-  window.internal_transmittance = Response{300.0, 100.0, 1, {0.0}, {0.9}};
+  window.internal_transmittance = Response{.wavelength_min_nm = 300.0,
+                                           .wavelength_step_nm = 100.0,
+                                           .wavelength_count = 1,
+                                           .incidence_deg = {0.0},
+                                           .values = {0.9}};
   m.camera_window = window;
   m.camera_transmission = 0.8;
   CHECK_NEAR(response_bound(m, 400.0), 0.9 * 0.8, 1e-11);
@@ -130,11 +162,19 @@ void bounds_window_and_camera_transmission() {
 void bounds_dual_mirror() {
   auto m = folded_paraboloid();
   m.primary.reflectivity = angle_response(5.0);
-  m.secondary->reflectivity = Response{250.0, 150.0, 4, {0.0}, {0.9, 0.95, 0.92, 0.7}};
+  m.secondary->reflectivity = Response{.wavelength_min_nm = 250.0,
+                                       .wavelength_step_nm = 150.0,
+                                       .wavelength_count = 4,
+                                       .incidence_deg = {0.0},
+                                       .values = {0.9, 0.95, 0.92, 0.7}};
   check_model(m, 5.5, 21);
 
   m.secondary->degradation = map(0.85, 1.0, 3.0);
-  m.telescope_transmission = TelescopeTransmission{0.95, 1.0, 0.03, 2.0, 1.0};
+  m.telescope_transmission = TelescopeTransmission{.on_axis = 0.95,
+                                                   .amplitude = 1.0,
+                                                   .angular_scale_rad = 0.03,
+                                                   .power = 2.0,
+                                                   .outer_power = 1.0};
   check_model(m, 5.5, 22);
 }
 
@@ -144,17 +184,41 @@ void bounds_exact_and_errors() {
   CHECK_NEAR(response_bound(plain, 400.0), 1.0, 1e-11);
   // Wavelength-only table: exact interpolated value, edge values outside.
   auto m = single_facet(10.0, 0.5);
-  m.primary.reflectivity = Response{300.0, 100.0, 3, {0.0}, {0.9, 0.8, 0.7}};
+  m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                    .wavelength_step_nm = 100.0,
+                                    .wavelength_count = 3,
+                                    .incidence_deg = {0.0},
+                                    .values = {0.9, 0.8, 0.7}};
   CHECK_NEAR(response_bound(m, 350.0), 0.85, 1e-11);
   CHECK_NEAR(response_bound(m, 100.0), 0.9, 1e-11);
   CHECK_NEAR(response_bound(m, 900.0), 0.7, 1e-11);
-  m.primary.facets[0].optics.reflectivity = Response{300.0, 100.0, 1, {0.0}, {0.98}};
+  m.primary.facets[0].optics.reflectivity = Response{.wavelength_min_nm = 300.0,
+                                                     .wavelength_step_nm = 100.0,
+                                                     .wavelength_count = 1,
+                                                     .incidence_deg = {0.0},
+                                                     .values = {0.98}};
   CHECK_NEAR(response_bound(m, 400.0), 0.98, 1e-11);
   // A transmission whose maximum is unknown is rejected.
-  for (const auto &t : {TelescopeTransmission{1.0, -1.0, 0.1, 2.0, 1.0},
-                        TelescopeTransmission{1.0, 1.0, 0.0, 2.0, 1.0},
-                        TelescopeTransmission{1.0, 1.0, 0.1, 0.0, 1.0},
-                        TelescopeTransmission{1.0, 1.0, 0.1, 2.0, -1.0}}) {
+  for (const auto &t : {TelescopeTransmission{.on_axis = 1.0,
+                                              .amplitude = -1.0,
+                                              .angular_scale_rad = 0.1,
+                                              .power = 2.0,
+                                              .outer_power = 1.0},
+                        TelescopeTransmission{.on_axis = 1.0,
+                                              .amplitude = 1.0,
+                                              .angular_scale_rad = 0.0,
+                                              .power = 2.0,
+                                              .outer_power = 1.0},
+                        TelescopeTransmission{.on_axis = 1.0,
+                                              .amplitude = 1.0,
+                                              .angular_scale_rad = 0.1,
+                                              .power = 0.0,
+                                              .outer_power = 1.0},
+                        TelescopeTransmission{.on_axis = 1.0,
+                                              .amplitude = 1.0,
+                                              .angular_scale_rad = 0.1,
+                                              .power = 2.0,
+                                              .outer_power = -1.0}}) {
     m.telescope_transmission = t;
     bool threw = false;
     try {
@@ -171,7 +235,8 @@ void bounds_exact_and_errors() {
     }
     CHECK(threw);
   }
-  m.telescope_transmission = TelescopeTransmission{1.0, 1.0, 0.1, 2.0, 1.0};
+  m.telescope_transmission = TelescopeTransmission{
+      .on_axis = 1.0, .amplitude = 1.0, .angular_scale_rad = 0.1, .power = 2.0, .outer_power = 1.0};
   validate_bound_support(m); // A valid transmission does not throw.
   validate_bound_support(plain);
 }
@@ -181,9 +246,17 @@ void bounds_cached_maxima() {
   auto m = folded_paraboloid();
   m.primary.reflectivity = angle_response(5.0);
   m.primary.degradation = map(0.85, 1.0, 3.0);
-  m.secondary->reflectivity = Response{250.0, 150.0, 4, {0.0}, {0.9, 0.95, 0.92, 0.7}};
+  m.secondary->reflectivity = Response{.wavelength_min_nm = 250.0,
+                                       .wavelength_step_nm = 150.0,
+                                       .wavelength_count = 4,
+                                       .incidence_deg = {0.0},
+                                       .values = {0.9, 0.95, 0.92, 0.7}};
   m.secondary->degradation = map(0.7, 0.9, 2.0);
-  m.telescope_transmission = TelescopeTransmission{0.95, 1.0, 0.03, 2.0, 1.0};
+  m.telescope_transmission = TelescopeTransmission{.on_axis = 0.95,
+                                                   .amplitude = 1.0,
+                                                   .angular_scale_rad = 0.03,
+                                                   .power = 2.0,
+                                                   .outer_power = 1.0};
   const ResponseBound cached(m);
   for (double lambda = 200.0; lambda <= 700.0; lambda += 7.3)
     CHECK(cached.at(lambda) == response_bound(m, lambda));

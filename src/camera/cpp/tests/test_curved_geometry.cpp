@@ -1,20 +1,12 @@
-// Curved focal surface: does the stream x/y of a photon recover the pixel it hits?
+// Pixel lookup on tilted pixels: a photon starts on the camera plane z = 0 and is followed along
+// its direction to the sensitive plane of the pixel it reaches (PixelIndex::locate, the per-pixel
+// plane through the pixel centre with the pixel normal, as sim_telarray does for module-tilted
+// pixels).
 //
-// Convention (docs/camera/model.md): the stream x/y is the photon's hit point on the focal surface
-// of the optical model (a sphere here), z is implied by the surface. A pixel's sensitive surface
-// is tangent to the focal surface at the pixel centre, offset along the axis by the pixel z (0 for
-// pixels on the focal surface). The lookup (PixelIndex::find) uses x/y only: it does not apply the
-// offset shift and it uses the axis-aligned square footprint in x/y.
-//
-// Truth: the ray crosses the tangent plane of a pixel at a point; the true pixel is the one whose
-// square footprint on that tangent plane contains the crossing (footprint side 6 mm, tilt up to
-// 13 deg at r = 0.2 m). Photons are generated from target points on the tangent planes: the target
-// is the point of the ray on the sensitive surface, the stored photon is the ray's hit on the
-// focal sphere.
-//
-// Sections: S1 centres, S2 interior points (must be assigned correctly, asserted), S3 border band
-// (mismatch fractions vs incidence; assert for |offset| >= 0.6 mm), S4 pixel z offset 2 mm (lateral
-// shift and lookup mismatches), S5 incidence angle to the tilted normal, S6 flight time.
+// Sections: S1 hand-computed membership and path on a tilted module next to a flat module (module
+// boundary, normal and oblique photons); S2 flat cameras reproduce the x/y lookup with zero path;
+// S3 photons aimed at the centres of tilted pixels; S4 cone of photons, detect() against a brute
+// force oracle over all pixels for a flat and a tilted (focal-sphere) camera.
 
 #include "camera_fixtures.hpp"
 #include "check.hpp"
@@ -24,6 +16,8 @@
 #include "obdeect/camera/geometry.hpp"
 #include "obdeect/camera/model.hpp"
 #include "obdeect/camera/random.hpp"
+#include "obdeect/stream/format.hpp"
+#include "obdeect/stream/photons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,308 +25,273 @@
 #include <cstdint>
 #include <cstdio>
 #include <numbers>
-#include <utility>
 #include <vector>
 
 using namespace obdeect::camera;
 using namespace curved_fixtures;
+using obdeect::stream::Column;
+using obdeect::stream::Frame;
+using obdeect::stream::PhotonChunk;
 
 namespace {
 
 constexpr double deg = std::numbers::pi / 180.0;
-constexpr double speed_of_light_m_ns = 0.299792458;
 
-// Brute-force truth over pixels: the pixel whose footprint contains the ray's crossing (-1 none).
-std::int32_t plane_lookup(const CameraModel &m, const Ray &r) {
-  for (std::size_t j = 0; j < m.pixels.size(); ++j) {
-    if (std::hypot(m.pixels.x[j] - r.x, m.pixels.y[j] - r.y) > 0.03) {
-      continue;
-    }
-    if (in_footprint(m, j, crossing(m, j, r))) {
-      return static_cast<std::int32_t>(j);
-    }
+// One photon row on the camera plane (x, y at z = 0), unit weight.
+struct Photon {
+  double x, y, cx, cy, cz;
+};
+
+PhotonChunk chunk_of(const std::vector<Photon> &photons) {
+  PhotonChunk chunk;
+  chunk.frame = Frame::camera;
+  chunk.first_index = 0;
+  const std::uint32_t mask = obdeect::stream::required_columns |
+                             obdeect::stream::column_bit(Column::wavelength) |
+                             obdeect::stream::column_bit(Column::cz);
+  chunk.resize(photons.size(), mask);
+  for (std::size_t i = 0; i < photons.size(); ++i) {
+    const Photon &p = photons[i];
+    chunk[Column::x][i] = static_cast<float>(p.x);
+    chunk[Column::y][i] = static_cast<float>(p.y);
+    chunk[Column::cx][i] = static_cast<float>(p.cx);
+    chunk[Column::cy][i] = static_cast<float>(p.cy);
+    chunk[Column::cz][i] = static_cast<float>(p.cz);
+    chunk[Column::t][i] = 0.0f;
+    chunk[Column::w][i] = 1.0f;
+    chunk[Column::wavelength][i] = 450.0f;
   }
-  return -1;
+  return chunk;
 }
 
-// Interior sample points of pixel i on the sensitive surface: centre and a 3 x 3 grid at 2 mm.
-std::vector<Vec3> interior_points(const CameraModel &m, std::size_t i) {
-  std::vector<Vec3> pts;
-  for (const double u : {-2e-3, 0.0, 2e-3}) {
-    for (const double v : {-2e-3, 0.0, 2e-3}) {
-      pts.push_back(tangent_point(m, i, u, v));
+// Brute-force oracle: the pixel whose sensitive plane is crossed by the photon ahead of the camera
+// plane (path >= 0) inside its square footprint. Ties: the smallest path. Returns -1 for none.
+std::int32_t oracle_pixel(const CameraModel &m, const Photon &p) {
+  const Vec3 d = normalize(Vec3{p.cx, p.cy, p.cz});
+  const Vec3 s{p.x, p.y, 0.0};
+  std::int32_t best = -1;
+  double best_path = 0.0;
+  for (std::size_t i = 0; i < m.pixels.size(); ++i) {
+    const Vec3 n = pixel_normal(m, i);
+    const Vec3 c{m.pixels.x[i], m.pixels.y[i], m.pixels.z[i]};
+    const double facing = dot(d, n);
+    if (facing == 0.0) {
+      continue;
+    }
+    const double path = dot(c - s, n) / facing;
+    if (path < 0.0) {
+      continue;
+    }
+    const Vec3 hit = s + path * d;
+    const Vec3 xhat{1.0, 0.0, 0.0};
+    const Vec3 e1 = normalize(xhat - dot(xhat, n) * n);
+    const Vec3 e2 =
+        normalize(Vec3{n.y * e1.z - n.z * e1.y, n.z * e1.x - n.x * e1.z, n.x * e1.y - n.y * e1.x});
+    const Vec3 u = hit - c;
+    const double half = 0.5 * m.pixel_size + pixel_boundary_tolerance;
+    if (std::abs(dot(u, e1)) <= half && std::abs(dot(u, e2)) <= half) {
+      if (best < 0 || path < best_path) {
+        best = static_cast<std::int32_t>(i);
+        best_path = path;
+      }
     }
   }
-  return pts;
+  return best;
+}
+
+// Two pixels: A (module 0) tilted with normal (0.6, 0, 0.8) through (-4.5, 0, 10) mm, B (module 1)
+// flat with normal (0, 0, 1) through (4.5, 0, 10) mm. Square side 6 mm.
+CameraModel boundary_camera() {
+  CameraModel m;
+  m.name = "test-module-boundary (hand-computed)";
+  m.pixel_shape = PixelShape::square;
+  m.pixel_size = 0.006;
+  m.pixel_rotation = 0.0;
+  camera_fixtures::add_pixel(m, -0.0045, 0.0, 0.010, 0.6, 0.0, 0.8);
+  camera_fixtures::add_pixel(m, 0.0045, 0.0, 0.010, 0.0, 0.0, 1.0);
+  m.pixels.module[1] = 1;
+  camera_fixtures::set_common(m);
+  return m;
 }
 
 } // namespace
 
 int main() {
   return run_checks([] {
-    const CurvedCamera cam = curved_camera(1.0, 0.0);
-    const CameraModel &m = cam.model;
-    const PixelIndex index(m);
-    const std::size_t n_pix = m.pixels.size();
-    const double h = 0.5 * pixel_side;
-
-    // S0: fixture. Unit normals towards the centre of curvature; pixel z offsets zero.
-    std::printf("\nS0 fixture: %zu pixels, pitch %.4f m, side %.4f m, focal sphere R = %.2f m "
-                "(synthetic)\n",
-                n_pix, pixel_pitch, pixel_side, sphere_radius);
-    double max_sag = 0.0;
-    double max_tilt = 0.0;
-    double max_normal_err = 0.0;
-    double max_dz = 0.0;
-    for (std::size_t i = 0; i < n_pix; ++i) {
-      const Vec3 f = focal_point(m, i);
-      const Vec3 n = pixel_normal(m, i);
-      const Vec3 to_centre = normalize(Vec3{0.0, 0.0, sphere_radius} - f);
-      max_normal_err = std::max(max_normal_err, std::sqrt(dot(n - to_centre, n - to_centre)));
-      max_sag = std::max(max_sag, f.z);
-      max_tilt = std::max(max_tilt, std::acos(std::clamp(n.z, -1.0, 1.0)));
-      max_dz = std::max(max_dz, std::abs(m.pixels.z[i]));
-    }
-    std::printf(
-        "  max sag of focal surface %.2f mm, max tilt of normal from z %.2f deg, max normal "
-        "error %.2e, max pixel z offset %.2e m\n",
-        max_sag * 1e3, max_tilt / deg, max_normal_err, max_dz);
-    CHECK(max_normal_err < 1e-12);
-    CHECK(max_dz == 0.0);
-    for (const int k : {0, 8, 16, 24}) {
-      int count = 0;
-      for (const int r : cam.ring) {
-        count += r == k ? 1 : 0;
+    // S1: hand-computed. For a photon along (0, 0, 1) from (x0, 0, 0), the crossing of pixel A's
+    // plane is at path 0.75 (x_A - x0) + 0.010 with in-plane offset u = 1.25 (x0 - x_A), so A
+    // contains the photon for |x0 + 4.5 mm| <= 2.4 mm. Pixel B (flat) gives path 0.010 and contains
+    // the photon for |x0 - 4.5 mm| <= 3 mm.
+    std::printf("\nS1 module boundary, hand-computed membership\n");
+    const CameraModel bm = boundary_camera();
+    const PixelIndex bindex(bm);
+    struct Case {
+      double x0;
+      double cx;
+      double cz;
+      std::int32_t pixel;
+      double path;
+      const char *why;
+    };
+    const double c06 = 0.6;
+    const double c08 = 0.8;
+    const std::vector<Case> cases{
+        {.x0 = -0.0045, .cx = 0.0, .cz = 1.0, .pixel = 0, .path = 0.010, .why = "A centre"},
+        {.x0 = -0.0065, .cx = 0.0, .cz = 1.0, .pixel = 0, .path = 0.0115, .why = "A, 2.0 mm off"},
+        {.x0 = -0.0070,
+         .cx = 0.0,
+         .cz = 1.0,
+         .pixel = -1,
+         .path = 0.0,
+         .why = "A edge 2.5 mm, gap"},
+        {.x0 = 0.0030, .cx = 0.0, .cz = 1.0, .pixel = 1, .path = 0.010, .why = "B, 1.5 mm off"},
+        {.x0 = 0.0080, .cx = 0.0, .cz = 1.0, .pixel = -1, .path = 0.0, .why = "B edge 3.5 mm, gap"},
+        {.x0 = -0.0005,
+         .cx = c06,
+         .cz = c08,
+         .pixel = 1,
+         .path = 0.0125,
+         .why = "oblique: first A, then B (module boundary)"},
+        {.x0 = 0.0030,
+         .cx = c06,
+         .cz = c08,
+         .pixel = -1,
+         .path = 0.0,
+         .why = "oblique: B crossing 6.1 mm off, gap"},
+    };
+    for (const Case &c : cases) {
+      const PixelLanding got = bindex.locate(c.x0, 0.0, 0.0, c.cx, 0.0, c.cz);
+      std::printf("  x0 %+.4f m, d = (%.1f, 0, %.1f): pixel %d path %.5f m (%s)\n", c.x0, c.cx,
+                  c.cz, got.pixel, got.path, c.why);
+      CHECK(got.pixel == c.pixel);
+      if (c.pixel >= 0) {
+        CHECK_NEAR(got.path, c.path, 1e-12);
       }
-      std::printf("  ring %2d: %d pixels\n", k, count);
+      CHECK(oracle_pixel(bm, Photon{c.x0, 0.0, c.cx, 0.0, c.cz}) == c.pixel);
     }
+    // A pixel whose normal is parallel to x has a valid in-plane basis (y, z): a photon along +x
+    // lands on it inside the square footprint and misses it outside.
+    CameraModel sideways;
+    sideways.name = "test-normal-along-x (hand-computed)";
+    sideways.pixel_shape = PixelShape::square;
+    sideways.pixel_size = 0.006;
+    sideways.pixel_rotation = 0.0;
+    camera_fixtures::add_pixel(sideways, 0.0, 0.0, 0.010, 1.0, 0.0, 0.0);
+    camera_fixtures::set_common(sideways);
+    const PixelIndex sindex(sideways);
+    const PixelLanding side_hit = sindex.locate(-0.005, 0.0, 0.012, 1.0, 0.0, 0.0);
+    CHECK(side_hit.pixel == 0);
+    CHECK_NEAR(side_hit.path, 0.005, 1e-12);
+    CHECK(sindex.locate(-0.005, 0.0, 0.015, 1.0, 0.0, 0.0).pixel == -1);
 
-    // S1: photons hitting a pixel centre on the focal surface, at any incidence: the stored x/y is
-    // the centre, so the lookup must return the pixel.
-    std::printf("\nS1 pixel centres (photon hits the centre on the focal surface)\n");
-    for (const double theta_deg : {0.0, 20.0, 40.0}) {
-      std::size_t mismatched = 0;
-      for (std::size_t i = 0; i < n_pix; ++i) {
-        const Ray r = ray_through(focal_point(m, i), direction(theta_deg * deg, 0.0));
-        mismatched += index.find(r.x, r.y) != static_cast<std::int32_t>(i) ? 1 : 0;
+    // A photon that starts above the camera plane (hit height z = 4 mm on a curved surface) is
+    // followed from there: to flat pixel B (plane at 10 mm) the path is 6 mm.
+    const PixelLanding above = bindex.locate(0.0045, 0.0, 0.004, 0.0, 0.0, 1.0);
+    CHECK(above.pixel == 1);
+    CHECK_NEAR(above.path, 0.006, 1e-12);
+
+    // The lookup must not depend on the length of the direction vector.
+    CHECK(bindex.locate(-0.0065, 0.0, 0.0, 0.0, 0.0, 5.0).pixel == 0);
+    CHECK_NEAR(bindex.locate(-0.0065, 0.0, 0.0, 0.0, 0.0, 5.0).path, 0.0115, 1e-12);
+
+    // S2: flat cameras. locate() on the camera plane equals find() with zero path, for random
+    // photons over the camera and beyond it.
+    std::printf("\nS2 flat camera: locate() equals find() on the camera plane\n");
+    const CameraModel flat = focal_camera(false);
+    const PixelIndex findex(flat);
+    std::size_t mismatched = 0;
+    std::size_t hits = 0;
+    std::uint64_t state = 0x9E3779B97F4A7C15ULL;
+    const auto uniform = [&state]() {
+      state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<double>(state >> 11) * (1.0 / 9007199254740992.0);
+    };
+    for (int k = 0; k < 20000; ++k) {
+      const double x = (2.0 * uniform() - 1.0) * 0.23;
+      const double y = (2.0 * uniform() - 1.0) * 0.23;
+      const double theta = 40.0 * deg * uniform();
+      const double phi = 2.0 * std::numbers::pi * uniform();
+      const double cx = std::sin(theta) * std::cos(phi);
+      const double cy = std::sin(theta) * std::sin(phi);
+      const double cz = std::cos(theta);
+      const PixelLanding got = findex.locate(x, y, 0.0, cx, cy, cz);
+      if (got.pixel != findex.find(x, y) || got.path != 0.0) {
+        ++mismatched;
       }
-      std::printf("  theta %4.1f deg: %zu of %zu centres misassigned\n", theta_deg, mismatched,
-                  n_pix);
-      CHECK(mismatched == 0);
+      hits += got.pixel >= 0 ? 1 : 0;
     }
+    std::printf("  20000 photons, %zu in pixels, %zu mismatches\n", hits, mismatched);
+    CHECK(mismatched == 0);
+    CHECK(hits > 1000);
 
-    // S2: interior points (centre and 3 x 3 grid at 2 mm, inside the 3 mm half side). The stored
-    // x/y is the focal-surface hit of the ray; truth is the footprint crossing (brute force on
-    // every 8th pixel as a cross-check). Asserted: interior points must be assigned correctly.
-    // Reference, if x/y were given at z = 0 instead of on the focal surface (earlier convention,
-    // same geometry): misassigned 16.9 %, 34.4 %, 64.8 %, 77.8 %, 84.6 % at 5, 10, 20, 30, 40 deg;
-    // max projection shift 2.1, 4.3, 8.8, 14.0, 20.3 mm.
-    std::printf("\nS2 interior points, x/y lookup vs footprint crossing\n");
-    std::printf("  %6s %9s %9s %9s %14s %14s\n", "theta", "points", "misassgn", "fraction",
-                "max|dxy| mm", "brute_mis");
-    for (const double theta_deg : {5.0, 10.0, 20.0, 30.0, 40.0}) {
-      std::size_t n = 0;
-      std::size_t mismatched = 0;
-      std::size_t brute_mis = 0;
-      double max_dxy = 0.0;
-      for (std::size_t i = 0; i < n_pix; ++i) {
-        for (const double phi_deg : {0.0, 90.0, 180.0, 270.0}) {
-          for (const Vec3 &target : interior_points(m, i)) {
-            const Ray r = ray_through(target, direction(theta_deg * deg, phi_deg * deg));
-            ++n;
-            mismatched += index.find(r.x, r.y) != static_cast<std::int32_t>(i) ? 1 : 0;
-            max_dxy = std::max(max_dxy, std::hypot(target.x - r.x, target.y - r.y));
-            if (i % 8 == 0) {
-              brute_mis += plane_lookup(m, r) != static_cast<std::int32_t>(i) ? 1 : 0;
-            }
-          }
+    // S3: photons aimed at the centres of tilted pixels (sphere, theta up to 30 deg). The photon
+    // through a centre is found at that centre; its path is the distance to the centre.
+    std::printf("\nS3 tilted pixels: photons through the pixel centres\n");
+    const CameraModel tilted = focal_camera(true);
+    const PixelIndex tindex(tilted);
+    std::size_t missed = 0;
+    std::size_t total = 0;
+    for (const double theta_deg : {0.0, 15.0, 30.0}) {
+      for (std::size_t i = 0; i < tilted.pixels.size(); ++i) {
+        const Vec3 d = direction(theta_deg * deg, 0.7 * static_cast<double>(i));
+        const Vec3 c{tilted.pixels.x[i], tilted.pixels.y[i], tilted.pixels.z[i]};
+        const double s = -c.z / d.z; // back to the camera plane along d
+        const Vec3 start = c + s * d;
+        const PixelLanding got = tindex.locate(start.x, start.y, start.z, d.x, d.y, d.z);
+        ++total;
+        if (got.pixel != static_cast<std::int32_t>(i) || std::abs(got.path + s) > 1e-9) {
+          ++missed;
         }
       }
-      std::printf("  %4.0f d %9zu %9zu %9.4f %14.4f %14zu\n", theta_deg, n, mismatched,
-                  static_cast<double>(mismatched) / static_cast<double>(n), max_dxy * 1e3,
-                  brute_mis);
-      CHECK(mismatched == 0);
-      CHECK(brute_mis == 0);
     }
+    std::printf("  %zu photons, %zu not returned at their centre pixel\n", total, missed);
+    CHECK(missed == 0);
 
-    // S3: border band. Target points at signed offsets d from the footprint edge (negative inside),
-    // over all pixels, four edges, four azimuths. A point is truly inside when the crossing of its
-    // ray lies in the footprint. Counts: inside points missed, outside points claimed, per |d|.
-    std::printf("\nS3 border band (edge offsets 0.02-1.0 mm), x/y lookup vs footprint crossing\n");
-    std::printf("  %6s %14s %14s %14s %14s\n", "theta", "|d|<=0.1 frac", "|d|>=0.6 frac",
-                "|d|<=0.1 n", "|d|>=0.6 n");
-    for (const double theta_deg : {0.0, 5.0, 10.0, 20.0, 30.0, 40.0}) {
-      std::size_t n_small = 0;
-      std::size_t mis_small = 0;
-      std::size_t n_large = 0;
-      std::size_t mis_large = 0;
-      for (std::size_t i = 0; i < n_pix; ++i) {
-        for (const double phi_deg : {0.0, 90.0, 180.0, 270.0}) {
-          for (const double delta : {-1.0e-3, -0.6e-3, -0.3e-3, -0.1e-3, -0.05e-3, -0.02e-3,
-                                     0.02e-3, 0.05e-3, 0.1e-3, 0.3e-3, 0.6e-3, 1.0e-3}) {
-            const double a = h + delta;
-            for (int edge = 0; edge < 4; ++edge) {
-              const double u = edge == 0 ? a : (edge == 1 ? -a : 0.0);
-              const double v = edge == 2 ? a : (edge == 3 ? -a : 0.0);
-              const Vec3 target = tangent_point(m, i, u, v);
-              const Ray r = ray_through(target, direction(theta_deg * deg, phi_deg * deg));
-              const bool truth = in_footprint(m, i, crossing(m, i, r));
-              const bool claimed = index.find(r.x, r.y) == static_cast<std::int32_t>(i);
-              const bool miss = truth != claimed;
-              if (std::abs(delta) <= 0.1e-3) {
-                ++n_small;
-                mis_small += miss ? 1 : 0;
-              } else if (std::abs(delta) >= 0.6e-3) {
-                ++n_large;
-                mis_large += miss ? 1 : 0;
-              }
-            }
-          }
-        }
-      }
-      std::printf("  %4.0f d %14.4f %14.6f %14zu %14zu\n", theta_deg,
-                  static_cast<double>(mis_small) / static_cast<double>(n_small),
-                  static_cast<double>(mis_large) / static_cast<double>(n_large), n_small, n_large);
-      CHECK(mis_large == 0);
+    // S4: cone of photons: the photoelectron counts of detect() against a brute-force oracle over
+    // every pixel. QE 1 and unit weights: one PE per detected photon.
+    std::printf("\nS4 cone (half angle 25 deg) on flat and tilted cameras\n");
+    std::vector<Photon> cone;
+    cone.reserve(40000);
+    for (int k = 0; k < 40000; ++k) {
+      const double r = 0.2 * std::sqrt(uniform());
+      const double a = 2.0 * std::numbers::pi * uniform();
+      const double mu = std::cos(25.0 * deg) + (1.0 - std::cos(25.0 * deg)) * uniform();
+      const double sn = std::sqrt(1.0 - mu * mu);
+      const double phi = 2.0 * std::numbers::pi * uniform();
+      cone.push_back(
+          Photon{r * std::cos(a), r * std::sin(a), sn * std::cos(phi), sn * std::sin(phi), mu});
     }
-
-    // S4: pixel z offset dz = 2 mm (sensitive surface 2 mm off the focal surface along the axis).
-    // Geometry: the ray crosses the offset surface laterally shifted from its focal-surface hit by
-    // about dz tan(theta). The lookup uses the focal-surface x/y and does not apply this shift.
-    // Reported: measured centre shift vs the flat-surface nominal dz tan(theta), and interior
-    // mismatches (not asserted: the lookup is expected to misassign).
-    std::printf("\nS4 pixel z offset dz = 2 mm: lateral shift and interior mismatches\n");
-    const CurvedCamera off_cam = curved_camera(1.0, 2e-3);
-    const CameraModel &mo = off_cam.model;
-    const PixelIndex off_index(mo);
-    std::printf("  %6s %16s %16s %14s %16s\n", "theta", "nominal dz tan", "measured centre",
-                "interior miss", "max|dxy| int mm");
-    for (const double theta_deg : {5.0, 10.0, 20.0, 30.0, 40.0}) {
-      const Vec3 d = direction(theta_deg * deg, 0.0);
-      double max_identity_err = 0.0;
-      double centre_shift = 0.0;
-      std::size_t n = 0;
-      std::size_t mismatched = 0;
-      double max_dxy = 0.0;
-      for (std::size_t i = 0; i < mo.pixels.size(); ++i) {
-        const Vec3 target = sensitive_centre(mo, i);
-        const Ray rc = ray_through(target, d);
-        const Vec3 hit{rc.x, rc.y, sag(std::hypot(rc.x, rc.y))};
-        const Vec3 dt = target - hit;
-        const double dxy = std::hypot(dt.x, dt.y);
-        // Exact identity for a straight ray: |dxy| = |dz| tan(theta).
-        max_identity_err =
-            std::max(max_identity_err, std::abs(dxy - std::abs(dt.z) * std::tan(theta_deg * deg)));
-        if (i % 4 == 0) {
-          centre_shift = std::max(centre_shift, dxy);
-        }
-        for (const Vec3 &p : interior_points(mo, i)) {
-          const Ray r = ray_through(p, d);
-          ++n;
-          mismatched += off_index.find(r.x, r.y) != static_cast<std::int32_t>(i) ? 1 : 0;
-          max_dxy = std::max(max_dxy, std::hypot(p.x - r.x, p.y - r.y));
-        }
-      }
-      std::printf("  %4.0f d %13.3f mm %13.3f mm %9zu/%-4zu %16.3f\n", theta_deg,
-                  2.0 * std::tan(theta_deg * deg), centre_shift * 1e3, mismatched, n,
-                  max_dxy * 1e3);
-      // Tolerance 1e-7 m: stored x/y are float32 (about 1.5e-8 m at 0.2 m).
-      CHECK(max_identity_err < 1e-7);
-    }
-
-    // S5: incidence angle. Detection uses the angle to the tilted pixel normal. A pixel near
-    // r = 0.12 m is tilted by about 8 degrees; a light guide accepting up to 5 degrees must accept
-    // a photon along the normal and reject one along the camera axis.
-    std::printf("\nS5 incidence angle to the tilted normal (light-guide cut at 5 deg)\n");
-    CurvedCamera lg_cam = curved_camera(1.0, 0.0);
-    CameraModel &lg = lg_cam.model;
-    lg.detection.light_guide = Curve{{0.0, 5.0 * deg, 5.001 * deg, 1.6}, {1.0, 1.0, 0.0, 0.0}};
-    std::size_t pix = 0;
-    double best = 1e9;
-    for (std::size_t i = 0; i < lg.pixels.size(); ++i) {
-      const double d = std::hypot(lg.pixels.x[i] - 0.1216, lg.pixels.y[i]);
-      if (d < best) {
-        best = d;
-        pix = i;
-      }
-    }
-    const Vec3 nrm = pixel_normal(lg, pix);
-    const PixelIndex lg_index(lg);
-    const Vec3 target = sensitive_centre(lg, pix);
-    const EventKey key{0x5EED, 1, 0, 0};
-    const auto count_pe = [&](Vec3 d) {
-      const std::vector<Ray> rays{ray_through(target, d, 2000.0)};
+    const PhotonChunk chunk = chunk_of(cone);
+    const auto count_detected = [&chunk](const CameraModel &m, const PixelIndex &index) {
       PhotoElectrons out;
       DetectionCounts dc;
+      const EventKey key{.seed = 0x5EED, .event = 3, .telescope = 0, .reuse = 0};
       detect(
-          lg, [&lg_index](double x, double y) { return lg_index.find(x, y); }, chunk_of(rays), key,
-          out, dc);
-      return std::pair<std::size_t, std::int32_t>{out.size(), lg_index.find(rays[0].x, rays[0].y)};
+          m,
+          [&index](double x, double y, double z, double cx, double cy, double cz) {
+            return index.locate(x, y, z, cx, cy, cz);
+          },
+          chunk, key, out, dc);
+      return out.size();
     };
-    const auto along_normal = count_pe(nrm);
-    const auto along_axis = count_pe(Vec3{0.0, 0.0, 1.0});
-    const double theta_n = std::acos(std::clamp(dot(nrm, Vec3{0.0, 0.0, 1.0}), -1.0, 1.0));
-    std::printf("  pixel %zu (r = %.4f m, tilt %.2f deg)\n", pix,
-                std::hypot(lg.pixels.x[pix], lg.pixels.y[pix]), theta_n / deg);
-    std::printf(
-        "  along normal: %zu of 2000 PEs (lookup %d); along axis: %zu of 2000 PEs (lookup %d)\n",
-        along_normal.first, along_normal.second, along_axis.first, along_axis.second);
-    std::printf("  detection_probability: along normal %.3f, along axis %.3f\n",
-                detection_probability(lg, pix, 450.0, 0.0),
-                detection_probability(lg, pix, 450.0, theta_n));
-    CHECK(along_normal.second == static_cast<std::int32_t>(pix));
-    CHECK(along_axis.second == static_cast<std::int32_t>(pix));
-    CHECK(along_normal.first == 2000);
-    CHECK(along_axis.first == 0);
-    CHECK(detection_probability(lg, pix, 450.0, 0.0) == 1.0);
-    CHECK(detection_probability(lg, pix, 450.0, theta_n) == 0.0);
-
-    // S6: flight time. Arrival = t + (z / cz) / c + time_offset, with z the pixel's axial offset.
-    // Checked at 2 deg (lookup correct) on the dz = 2 mm model. The true path from the focal hit to
-    // the sensitive surface is compared with dz / cz for footprint points at 30 and 40 deg.
-    std::printf("\nS6 flight time with dz = 2 mm\n");
-    CameraModel tm = mo;
-    tm.pixels.time_offset[pix] = 0.25;
-    const PixelIndex tindex(tm);
-    const std::size_t tpix = pix;
-    const Vec3 t_target = sensitive_centre(tm, tpix);
-    const Ray tr = ray_through(t_target, direction(2.0 * deg, 0.0), 5.0);
-    Ray trt = tr;
-    trt.t = 3.0;
-    PhotoElectrons tout;
-    DetectionCounts tdc;
-    detect(
-        tm, [&tindex](double x, double y) { return tindex.find(x, y); }, chunk_of({trt}),
-        EventKey{0x5EED, 2, 0, 0}, tout, tdc);
-    const double cz = trt.cz;
-    const double expected = trt.t + (tm.pixels.z[tpix] / cz) / speed_of_light_m_ns + 0.25;
-    double max_dt = 0.0;
-    for (const double t : tout.time) {
-      max_dt = std::max(max_dt, std::abs(t - expected));
-    }
-    std::printf("  %zu PEs at pixel %d, max |t - (t0 + dz/(cz c) + offset)| = %.3e ns\n",
-                tout.size(), tindex.find(trt.x, trt.y), max_dt);
-    CHECK(tout.size() == 5);
-    CHECK(max_dt < 1e-9);
-
-    // True path (focal hit to sensitive point, along the ray) minus dz / cz, for footprint points.
-    for (const double theta_deg : {30.0, 40.0}) {
-      double max_path_err = 0.0;
-      for (std::size_t i = 0; i < mo.pixels.size(); i += 4) {
-        for (const double u : {-h, 0.0, h}) {
-          for (const double v : {-h, 0.0, h}) {
-            const Vec3 p = tangent_point(mo, i, u, v);
-            const Ray r = ray_through(p, direction(theta_deg * deg, 0.0));
-            const Vec3 hit{r.x, r.y, sag(std::hypot(r.x, r.y))};
-            const Vec3 d{r.cx, r.cy, r.cz};
-            const double path = dot(p - hit, d);
-            max_path_err = std::max(max_path_err, std::abs(path - mo.pixels.z[i] / r.cz));
-          }
-        }
+    const auto count_oracle = [&cone](const CameraModel &m) {
+      std::size_t n = 0;
+      for (const Photon &p : cone) {
+        n += oracle_pixel(m, p) >= 0 ? 1 : 0;
       }
-      std::printf("  theta %2.0f deg: max |true path - dz/cz| over footprint corners and edges = "
-                  "%.4f mm (%.3f ps)\n",
-                  theta_deg, max_path_err * 1e3, max_path_err / speed_of_light_m_ns * 1e3);
-    }
+      return n;
+    };
+    const std::size_t flat_detect = count_detected(flat, findex);
+    const std::size_t tilted_detect = count_detected(tilted, tindex);
+    const std::size_t flat_oracle = count_oracle(flat);
+    const std::size_t tilted_oracle = count_oracle(tilted);
+    std::printf("  flat: detect %zu, oracle %zu; tilted: detect %zu, oracle %zu\n", flat_detect,
+                flat_oracle, tilted_detect, tilted_oracle);
+    std::printf("  p.e. ratio tilted/flat: detect %.5f, oracle %.5f\n",
+                static_cast<double>(tilted_detect) / static_cast<double>(flat_detect),
+                static_cast<double>(tilted_oracle) / static_cast<double>(flat_oracle));
+    CHECK(flat_detect == flat_oracle);
+    CHECK(tilted_detect == tilted_oracle);
+    CHECK(flat_detect > 1000);
   });
 }

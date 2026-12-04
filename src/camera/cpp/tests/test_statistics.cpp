@@ -82,7 +82,7 @@ CameraModel make_model(double p) {
   m.pixel_rotation = 0.0;
   camera_fixtures::add_pixel(m, 0.0, 0.0);
   camera_fixtures::set_common(m);
-  m.detection.quantum_efficiency = Curve{{300.0, 600.0}, {p, p}};
+  m.detection.quantum_efficiency = Curve{.x = {300.0, 600.0}, .y = {p, p}};
   m.detection.collection_efficiency = 1.0;
   return m;
 }
@@ -124,7 +124,9 @@ std::vector<float> bunch_weights(std::uint32_t n) {
 std::vector<double> simulate(const CameraModel &m, const Case &c, const Variant &v) {
   std::vector<double> counts;
   counts.reserve(static_cast<std::size_t>(c.events));
-  const auto lookup = [](double, double) { return std::int32_t{0}; };
+  const auto lookup = [](double, double, double, double, double, double) {
+    return PixelLanding{.pixel = 0, .path = 0.0};
+  };
   const std::vector<float> bunches = bunch_weights(c.n);
   const std::vector<float> unit(c.n, 1.0f);
   constexpr std::uint32_t thinning_stream = 0x8000U; // distinct from the detection streams
@@ -146,7 +148,8 @@ std::vector<double> simulate(const CameraModel &m, const Case &c, const Variant 
       }
     }
     const PhotonChunk chunk = make_chunk(w);
-    const EventKey key{v.seed, static_cast<std::uint32_t>(e), 0, 0};
+    const EventKey key{
+        .seed = v.seed, .event = static_cast<std::uint32_t>(e), .telescope = 0, .reuse = 0};
     out.clear();
     DetectionCounts dc;
     detect(m, lookup, chunk, key, out, dc);

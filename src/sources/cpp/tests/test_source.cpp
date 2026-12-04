@@ -68,7 +68,11 @@ bool same_chunk(const Photons &a, const Photons &b) {
 Source star_source(double distance, double photons = 1000.0) {
   Source s;
   s.photons = photons;
-  s.geometry = PlaneWave{normalised({0.01, 0.0, 1.0}), distance, 5.0, 0.0, 30.0};
+  s.geometry = PlaneWave{.towards_source = normalised({0.01, 0.0, 1.0}),
+                         .distance_m = distance,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = 30.0};
   return s;
 }
 
@@ -76,7 +80,7 @@ Source lamp_source(double photons = 1e5) {
   Source s;
   s.photons = photons;
   s.geometry = Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -1.0}, Isotropic{}};
-  s.pulse = UniformRange{-1.0, 1.0};
+  s.pulse = UniformRange{.low = -1.0, .high = 1.0};
   return s;
 }
 
@@ -112,7 +116,11 @@ void stars() {
   // photons leave the source itself (obdeect ray tracing PointSource, finite distance).
   Source lamp;
   lamp.photons = 50.0;
-  lamp.geometry = PlaneWave{normalised({0.6, 0.0, 0.8}), 20.0, 1.0, 1.5, 30.0};
+  lamp.geometry = PlaneWave{.towards_source = normalised({0.6, 0.0, 0.8}),
+                            .distance_m = 20.0,
+                            .disc_radius_m = 1.0,
+                            .disc_z_m = 1.5,
+                            .start_z_m = 30.0};
   // The source sits at (0.6, 0, 0.8) * 20 m above the disc centre (0, 0, 1.5 m): (12, 0, 17.5).
   const auto p = emit_all(lamp, 3, 50);
   for (std::size_t i = 0; i < p.rows(); ++i) {
@@ -150,27 +158,29 @@ void disc_fraction_closed_forms() {
   // On the axis: the cdf of the profile at 1 - cos(atan(R / h)). Isotropic: solid angle / 4 pi.
   const double h = 10.0, r = 2.0;
   const double solid_angle = 2.0 * pi * (1.0 - h / std::sqrt(h * h + r * r));
-  const DiscTarget disc{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, r};
+  const DiscTarget disc{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = r};
   const Point iso{{0.0, 0.0, h}, {0.0, 0.0, -1.0}, Isotropic{}};
   CHECK_NEAR(disc_fraction(iso, disc), solid_angle / (4.0 * pi), 1e-15);
   // Lambertian: sin^2(alpha) = R^2 / (R^2 + h^2).
   const Point lamb{{0.0, 0.0, h}, {0.0, 0.0, -1.0}, Lambertian{}};
   CHECK_NEAR(disc_fraction(lamb, disc), r * r / (r * r + h * h), 1e-14);
   // Filled cone of 5 deg inside the disc's cap (alpha = 11.3 deg): all of its light.
-  const Point cone{{0.0, 0.0, h}, {0.0, 0.0, -1.0}, FilledCone{1.0 - std::cos(5.0 * pi / 180.0)}};
+  const Point cone{
+      {0.0, 0.0, h}, {0.0, 0.0, -1.0}, FilledCone{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)}};
   CHECK_NEAR(disc_fraction(cone, disc), 1.0, 1e-14);
   // Off the axis of the profile: the disc is not the cap about the axis; a 5 deg cone there does
   // not reach a disc 60 deg away (exact zero).
   const Point tilted{{0.0, 0.0, h},
                      normalised({std::sin(1.0), 0.0, -std::cos(1.0)}),
-                     FilledCone{1.0 - std::cos(5.0 * pi / 180.0)}};
+                     FilledCone{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)}};
   CHECK(disc_fraction(tilted, disc) == 0.0);
 }
 
 void disc_fraction_quadrature() {
   // Off-axis disc (tilted normal, centre off the point's axis): the Gauss-Legendre quadrature
   // (64 x 64) against a midpoint rule of 2000 x 2000 cells, for smooth profiles, to 1e-9 relative.
-  const DiscTarget disc{{1.0, -0.5, 3.0}, normalised({0.2, 0.1, 1.0}), 4.0};
+  const DiscTarget disc{
+      .centre = {1.0, -0.5, 3.0}, .normal = normalised({0.2, 0.1, 1.0}), .radius_m = 4.0};
   const Point iso{{0.0, 0.0, 0.0}, normalised({0.05, 0.0, 1.0}), Isotropic{}};
   // The midpoint rule is O(h^2): Richardson extrapolation of the 2000 and 4000 cell rules.
   const auto richardson = [&](const Point &p) {
@@ -182,8 +192,9 @@ void disc_fraction_quadrature() {
   CHECK(gl > 0.0 && gl < 0.5);
   CHECK(std::abs(gl - mid) <= 1e-9 * mid);
   // A Gaussian profile (table, sigma 0.1 rad) on the same disc.
-  const Point gauss{
-      {0.0, 0.0, 0.0}, normalised({0.05, 0.0, 1.0}), TabulatedAngular{gaussian_angular_table(0.1)}};
+  const Point gauss{{0.0, 0.0, 0.0},
+                    normalised({0.05, 0.0, 1.0}),
+                    TabulatedAngular{.density = gaussian_angular_table(0.1)}};
   const double g_gl = disc_fraction(gauss, disc);
   // The axis (5 sigma of the table, 28 deg) lies inside the disc: all of the light reaches it.
   CHECK(g_gl > 0.99 && g_gl <= 1.0 + 1e-9);
@@ -199,7 +210,7 @@ void emitters_isotropic_disc() {
   // photons that reach the disc are its solid angle over 4 pi: 2 pi (1 - h / sqrt(h^2 + R^2)) / 4
   // pi.
   Source s = lamp_source(4e5);
-  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   const double h = 10.0, r = 2.0;
   const double fraction = (1.0 - h / std::sqrt(h * h + r * r)) / 2.0;
   CHECK_NEAR(expected_count(s), 4e5 * fraction, 1e-9);
@@ -221,8 +232,8 @@ void disc_target_angular_profile() {
   // subtends 11.3 deg): every candidate is inside the cone, with weight 1.
   Source s = lamp_source(1e5);
   s.geometry =
-      Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -1.0}, FilledCone{1.0 - std::cos(5.0 * pi / 180.0)}};
-  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+      Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -1.0}, FilledCone{.u0 = 1.0 - std::cos(5.0 * pi / 180.0)}};
+  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   const auto c = emit_all(s, 5, 10000);
   CHECK(c.rows() == 10000);
   CHECK_NEAR(expected_weight(s), expected_count(s), 1e-9);
@@ -238,8 +249,8 @@ void disc_target_angular_profile() {
 // reaches the radius-2 disc, but a disc-area grid gave 0 and the emission was empty).
 void disc_target_narrow_off_axis_beam() {
   Source s = lamp_source(1000);
-  s.geometry = Point{{0.0, 0.0, 10.0}, normalised({0.1, 0.0, -1.0}), FilledCone{1e-8}};
-  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  s.geometry = Point{{0.0, 0.0, 10.0}, normalised({0.1, 0.0, -1.0}), FilledCone{.u0 = 1e-8}};
+  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   CHECK_NEAR(disc_fraction(std::get<Point>(s.geometry), std::get<DiscTarget>(s.target)), 1.0, 1e-9);
   CHECK_NEAR(expected_count(s), 1000.0, 1e-6);
   const auto c = emit_all(s, 3, 1000);
@@ -256,7 +267,7 @@ void disc_target_small_distant_disc() {
   const double h = 10000.0, x0 = 50.0, r = 1.0;
   Source s = lamp_source(1.0);
   s.geometry = Point{{0.0, 0.0, h}, {0.0, 0.0, -1.0}, Lambertian{}};
-  s.target = DiscTarget{{x0, 0.0, 0.0}, {0.0, 0.0, 1.0}, r};
+  s.target = DiscTarget{.centre = {x0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = r};
   const double d2 = h * h + x0 * x0, cos_theta = h / std::sqrt(d2);
   const double expected = cos_theta * cos_theta * r * r / d2;
   const double fraction =
@@ -276,9 +287,9 @@ void disc_target_small_distant_disc() {
 
 void chunks_and_determinism() {
   Source s = lamp_source(1e6);
-  s.pulse = ComplexPulse{1.0, 0.5, 0.5, 2.0};
-  s.spectrum = InverseSquare{300.0, 600.0};
-  s.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 1.0};
+  s.pulse = ComplexPulse{.flat_width = 1.0, .gauss_rms = 0.5, .decay = 0.5, .delay = 2.0};
+  s.spectrum = InverseSquare{.low = 300.0, .high = 600.0};
+  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 1.0};
   const auto whole = emit_all(s, 9, 3000, 1 << 16);
   CHECK(same_chunk(whole, emit_all(s, 9, 3000, 1000)));
   CHECK(same_chunk(whole, emit_all(s, 9, 3000, 7)));
@@ -303,8 +314,9 @@ void chunks_and_determinism() {
 
 void directions_and_angles() {
   // Directions are unit vectors for every profile; positions are the emission point's.
-  const std::vector<Angular> profiles{Isotropic{}, FixedAngle{1.0 - std::cos(0.2)}, FilledCone{0.3},
-                                      Lambertian{}, TabulatedAngular{gaussian_angular_table(0.2)}};
+  const std::vector<Angular> profiles{Isotropic{}, FixedAngle{.u0 = 1.0 - std::cos(0.2)},
+                                      FilledCone{.u0 = 0.3}, Lambertian{},
+                                      TabulatedAngular{.density = gaussian_angular_table(0.2)}};
   for (const auto &profile : profiles) {
     Source s = lamp_source(1e4);
     s.geometry = Point{{1.0, -2.0, 3.0}, normalised({0.2, 0.1, -1.0}), profile};
@@ -320,7 +332,7 @@ void directions_and_angles() {
   // Fixed-angle (option "Cone:") emission is at exactly the given angle.
   Source cone = lamp_source(1e3);
   const Vec3 axis = normalised({0.2, 0.1, -1.0});
-  cone.geometry = Point{{0.0, 0.0, 10.0}, axis, FixedAngle{1.0 - std::cos(0.2)}};
+  cone.geometry = Point{{0.0, 0.0, 10.0}, axis, FixedAngle{.u0 = 1.0 - std::cos(0.2)}};
   const auto c = emit_all(cone, 4, 500);
   for (std::size_t i = 0; i < c.rows(); ++i) {
     const double cosine =
@@ -349,7 +361,7 @@ void counts() {
   CHECK(photon_count(star_source(inf, 7.0), 3, 0, 0) == 7);
   // A cone target: photons * (1 - cos) / 2 of the 4 pi emission.
   Source sphere = lamp_source(1e6);
-  sphere.target = SphereTarget{{0.0, 0.0, 0.0}, 2.0};
+  sphere.target = SphereTarget{.centre = {0.0, 0.0, 0.0}, .radius_m = 2.0};
   const double cos_max = std::sqrt(1.0 - 4.0 / 100.0);
   CHECK_NEAR(expected_count(sphere), 1e6 * 0.5 * (1.0 - cos_max), 1e-6);
 }
@@ -357,7 +369,7 @@ void counts() {
 void sphere_target() {
   // Every photon of the cone hits the sphere (perpendicular distance to the centre < R).
   Source s = lamp_source(1e5);
-  s.target = SphereTarget{{0.0, 0.0, 0.0}, 2.0};
+  s.target = SphereTarget{.centre = {0.0, 0.0, 0.0}, .radius_m = 2.0};
   const auto c = emit_all(s, 7, 5000);
   for (std::size_t i = 0; i < c.rows(); ++i) {
     CHECK(c[Column::w][i] == 1.0f);
@@ -383,38 +395,54 @@ void validation() {
   bad.geometry = Point{{0, 0, 1}, {0, 0, 2}, Isotropic{}};
   CHECK(rejects_with(bad, "axis must be a unit vector"));
   bad = s;
-  bad.geometry = Point{{0, 0, 10}, {0, 0, -1}, FixedAngle{0.1}};
-  bad.target = DiscTarget{{0, 0, 0}, {0, 0, 1}, 2.0};
+  bad.geometry = Point{{0, 0, 10}, {0, 0, -1}, FixedAngle{.u0 = 0.1}};
+  bad.target = DiscTarget{.centre = {0, 0, 0}, .normal = {0, 0, 1}, .radius_m = 2.0};
   CHECK(rejects_with(bad, "needs a density")); // No density for a disc target.
   bad = s;
   bad.geometry = Point{{0, 0, 10}, {0, 0, -1}, Lambertian{}};
-  bad.target = SphereTarget{{0, 0, 0}, 2.0};
+  bad.target = SphereTarget{.centre = {0, 0, 0}, .radius_m = 2.0};
   CHECK(rejects_with(bad, "needs an isotropic point")); // A sphere target needs an isotropic point.
   bad = s;
-  bad.target = SphereTarget{{0, 0, 9}, 2.0};
+  bad.target = SphereTarget{.centre = {0, 0, 9}, .radius_m = 2.0};
   CHECK(rejects_with(bad, "sphere")); // The point lies inside the sphere.
   bad = star_source(inf);
-  bad.target = SphereTarget{{0, 0, 9}, 2.0};
+  bad.target = SphereTarget{.centre = {0, 0, 9}, .radius_m = 2.0};
   CHECK(rejects_with(bad, "takes no target")); // A plane wave takes no target.
   bad = star_source(inf);
-  bad.geometry = PlaneWave{{0.0, 0.0, -1.0}, inf, 5.0, 0.0, 30.0};
+  bad.geometry = PlaneWave{.towards_source = {0.0, 0.0, -1.0},
+                           .distance_m = inf,
+                           .disc_radius_m = 5.0,
+                           .disc_z_m = 0.0,
+                           .start_z_m = 30.0};
   CHECK(rejects_with(
       bad, "source side")); // Upward rays from a start plane above the disc: the wrong side.
   bad = star_source(inf);
-  bad.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, 30.0};
+  bad.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                           .distance_m = inf,
+                           .disc_radius_m = 5.0,
+                           .disc_z_m = 0.0,
+                           .start_z_m = 30.0};
   CHECK(rejects_with(bad, "start_distance_m")); // Horizontal with start_z_m: no start plane z =
                                                 // const (use start_distance_m).
   bad = star_source(inf);
-  bad.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 0.0, -30.0};
+  bad.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                           .distance_m = inf,
+                           .disc_radius_m = 5.0,
+                           .disc_z_m = 0.0,
+                           .start_z_m = -30.0};
   CHECK(rejects_with(bad, "source side")); // Downward rays must start above the disc.
   bad = star_source(inf);
-  bad.geometry = PlaneWave{{0.0, 0.0, -1.0}, 20.0, 5.0, 0.0, 30.0};
+  bad.geometry = PlaneWave{.towards_source = {0.0, 0.0, -1.0},
+                           .distance_m = 20.0,
+                           .disc_radius_m = 5.0,
+                           .disc_z_m = 0.0,
+                           .start_z_m = 30.0};
   CHECK(rejects_with(bad, "source side")); // Finite distance: the same side rule.
   bad = s;
-  bad.spectrum = InverseSquare{600.0, 300.0};
+  bad.spectrum = InverseSquare{.low = 600.0, .high = 300.0};
   CHECK(rejects_with(bad, "need 0 < low"));
   bad = s;
-  bad.pulse = Exponential{0.0, -1.0};
+  bad.pulse = Exponential{.mean_value = 0.0, .tau = -1.0};
   CHECK(rejects_with(bad, "pulse:"));
 }
 
@@ -424,33 +452,83 @@ void validation() {
 void plane_wave_start_rules() {
   Source s;
   s.photons = 10.0;
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, 30.0, std::nullopt};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = 30.0,
+                         .start_distance_m = std::nullopt};
   CHECK(throws_with([&] { validate(s); }, "start_distance_m"));
   try {
     validate(s);
   } catch (const std::invalid_argument &e) {
     CHECK(std::string(e.what()).find("start_distance_m") != std::string::npos);
   }
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, std::nullopt, 30.0};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = 30.0};
   CHECK(accepts([&] { validate(s); }));
-  s.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 0.0, std::nullopt, std::nullopt};
+  s.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = std::nullopt};
   CHECK(accepts([&] { validate(s); })); // neither start: start_z_m = 0 (as before)
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, std::nullopt, std::nullopt};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = std::nullopt};
   CHECK(throws_with([&] { validate(s); },
                     "start_distance_m")); // horizontal with neither: needs start_distance_m
-  s.geometry = PlaneWave{{0.0, 0.0, 1.0}, inf, 5.0, 0.0, 30.0, 30.0};
+  s.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = 30.0,
+                         .start_distance_m = 30.0};
   CHECK(throws_with([&] { validate(s); }, "start")); // both starts
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, std::nullopt, 4.0};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = 4.0};
   CHECK(throws_with([&] { validate(s); },
                     "start_distance_m must be at least")); // closer than the disc's extent (5 m)
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, std::nullopt, 5.0};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = 5.0};
   CHECK(accepts([&] { validate(s); }));
-  s.geometry = PlaneWave{{1.0, 0.0, 0.0}, inf, 5.0, 0.0, std::nullopt, -1.0};
+  s.geometry = PlaneWave{.towards_source = {1.0, 0.0, 0.0},
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = -1.0};
   CHECK(throws_with([&] { validate(s); }, "start_distance_m must be finite"));
   // Direction 60 deg from the vertical: the extent is 5 sqrt(1 - 0.25) = 4.33 m.
-  s.geometry = PlaneWave{normalised({0.866, 0.0, 0.5}), inf, 5.0, 0.0, std::nullopt, 4.5};
+  s.geometry = PlaneWave{.towards_source = normalised({0.866, 0.0, 0.5}),
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = 4.5};
   CHECK(accepts([&] { validate(s); }));
-  s.geometry = PlaneWave{normalised({0.866, 0.0, 0.5}), inf, 5.0, 0.0, std::nullopt, 4.0};
+  s.geometry = PlaneWave{.towards_source = normalised({0.866, 0.0, 0.5}),
+                         .distance_m = inf,
+                         .disc_radius_m = 5.0,
+                         .disc_z_m = 0.0,
+                         .start_z_m = std::nullopt,
+                         .start_distance_m = 4.0};
   CHECK(throws_with([&] { validate(s); }, "start_distance_m must be at least"));
 }
 
@@ -460,7 +538,11 @@ void upward_plane_waves() {
   // wavefront through the disc centre.
   Source up;
   up.photons = 20000.0;
-  up.geometry = PlaneWave{normalised({0.01, 0.0, -1.0}), inf, 5.0, 0.0, -30.0};
+  up.geometry = PlaneWave{.towards_source = normalised({0.01, 0.0, -1.0}),
+                          .distance_m = inf,
+                          .disc_radius_m = 5.0,
+                          .disc_z_m = 0.0,
+                          .start_z_m = -30.0};
   CHECK(accepts([&] { validate(up); }));
   const auto c = emit_all(up, 7, 20000);
   CHECK(c.rows() == 20000);
@@ -485,7 +567,11 @@ void upward_plane_waves() {
   // start there. A start plane below the source (z = -30): they start at the source itself.
   Source lamp;
   lamp.photons = 50.0;
-  lamp.geometry = PlaneWave{normalised({-0.6, 0.0, -0.8}), 20.0, 1.0, 1.5, -5.0};
+  lamp.geometry = PlaneWave{.towards_source = normalised({-0.6, 0.0, -0.8}),
+                            .distance_m = 20.0,
+                            .disc_radius_m = 1.0,
+                            .disc_z_m = 1.5,
+                            .start_z_m = -5.0};
   const auto p = emit_all(lamp, 3, 50);
   CHECK(p.rows() == 50);
   for (std::size_t i = 0; i < p.rows(); ++i) {
@@ -493,7 +579,11 @@ void upward_plane_waves() {
     CHECK(p[Column::cz][i] > 0.0);
     CHECK(p[Column::x][i] > -12.0); // on the way from the source (x = -12) to the disc
   }
-  lamp.geometry = PlaneWave{normalised({-0.6, 0.0, -0.8}), 20.0, 1.0, 1.5, -30.0};
+  lamp.geometry = PlaneWave{.towards_source = normalised({-0.6, 0.0, -0.8}),
+                            .distance_m = 20.0,
+                            .disc_radius_m = 1.0,
+                            .disc_z_m = 1.5,
+                            .start_z_m = -30.0};
   const auto q = emit_all(lamp, 3, 50);
   for (std::size_t i = 0; i < q.rows(); ++i) {
     CHECK_NEAR(q[Column::x][i], -12.0, 1e-4);
@@ -514,7 +604,7 @@ void validation_bounds() {
   // A disc target at h = 1e-170 (h^2 underflows to zero): the fraction is the hemisphere, not NaN.
   Source near = lamp_source(1.0);
   near.geometry = Point{{0.0, 0.0, 1e-170}, {0.0, 0.0, -1.0}, Isotropic{}};
-  near.target = DiscTarget{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0};
+  near.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   // The disc then subtends the hemisphere: fraction 1/2 (no overflow).
   CHECK_NEAR(expected_count(near), 0.5, 1e-12);
   CHECK(photon_count(near, 1, 0, 0) <= 1);
@@ -523,15 +613,15 @@ void validation_bounds() {
 
   // Complex pulse: every width must be finite (+inf used to pass the >= 0 test).
   Source pulse = lamp_source(10.0);
-  pulse.pulse = ComplexPulse{inf, 0.5, 0.5, 0.0};
+  pulse.pulse = ComplexPulse{.flat_width = inf, .gauss_rms = 0.5, .decay = 0.5, .delay = 0.0};
   CHECK(throws_with([&] { validate(pulse); }, "pulse:"));
-  pulse.pulse = ComplexPulse{1.0, inf, 0.5, 0.0};
+  pulse.pulse = ComplexPulse{.flat_width = 1.0, .gauss_rms = inf, .decay = 0.5, .delay = 0.0};
   CHECK(throws_with([&] { validate(pulse); }, "pulse:"));
-  pulse.pulse = ComplexPulse{1.0, 0.5, inf, 0.0};
+  pulse.pulse = ComplexPulse{.flat_width = 1.0, .gauss_rms = 0.5, .decay = inf, .delay = 0.0};
   CHECK(throws_with([&] { validate(pulse); }, "pulse:"));
-  pulse.pulse = ComplexPulse{1.0, 0.5, 0.5, inf};
+  pulse.pulse = ComplexPulse{.flat_width = 1.0, .gauss_rms = 0.5, .decay = 0.5, .delay = inf};
   CHECK(throws_with([&] { validate(pulse); }, "pulse:"));
-  pulse.pulse = ComplexPulse{1.0, 0.5, 0.5, 0.0};
+  pulse.pulse = ComplexPulse{.flat_width = 1.0, .gauss_rms = 0.5, .decay = 0.5, .delay = 0.0};
   CHECK(accepts([&] { validate(pulse); }));
 
   // Magnitudes: lengths, times and wavelengths stay within 1e30 (squares and float32
@@ -540,13 +630,13 @@ void validation_bounds() {
   big.geometry = Point{{1e31, 0.0, 0.0}, {0.0, 0.0, -1.0}, Isotropic{}};
   CHECK(throws_with([&] { validate(big); }, "out of range"));
   big = lamp_source(10.0);
-  big.pulse = Fixed{1e31};
+  big.pulse = Fixed{.value = 1e31};
   CHECK(throws_with([&] { validate(big); }, "time out of range"));
   big = lamp_source(10.0);
-  big.spectrum = Fixed{1e-31};
+  big.spectrum = Fixed{.value = 1e-31};
   CHECK(throws_with([&] { validate(big); }, "wavelength out of range"));
   big = lamp_source(10.0);
-  big.spectrum = InverseSquare{1e-320, 600.0}; // 1 / low would overflow.
+  big.spectrum = InverseSquare{.low = 1e-320, .high = 600.0}; // 1 / low would overflow.
   CHECK(throws_with([&] { validate(big); }, "need 0 < low < high"));
   big = star_source(1e200);
   CHECK(throws_with([&] { validate(big); }, "distance must be infinite or positive"));

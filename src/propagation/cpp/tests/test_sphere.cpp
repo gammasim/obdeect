@@ -355,7 +355,8 @@ void test_integrator_constant_index() {
   const AtmosphereProfile profile = constant_index_profile(nu);
   const double R = 12.0;
   const std::array<double, 3> centre{4.0, -2.0, 25.0};
-  const RayMedium medium{&profile, 1.0, 1.0, kObs, 0.0};
+  const RayMedium medium{
+      .profile = &profile, .k = 1.0, .k_group = 1.0, .observation_m = kObs, .earth_radius_m = 0.0};
   const std::array<double, 3> u{0.6, 0.48, -0.64};
   RayState state;
   state.x = {centre[0] - 1500.0 * u[0] + 3.0, centre[1] - 1500.0 * u[1], centre[2] - 1500.0 * u[2]};
@@ -383,7 +384,8 @@ void test_integrator_constant_index() {
 void test_integrator_matches_downward_bending() {
   const AtmosphereProfile profile = ecmwf_profile();
   const RefractionTables tables(profile, kObs);
-  const RayMedium medium{&profile, 1.0, 1.0, kObs, 0.0};
+  const RayMedium medium{
+      .profile = &profile, .k = 1.0, .k_group = 1.0, .observation_m = kObs, .earth_radius_m = 0.0};
   for (const double s_e : {0.3, 0.8}) {
     const double h_e = 4000.0; // emission altitude a.s.l.
     const double cz = -std::sqrt(1.0 - s_e * s_e);
@@ -409,7 +411,8 @@ void test_integrator_matches_downward_bending() {
 // takes the straight-line position at the plane and returns the bent one.
 void test_integrator_matches_upward_bending() {
   const AtmosphereProfile profile = ecmwf_profile();
-  const RayMedium medium{&profile, 1.0, 1.0, kObs, 0.0};
+  const RayMedium medium{
+      .profile = &profile, .k = 1.0, .k_group = 1.0, .observation_m = kObs, .earth_radius_m = 0.0};
   const double h_e = kObs + 200.0;
   const double plane_m = kObs + 1500.0;
   const double s_e = 0.7;
@@ -433,7 +436,8 @@ void test_integrator_matches_upward_bending() {
 // Snell integration (snell_turning_reference) against the integrator.
 void test_turning_ray_against_snell() {
   const AtmosphereProfile profile = ecmwf_profile();
-  const RayMedium medium{&profile, 1.0, 1.0, kObs, 0.0};
+  const RayMedium medium{
+      .profile = &profile, .k = 1.0, .k_group = 1.0, .observation_m = kObs, .earth_radius_m = 0.0};
   const double h_e = kObs + 10.0;
   const double nu_e = profile.refractive_index_minus_one(h_e);
   // Apex 300 m above: (1 + nu_e) s_e = 1 + nu(h_a) with h_a = h_e + 300 m (nu(h_a) ~ nu_e - 1e-5).
@@ -465,7 +469,8 @@ void test_turning_ray_against_snell() {
 // ray curves toward the denser air below).
 void test_horizontal_sagitta() {
   const AtmosphereProfile profile = ecmwf_profile();
-  const RayMedium medium{&profile, 1.0, 1.0, kObs, 0.0};
+  const RayMedium medium{
+      .profile = &profile, .k = 1.0, .k_group = 1.0, .observation_m = kObs, .earth_radius_m = 0.0};
   const double h0 = kObs + 15.0; // altitude of the photon at the origin
   const double L = 2000.0;
   RayState state;

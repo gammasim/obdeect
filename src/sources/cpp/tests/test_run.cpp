@@ -38,7 +38,7 @@ Telescope tel(std::uint32_t id, Vec3 position, double radius_m) {
   return Telescope{id, position, radius_m};
 }
 
-Source with_geometry(Geometry geometry, double photons, Spectrum spectrum = Fixed{400.0}) {
+Source with_geometry(Geometry geometry, double photons, Spectrum spectrum = Fixed{.value = 400.0}) {
   Source s;
   s.geometry = std::move(geometry);
   s.photons = photons;
@@ -46,14 +46,17 @@ Source with_geometry(Geometry geometry, double photons, Spectrum spectrum = Fixe
   return s;
 }
 
-Source isotropic_at(Vec3 position, double photons, Spectrum spectrum = Fixed{400.0}) {
+Source isotropic_at(Vec3 position, double photons, Spectrum spectrum = Fixed{.value = 400.0}) {
   return with_geometry(Point{position, Vec3{0.0, 0.0, 1.0}, Isotropic{}}, photons,
                        std::move(spectrum));
 }
 
 Emission make_emission(Source source, double bunch = 1.0, double offset_ns = 0.0,
                        bool to_plane = false) {
-  return Emission{std::move(source), bunch, offset_ns, to_plane};
+  return Emission{.source = std::move(source),
+                  .bunch_size = bunch,
+                  .time_offset_ns = offset_ns,
+                  .to_plane_z0 = to_plane};
 }
 
 Event make_event(std::uint64_t repeat, std::vector<Emission> emissions, Metadata metadata = {}) {
@@ -218,7 +221,8 @@ void test_record_order_and_metadata() {
   Metadata tag;
   tag["tag"] = std::string("a");
   const Source first = isotropic_at({0.0, 0.0, 80.0}, 1000.0);
-  const Source second = isotropic_at({0.0, 0.0, 60.0}, 500.0, UniformRange{300.0, 600.0});
+  const Source second =
+      isotropic_at({0.0, 0.0, 60.0}, 500.0, UniformRange{.low = 300.0, .high = 600.0});
   Run run = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0), tel(2, {30.0, 0.0, 0.0}, 5.0)},
                      {make_event(1, {make_emission(first), make_emission(second)}, tag)}, 42);
   run.number = 7;
@@ -313,7 +317,8 @@ void test_event_numbering() {
 
 void test_telescopes_share_photons() {
   Source disc = isotropic_at({0.0, 0.0, 50.0}, 2e5);
-  disc.target = DiscTarget{Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 1.0}, 10.0};
+  disc.target =
+      DiscTarget{.centre = Vec3{0.0, 0.0, 0.0}, .normal = Vec3{0.0, 0.0, 1.0}, .radius_m = 10.0};
   const Source point = isotropic_at({0.0, 0.0, 30.0}, 300.0);
   Run run = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0), tel(2, {5.0, -3.0, 0.0}, 4.0)},
                      {make_event(2, {make_emission(disc), make_emission(point)})}, 9);
@@ -344,7 +349,8 @@ void test_telescopes_share_photons() {
 void test_cache_does_not_change_output() {
   const Source disc = [] {
     Source s = isotropic_at({0.0, 0.0, 50.0}, 2e5);
-    s.target = DiscTarget{Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 1.0}, 10.0};
+    s.target =
+        DiscTarget{.centre = Vec3{0.0, 0.0, 0.0}, .normal = Vec3{0.0, 0.0, 1.0}, .radius_m = 10.0};
     return s;
   }();
   Run run = make_run(
@@ -433,8 +439,8 @@ void test_bunch_size() {
 
 void test_to_plane_z0() {
   // Photons from (0, 0, 80) along (0.6, 0, -0.8): 100 m to the plane z = 0 at x = 60 m.
-  const Source down =
-      with_geometry(Point{Vec3{0.0, 0.0, 80.0}, Vec3{0.6, 0.0, -0.8}, FixedAngle{0.0}}, 100.0);
+  const Source down = with_geometry(
+      Point{Vec3{0.0, 0.0, 80.0}, Vec3{0.6, 0.0, -0.8}, FixedAngle{.u0 = 0.0}}, 100.0);
   Run run = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)},
                      {make_event(1, {make_emission(down, 1.0, 0.0, true)})}, 3);
   const RunBlock r = parse_run(write_bytes(run));
@@ -459,7 +465,7 @@ void test_to_plane_z0() {
 
   // Upward photons from above the plane move away from it: dropped and counted, not an error.
   const Source up =
-      with_geometry(Point{Vec3{0.0, 0.0, 80.0}, Vec3{0.0, 0.0, 1.0}, FixedAngle{0.0}}, 100.0);
+      with_geometry(Point{Vec3{0.0, 0.0, 80.0}, Vec3{0.0, 0.0, 1.0}, FixedAngle{.u0 = 0.0}}, 100.0);
   Run upward = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)},
                         {make_event(1, {make_emission(up, 1.0, 0.0, true)})});
   RunSummary away_summary;
@@ -476,8 +482,8 @@ void test_to_plane_z0() {
   }
 
   // Upward photons from below the plane reach it: path 25 m along (0.6, 0, 0.8) from z = -20 m.
-  const Source from_below =
-      with_geometry(Point{Vec3{0.0, 0.0, -20.0}, Vec3{0.6, 0.0, 0.8}, FixedAngle{0.0}}, 100.0);
+  const Source from_below = with_geometry(
+      Point{Vec3{0.0, 0.0, -20.0}, Vec3{0.6, 0.0, 0.8}, FixedAngle{.u0 = 0.0}}, 100.0);
   Run below = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)},
                        {make_event(1, {make_emission(from_below, 1.0, 0.0, true)})}, 3);
   RunSummary below_summary;
@@ -498,7 +504,7 @@ void test_to_plane_z0() {
 
   // Horizontal photons (cz = 0) move away from the plane and are dropped as well.
   const Source horizontal =
-      with_geometry(Point{Vec3{0.0, 0.0, 80.0}, Vec3{1.0, 0.0, 0.0}, FixedAngle{0.0}}, 10.0);
+      with_geometry(Point{Vec3{0.0, 0.0, 80.0}, Vec3{1.0, 0.0, 0.0}, FixedAngle{.u0 = 0.0}}, 10.0);
   RunSummary horizontal_summary;
   write_bytes(make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)},
                        {make_event(1, {make_emission(horizontal, 1.0, 0.0, true)})}),
@@ -575,7 +581,7 @@ void test_sphere_target_below_and_above() {
   const double mean = photons * fraction;
   for (const double z : {-distance, distance}) {
     Source s = isotropic_at({0.0, 0.0, z}, photons);
-    s.target = SphereTarget{Vec3{0.0, 0.0, 0.0}, radius};
+    s.target = SphereTarget{.centre = Vec3{0.0, 0.0, 0.0}, .radius_m = radius};
     const RunSummary summary = [&] {
       RunSummary out;
       write_bytes(make_run({tel(1, {0.0, 0.0, 0.0}, radius)}, {make_event(1, {make_emission(s)})}),
@@ -696,10 +702,11 @@ void test_resolve_auto_target() {
 
   // Fixed angle: no target.
   CHECK(std::holds_alternative<std::monostate>(
-      auto_target(Point{Vec3{0.0, 0.0, 50.0}, up, FixedAngle{0.1}}, one)));
+      auto_target(Point{Vec3{0.0, 0.0, 50.0}, up, FixedAngle{.u0 = 0.1}}, one)));
 
   // Any other profile: a disc of radius R in the plane z = 0.
-  const Target disc_target = auto_target(Point{Vec3{0.0, 0.0, 50.0}, up, FilledCone{0.5}}, one);
+  const Target disc_target =
+      auto_target(Point{Vec3{0.0, 0.0, 50.0}, up, FilledCone{.u0 = 0.5}}, one);
   const auto *disc = std::get_if<DiscTarget>(&disc_target);
   CHECK(disc != nullptr);
   if (disc) {
@@ -710,18 +717,30 @@ void test_resolve_auto_target() {
 
   // Non-isotropic point in the plane z = 0 outside the telescopes: rejected.
   const std::string error =
-      error_of([&] { auto_target(Point{Vec3{50.0, 0.0, 0.0}, up, FilledCone{0.5}}, one); });
+      error_of([&] { auto_target(Point{Vec3{50.0, 0.0, 0.0}, up, FilledCone{.u0 = 0.5}}, one); });
   CHECK(!error.empty());
 
   // Lines: a fixed angle or isotropic emission gets the sphere, other profiles none.
-  const Target line_fixed = auto_target(
-      Line{Vec3{0.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, 50.0, 1.0, FixedAngle{0.0}}, one);
+  const Target line_fixed = auto_target(Line{.start = Vec3{0.0, 0.0, 100.0},
+                                             .direction = Vec3{0.0, 0.0, -1.0},
+                                             .length_m = 50.0,
+                                             .beta = 1.0,
+                                             .angular = FixedAngle{.u0 = 0.0}},
+                                        one);
   CHECK(std::holds_alternative<SphereTarget>(line_fixed));
-  const Target line_iso =
-      auto_target(Line{Vec3{0.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, 50.0, 1.0, Isotropic{}}, one);
+  const Target line_iso = auto_target(Line{.start = Vec3{0.0, 0.0, 100.0},
+                                           .direction = Vec3{0.0, 0.0, -1.0},
+                                           .length_m = 50.0,
+                                           .beta = 1.0,
+                                           .angular = Isotropic{}},
+                                      one);
   CHECK(std::holds_alternative<SphereTarget>(line_iso));
-  const Target line_cone = auto_target(
-      Line{Vec3{0.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, 50.0, 1.0, FilledCone{0.5}}, one);
+  const Target line_cone = auto_target(Line{.start = Vec3{0.0, 0.0, 100.0},
+                                            .direction = Vec3{0.0, 0.0, -1.0},
+                                            .length_m = 50.0,
+                                            .beta = 1.0,
+                                            .angular = FilledCone{.u0 = 0.5}},
+                                       one);
   CHECK(std::holds_alternative<std::monostate>(line_cone));
 
   // Centre = mean telescope position (30, 0) and (-10, 0) -> (10, 0); R = max(|p - C| + r) =
@@ -736,8 +755,12 @@ void test_resolve_auto_target() {
     CHECK_NEAR(s25->radius_m, 25.0, 1e-12);
   }
   const std::vector<Telescope> off = {tel(1, {100.0, 0.0, 0.0}, 12.5)};
-  const Target own = auto_target(
-      Line{Vec3{0.0, 0.0, 1000.0}, Vec3{0.0, 0.0, -1.0}, 1000.0, 1.0, FixedAngle{0.01}}, off);
+  const Target own = auto_target(Line{.start = Vec3{0.0, 0.0, 1000.0},
+                                      .direction = Vec3{0.0, 0.0, -1.0},
+                                      .length_m = 1000.0,
+                                      .beta = 1.0,
+                                      .angular = FixedAngle{.u0 = 0.01}},
+                                 off);
   const auto *s_own = std::get_if<SphereTarget>(&own);
   CHECK(s_own != nullptr);
   if (s_own) {
@@ -833,8 +856,12 @@ std::vector<PhotonChunk> sphere_chunks(const RunBlock &r, double radius_m) {
 // miss. The muon-like time is s / c along the line, so every entry point has t = 10 m / c.
 void test_ground_line_crossing_the_sphere() {
   const double c = speed_of_light_m_per_ns;
-  Source track = with_geometry(
-      Line{Vec3{-20.0, 0.0, 0.0}, Vec3{1.0, 0.0, 0.0}, 40.0, 1.0, FixedAngle{0.0}}, 1000.0);
+  Source track = with_geometry(Line{.start = Vec3{-20.0, 0.0, 0.0},
+                                    .direction = Vec3{1.0, 0.0, 0.0},
+                                    .length_m = 40.0,
+                                    .beta = 1.0,
+                                    .angular = FixedAngle{.u0 = 0.0}},
+                               1000.0);
   Run run =
       make_run({tel(1, {0.0, 0.0, 100.0}, 10.0)}, {make_event(1, {make_emission(track)})}, 21);
   run.frame = Frame::ground;
@@ -944,9 +971,9 @@ void test_ground_rows_on_the_sphere() {
   track.start = {-20000.0, -10.0, 5.0};
   track.direction = normalised({1.0, 0.0005, 0.0003});
   track.length_m = 40000.0;
-  track.angular = FixedAngle{0.0};
+  track.angular = FixedAngle{.u0 = 0.0};
   Source point = with_geometry(track, 1e5);
-  point.target = SphereTarget{Vec3{0.0, 0.0, 0.0}, radius};
+  point.target = SphereTarget{.centre = Vec3{0.0, 0.0, 0.0}, .radius_m = radius};
   Run run =
       make_run({tel(1, {0.0, 0.0, 0.0}, radius)}, {make_event(1, {make_emission(point)})}, 52);
   run.frame = Frame::ground;
@@ -1019,24 +1046,33 @@ void test_ground_rows_independent_of_chunk() {
 void test_summary_weight_matches_expected() {
   // A point with a disc target: the disc of R = 10 m at 50 m on the axis.
   Source disc = isotropic_at({0.0, 0.0, 50.0}, 2e6);
-  disc.target = DiscTarget{Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 1.0}, 10.0};
+  disc.target =
+      DiscTarget{.centre = Vec3{0.0, 0.0, 0.0}, .normal = Vec3{0.0, 0.0, 1.0}, .radius_m = 10.0};
   check_weight_matches_expected(
       "point, disc target",
       make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)}, {make_event(1, {make_emission(disc)})}));
 
   // A line with a sphere target: isotropic emission, and a 20 deg cone seen from a line offset
   // by 15 m (partial arcs, dropped misses).
-  Source iso_line =
-      with_geometry(Line{Vec3{0.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, 80.0, 1.0, Isotropic{}}, 1e5);
-  iso_line.target = SphereTarget{Vec3{0.0, 0.0, 0.0}, 10.0};
+  Source iso_line = with_geometry(Line{.start = Vec3{0.0, 0.0, 100.0},
+                                       .direction = Vec3{0.0, 0.0, -1.0},
+                                       .length_m = 80.0,
+                                       .beta = 1.0,
+                                       .angular = Isotropic{}},
+                                  1e5);
+  iso_line.target = SphereTarget{.centre = Vec3{0.0, 0.0, 0.0}, .radius_m = 10.0};
   check_weight_matches_expected(
       "line isotropic, sphere target",
       make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)}, {make_event(1, {make_emission(iso_line)})}));
 
   const double cone_u0 = 1.0 - std::cos(20.0 * std::acos(-1.0) / 180.0);
-  Source cone_line = with_geometry(
-      Line{Vec3{15.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, 80.0, 1.0, FixedAngle{cone_u0}}, 1e5);
-  cone_line.target = SphereTarget{Vec3{0.0, 0.0, 0.0}, 10.0};
+  Source cone_line = with_geometry(Line{.start = Vec3{15.0, 0.0, 100.0},
+                                        .direction = Vec3{0.0, 0.0, -1.0},
+                                        .length_m = 80.0,
+                                        .beta = 1.0,
+                                        .angular = FixedAngle{.u0 = cone_u0}},
+                                   1e5);
+  cone_line.target = SphereTarget{.centre = Vec3{0.0, 0.0, 0.0}, .radius_m = 10.0};
   check_weight_matches_expected(
       "line 20 deg cone, sphere target",
       make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)}, {make_event(1, {make_emission(cone_line)})}));

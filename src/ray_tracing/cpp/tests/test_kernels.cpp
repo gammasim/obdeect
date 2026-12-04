@@ -93,14 +93,23 @@ void random_numbers() {
 }
 
 void tables() {
-  Response r{400.0, 100.0, 3, {0.0}, {0.2, 0.4, 0.8}};
+  Response r{.wavelength_min_nm = 400.0,
+             .wavelength_step_nm = 100.0,
+             .wavelength_count = 3,
+             .incidence_deg = {0.0},
+             .values = {0.2, 0.4, 0.8}};
   CHECK_NEAR(r.at(450.0, 10.0), 0.3, 1e-15);
   CHECK_NEAR(r.at(100.0, 0.0), 0.2, 1e-15); // Clamped below.
   CHECK_NEAR(r.at(900.0, 0.0), 0.8, 1e-15); // Clamped above.
-  Response angular{400.0, 100.0, 2, {0.0, 60.0}, {1.0, 0.5, 0.8, 0.2}};
+  Response angular{.wavelength_min_nm = 400.0,
+                   .wavelength_step_nm = 100.0,
+                   .wavelength_count = 2,
+                   .incidence_deg = {0.0, 60.0},
+                   .values = {1.0, 0.5, 0.8, 0.2}};
   CHECK_NEAR(angular.at(450.0, 30.0), 0.5 * (0.75 + 0.5), 1e-15);
   CHECK_NEAR(angular.at(400.0, 90.0), 0.5, 1e-15);
-  Map2D m{{0.0, 1.0}, {0.0, 2.0}, {0.0, 1.0, 0.5, 1.0}, false};
+  Map2D m{
+      .x_m = {0.0, 1.0}, .y_m = {0.0, 2.0}, .values = {0.0, 1.0, 0.5, 1.0}, .zero_outside = false};
   CHECK_NEAR(m.at(0.5, 1.0), 0.625, 1e-15);
   CHECK_NEAR(m.at(-3.0, 0.0), 0.0, 1e-15);
   m.zero_outside = true;
@@ -129,7 +138,7 @@ Facet facet(std::uint32_t id, Vec3 centre, double radius, double half_width, Ape
 void facets() {
   const Facet f = facet(3, {0, 0, 0}, 20.0, 0.5, Aperture::hexagon_flat_y);
   // A paraxial ray parallel to the axis reflects through the focus R/2.
-  const Ray ray{{0.01, 0.0, 30.0}, {0, 0, -1}};
+  const Ray ray{.origin = {0.01, 0.0, 30.0}, .direction = {0, 0, -1}};
   const auto hit = f.intersect(ray, kMinDistanceM);
   CHECK(hit && hit->id == 3);
   const Vec3 r = reflect(ray.direction, hit->normal);
@@ -164,8 +173,8 @@ void facets() {
   int compared = 0;
   for (std::uint64_t k = 0; k < 20000; ++k) {
     const auto u = uniform4(5, k, Stream::source);
-    const Ray probe{{14 * (u[0] - 0.5), 14 * (u[1] - 0.5), 40.0},
-                    normalized({0.2 * (u[2] - 0.5), 0.2 * (u[3] - 0.5), -1})};
+    const Ray probe{.origin = {14 * (u[0] - 0.5), 14 * (u[1] - 0.5), 40.0},
+                    .direction = normalized({0.2 * (u[2] - 0.5), 0.2 * (u[3] - 0.5), -1})};
     std::optional<SurfaceHit> all, gridded;
     for (const auto &l : layout)
       if (auto h = l.intersect(probe, kMinDistanceM); h && (!all || h->t < all->t))
@@ -200,10 +209,11 @@ void facet_figure_error_modes() {
   CHECK_NEAR(clamped_y[1], 2.0, 1e-14);
   CHECK_NEAR(clamped_y[2], 0.0, 0.0);
 
-  BicubicHeightMap curved_map{map.x_m,
-                              map.y_m,
-                              {0.0, 1e-6, -0.5e-6, 2e-6, 0.7e-6, 2e-6, 0.2e-6, -1e-6, -0.3e-6,
-                               1.4e-6, 3e-6, 0.5e-6, 2e-6, -0.2e-6, 1e-6, 2.5e-6}};
+  BicubicHeightMap curved_map{.x_m = map.x_m,
+                              .y_m = map.y_m,
+                              .values_m = {0.0, 1e-6, -0.5e-6, 2e-6, 0.7e-6, 2e-6, 0.2e-6, -1e-6,
+                                           -0.3e-6, 1.4e-6, 3e-6, 0.5e-6, 2e-6, -0.2e-6, 1e-6,
+                                           2.5e-6}};
   constexpr double map_step = 1e-6;
   const auto centre = curved_map.sample(0.3, -0.2);
   const auto x_plus = curved_map.sample(0.3 + map_step, -0.2);
@@ -214,12 +224,12 @@ void facet_figure_error_modes() {
   CHECK_NEAR(centre[2], (y_plus[0] - y_minus[0]) / (2 * map_step), 1e-9);
 
   Facet mapped = facet(9, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
-  mapped.residual_map =
-      BicubicHeightMap{{-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
-                       {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
-                       {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6, 2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6,
-                        3.5e-6, 4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
-  const Ray map_ray{{0.1, 0.1, 1.0}, {0.0, 0.0, -1.0}};
+  mapped.residual_map = BicubicHeightMap{.x_m = {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                                         .y_m = {-0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5},
+                                         .values_m = {0.0, 0.6e-6, 1.4e-6, 2.0e-6, 0.9e-6, 1.5e-6,
+                                                      2.3e-6, 2.9e-6, 2.1e-6, 2.7e-6, 3.5e-6,
+                                                      4.1e-6, 3.0e-6, 3.6e-6, 4.4e-6, 5.0e-6}};
+  const Ray map_ray{.origin = {0.1, 0.1, 1.0}, .direction = {0.0, 0.0, -1.0}};
   bool unresolved = false;
   const auto mapped_hit = mapped.intersect(map_ray, kMinDistanceM, unresolved);
   CHECK(mapped_hit.has_value());
@@ -231,7 +241,7 @@ void facet_figure_error_modes() {
     CHECK_NEAR(mapped_hit->normal.x, normal.x, 1e-12);
     CHECK_NEAR(mapped_hit->normal.y, normal.y, 1e-12);
   }
-  const Ray oblique_map_ray{{0.1, 0.1, 1.0}, normalized({0.01, 0.0, -1.0})};
+  const Ray oblique_map_ray{.origin = {0.1, 0.1, 1.0}, .direction = normalized({0.01, 0.0, -1.0})};
   unresolved = false;
   const auto oblique_map_hit = mapped.intersect(oblique_map_ray, kMinDistanceM, unresolved);
   CHECK(oblique_map_hit.has_value());
@@ -265,7 +275,7 @@ void facet_figure_error_modes() {
 
   f.figure_error_m = {};
   f.figure_error_m[0] = 2e-6;
-  const Ray axial{{0.15, 0.0, 1.0}, {0.0, 0.0, -1.0}};
+  const Ray axial{.origin = {0.15, 0.0, 1.0}, .direction = {0.0, 0.0, -1.0}};
   unresolved = false;
   const auto hit = f.intersect(axial, kMinDistanceM, unresolved);
   CHECK(hit.has_value());
@@ -280,7 +290,7 @@ void facet_figure_error_modes() {
 
   // The nominal plane crossing lies outside the aperture, while the raised perturbed edge
   // intersects the ray inside it.
-  const Ray edge_ray{{0.3000005, 0.0, 1.0}, normalized({0.2, 0.0, -1.0})};
+  const Ray edge_ray{.origin = {0.3000005, 0.0, 1.0}, .direction = normalized({0.2, 0.0, -1.0})};
   const auto edge_hit = f.intersect(edge_ray, kMinDistanceM);
   CHECK(edge_hit.has_value());
   if (edge_hit)
@@ -290,13 +300,14 @@ void facet_figure_error_modes() {
   // numerical failure rather than treating an unresolved perturbed root as a miss.
   Facet tangent = facet(9, {0, 0, 0}, 2.0, 0.5, Aperture::circle);
   tangent.figure_error_m[0] = 1e-6;
-  const Ray tangent_ray{{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+  const Ray tangent_ray{.origin = {-1.0, 0.0, 0.0}, .direction = {1.0, 0.0, 0.0}};
   unresolved = false;
   CHECK(!tangent.intersect(tangent_ray, kMinDistanceM, unresolved));
   CHECK(unresolved);
 
   Facet steep = facet(10, {0, 0, 0}, 0.0, 0.5, Aperture::circle);
-  steep.residual_map = BicubicHeightMap{{-0.5, 0.5}, {-0.5, 0.5}, {-0.1, 0.1, -0.1, 0.1}};
+  steep.residual_map =
+      BicubicHeightMap{.x_m = {-0.5, 0.5}, .y_m = {-0.5, 0.5}, .values_m = {-0.1, 0.1, -0.1, 0.1}};
   unresolved = false;
   CHECK(
       !steep.intersect({{0.0, 0.0, 1.0}, normalized({0.1, 0.0, -1.0})}, kMinDistanceM, unresolved));
@@ -346,11 +357,16 @@ void aspheres() {
   bool failed = false;
   // Paraboloid z = r^2 / (4 f): compare with the closed-form root.
   const double f = 10.0;
-  const Asphere parabola{1, 0.0, 0.0, 6.0, 1.0, {0.0, 1.0 / (4 * f)}};
+  const Asphere parabola{.id = 1,
+                         .vertex_z = 0.0,
+                         .inner_radius = 0.0,
+                         .outer_radius = 6.0,
+                         .scale = 1.0,
+                         .coefficients = {0.0, 1.0 / (4 * f)}};
   for (std::uint64_t k = 0; k < 2000; ++k) {
     const auto u = uniform4(9, k, Stream::source);
-    const Ray ray{{10 * (u[0] - 0.5), 10 * (u[1] - 0.5), 20.0},
-                  normalized({0.3 * (u[2] - 0.5), 0.3 * (u[3] - 0.5), -1})};
+    const Ray ray{.origin = {10 * (u[0] - 0.5), 10 * (u[1] - 0.5), 20.0},
+                  .direction = normalized({0.3 * (u[2] - 0.5), 0.3 * (u[3] - 0.5), -1})};
     const auto hit = parabola.intersect(ray, kMinDistanceM, accept, failed);
     CHECK(!failed);
     const double a =
@@ -375,12 +391,22 @@ void aspheres() {
   std::vector<double> sst_m;
   for (std::size_t i = 0; i < sst_cm.size(); ++i)
     sst_m.push_back(sst_cm[i] * std::pow(0.01, 1.0 - 2.0 * static_cast<double>(i)));
-  const Asphere sst{2, 0.0, 0.2, 2.12, 1.0, sst_m};
+  const Asphere sst{.id = 2,
+                    .vertex_z = 0.0,
+                    .inner_radius = 0.2,
+                    .outer_radius = 2.12,
+                    .scale = 1.0,
+                    .coefficients = sst_m};
   std::vector<double> sct;
   for (const double c : {1.5, 0.416667, 0.145816, -0.712012, 4.17685, -23.1617, 118.844, -520.501,
                          1802.98, -4605.3, 8019.1, -8422.9, 4004.61})
     sct.push_back(c * 5.5863);
-  const Asphere sct_like{3, 0.0, 0.0, 2.7, 5.5863, sct};
+  const Asphere sct_like{.id = 3,
+                         .vertex_z = 0.0,
+                         .inner_radius = 0.0,
+                         .outer_radius = 2.7,
+                         .scale = 5.5863,
+                         .coefficients = sct};
   for (const Asphere *surface : {&sst, &sct_like}) {
     for (std::uint64_t k = 0; k < 200; ++k) {
       const auto u = uniform4(13, k, Stream::source);
@@ -389,7 +415,7 @@ void aspheres() {
       const Vec3 d = normalized({angle, 0.03 * (u[3] - 0.5) * (k % 4 != 0), -1});
       const Vec3 target{4 * (u[0] - 0.5), 4 * (u[1] - 0.5), 0.0};
       const double distance = k % 2 ? 1e4 : 30.0;
-      const Ray ray{target - d * distance, d};
+      const Ray ray{.origin = target - d * distance, .direction = d};
       const auto hit = surface->intersect(ray, kMinDistanceM, accept, failed);
       CHECK(!failed);
       const double expected = brute_force_root(*surface, ray, distance - 40.0, distance + 40.0);
@@ -436,7 +462,12 @@ SegmentedAsphere sst_like_segmented() {
                              -6.76447e-20, -3.89542e-24, -5.28036e-29, 2.99107e-34,
                              4.39153e-38,  6.17433e-43,  -2.73586e-47};
   SegmentedAsphere m;
-  m.asphere = Asphere{2, 0.0, 0.2, 2.12, 1.0, {}};
+  m.asphere = Asphere{.id = 2,
+                      .vertex_z = 0.0,
+                      .inner_radius = 0.2,
+                      .outer_radius = 2.12,
+                      .scale = 1.0,
+                      .coefficients = {}};
   for (std::size_t i = 0; i < sst_cm.size(); ++i)
     m.asphere.coefficients.push_back(sst_cm[i] *
                                      std::pow(0.01, 1.0 - 2.0 * static_cast<double>(i)));
@@ -461,7 +492,12 @@ SegmentedAsphere sst_like_segmented() {
 }
 
 void figure_error_segment_grid_uses_actual_footprint() {
-  Asphere surface{1, 0.0, 0.0, 1.0, 1.0, {0.0, 0.5}};
+  Asphere surface{.id = 1,
+                  .vertex_z = 0.0,
+                  .inner_radius = 0.0,
+                  .outer_radius = 1.0,
+                  .scale = 1.0,
+                  .coefficients = {0.0, 0.5}};
   surface.prepare();
   Segment segment;
   segment.id = 7;
@@ -493,7 +529,12 @@ void slope_bound() {
   for (const double c : {1.5, 0.416667, 0.145816, -0.712012, 4.17685, -23.1617, 118.844, -520.501,
                          1802.98, -4605.3, 8019.1, -8422.9, 4004.61})
     sct.push_back(c * 5.5863);
-  const Asphere sct_like{3, 0.0, 0.0, 2.7, 5.5863, sct};
+  const Asphere sct_like{.id = 3,
+                         .vertex_z = 0.0,
+                         .inner_radius = 0.0,
+                         .outer_radius = 2.7,
+                         .scale = 5.5863,
+                         .coefficients = sct};
   for (const Asphere *surface : {&m.asphere, &sct_like}) {
     const double bound = surface->slope_bound();
     double largest = 0.0;
@@ -525,7 +566,7 @@ void single_root_shortcut() {
                  -std::cos(tilt)};
     const double radius = 2.3 * std::sqrt(u[0]), phi = 6.283185307179586 * u[1];
     const Vec3 target{radius * std::cos(phi), radius * std::sin(phi), 0.0};
-    const Ray ray{target - d * (k % 2 ? 3.0 : 1e4), d};
+    const Ray ray{.origin = target - d * (k % 2 ? 3.0 : 1e4), .direction = d};
     bool failed = false, failed_reference = false;
     const auto a = m.asphere.intersect(ray, kMinDistanceM, accept, failed);
     const auto b = reference.intersect(ray, kMinDistanceM, accept, failed_reference);
@@ -766,7 +807,7 @@ void segment_verdicts() {
 
   std::size_t decided_total = 0;
   for (SegmentedAsphere *m : {&hexagons, &polygons, &shapes}) {
-    VerdictChecks checks{*m};
+    VerdictChecks checks{.m = *m};
     checks.random_points(41, 1'000'000);
     checks.cell_borders(42, 50'000);
     checks.edges(43, 600);
@@ -792,13 +833,18 @@ void segment_verdicts() {
   sectors.frames.push_back(sector.tangent_frame(sectors.asphere));
   sectors.grid = SegmentGrid(sectors.segments, sectors.frames, sectors.asphere);
   CHECK(sectors.grid.decided_cells() < SegmentGrid::kCells * SegmentGrid::kCells);
-  VerdictChecks sector_checks{sectors};
+  VerdictChecks sector_checks{.m = sectors};
   sector_checks.random_points(44, 100'000);
   CHECK(sector_checks.mismatches == 0);
 }
 
 void segments() {
-  const Asphere flat{1, 0.0, 0.0, 5.0, 1.0, {0.0}};
+  const Asphere flat{.id = 1,
+                     .vertex_z = 0.0,
+                     .inner_radius = 0.0,
+                     .outer_radius = 5.0,
+                     .scale = 1.0,
+                     .coefficients = {0.0}};
   Segment hexagon;
   hexagon.shape = Segment::Shape::hexagon;
   hexagon.centre_x = 1.0;
@@ -820,7 +866,12 @@ void segments() {
   CHECK(triangle.contains(flat, {0.2, 0.2, 0.0}));
   CHECK(!triangle.contains(flat, {0.8, 0.8, 0.0}));
   // On a curved mirror the precomputed tangent frame gives the same footprint.
-  const Asphere curved{1, 0.0, 0.0, 5.0, 1.0, {0.0, 0.05, -0.001}};
+  const Asphere curved{.id = 1,
+                       .vertex_z = 0.0,
+                       .inner_radius = 0.0,
+                       .outer_radius = 5.0,
+                       .scale = 1.0,
+                       .coefficients = {0.0, 0.05, -0.001}};
   hexagon.centre_y = 0.6;
   hexagon.rotation = 0.3;
   const auto frame = hexagon.tangent_frame(curved);
@@ -903,8 +954,8 @@ void obscurer_hierarchy() {
   int hits = 0;
   for (std::uint64_t k = 0; k < 20000; ++k) {
     const auto u = uniform4(23, k, Stream::source), w = uniform4(24, k, Stream::source);
-    const Ray ray{{24 * u[0] - 12, 24 * u[1] - 12, 20.0},
-                  normalized({0.6 * w[0] - 0.3, 0.6 * w[1] - 0.3, -1.0})};
+    const Ray ray{.origin = {24 * u[0] - 12, 24 * u[1] - 12, 20.0},
+                  .direction = normalized({0.6 * w[0] - 0.3, 0.6 * w[1] - 0.3, -1.0})};
     const double t_max = 5.0 + 20.0 * w[2];
     const Leg leg = k % 3 == 0   ? Leg::incoming
                     : k % 3 == 1 ? Leg::after_primary
@@ -1016,7 +1067,7 @@ void obscurer_grid_boundaries() {
                       on_grid(9.0 * u[1] - 4.5) + (dy == 0.0 ? 1.0 / 64.0 : 0.0),
                       k % 2 ? 8.0 : on_grid(4.0 * u[2])};
     const double dz = k % 13 == 0 ? 1.0 : -(0.5 + w[2]);
-    const Ray ray{origin, normalized({dx, dy, dz})};
+    const Ray ray{.origin = origin, .direction = normalized({dx, dy, dz})};
     const double t_max = k % 6 == 0 ? std::numeric_limits<double>::infinity() : 4.0 + 14.0 * w[3];
     for (const Leg leg : {Leg::incoming, Leg::after_primary, Leg::after_secondary}) {
       check_nearest(set, rods, {}, ray, leg, t_max, hits);
@@ -1077,8 +1128,8 @@ void obscurer_grid() {
     const double dx = k % 17 == 0 ? 0.0 : tilt * (w[0] - 0.5);
     const double dy = k % 19 == 0 ? 0.0 : tilt * (w[1] - 0.5);
     // Every fifth ray starts inside the structure's height range, every eighth goes up.
-    const Ray ray{{20 * u[0] - 10, 20 * u[1] - 10, k % 5 == 0 ? 12.0 * u[3] : 20.0},
-                  normalized({dx, dy, k % 8 == 0 ? 1.0 : -1.0})};
+    const Ray ray{.origin = {20 * u[0] - 10, 20 * u[1] - 10, k % 5 == 0 ? 12.0 * u[3] : 20.0},
+                  .direction = normalized({dx, dy, k % 8 == 0 ? 1.0 : -1.0})};
     const double t_max = k % 6 == 0 ? std::numeric_limits<double>::infinity() : 8.0 + 20.0 * w[2];
     const Leg leg = k % 3 == 0   ? Leg::incoming
                     : k % 3 == 1 ? Leg::after_primary
@@ -1117,7 +1168,7 @@ void facet_prefilter() {
                             facet.v * (1.6 * (u[1] - 0.5)) + facet.normal * (0.1 * (u[2] - 0.5));
         const Vec3 d = normalized({1.4 * (u[3] - 0.5) + 0.1, 1.4 * (u[2] - 0.5), -1.0});
         const double distance = k % 2 ? 50.0 : 1e4;
-        const Ray ray{target - d * distance, d};
+        const Ray ray{.origin = target - d * distance, .direction = d};
         const auto a = checked.intersect(ray, kMinDistanceM),
                    b = facet.intersect(ray, kMinDistanceM);
         CHECK(a.has_value() == b.has_value());
@@ -1150,7 +1201,9 @@ void facet_prefilter() {
   for (std::uint64_t k = 0; k < 40000; ++k) {
     const auto u = uniform4(61, k, Stream::source);
     const Vec3 d = normalized({0.6 * (u[2] - 0.5), 0.6 * (u[3] - 0.5), -1.0});
-    const Ray ray{{12.0 * (u[0] - 0.5) - d.x * 20.0, 10.0 * (u[1] - 0.5) - d.y * 20.0, 20.0}, d};
+    const Ray ray{
+        .origin = {12.0 * (u[0] - 0.5) - d.x * 20.0, 10.0 * (u[1] - 0.5) - d.y * 20.0, 20.0},
+        .direction = d};
     std::vector<char> offered(facets.size(), 0);
     grid.candidates(ray, facets.size(), [&](std::size_t i) { offered[i] = 1; });
     for (std::size_t i = 0; i < facets.size(); ++i)
@@ -1186,9 +1239,9 @@ void facet_grid_offers_once() {
     const auto u = uniform4(71, k, Stream::source);
     const bool from_above = k % 2 == 0;
     const Vec3 d = normalized({0.8 * (u[2] - 0.5), 0.8 * (u[3] - 0.5), from_above ? -1.0 : 1.0});
-    const Ray ray{{12.0 * (u[0] - 0.5) - d.x * 20.0, 12.0 * (u[1] - 0.5) - d.y * 20.0,
-                   from_above ? 20.0 : -20.0},
-                  d};
+    const Ray ray{.origin = {12.0 * (u[0] - 0.5) - d.x * 20.0, 12.0 * (u[1] - 0.5) - d.y * 20.0,
+                             from_above ? 20.0 : -20.0},
+                  .direction = d};
     std::vector<int> visits(facets.size(), 0);
     grid.candidates(ray, facets.size(), [&](std::size_t i) { ++visits[i]; });
     for (std::size_t i = 0; i < facets.size(); ++i) {
@@ -1204,8 +1257,12 @@ void facet_grid_offers_once() {
 
 void sources() {
   // A plane wave fills the disk uniformly and starts on the start plane.
-  PointSource star{
-      normalized({0.01, 0.0, 1.0}), std::numeric_limits<double>::infinity(), 5.0, 0.0, 30.0, 400.0};
+  PointSource star{.towards_source = normalized({0.01, 0.0, 1.0}),
+                   .distance_m = std::numeric_limits<double>::infinity(),
+                   .disk_radius_m = 5.0,
+                   .disk_z_m = 0.0,
+                   .start_z_m = 30.0,
+                   .wavelength_nm = 400.0};
   double inside = 0.0;
   for (std::uint64_t i = 0; i < 100000; ++i) {
     const auto p = sample_source(star, i, 3);
@@ -1217,7 +1274,12 @@ void sources() {
   CHECK_NEAR(inside / 100000.0, 0.25, 0.005);
   // A nearby point source emits from its own position below the start plane;
   // its distance is measured from the disk centre.
-  PointSource lamp{normalized({0.6, 0, 0.8}), 20.0, 1.0, 1.5, 30.0, 400.0};
+  PointSource lamp{.towards_source = normalized({0.6, 0, 0.8}),
+                   .distance_m = 20.0,
+                   .disk_radius_m = 1.0,
+                   .disk_z_m = 1.5,
+                   .start_z_m = 30.0,
+                   .wavelength_nm = 400.0};
   const auto p = sample_source(lamp, 0, 3);
   CHECK_NEAR(p.ray.origin.x, 12.0, 1e-12);
   CHECK_NEAR(p.ray.origin.z, 17.5, 1e-12);
@@ -1253,14 +1315,14 @@ void densities() {
 void emitters() {
   // An isotropic emitter 10 m above the centre of a 2 m disk: the photons
   // crossing it per emitted photon are the disk's solid angle over 4 pi.
-  Emitter lamp{{0.0, 0.0, 10.0},
-               {0.0, 0.0, -1.0},
-               LinearDensity({0.0, 2.0}, {1.0, 1.0}),
-               LinearDensity({-1.0, 1.0}, {1.0, 1.0}),
-               {0.0, 0.0, 0.0},
-               {0.0, 0.0, 1.0},
-               2.0,
-               355.0};
+  Emitter lamp{.position = {0.0, 0.0, 10.0},
+               .axis = {0.0, 0.0, -1.0},
+               .intensity = LinearDensity({0.0, 2.0}, {1.0, 1.0}),
+               .pulse = LinearDensity({-1.0, 1.0}, {1.0, 1.0}),
+               .disk_centre = {0.0, 0.0, 0.0},
+               .disk_normal = {0.0, 0.0, 1.0},
+               .disk_radius_m = 2.0,
+               .wavelength_nm = 355.0};
   CHECK_NEAR(lamp.candidates_per_photon(), 4.0 / (4.0 * 100.0), 1e-15);
   const std::size_t n = 200000;
   double weights = 0.0, time = 0.0, time2 = 0.0;
@@ -1331,7 +1393,8 @@ void poisson() {
 }
 
 void transmission() {
-  const TelescopeTransmission t{0.9, 0.5, 0.1, 2.0, 1.0};
+  const TelescopeTransmission t{
+      .on_axis = 0.9, .amplitude = 0.5, .angular_scale_rad = 0.1, .power = 2.0, .outer_power = 1.0};
   CHECK_NEAR(t.at({0, 0, -1}), 0.9, 1e-15);
   CHECK_NEAR(t.at(normalized({0.1, 0, -1})),
              0.9 / (1 + 0.5 * std::pow(0.1 / std::sqrt(1.01) / 0.1, 2)), 1e-12);
@@ -1344,7 +1407,11 @@ void transmission() {
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
   // Amplitude 0: exactly on_axis, bit for bit, for every direction.
   for (const double on_axis : {1.0, 0.9, 0.123456789}) {
-    const TelescopeTransmission constant{on_axis, 0.0, 0.1, 2.0, 1.0};
+    const TelescopeTransmission constant{.on_axis = on_axis,
+                                         .amplitude = 0.0,
+                                         .angular_scale_rad = 0.1,
+                                         .power = 2.0,
+                                         .outer_power = 1.0};
     for (std::uint64_t i = 0; i < 1000; ++i)
       CHECK(bits(constant.at(direction(i))) == bits(on_axis));
   }
@@ -1365,16 +1432,31 @@ void transmission() {
 // path of the r^2 members), and an SST-like and an SCT-like asphere that were.
 std::vector<Asphere> polynomial_surfaces() {
   std::vector<Asphere> surfaces;
-  surfaces.push_back(Asphere{1, 0.0, 0.0, 6.0, 1.0, {0.0, 1.0 / 40.0}});
+  surfaces.push_back(Asphere{.id = 1,
+                             .vertex_z = 0.0,
+                             .inner_radius = 0.0,
+                             .outer_radius = 6.0,
+                             .scale = 1.0,
+                             .coefficients = {0.0, 1.0 / 40.0}});
   std::vector<double> sst_cm{0.0,          0.000608051,  -7.36248e-10, 5.82125e-15,
                              -6.76447e-20, -3.89542e-24, -5.28036e-29, 2.99107e-34,
                              4.39153e-38,  6.17433e-43,  -2.73586e-47};
-  Asphere sst{2, 0.0, 0.2, 2.12, 1.0, {}};
+  Asphere sst{.id = 2,
+              .vertex_z = 0.0,
+              .inner_radius = 0.2,
+              .outer_radius = 2.12,
+              .scale = 1.0,
+              .coefficients = {}};
   for (std::size_t i = 0; i < sst_cm.size(); ++i)
     sst.coefficients.push_back(sst_cm[i] * std::pow(0.01, 1.0 - 2.0 * static_cast<double>(i)));
   sst.prepare();
   surfaces.push_back(sst);
-  Asphere sct{3, 0.0, 0.0, 2.7, 5.5863, {}};
+  Asphere sct{.id = 3,
+              .vertex_z = 0.0,
+              .inner_radius = 0.0,
+              .outer_radius = 2.7,
+              .scale = 5.5863,
+              .coefficients = {}};
   for (const double c : {1.5, 0.416667, 0.145816, -0.712012, 4.17685, -23.1617, 118.844, -520.501,
                          1802.98, -4605.3, 8019.1, -8422.9, 4004.61})
     sct.coefficients.push_back(c * 5.5863);
@@ -1397,7 +1479,7 @@ void asphere_in_r_squared() {
     CHECK(std::isfinite(a.slope_over_r_q(0.0)));
     const Vec3 n = a.normal_at({0.0, 0.0, a.sag(0.0)});
     CHECK(n.x == 0.0 && n.y == 0.0 && n.z == 1.0);
-    const Ray axis{{0.0, 0.0, a.sag(0.0) + 50.0}, {0.0, 0.0, -1.0}};
+    const Ray axis{.origin = {0.0, 0.0, a.sag(0.0) + 50.0}, .direction = {0.0, 0.0, -1.0}};
     bool failed = false;
     if (a.inner_radius == 0.0) {
       const auto hit = a.intersect(axis, kMinDistanceM, [](const Vec3 &) { return true; }, failed);
@@ -1414,13 +1496,28 @@ void asphere_in_r_squared() {
 // plane, so the second root of the first-guess paraboloid lies beyond the start).
 std::vector<Asphere> secondary_like_surfaces() {
   std::vector<Asphere> surfaces;
-  Asphere sst{4, 3.1084, 0.0, 0.9, 1.0, {0.0, -0.2335, -0.1, 0.05}};
+  Asphere sst{.id = 4,
+              .vertex_z = 3.1084,
+              .inner_radius = 0.0,
+              .outer_radius = 0.9,
+              .scale = 1.0,
+              .coefficients = {0.0, -0.2335, -0.1, 0.05}};
   sst.prepare();
   surfaces.push_back(sst);
-  Asphere sct{5, 3.0, 0.0, 1.2, 1.0, {0.0, -0.3, 0.12, -0.2, 0.15}};
+  Asphere sct{.id = 5,
+              .vertex_z = 3.0,
+              .inner_radius = 0.0,
+              .outer_radius = 1.2,
+              .scale = 1.0,
+              .coefficients = {0.0, -0.3, 0.12, -0.2, 0.15}};
   sct.prepare();
   surfaces.push_back(sct);
-  Asphere hole{6, 3.0, 0.1, 1.2, 1.0, {0.0, -0.3, 0.12, -0.2, 0.15}};
+  Asphere hole{.id = 6,
+               .vertex_z = 3.0,
+               .inner_radius = 0.1,
+               .outer_radius = 1.2,
+               .scale = 1.0,
+               .coefficients = {0.0, -0.3, 0.12, -0.2, 0.15}};
   surfaces.push_back(hole); // Never prepared.
   return surfaces;
 }
@@ -1433,7 +1530,12 @@ constexpr double kAsphereReferenceTolerance = 1e-12;
 template <std::size_t N, std::size_t M>
 void check_against_reference(std::uint32_t id, const double (&coefficients)[N],
                              const double (&geometry)[4], const double (&rows)[M][5]) {
-  Asphere a{id, geometry[0], geometry[1], geometry[2], geometry[3], {}};
+  Asphere a{.id = id,
+            .vertex_z = geometry[0],
+            .inner_radius = geometry[1],
+            .outer_radius = geometry[2],
+            .scale = geometry[3],
+            .coefficients = {}};
   a.coefficients.assign(coefficients, coefficients + N);
   a.prepare();
   const double inv_scale2 = 1.0 / (geometry[3] * geometry[3]);
@@ -1478,7 +1580,7 @@ void asphere_intersections_on_surface() {
       const double reach = 1.1 * a.outer_radius;
       const Vec3 target{2 * reach * (u[0] - 0.5), 2 * reach * (u[1] - 0.5), 0.0};
       const double distance = k % 2 ? 1e4 : 30.0;
-      const Ray ray{target - d * distance, d};
+      const Ray ray{.origin = target - d * distance, .direction = d};
       bool failed = false;
       const auto hit = a.intersect(ray, kMinDistanceM, accept, failed);
       CHECK(!failed);

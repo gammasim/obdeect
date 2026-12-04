@@ -48,6 +48,18 @@ Optional CMake switches:
   and the trigonometric functions differ. See
   [Floating-point precision](../ray-tracing/VALIDATION.md#floating-point-precision).
 
+### Checks before a push
+
+Run these from the checkout, after the build above:
+
+1. All native tests, both labels: `ctest --preset release -LE slow`, then
+   `ctest --preset release -L slow`.
+2. Camera Python tests: `python -m pytest src/camera/python/tests`.
+3. Stub check: `python -m pytest tests/test_stubs.py`.
+4. Type check: `pre-commit run ty --all-files`.
+5. C++ formatting:
+   `find src -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror`.
+
 ## Use the C++ libraries in your own code
 
 The stream component installs its headers and a CMake package; see

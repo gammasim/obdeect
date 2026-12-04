@@ -245,5 +245,39 @@ int main() {
     const CrossCheck circ_check = cross_check(circ, n, 5);
     CHECK(circ_check.mismatches == 0);
     CHECK(circ_check.hits > 0 && circ_check.hits < n);
+
+    // nearest(): the pixel with the nearest centre (lowest index on ties). Brute force over the
+    // centres is the reference; points are drawn in the bounding box of the centres, inside the
+    // grid.
+    std::size_t nearest_mismatch = 0;
+    std::uint64_t state = 0xC0FFEE1234ULL;
+    const auto uniform = [&state]() {
+      state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<double>(state >> 11) * (1.0 / 9007199254740992.0);
+    };
+    for (const CameraModel *m : {&hex, &sq_rot, &circ}) {
+      const PixelIndex index(*m);
+      const auto [xlo, xhi] = std::minmax_element(m->pixels.x.begin(), m->pixels.x.end());
+      const auto [ylo, yhi] = std::minmax_element(m->pixels.y.begin(), m->pixels.y.end());
+      for (std::size_t k = 0; k < 4000; ++k) {
+        const double x = *xlo + (*xhi - *xlo) * uniform();
+        const double y = *ylo + (*yhi - *ylo) * uniform();
+        double best = std::numeric_limits<double>::infinity();
+        std::int32_t expected = -1;
+        for (std::size_t i = 0; i < m->pixels.size(); ++i) {
+          const double d2 = (m->pixels.x[i] - x) * (m->pixels.x[i] - x) +
+                            (m->pixels.y[i] - y) * (m->pixels.y[i] - y);
+          if (d2 < best) {
+            best = d2;
+            expected = static_cast<std::int32_t>(i);
+          }
+        }
+        nearest_mismatch += index.nearest(x, y) == expected ? 0 : 1;
+      }
+    }
+    CHECK(nearest_mismatch == 0);
+    CHECK(PixelIndex(hex).nearest(std::numeric_limits<double>::quiet_NaN(), 0.0) == -1);
+    CHECK(PixelIndex(hex).nearest(0.0, 1.0e3) >=
+          0); // outside the grid: nearest to the clamped point
   });
 }

@@ -478,9 +478,25 @@ void test_sky_analytic() {
         row.cz = -cz_magnitude;
         row.t = 5.0;
       } else if (i == 1) { // upwards
-        row = Row{0.0, 0.0, 10000.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
+        row = Row{.x = 0.0,
+                  .y = 0.0,
+                  .z = 10000.0,
+                  .cx = 0.0,
+                  .cy = 0.0,
+                  .cz = 1.0,
+                  .t = 0.0,
+                  .zem = 0.0,
+                  .w = 1.0};
       } else { // emitted below the telescope plane
-        row = Row{0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0};
+        row = Row{.x = 0.0,
+                  .y = 0.0,
+                  .z = -1.0,
+                  .cx = 0.0,
+                  .cy = 0.0,
+                  .cz = -1.0,
+                  .t = 0.0,
+                  .zem = 0.0,
+                  .w = 1.0};
       }
       return row;
     };
@@ -534,7 +550,15 @@ void test_sky_refraction() {
     writer.write_metadata(RecordType::event, event_keys());
     writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
     writer.write_chunk(make_chunk(Frame::sky, 1, 0, 1, [&](std::size_t) {
-      return Row{150.0, -40.0, 10000.0, cx, 0.0, -cz_magnitude, 5.0, 0.0, 1.0};
+      return Row{.x = 150.0,
+                 .y = -40.0,
+                 .z = 10000.0,
+                 .cx = cx,
+                 .cy = 0.0,
+                 .cz = -cz_magnitude,
+                 .t = 5.0,
+                 .zem = 0.0,
+                 .w = 1.0};
     }));
     writer.write_metadata(RecordType::telescope_end, telescope_end_keys(1));
     writer.write_metadata(RecordType::event_end, {});
@@ -574,7 +598,15 @@ void test_sky_refraction() {
     writer.write_metadata(RecordType::event, event_keys());
     writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
     writer.write_chunk(make_chunk(Frame::sky, 1, 0, 1, [&](std::size_t) {
-      return Row{150.0, -40.0, 10000.0, cx, 0.0, -cz_magnitude, 5.0, 0.0, 1.0};
+      return Row{.x = 150.0,
+                 .y = -40.0,
+                 .z = 10000.0,
+                 .cx = cx,
+                 .cy = 0.0,
+                 .cz = -cz_magnitude,
+                 .t = 5.0,
+                 .zem = 0.0,
+                 .w = 1.0};
     }));
     writer.write_metadata(RecordType::telescope_end, telescope_end_keys(1));
     writer.write_metadata(RecordType::event_end, {});
@@ -713,7 +745,8 @@ void test_wavelength_interpolation_stage() {
   const std::vector<double> lambda{400.0, 400.25, 400.999, 401.0};
   const auto input = ground_wavelength_stream(lambda);
   // The envelope must cover the run's wavelength range (250 to 700 nm).
-  const EnvelopeFactor envelope{"eff", {250.0, 700.0}, {0.9, 0.5}, "eff.dat"};
+  const EnvelopeFactor envelope{
+      .name = "eff", .wavelength_nm = {250.0, 700.0}, .value = {0.9, 0.5}, .source = "eff.dat"};
   const obdeect::propagation::Envelope efficiency(envelope.wavelength_nm, envelope.value);
 
   std::vector<float> linear_w;
@@ -1464,7 +1497,15 @@ void test_run_observation_level() {
   obdeect::stream::Metadata run = run_keys(0);
   run["observation_level_m"] = 2024.0;
   const auto input = sky_stream(run, 1, [](std::size_t) {
-    return Row{150.0, -40.0, 10000.0, std::sqrt(3.0) / 2.0, 0.0, -0.5, 5.0, 0.0, 1.0};
+    return Row{.x = 150.0,
+               .y = -40.0,
+               .z = 10000.0,
+               .cx = std::sqrt(3.0) / 2.0,
+               .cy = 0.0,
+               .cz = -0.5,
+               .t = 5.0,
+               .zem = 0.0,
+               .w = 1.0};
   });
   auto run_level_only = config_for(zero_table()); // site 2000 m, run level 2024 m
   run_level_only.profile.emplace(profile);
@@ -1488,7 +1529,15 @@ void test_rejects_non_finite_input() {
   const double inf = obdeect_test::kInf;
   const auto with = [](std::function<void(Row &)> set) {
     return [set](std::size_t) {
-      Row row{150.0, -40.0, 10000.0, 0.0, 0.0, -1.0, 5.0, 0.0, 1.0};
+      Row row{.x = 150.0,
+              .y = -40.0,
+              .z = 10000.0,
+              .cx = 0.0,
+              .cy = 0.0,
+              .cz = -1.0,
+              .t = 5.0,
+              .zem = 0.0,
+              .w = 1.0};
       set(row);
       return row;
     };

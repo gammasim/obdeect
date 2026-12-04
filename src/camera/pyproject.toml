@@ -19,6 +19,7 @@ classifiers = [
 dynamic = [ "dependencies", "version" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
 optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
+optional-dependencies.test = [ "eventio", "pytest" ]
 entry-points."obdeect.commands".camera = "obdeect.camera.cli:group"
 
 [tool.setuptools_scm]
