@@ -33,6 +33,7 @@ sdist.include = [
   "CMakeLists.txt",
   "python/**",
   "models/**",
+  "examples/**",
   "README.md",
   "shared-cmake/**",
   "stream-src/**",
