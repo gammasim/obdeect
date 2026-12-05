@@ -125,6 +125,24 @@ Target tables: `{ kind = "disc", centre_m, normal, radius_m }` and
 | `gauss` | `sigma_deg` |
 | `rayleigh` | none |
 | `table` | `angle_deg` [...], `value` [...] |
+| `table_2d` | `theta_x_deg` [...], `theta_y_deg` [...], `value` [[...], ...] (points only) |
+
+`table_2d` (point emissions only; another kind is an error). `theta_x_deg` and `theta_y_deg` are
+offsets of the direction from `axis` in the frame of `axis` (x and y for the z axis; see
+[distributions](distributions.md#two-dimensional-table)). Each list is strictly increasing with at least two
+nodes, within (-80, 80) deg. `value[j][i]` is the non-negative intensity per solid angle at
+`(theta_x_deg[i], theta_y_deg[j])`, so there is one row per `theta_y_deg` entry, each with one entry per
+`theta_x_deg` entry. The table must not be all zero. A point with `table_2d` takes `target = "none"`.
+
+```toml
+[[events.emissions]]
+kind = "point"
+photons = 1e6
+position_m = [0.0, 0.0, 300.0]
+axis = [0.0, 0.0, -1.0]
+spectrum = { kind = "fixed", wavelength_nm = 400.0 }
+angular = { kind = "table_2d", theta_x_deg = [-2.0, 0.0, 2.0], theta_y_deg = [-2.0, 0.0, 2.0], value = [[0.0, 1.0, 0.0], [1.0, 2.0, 1.0], [0.0, 1.0, 0.0]] }
+```
 
 ## Example
 

@@ -118,6 +118,9 @@ inline Target resolve_auto_target(const Source &s, const SphereTarget &sphere) {
       return sphere;
     return std::monostate{};
   }
+  if (std::holds_alternative<PointTable2D>(s.geometry))
+    throw std::invalid_argument("automatic target: not supported for a table_2d point (use "
+                                "target = \"none\")");
   const auto *p = std::get_if<Point>(&s.geometry);
   if (!p || norm(p->position - sphere.centre) <= sphere.radius_m)
     return std::monostate{};

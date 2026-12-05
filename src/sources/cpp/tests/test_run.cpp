@@ -679,6 +679,19 @@ void test_emission_altitude() {
   CHECK(error_of([&] { write_bytes(nan_run); }).find("finite") != std::string::npos);
 }
 
+// A table_2d point takes no automatic target (the table has no sphere or disc form).
+void test_resolve_auto_target_rejects_table_2d() {
+  const std::vector<Telescope> one = {tel(1, {0.0, 0.0, 0.0}, 10.0)};
+  const AngularTable2D table({-0.1, 0.1}, {-0.1, 0.1}, {1.0, 1.0, 1.0, 1.0});
+  CHECK(throws_with(
+      [&] {
+        resolve_auto_target(
+            with_geometry(PointTable2D{Vec3{0.0, 0.0, 100.0}, Vec3{0.0, 0.0, -1.0}, table}, 1.0),
+            one);
+      },
+      "table_2d"));
+}
+
 void test_resolve_auto_target() {
   const std::vector<Telescope> one = {tel(1, {0.0, 0.0, 0.0}, 10.0)};
   const Vec3 up{0.0, 0.0, 1.0};
@@ -1094,6 +1107,7 @@ int main() {
     test_zem_and_frame();
     test_emission_altitude();
     test_resolve_auto_target();
+    test_resolve_auto_target_rejects_table_2d();
     test_validation();
     test_summary_weight_matches_expected();
     test_ground_line_crossing_the_sphere();

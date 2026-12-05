@@ -325,6 +325,72 @@ def test_emitter_photons_cross_the_disk_in_the_expected_number():
     assert np.all(photons["time_ns"] == 0.0)
 
 
+def test_emitter_with_a_two_dimensional_intensity_is_looked_up_in_the_beam_frame():
+    model = model_of(segmented())
+    sampling = model.document["sampling"]
+    height, radius = 500.0, sampling["disk_radius_m"]
+    position = (0.0, 0.0, sampling["disk_z_m"] + height)
+    axis = (0.0, 0.0, -1.0)
+    reach = 20.0
+    nodes = [-reach, 0.0, reach]
+    emitted = 2e8
+    # A flat grid: the disk (a few degrees wide) lies inside it, so the photons are those of
+    # the disk solid angle over the grid solid angle (4 atan(T^2 / sqrt(1 + 2 T^2))).
+    tangent = math.tan(math.radians(reach))
+    grid_solid_angle = 4.0 * math.atan(tangent**2 / math.sqrt(1.0 + 2.0 * tangent**2))
+    photons = model.emitter_photons(
+        emitted,
+        seed=4,
+        position_m=position,
+        intensity=(nodes, nodes, np.ones((3, 3))),
+        axis=axis,
+    )
+    disk_solid_angle = 2.0 * math.pi * (1.0 - height / math.hypot(height, radius))
+    expected = emitted * disk_solid_angle / (4.0 * math.pi) * (4.0 * math.pi / grid_solid_angle)
+    assert abs(len(photons["weight"]) - expected) < 0.01 * expected
+    assert np.all((photons["weight"] > 0.99) & (photons["weight"] <= 1.0))
+    again = model.emitter_photons(
+        emitted,
+        seed=4,
+        position_m=position,
+        intensity=(nodes, nodes, np.ones((3, 3))),
+        axis=axis,
+    )
+    assert np.array_equal(again["direction"], photons["direction"])
+    # The intensity rises with theta_y only. For the axis -z the beam frame is e_x = -x, e_y = +y,
+    # so the weight follows the y component of the direction and not the x component.
+    ramp = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]])
+    ramped = model.emitter_photons(
+        emitted,
+        seed=4,
+        position_m=position,
+        intensity=(nodes, nodes, ramp),
+        axis=axis,
+    )
+    direction = ramped["direction"]
+    correlation = {
+        name: np.corrcoef(direction[:, index], ramped["weight"])[0, 1]
+        for index, name in enumerate("xyz")
+    }
+    assert abs(correlation["y"]) > 0.9 and abs(correlation["x"]) < 0.1
+
+
+def test_two_dimensional_intensity_is_validated():
+    model = model_of(segmented())
+    base = {"position_m": (0.0, 0.0, 100.0), "axis": (0.0, 0.0, -1.0)}
+    good = ([-10.0, 10.0], [-10.0, 10.0], np.ones((2, 2)))
+    model.emitter_photons(1e3, seed=1, intensity=good, **base)
+    for intensity, message in [
+        (([-10.0, 10.0], [-10.0, 10.0], np.ones((3, 2))), "one row per theta_y_deg"),
+        (([10.0, -10.0], [-10.0, 10.0], np.ones((2, 2))), "strictly increasing"),
+        (([-90.0, 10.0], [-10.0, 10.0], np.ones((2, 2))), "within"),
+        (([-10.0, 10.0], [-10.0, 10.0], np.zeros((2, 2))), "positive"),
+        (([-10.0, 10.0], [-10.0, 10.0], -np.ones((2, 2))), "finite and >= 0"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            model.emitter_photons(1e3, seed=1, intensity=intensity, **base)
+
+
 def test_flasher_light_goes_straight_to_the_camera():
     model = model_of(segmented())
     camera = model.focal_surface_z_m

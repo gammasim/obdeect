@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 
 import pytest
 from obdeect.sources import config, run
@@ -326,7 +327,7 @@ ERROR_CASES = [
     (
         _set("events", 0, "emissions", 1, "angular", {"kind": "cones"}),
         "events[0].emissions[1].angular.kind: unknown kind 'cones' (one of isotropic, cone, "
-        "filled_cone, lambertian, gauss, rayleigh, table)",
+        "filled_cone, lambertian, gauss, rayleigh, table, table_2d)",
     ),
     (
         _set("events", 0, "emissions", 1, "angular", {"kind": "cone"}),
@@ -459,3 +460,58 @@ def test_ground_frame_and_exactly_one_start_key():
     horizontal["events"][0]["emissions"][0]["towards_source"] = [1.0, 0.0, 0.0]
     with pytest.raises(ValueError, match="start_distance_m"):
         run.check(horizontal)
+
+
+# --- two-dimensional table of a point (table_2d) ---------------------------------------------
+
+TABLE_2D = {
+    "kind": "table_2d",
+    "theta_x_deg": [-1.0, 1.0],
+    "theta_y_deg": [-2.0, 0.0, 2.0],
+    "value": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
+}
+
+
+def test_table_2d_is_normalized_for_a_point():
+    cfg = _minimal()
+    cfg["events"][0]["emissions"][0]["angular"] = copy.deepcopy(TABLE_2D)
+    normal = config.normalize(cfg)
+    assert normal["events"][0]["emissions"][0]["angular"] == TABLE_2D
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"value": [[1.0, 2.0]]}, "emissions[0].angular.value: needs 3 rows"),
+        ({"value": [[1.0], [3.0], [5.0]]}, "emissions[0].angular.value[0]: needs 2 values"),
+        ({"value": [[1.0, -2.0], [3.0, 4.0], [5.0, 6.0]]}, "value[0][1]: must be >= 0"),
+        ({"value": [[1.0, 2.0], [3.0, math.nan], [5.0, 6.0]]}, "value[1][1]: must be finite"),
+        ({"theta_x_deg": [-1.0]}, "theta_x_deg: expected a list of at least 2 numbers"),
+        ({"theta_y_deg": [-2.0, 0.0, 2.0], "extra": 1}, "angular.extra: unknown key"),
+    ],
+)
+def test_table_2d_shape_and_values_are_checked(change, message):
+    cfg = _minimal()
+    cfg["events"][0]["emissions"][0]["angular"] = dict(copy.deepcopy(TABLE_2D), **change)
+    with pytest.raises(ValueError, match=message.replace("[", r"\[")):
+        config.normalize(cfg)
+
+
+def test_table_2d_requires_its_keys_and_is_not_a_line_kind():
+    cfg = _minimal()
+    cfg["events"][0]["emissions"][0]["angular"] = {"kind": "table_2d", "theta_x_deg": [0.0, 1.0]}
+    with pytest.raises(ValueError, match="emissions\\[0\\].angular.theta_y_deg: required"):
+        config.normalize(cfg)
+
+    line = _minimal()
+    line["events"][0]["emissions"][0] = {
+        "kind": "line",
+        "photons": 1e3,
+        "start_m": [0.0, 0.0, 10.0],
+        "direction": [0.0, 0.0, -1.0],
+        "length_m": 5.0,
+        "spectrum": {"kind": "fixed", "wavelength_nm": 400.0},
+        "angular": copy.deepcopy(TABLE_2D),
+    }
+    with pytest.raises(ValueError, match="angular.kind: unknown kind 'table_2d'"):
+        config.normalize(line)

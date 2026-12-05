@@ -20,10 +20,15 @@ namespace obdeect::sources {
 // needs about 1 / (fraction of light reaching the disc) attempts, so this is a bug guard only.
 inline constexpr std::uint32_t max_disc_attempts = 1U << 24;
 
+// Rejection attempts of one photon of a table_2d point (a bug guard: the acceptance is the ratio of
+// the table's integral to its cell envelope, which is at least about 1/4 for a non-empty table).
+inline constexpr std::uint32_t max_table2d_attempts = 1U << 20;
+
 // Per-emission constants of the sampler, computed once per emission (not per photon).
 struct Prepared {
   double reference{1.0}; // line_reference_fraction of a line with a sphere target, else 1
-  Basis basis{};         // orthonormal basis of the emission axis (point, line or sky background)
+  Basis basis{};         // orthonormal basis of the emission axis (point, line or sky background,
+                         // table_2d point: table_basis)
   DiscRegion point_disc_region{};
   Basis point_disc_cone_basis{};
   double point_disc_intensity_maximum{};
@@ -92,6 +97,43 @@ inline void sample_point_disc(const Point &e, const DiscTarget &disc, const Disc
   throw std::runtime_error("disc target: no photon reached the disc within " +
                            std::to_string(max_disc_attempts) +
                            " attempts (the disc subtends a negligible fraction of the light)");
+}
+
+// One candidate (theta_x, theta_y) of a table_2d point, from the draws u (u[0] cell, u[1] and u[2]
+// position in the cell, u[3] acceptance). The cell is chosen with probability proportional to its
+// envelope mass (area times maximum), the point is uniform in the cell and accepted with
+// probability density / envelope, so the accepted offsets follow the table's density exactly.
+inline bool sample_table2d_offset(const AngularTable2D &t, const Uniforms &u, double &theta_x,
+                                  double &theta_y) {
+  const std::size_t cell = t.cell_for(u[0]);
+  const std::size_t i = cell % t.cells_x();
+  const std::size_t j = cell / t.cells_x();
+  const double x0 = t.nodes_x()[i], y0 = t.nodes_y()[j];
+  theta_x = x0 + (t.nodes_x()[i + 1] - x0) * u[1];
+  theta_y = y0 + (t.nodes_y()[j + 1] - y0) * u[2];
+  return u[3] * t.cell_maximum(cell) < t.density(theta_x, theta_y);
+}
+
+// Direction of a table_2d point: the offsets are tangents in the basis of the axis, so the
+// direction is normalise(axis + tan(theta_x) e1 + tan(theta_y) e2). Attempt 0 uses the direction
+// draws ud; rejected attempts draw again from the direction stream (philox_draw_attempt).
+inline void sample_point_table2d(const PointTable2D &e, const Basis &basis, const Uniforms &ud,
+                                 std::uint64_t seed, std::uint32_t event, std::uint32_t telescope,
+                                 std::uint64_t index, Photon &p) {
+  p.position = e.position;
+  for (std::uint32_t attempt = 0; attempt < max_table2d_attempts; ++attempt) {
+    const Uniforms u = attempt == 0 ? ud
+                                    : philox_draw_attempt(seed, event, telescope, index,
+                                                          Stream::direction, attempt);
+    double theta_x = 0.0, theta_y = 0.0;
+    if (!sample_table2d_offset(e.table, u, theta_x, theta_y))
+      continue;
+    p.direction = normalised(e.axis + basis.e1 * std::tan(theta_x) + basis.e2 * std::tan(theta_y));
+    return;
+  }
+  throw std::runtime_error("table_2d: no direction accepted within " +
+                           std::to_string(max_table2d_attempts) +
+                           " attempts (check the table values)");
 }
 
 inline void sample_point(const Point &e, const Prepared &prepared, const Target &target,
@@ -238,6 +280,8 @@ inline Prepared prepare(const Source &s) {
     prepared.basis = orthonormal_basis(l->direction);
   } else if (const auto *b = std::get_if<SkyBackground>(&s.geometry)) {
     prepared.basis = orthonormal_basis(b->axis);
+  } else if (const auto *t = std::get_if<PointTable2D>(&s.geometry)) {
+    prepared.basis = table_basis(t->axis);
   }
   return prepared;
 }
@@ -264,6 +308,10 @@ inline bool sample_photon(const Source &s, const Prepared &prepared, std::uint64
   const Uniforms ud = philox_draw(seed, event, telescope, index, Stream::direction);
   if (const auto *e = std::get_if<Point>(&s.geometry)) {
     detail::sample_point(*e, prepared, s.target, ud, seed, event, telescope, index, p);
+    return true;
+  }
+  if (const auto *t = std::get_if<PointTable2D>(&s.geometry)) {
+    detail::sample_point_table2d(*t, prepared.basis, ud, seed, event, telescope, index, p);
     return true;
   }
   if (const auto *l = std::get_if<Line>(&s.geometry))

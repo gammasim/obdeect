@@ -575,3 +575,171 @@ def test_weight_sum_is_within_four_sigma_of_the_expected_weight():
     expected = expected_weight(spec)
     assert expected > 0.0
     assert abs(photons["w"].sum() - expected) <= 4.0 * weight_sigma(photons["w"])
+
+
+# --- two-dimensional tabulated point profile (table_2d) ---------------------------------------
+
+
+def gaussian_table_2d(sigma_deg, centre_deg, half_range_deg=12.0):
+    """Gaussian intensity on 1 deg nodes; value[j][i] at (theta_x[i], theta_y[j])."""
+    nodes = np.arange(-half_range_deg, half_range_deg + 0.5, 1.0)
+    x, y = np.meshgrid(nodes, nodes)
+    cx, cy = centre_deg
+    value = np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2.0 * sigma_deg**2))
+    return {
+        "kind": "table_2d",
+        "theta_x_deg": nodes.tolist(),
+        "theta_y_deg": nodes.tolist(),
+        "value": value.tolist(),
+    }
+
+
+def table_2d_point(angular, axis, photons=2e5):
+    return {
+        "kind": "point",
+        "photons": photons,
+        "position_m": [0.0, 0.0, 100.0],
+        "axis": list(axis),
+        "angular": angular,
+        "spectrum": {"kind": "fixed", "wavelength_nm": 400.0},
+    }
+
+
+def table_basis_documented(axis):
+    """Basis of the documentation: e1 = normalise(h x axis), h = y (x if |axis_y| >= 0.9)."""
+    axis = np.asarray(axis, dtype=float)
+    helper = np.array([1.0, 0.0, 0.0]) if abs(axis[1]) >= 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(helper, axis)
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(axis, e1)
+
+
+def table_2d_offsets(chunk, axis):
+    """theta_x, theta_y [rad] of the emitted directions: tan(theta) = (d . e) / (d . axis)."""
+    axis = np.asarray(axis, dtype=float)
+    d = np.stack([chunk["cx"], chunk["cy"], chunk["cz"]], axis=1).astype(float)
+    e1, e2 = table_basis_documented(axis)
+    along = d @ axis
+    return np.arctan(d @ e1 / along), np.arctan(d @ e2 / along)
+
+
+def table_solid_angle_moments(table, n=1201):
+    """Mean and variance of theta_x, theta_y under the table density (bilinear intensity times the
+    solid-angle factor), by quadrature on a fine grid: {mean_x, var_x, mean_y, var_y} [rad]."""
+    nodes_x = np.radians(np.asarray(table["theta_x_deg"], dtype=float))
+    nodes_y = np.radians(np.asarray(table["theta_y_deg"], dtype=float))
+    values = np.asarray(table["value"], dtype=float)  # values[j][i] at (nodes_x[i], nodes_y[j])
+    fine_x = np.linspace(nodes_x[0], nodes_x[-1], n)
+    fine_y = np.linspace(nodes_y[0], nodes_y[-1], n)
+    # Bilinear: interpolate along x in each row, then along y.
+    along_x = np.stack([np.interp(fine_x, nodes_x, row) for row in values])
+    intensity = np.stack([np.interp(fine_y, nodes_y, along_x[:, k]) for k in range(n)], axis=1)
+    tx, ty = np.meshgrid(fine_x, fine_y)
+    a, b = np.tan(tx) ** 2, np.tan(ty) ** 2
+    density = intensity * (1 + a) * (1 + b) / (1 + a + b) ** 1.5
+    w = density.sum()
+    out = []
+    for theta in (tx, ty):
+        mean = (density * theta).sum() / w
+        out += [mean, (density * (theta - mean) ** 2).sum() / w]
+    return out
+
+
+@pytest.mark.parametrize(
+    "axis",
+    [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.3, -0.4, 0.8], [0.0, 0.0, -1.0]],
+)
+def test_table_2d_directions_follow_the_solid_angle_weighted_table(axis):
+    # Sampled offsets against the quadrature of the same density (I times the solid-angle factor),
+    # for the z axis, two other axes and a tilted axis: the basis is the documented one.
+    axis = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+    n = 200000
+    table = gaussian_table_2d(3.0, (2.0, -1.0))
+    chunk = emit(table_2d_point(table, axis, photons=n), seed=11)
+    unit = np.stack([chunk["cx"], chunk["cy"], chunk["cz"]], axis=1).astype(float)
+    assert np.max(np.abs(np.linalg.norm(unit, axis=1) - 1.0)) < 1e-6
+    tx, ty = table_2d_offsets(chunk, axis)
+    expected = table_solid_angle_moments(table)
+    for values, (mean, variance) in ((tx, expected[0:2]), (ty, expected[2:4])):
+        assert abs(values.mean() - mean) <= 5.0 * math.sqrt(variance / n)
+        assert abs(values.var() - variance) <= 5.0 * variance * math.sqrt(2.0 / n)
+    # Gaussian reference width (r.m.s. about the centre): the solid-angle factor and the bilinear
+    # interpolation change it by O(sigma^2) and about 1 %.
+    assert ty.std() == pytest.approx(math.radians(3.0), rel=0.05)
+    assert tx.std() == pytest.approx(math.radians(3.0), rel=0.05)
+
+
+def test_table_2d_z_axis_uses_the_x_and_y_frame_axes():
+    # A narrow peak at theta_x = +5 deg (theta_y = 0) about +z emits towards +x; a peak at
+    # theta_y = +5 deg emits towards +y.
+    for centre, component in (((5.0, 0.0), "cx"), ((0.0, 5.0), "cy")):
+        table = gaussian_table_2d(0.5, centre)
+        chunk = emit(table_2d_point(table, [0, 0, 1], photons=2e4), seed=2)
+        sideways = np.arctan(chunk[component] / chunk["cz"])
+        assert np.mean(sideways) == pytest.approx(math.radians(5.0), abs=math.radians(0.1))
+        other = "cy" if component == "cx" else "cx"
+        assert abs(np.mean(np.arctan(chunk[other] / chunk["cz"]))) < math.radians(0.1)
+
+
+def test_table_2d_sampling_is_deterministic_and_chunk_independent():
+    spec = table_2d_point(gaussian_table_2d(2.0, (0.5, 0.0)), [0.1, 0.2, -0.97], photons=3000)
+    first = emit(spec, seed=5)
+    assert all(np.array_equal(first[k], emit(spec, seed=5)[k]) for k in COLUMNS)
+    assert not np.array_equal(first["cx"], emit(spec, seed=6)["cx"])
+    whole = emit_chunk(spec, seed=5, rows=3000)
+    pieces = [emit_chunk(spec, seed=5, first_index=f, rows=r) for f, r in ((0, 1000), (1000, 2000))]
+    for name in COLUMNS:
+        assert np.array_equal(np.concatenate([p[name] for p in pieces]), whole[name]), name
+
+
+@pytest.mark.parametrize(
+    ("angular", "target", "message"),
+    [
+        (
+            {
+                "kind": "table_2d",
+                "theta_x_deg": [1.0, 0.0],
+                "theta_y_deg": [0.0, 1.0],
+                "value": [[1.0, 1.0], [1.0, 1.0]],
+            },
+            None,
+            "strictly increasing",
+        ),
+        (
+            {
+                "kind": "table_2d",
+                "theta_x_deg": [0.0, 1.0],
+                "theta_y_deg": [-1.0, 85.0],
+                "value": [[1.0, 1.0], [1.0, 1.0]],
+            },
+            None,
+            "within",
+        ),
+        (
+            {
+                "kind": "table_2d",
+                "theta_x_deg": [0.0, 1.0],
+                "theta_y_deg": [0.0, 1.0],
+                "value": [[0.0, 0.0], [0.0, 0.0]],
+            },
+            None,
+            "all-zero",
+        ),
+        (
+            {
+                "kind": "table_2d",
+                "theta_x_deg": [0.0, 1.0],
+                "theta_y_deg": [0.0, 1.0],
+                "value": [[1.0, 1.0], [1.0, 1.0]],
+            },
+            {"kind": "disc", "centre_m": [0, 0, 0], "normal": [0, 0, 1], "radius_m": 1.0},
+            "takes no target",
+        ),
+    ],
+)
+def test_table_2d_errors_name_the_problem(angular, target, message):
+    spec = table_2d_point(angular, [0.0, 0.0, 1.0], photons=10.0)
+    if target is not None:
+        spec["target"] = target
+    with pytest.raises(ValueError, match=message):
+        emit_chunk(spec, seed=1, rows=10)

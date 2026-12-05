@@ -9,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -162,6 +164,116 @@ inline constexpr double poisson_block_mean = 500.0;
   return count;
 }
 
+// Two-dimensional intensity per solid angle of an Emitter, on a regular grid of the offsets
+// (theta_x, theta_y) [rad] of the emission direction from the emitter axis, in the beam frame
+// beam_basis(axis): the direction is normalised(axis + tan(theta_x) e_x + tan(theta_y) e_y).
+// Bilinear between the nodes and zero outside the grid. Nodes lie within (-80, 80) deg.
+inline constexpr double grid_max_theta = 80.0 * obdeect::stream::pi / 180.0;
+
+// Right-handed basis (e_x, e_y) of a unit axis: e_x = normalised(h x axis) with h = y (x when
+// |axis.y| >= 0.9) and e_y = axis x e_x. For the z axis: e_x = x and e_y = y.
+struct BeamBasis {
+  Vec3 e_x, e_y;
+};
+
+[[nodiscard]] inline BeamBasis beam_basis(const Vec3 &axis) {
+  const Vec3 helper = std::abs(axis.y) < 0.9 ? Vec3{0.0, 1.0, 0.0} : Vec3{1.0, 0.0, 0.0};
+  const Vec3 e_x = normalized(cross(helper, axis));
+  return {e_x, cross(axis, e_x)};
+}
+
+class AngularGrid {
+public:
+  // values[j * nx + i] is the intensity at (theta_x[i], theta_y[j]). Throws std::invalid_argument.
+  AngularGrid(std::vector<double> theta_x, std::vector<double> theta_y, std::vector<double> values)
+      : x_(std::move(theta_x)), y_(std::move(theta_y)), values_(std::move(values)) {
+    if (x_.size() < 2 || y_.size() < 2)
+      throw std::invalid_argument("a 2D intensity needs at least two nodes in x and in y");
+    check_nodes(x_);
+    check_nodes(y_);
+    if (values_.size() != x_.size() * y_.size())
+      throw std::invalid_argument("a 2D intensity needs one value per node (rows: y, columns: x)");
+    for (const double v : values_)
+      if (!std::isfinite(v) || v < 0.0)
+        throw std::invalid_argument("2D intensity values must be finite and >= 0");
+    maximum_ = *std::max_element(values_.begin(), values_.end());
+    if (!(maximum_ > 0.0))
+      throw std::invalid_argument("a 2D intensity must be positive at some node");
+    integral_ = solid_angle_integral();
+  }
+
+  [[nodiscard]] double maximum() const { return maximum_; }
+  // Integral of the intensity over the sphere (solid angle), by the midpoint rule on 16 x 16
+  // subcells per grid cell.
+  [[nodiscard]] double integral() const { return integral_; }
+
+  [[nodiscard]] double at(double theta_x, double theta_y) const {
+    if (theta_x < x_.front() || theta_x > x_.back() || theta_y < y_.front() || theta_y > y_.back())
+      return 0.0;
+    const std::size_t i = cell(x_, theta_x), j = cell(y_, theta_y);
+    const double sx = (theta_x - x_[i]) / (x_[i + 1] - x_[i]);
+    const double sy = (theta_y - y_[j]) / (y_[j + 1] - y_[j]);
+    const double low = value(i, j) + (value(i + 1, j) - value(i, j)) * sx;
+    const double high = value(i, j + 1) + (value(i + 1, j + 1) - value(i, j + 1)) * sx;
+    return low + (high - low) * sy;
+  }
+
+  // Intensity in the direction `direction` (unit vector) for the beam axis `axis` with its basis.
+  [[nodiscard]] double at_direction(const Vec3 &direction, const Vec3 &axis,
+                                    const BeamBasis &basis) const {
+    const double along = dot(direction, axis);
+    if (!(along > 0.0))
+      return 0.0;
+    return at(std::atan2(dot(direction, basis.e_x), along),
+              std::atan2(dot(direction, basis.e_y), along));
+  }
+
+private:
+  [[nodiscard]] double value(std::size_t i, std::size_t j) const {
+    return values_[j * x_.size() + i];
+  }
+
+  static void check_nodes(const std::vector<double> &nodes) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      if (!std::isfinite(nodes[i]) || !(std::abs(nodes[i]) < grid_max_theta))
+        throw std::invalid_argument("2D intensity nodes must lie within (-80, 80) deg");
+      if (i > 0 && !(nodes[i] > nodes[i - 1]))
+        throw std::invalid_argument("2D intensity nodes must be strictly increasing");
+    }
+  }
+
+  static std::size_t cell(const std::vector<double> &nodes, double t) {
+    const auto upper = std::upper_bound(nodes.begin(), nodes.end(), t) - nodes.begin();
+    return static_cast<std::size_t>(
+        std::clamp<std::ptrdiff_t>(upper - 1, 0, static_cast<std::ptrdiff_t>(nodes.size()) - 2));
+  }
+
+  [[nodiscard]] double solid_angle_integral() const {
+    constexpr int sub = 16;
+    double total = 0.0;
+    for (std::size_t j = 0; j + 1 < y_.size(); ++j) {
+      const double dy = (y_[j + 1] - y_[j]) / sub;
+      for (std::size_t i = 0; i + 1 < x_.size(); ++i) {
+        const double dx = (x_[i + 1] - x_[i]) / sub;
+        for (int b = 0; b < sub; ++b) {
+          const double ty = y_[j] + (b + 0.5) * dy;
+          for (int a = 0; a < sub; ++a) {
+            const double tx = x_[i] + (a + 0.5) * dx;
+            const double X = std::tan(tx), Y = std::tan(ty);
+            const double factor =
+                (1.0 + X * X) * (1.0 + Y * Y) / std::pow(1.0 + X * X + Y * Y, 1.5);
+            total += at(tx, ty) * factor * dx * dy;
+          }
+        }
+      }
+    }
+    return total;
+  }
+
+  std::vector<double> x_, y_, values_;
+  double maximum_{}, integral_{};
+};
+
 // A point emitter such as a calibration light source. Its intensity per solid
 // angle depends on u = 1 - cos(theta), theta measured from `axis`; emission
 // times follow `pulse` [ns]. Only photons crossing a target disk (centre, unit
@@ -173,6 +285,8 @@ inline constexpr double poisson_block_mean = 500.0;
 // w gives the photons crossing the disk, so with a Poisson number of
 // candidates (mean: `candidates_per_photon` times the photons emitted) the
 // kept photons are Poisson distributed as well.
+// With `grid` set, the intensity is that two-dimensional table (beam frame of `axis`) and
+// `intensity` is not used.
 struct Emitter {
   Vec3 position;
   Vec3 axis{0.0, 0.0, 1.0};
@@ -182,6 +296,7 @@ struct Emitter {
   Vec3 disk_normal{0.0, 0.0, 1.0};
   double disk_radius_m{};
   double wavelength_nm{400.0};
+  std::optional<AngularGrid> grid;
 
   [[nodiscard]] double disk_distance_m() const {
     return std::abs(dot(disk_centre - position, disk_normal));
@@ -190,7 +305,8 @@ struct Emitter {
   // Mean candidates per emitted photon: the fluence bound times the disk area.
   [[nodiscard]] double candidates_per_photon() const {
     const double per_steradian =
-        intensity.maximum() / (6.283185307179586476925 * intensity.integral());
+        grid ? grid->maximum() / grid->integral()
+             : intensity.maximum() / (6.283185307179586476925 * intensity.integral());
     const double h = disk_distance_m();
     return per_steradian * obdeect::stream::pi * disk_radius_m * disk_radius_m / (h * h);
   }
@@ -222,10 +338,16 @@ struct EmittedPhoton {
   const Vec3 offset = target - emitter.position;
   const double distance = norm(offset);
   const Vec3 direction = offset * (1.0 / distance);
-  const double cosine = std::clamp(dot(direction, emitter.axis), -1.0, 1.0);
   const double ratio = emitter.disk_distance_m() / distance;
-  const double weight =
-      emitter.intensity.at(1.0 - cosine) / emitter.intensity.maximum() * ratio * ratio * ratio;
+  double relative = 0.0; // Intensity over its maximum.
+  if (emitter.grid) {
+    relative = emitter.grid->at_direction(direction, emitter.axis, beam_basis(emitter.axis)) /
+               emitter.grid->maximum();
+  } else {
+    const double cosine = std::clamp(dot(direction, emitter.axis), -1.0, 1.0);
+    relative = emitter.intensity.at(1.0 - cosine) / emitter.intensity.maximum();
+  }
+  const double weight = relative * ratio * ratio * ratio;
   return {{emitter.position, direction}, emitter.pulse.sample(u[2]), weight};
 }
 

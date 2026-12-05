@@ -133,6 +133,18 @@ def _column(value, path):
     return [_any_num(v, f"{path}[{i}]") for i, v in enumerate(value)]
 
 
+def _grid_rows(value, path):
+    """Rows of a two-dimensional table: a list of lists of non-negative numbers."""
+    if not isinstance(value, list):
+        _fail(path, f"expected a list of rows, got {_type_name(value)}")
+    rows = []
+    for j, row in enumerate(value):
+        if not isinstance(row, list):
+            _fail(f"{path}[{j}]", f"expected a list of numbers, got {_type_name(row)}")
+        rows.append([_num(0)(v, f"{path}[{j}][{i}]") for i, v in enumerate(row)])
+    return rows
+
+
 def _bool(value, path):
     if not isinstance(value, bool):
         _fail(path, f"expected true or false, got {_type_name(value)}")
@@ -223,7 +235,24 @@ def _fields(section: Mapping[str, Any], path: str, schema: dict) -> dict[str, An
         if isinstance(out.get(x), list) and isinstance(out.get(y), list):
             if len(out[x]) != len(out[y]):
                 _fail(path, f"{x} and {y} differ in length")
+    _check_table_2d_shape(out, path)
     return out
+
+
+def _check_table_2d_shape(out, path):
+    """A table_2d profile: one row of value per theta_y_deg entry, each theta_x_deg long."""
+    if not {"theta_x_deg", "theta_y_deg", "value"} <= out.keys():
+        return
+    nx, ny = len(out["theta_x_deg"]), len(out["theta_y_deg"])
+    value_path = _join(path, "value")
+    if len(out["value"]) != ny:
+        _fail(value_path, f"needs {ny} rows (one per theta_y_deg entry), got {len(out['value'])}")
+    for j, row in enumerate(out["value"]):
+        if len(row) != nx:
+            _fail(
+                f"{value_path}[{j}]",
+                f"needs {nx} values (one per theta_x_deg entry), got {len(row)}",
+            )
 
 
 def _target(value, path):
@@ -275,6 +304,15 @@ _ANGULAR = {
     "rayleigh": {},
     "table": {"angle_deg": (_column, REQUIRED), "value": (_column, REQUIRED)},
 }
+# Point angular profiles: the one-dimensional kinds and the two-dimensional table (points only).
+_POINT_ANGULAR = {
+    **_ANGULAR,
+    "table_2d": {
+        "theta_x_deg": (_column, REQUIRED),
+        "theta_y_deg": (_column, REQUIRED),
+        "value": (_grid_rows, REQUIRED),
+    },
+}
 _TARGET = {
     "none": {},
     "auto": {},
@@ -304,7 +342,7 @@ _EMISSION = {
     "point": {
         "position_m": (_vec3, REQUIRED),
         "axis": (_vec3, [0.0, 0.0, 1.0]),
-        "angular": (_kinded(_ANGULAR), {"kind": "isotropic"}),
+        "angular": (_kinded(_POINT_ANGULAR), {"kind": "isotropic"}),
     },
     "line": {
         "start_m": (_vec3, REQUIRED),

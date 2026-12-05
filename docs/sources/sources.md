@@ -14,7 +14,8 @@ A source emits photons from a geometry. A run file lists the sources (emissions)
 
 Each emission also has a spectrum, a pulse shape, a photon count and a target (see below).
 Angular profiles give directions: `isotropic`, `cone`, `filled_cone`, `lambertian`, `gauss`,
-`rayleigh` or `table`. Full list: [run file](spec/run-file.md).
+`rayleigh` or `table`. A point can also take a two-dimensional table, `table_2d`, of the intensity over
+the offsets from its axis in x and y (no target). Full list: [run file](spec/run-file.md).
 
 ## Example
 

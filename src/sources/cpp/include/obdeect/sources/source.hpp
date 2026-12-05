@@ -55,6 +55,15 @@ struct Point {
   Angular angular{Isotropic{}};
 };
 
+// Emission from one point with a two-dimensional tabulated profile (no target). The profile is
+// given in the frame of table_basis(axis): theta_x and theta_y are the offsets of the direction
+// from the axis in its x and y basis vectors (for axis = z: the x and y axes).
+struct PointTable2D {
+  Vec3 position{};
+  Vec3 axis{0.0, 0.0, 1.0};
+  AngularTable2D table{};
+};
+
 // Emission along a segment from `start` in `direction`; the angular profile is about the
 // direction (a fixed angle is a Cherenkov cone). Points along the line follow `profile`
 // (relative photons per metre against the distance from the start, empty = uniform). The
@@ -99,7 +108,16 @@ struct SkyBackground {
 // Start height of a plane wave without start_distance_m (start_z_m, default 0).
 inline double plane_wave_start_z(const PlaneWave &w) { return w.start_z_m.value_or(0.0); }
 
-using Geometry = std::variant<Point, Line, PlaneWave, SkyBackground>;
+using Geometry = std::variant<Point, Line, PlaneWave, SkyBackground, PointTable2D>;
+
+// Orthonormal basis (e1, e2) of a unit axis for PointTable2D, right-handed with the axis: e1 =
+// normalise(h x axis) with h = y, or x when |axis.y| >= 0.9; e2 = axis x e1. For the z axis:
+// e1 = x and e2 = y.
+inline Basis table_basis(const Vec3 &axis) {
+  const Vec3 helper = std::abs(axis.y) < 0.9 ? Vec3{0.0, 1.0, 0.0} : Vec3{1.0, 0.0, 0.0};
+  const Vec3 e1 = normalised(cross(helper, axis));
+  return {e1, cross(axis, e1)};
+}
 
 struct DiscTarget {
   Vec3 centre{};
@@ -313,6 +331,14 @@ inline void validate_plane_wave(const PlaneWave &w, const Target &target) {
   }
 }
 
+inline void validate_point_table2d(const PointTable2D &p, const Target &target) {
+  require(within_limits(p.position), "table_2d point: position out of range");
+  require(is_unit(p.axis), "table_2d point: axis must be a unit vector");
+  require(!p.table.empty(), "table_2d point: the table is empty");
+  require(std::holds_alternative<std::monostate>(target),
+          "a table_2d point takes no target: use target = \"none\"");
+}
+
 inline void validate_sky_background(const SkyBackground &b, const Target &target) {
   require(std::holds_alternative<std::monostate>(target), "a sky background takes no target");
   require(within_limits(b.centre), "sky background: centre out of range");
@@ -338,6 +364,8 @@ inline void validate(const Source &s) {
         using G = std::decay_t<decltype(g)>;
         if constexpr (std::is_same_v<G, Point>)
           detail::validate_point(g, s.target);
+        else if constexpr (std::is_same_v<G, PointTable2D>)
+          detail::validate_point_table2d(g, s.target);
         else if constexpr (std::is_same_v<G, Line>)
           detail::validate_line(g, s.target);
         else if constexpr (std::is_same_v<G, PlaneWave>)

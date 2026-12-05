@@ -15,7 +15,11 @@ sampling. Headers `obdeect/sources/source.hpp` (types, validation, counts) and
   disc_z_m, start_z_m (default 0), start_distance_m (optional)}`: at most one of the two starts
   is given; neither means `start_z_m = 0`.
 - `SkyBackground{centre, radius_m, axis (unit, default -z), viewcone_deg (default 90)}`.
-- `Geometry = Point | Line | PlaneWave | SkyBackground`.
+- `PointTable2D{position, axis (unit, default +z), table (AngularTable2D)}`: a point with a
+  two-dimensional tabulated profile and no target (see [distributions](distributions.md#two-dimensional-table)).
+- `Geometry = Point | Line | PlaneWave | SkyBackground | PointTable2D`.
+- `table_basis(axis)`: the basis of a `PointTable2D` axis (x and y for the z axis; see
+  [distributions](distributions.md#two-dimensional-table)).
 - Targets: `DiscTarget{centre, normal, radius_m}`, `SphereTarget{centre, radius_m}`,
   `AutoTarget` (resolved by the run, see [run](run.md)); `Target = monostate | DiscTarget |
   SphereTarget | AutoTarget`.
@@ -34,6 +38,8 @@ sampling. Headers `obdeect/sources/source.hpp` (types, validation, counts) and
 - Pulse: within limits; UniformRange `low <= high`; Gauss and Exponential `sigma`/`tau >= 0`;
   Complex widths `>= 0`; Tabulated non-empty.
 - Point: position within limits; axis unit; angular in `u = 1 - cos(theta)` in `[0, 2]`.
+- PointTable2D: position within limits; axis unit; a non-empty table (its own checks, see
+  distributions); no target (`none`; an automatic target is an error, as are disc and sphere).
   Disc target: centre and normal ok, radius positive, not a fixed angle (needs a density), point
   not in the disc plane. Sphere target: isotropic only, point outside the sphere.
 - Line: start within limits; direction unit; `length_m >= 0`; `beta` in `[0, 1]`; profile within
@@ -83,6 +89,10 @@ profile (direction stream of photon `index`, attempt 0; attempts `k >= 1` use th
 Each candidate is one hit with weight 1, so no row has zero weight and the candidates are the
 expected hits (`expected_count`). The draws per hit are `1 / F` on average, so the work is that of
 the photons emitted.
+
+PointTable2D (no target): the photon starts at the point; the direction is
+`normalise(axis + tan(theta_x) e_x + tan(theta_y) e_y)` with the offsets drawn from the table density
+(rejection in the direction stream; [distributions](distributions.md#two-dimensional-table)). Weight 1.
 
 Point, sphere target: cone about the direction to the centre, `cos = 1 - u0 (1 - cos_max)`,
 azimuth `2 pi u1`. Weight 1.

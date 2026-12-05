@@ -90,12 +90,28 @@ class Model:
 class Emitter:
     """Photon emitter of an optical model."""
 
+    @overload
     def __init__(
         self,
         position_m: FloatArray,
         axis: FloatArray,
         intensity_u: FloatArray,
         intensity: FloatArray,
+        pulse_time_ns: FloatArray,
+        pulse: FloatArray,
+        disk_centre_m: FloatArray,
+        disk_normal: FloatArray,
+        disk_radius_m: float,
+        wavelength_nm: float,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        position_m: FloatArray,
+        axis: FloatArray,
+        theta_x_deg: FloatArray,
+        theta_y_deg: FloatArray,
+        value: npt.NDArray[np.float64],
         pulse_time_ns: FloatArray,
         pulse: FloatArray,
         disk_centre_m: FloatArray,

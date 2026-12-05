@@ -21,7 +21,7 @@ photon (each one `uniform4` call, never shared):
 
 | Stream | Id | Used for |
 | --- | --- | --- |
-| direction | 1 | emission angle (`u[0]`) and azimuth (`u[1]`) of points and lines; sky-background direction |
+| direction | 1 | emission angle (`u[0]`) and azimuth (`u[1]`) of points and lines; sky-background direction; table_2d point: cell (`u[0]`), position in the cell (`u[1]`, `u[2]`), acceptance (`u[3]`), with rejected attempts drawing again (see [distributions](distributions.md#two-dimensional-table)) |
 | target | 2 | point on a disc (`u[0]` radius, `u[1]` azimuth); line position (`u[0]`); plane-wave disc point; sky-background start point |
 | wavelength | 3 | wavelength |
 | pulse | 4 | emission time |

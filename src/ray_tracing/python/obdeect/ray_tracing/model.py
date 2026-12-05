@@ -244,7 +244,7 @@ class OpticalModel:
         *,
         seed: int,
         position_m: tuple[float, float, float],
-        intensity: tuple[np.ndarray, np.ndarray],
+        intensity: tuple[np.ndarray, ...],
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
@@ -257,7 +257,13 @@ class OpticalModel:
         The emitter at `position_m` (telescope frame) sends `emitted` photons
         into 4 pi with the relative intensity per solid angle `intensity`
         (angles from `axis` [deg], values; linear in 1 - cos(angle), zero
-        beyond the last angle) and emission times from the relative density
+        beyond the last angle). A two-dimensional intensity is the tuple
+        (`theta_x_deg`, `theta_y_deg`, `value`): offsets of the direction from
+        `axis` in its beam frame (`d = normalise(axis + tan(theta_x) e_x + tan(theta_y) e_y)`,
+        e_x = normalise(h x axis) with h = y, or x for |axis_y| >= 0.9, and
+        e_y = axis x e_x), strictly increasing within (-80, 80) deg, and
+        `value[j, i]` at (`theta_x_deg[i]`, `theta_y_deg[j]`), bilinear and zero outside
+        the grid. Emission times from the relative density
         `pulse` (times [ns], values; None: all at 0). Photons are made only
         on their way through `disk` (centre, unit normal, radius [m]; default
         the star-light disk). Their weights are in [0, 1], and their number is
@@ -287,7 +293,7 @@ class OpticalModel:
         *,
         seed: int,
         position_m: tuple[float, float, float],
-        intensity: tuple[np.ndarray, np.ndarray],
+        intensity: tuple[np.ndarray, ...],
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
@@ -345,13 +351,28 @@ class OpticalModel:
         if disk is None:
             sampling = self._document["sampling"]
             disk = ((0.0, 0.0, sampling["disk_z_m"]), (0.0, 0.0, 1.0), sampling["disk_radius_m"])
-        angle_deg, values = (np.asarray(column, dtype=float) for column in intensity)
         pulse_ns, pulse_values = (
             (np.empty(0), np.empty(0))
             if pulse is None
             else (np.asarray(column, dtype=float) for column in pulse)
         )
         centre, normal, radius = disk
+        if len(intensity) == 3:
+            theta_x_deg, theta_y_deg, value = (np.asarray(c, dtype=float) for c in intensity)
+            return _core.Emitter(
+                np.asarray(position_m, dtype=float),
+                np.asarray(axis, dtype=float),
+                theta_x_deg,
+                theta_y_deg,
+                np.ascontiguousarray(value),
+                pulse_ns,
+                pulse_values,
+                np.asarray(centre, dtype=float),
+                np.asarray(normal, dtype=float),
+                float(radius),
+                wavelength_nm,
+            )
+        angle_deg, values = (np.asarray(column, dtype=float) for column in intensity)
         return _core.Emitter(
             np.asarray(position_m, dtype=float),
             np.asarray(axis, dtype=float),
