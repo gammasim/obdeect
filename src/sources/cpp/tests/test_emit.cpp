@@ -144,16 +144,19 @@ void line_fixed_angle_no_target() {
   CHECK(std::abs(var - law.variance()) <= 4.0 * law.variance() * std::sqrt(2.0 / n));
 }
 
+// Not inlined: with the cone type visible to the optimiser, GCC 15 reports the unused tabulated
+// alternative of the angular variant as maybe-uninitialized when the profile is sampled.
+[[gnu::noinline]] Point cone_point(double half_angle) {
+  return Point{{0.0, 0.0, 100.0},
+               normalised({0.01, 0.0, -1.0}),
+               FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
+}
+
 void point_disc_preparation_preserves_seeded_photons() {
-  Source s;
-  s.photons = 256.0;
-  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
-  const auto &disc = std::get<DiscTarget>(s.target);
+  const DiscTarget disc{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   for (const double half_angle : {0.01, 0.08}) {
-    s.geometry = Point{{0.0, 0.0, 100.0},
-                       normalised({0.01, 0.0, -1.0}),
-                       FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
-    const auto &point = std::get<Point>(s.geometry);
+    const Point point = cone_point(half_angle);
+    const Source s{.geometry = point, .photons = 256.0, .target = disc};
     const Prepared prepared = prepare(s);
     const auto region = disc_region(point, disc);
     CHECK(region.disc_cone == (half_angle > 0.02));
