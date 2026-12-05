@@ -81,9 +81,9 @@ its bytes with the bytes built by hand from the layout above, and reads it back;
 type-0 and a type-3 event and a 2028 of an unsupported version (rejected, or counted with
 `skip_unsupported`).
 
-The reader decodes every object of the description block and of the array events of sim_telarray
+The reader decodes every supported object of the description block and of the array events of sim_telarray
 EventIO files, including the optional trigger-sector lists, per-type trigger times and
-photo-electron lists, and byte counts are checked exactly (`require_payload_end`).
+photo-electron lists; unsupported objects are skipped or rejected as documented, and byte counts are checked exactly (`require_payload_end`).
 
 ## Objects written
 
