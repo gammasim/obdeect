@@ -195,9 +195,9 @@ public:
                  {r[0] * cx + r[1] * cy + r[2] * cz, r[3] * cx + r[4] * cy + r[5] * cz,
                   r[6] * cx + r[7] * cy + r[8] * cz}};
     };
-    // Divisor of the bound and of the roulette weight: the on-axis transmission,
-    // if normalised. The telescope transmission enters the photon weights as
-    // t(theta) / t0 because sim_telarray already applies t0 in its bunch loop.
+    // Divisor of the bound and of the roulette weight: the on-axis transmission t0 if
+    // normalise_transmission is set, else 1. With normalisation, the weights and bounds are
+    // relative to t0, so the caller multiplies the output weights by t0.
     const double norm = options_.normalise_transmission && model_.telescope_transmission &&
                                 model_.telescope_transmission->on_axis > 0.0
                             ? model_.telescope_transmission->on_axis
@@ -345,8 +345,8 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
     const auto &law = *options.wavelength_law;
     // lo_nm >= 1 keeps the wavelength positive and 1 / lo_nm finite.
     if (!std::isfinite(law.lo_nm) || !std::isfinite(law.hi_nm) || !(law.lo_nm >= 1.0) ||
-        !(law.hi_nm > law.lo_nm))
-      throw std::invalid_argument("bunch wavelength law: need finite 1 <= lo_nm < hi_nm");
+        !(law.hi_nm >= law.lo_nm))
+      throw std::invalid_argument("bunch wavelength law: need finite 1 <= lo_nm <= hi_nm");
     if (options.wavelength_density)
       throw std::invalid_argument("bunch wavelength: set one wavelength law");
   }

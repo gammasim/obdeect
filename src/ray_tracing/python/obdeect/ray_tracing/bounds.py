@@ -15,7 +15,9 @@ from typing import Any
 import numpy as np
 from obdeect.ray_tracing.errors import ModelError
 
-# Radial samples of an asphere mirror's aperture for its support.
+# Radial samples of an asphere mirror's aperture for its support. Must equal
+# kAsphereSamples in src/ray_tracing/cpp/include/obdeect/ray_tracing/stream_trace.hpp
+# (checked by tests/test_bounds.py).
 ASPHERE_SAMPLES = 2049
 UP = np.array([0.0, 0.0, 1.0])
 

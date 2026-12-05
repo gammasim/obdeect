@@ -30,9 +30,9 @@ and `d = R (cx, cy, cz)`, with `u` metres per input length unit and `R` orthonor
 - A bunch with `wavelength_nm = 0` draws one per photon from either:
   - `wavelength_density`: a piecewise-linear density over nm, by inverse transform; or
   - `wavelength_law = (lo_nm, hi_nm)`: density proportional to 1/lambda^2, sampled
-    exactly as `lambda = 1 / (1/lo - u (1/lo - 1/hi))`, then truncated to `floor(lambda)`
-    as sim_telarray does. Values lie in `[floor(lo), hi)`; the law needs `1 <= lo < hi`,
-    so no value is 0 nm.
+    continuously in nm by inverse transform, `lambda = 1 / (1/lo - u (1/lo - 1/hi))`.
+    Values lie in `[lo, hi)`; the law needs `1 <= lo <= hi`, so no value is 0 nm. With `lo = hi`
+    every draw is that one wavelength.
 
 Giving both raises `ValueError`.
 
@@ -76,15 +76,16 @@ deviation of about 7. When comparing detected photons with a stream from `trace-
 
 ## Transmission convention
 
-The telescope transmission is a response of the model. With the default
-`normalise_transmission=False`, the output weights carry it in absolute terms. The
-simtools shower route uses this setting. Under `Bypass_Optics`, sim_telarray takes the
-airmass from the camera-frame direction of each bunch, not from the sky direction. So the
-route multiplies each weight by the ratio of the native transmission to the transmission
-sim_telarray applies, computed with sim_telarray's formula at the ground airmass and the
-bypass airmass. sim_telarray then applies the rest (bypass transmission and quantum
-efficiency). The total equals the native chain. See
-[obdeect-validation](https://github.com/gammasim/obdeect-validation) for cross-tool comparisons.
+The telescope transmission is a response of the model. It is evaluated on the direction of each
+detected photon, and each detected photon's weight carries it. With the default
+`normalise_transmission=False`, the weights carry it in absolute terms: the expected sum of the
+weights of a bunch equals the sum of its responses.
+
+The caller applies the atmospheric transmission and the quantum efficiency. The airmass of a
+bunch is that of its direction of travel in the sky frame, so the atmospheric factor is evaluated
+per bunch from that direction. Bridges to the conventions of other simulators are in
+[Optical models](optical-models.md#simulator-conventions). Cross-tool comparisons are in
+[obdeect-validation](https://github.com/gammasim/obdeect-validation).
 
 ## Input plane
 

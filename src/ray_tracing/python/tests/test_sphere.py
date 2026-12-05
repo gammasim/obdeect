@@ -8,9 +8,9 @@ Tests that write or read photon streams are skipped when obdeect.stream is not i
 
 import numpy as np
 import pytest
-from obdeect.ray_tracing import OpticalModel
+from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.compiler import model_hash
-from obdeect.ray_tracing.formats import ModelError
+from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.stream import (
     ground_to_telescope_rotation,
     minimum_input_plane_height_m,
@@ -276,7 +276,7 @@ def test_enclosure_includes_the_camera_window(tmp_path, obdeect_stream):
     # The camera body reaches 8.52 m and the focal plane 8.5 m from the origin; the window's
     # inner edge reaches 8.58 m. A sphere of 8.55 m encloses everything but the window.
     records, files = window_records()
-    windowed = OpticalModel.from_records(
+    windowed = optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=1,

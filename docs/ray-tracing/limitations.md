@@ -46,8 +46,8 @@ of uniform thickness t and radius of curvature R has optical power of order (n -
 focal length of kilometres for millimetres and metres, negligible against 28 m.
 
 The focus shift is the only effect in the table that is not negligible. The interplay with
-`focus_offset` is being studied: it was tuned to the measured PSF without a traced window, and
-a curved shell changes focus differently across the field. The 5 mm row gives representative
+`focus_offset` is not modelled: `focus_offset` is tuned to the measured PSF without a traced window,
+and a curved shell changes focus differently across the field. The 5 mm row gives representative
 LST-scale values; the actual result depends on the window shape and ray incidence.
 
 ## Other effects not traced

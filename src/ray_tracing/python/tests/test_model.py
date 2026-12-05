@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from obdeect.ray_tracing import ModelError, OpticalModel, ThreadPool, __version__, _core, trace_many
 from obdeect.ray_tracing.cli import main
+from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.model import DETECTED, STATUS_NAMES
 from obdeect.ray_tracing.psf import containment, summary
@@ -66,7 +67,7 @@ def test_repository_compile_command(tmp_path, capsys):
 
 def model_of(records_files, *, seed=1, zenith_deg=None, camera_window=None):
     records, files = records_files
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=seed,

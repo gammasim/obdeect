@@ -49,12 +49,12 @@ The rules apply to the configured settings; `obdeect.camera.simulate.decide_arra
   blocks. When no group is satisfied, triggered mono telescopes are read out alone (mono flags are
   not in the stream; no telescope is mono).
 
-## Telescope delays and the fixed delay of simtools
+## Telescope delays
 
 simtools sets `delay = -(focal_length + focus_offset + mirror_offset) / c_air` per telescope,
 with `c_air = c / Nair` at the observation level. The zenith-dependent bending of `focus_offset`
-must be zero. Whether the native stream time `t` has the same reference as the photon time of the
-reference simulator is not verified yet.
+must be zero. The stream time `t` is the photon time at the camera plane; the delay refers the
+central time to the time at the focal plane along the pointing direction.
 
 ## Pointing
 
@@ -85,4 +85,3 @@ run simulated at 180 deg) is a different quantity and is never used.
 
 - Required trigger types (`type`), mono flags, and per-telescope pointing.
 - Telescope-wise array offsets (reuse) beyond the stream's array index.
-- Reference parity of the array decision for stereo configurations.

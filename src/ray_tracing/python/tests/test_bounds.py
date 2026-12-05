@@ -1,5 +1,8 @@
+import pathlib
+import re
+
 import numpy as np
-from obdeect.ray_tracing.bounds import asphere_support, mirror_support
+from obdeect.ray_tracing.bounds import ASPHERE_SAMPLES, asphere_support, mirror_support
 
 
 def test_mirror_pose_uses_a_conservative_rotated_bound():
@@ -102,3 +105,13 @@ def test_segment_figure_height_expands_direct_and_posed_bounds():
         "rotation_xyz_deg": [0.0, 0.0, 0.0],
     }
     assert mirror_support(mirror, direction) >= baseline + 1.0 + expected_margin
+
+
+def test_asphere_samples_match_the_native_constant():
+    header = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "cpp/include/obdeect/ray_tracing/stream_trace.hpp"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"kAsphereSamples\s*=\s*(\d+)\s*;", header)
+    assert match is not None
+    assert int(match.group(1)) == ASPHERE_SAMPLES

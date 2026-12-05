@@ -20,6 +20,8 @@
 // p = -s the direction of light travel. The plan's "-(p . r)" with p towards the sky would
 // have the opposite sign; the sign used here is pinned by the tests.
 
+#include "obdeect/stream/constants.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -63,11 +65,11 @@ struct CoincidenceGroup {
 };
 
 struct ArrayTriggerConfig {
-  std::vector<ArrayTelescope> telescopes; // expected telescope set
-  std::vector<CoincidenceGroup> groups;   // at least one
-  double pointing_azimuth{};              // rad, from north towards east
-  double pointing_zenith{};               // rad
-  double wavefront_speed{0.299792458};    // m/ns
+  std::vector<ArrayTelescope> telescopes;                           // expected telescope set
+  std::vector<CoincidenceGroup> groups;                             // at least one
+  double pointing_azimuth{};                                        // rad, from north towards east
+  double pointing_zenith{};                                         // rad
+  double wavefront_speed{obdeect::stream::speed_of_light_m_per_ns}; // m/ns
 };
 
 struct ArrayDecision {
@@ -76,7 +78,7 @@ struct ArrayDecision {
   std::vector<std::uint8_t> in_coincidence; // triggered member of a satisfied group
   // Per expected telescope, NaN if not triggered: the central time relative to the earliest
   // triggered telescope of the event (that telescope is at 0 ns). Reported in this frame, as the
-  // central event of the reference simulator (docs/camera/eventio.md, central event).
+  // central event of sim_telarray (EventIO interop, docs/camera/eventio.md, central event).
   std::vector<double> central_time;
   std::vector<std::uint32_t> missing; // expected ids with no summary or status failed
 };
@@ -187,8 +189,12 @@ inline bool separation_ok(const ArrayTriggerConfig &config, const CoincidenceGro
   return false;
 }
 
-// Match the reference group gate: an anchor accepts members up to 0.1 ns earlier
-// and strictly less than `window` later. `hits` are sorted by central time.
+// Early allowance of the group gate (ns): an anchor accepts members up to this much earlier.
+// Timing tolerance of the group gate, a convention taken from sim_telarray (not a physical value).
+inline constexpr double group_window_allowance_ns = 0.1;
+
+// Group gate (sim_telarray convention): an anchor accepts members up to group_window_allowance_ns
+// earlier and strictly less than `window` later. `hits` are sorted by central time.
 inline bool window_satisfied(const std::vector<std::size_t> &hits,
                              const std::vector<double> &central_time, double window,
                              std::uint32_t multiplicity) {
@@ -196,7 +202,7 @@ inline bool window_satisfied(const std::vector<std::size_t> &hits,
   std::size_t end = 0;
   for (const std::size_t anchor : hits) {
     const double t = central_time[anchor];
-    while (first < hits.size() && central_time[hits[first]] - t + 0.1 < 0.0) {
+    while (first < hits.size() && central_time[hits[first]] - t + group_window_allowance_ns < 0.0) {
       ++first;
     }
     while (end < hits.size() && central_time[hits[end]] - t < window) {
@@ -293,11 +299,10 @@ inline ArrayDecision decide(const ArrayTriggerConfig &config,
   }
 
   // Coincidence: a group is satisfied if some window of length `window` holds at least
-  // `multiplicity` triggered members (with the reference rounding allowance below t).
-  // Every triggered member of a satisfied group is in coincidence (readout_ok = 2
-  // for hard groups). Ties are sorted by telescope id.
-  // readout_ok: 0 undecided, -1 blocked by a hard group, 1 safe, 2 safe
-  // through a satisfied hard group.
+  // `multiplicity` triggered members (with the allowance group_window_allowance_ns below t, see
+  // window_satisfied). Every triggered member of a satisfied group is in coincidence (readout_ok =
+  // 2 for hard groups). Ties are sorted by telescope id. readout_ok: 0 undecided, -1 blocked by a
+  // hard group, 1 safe, 2 safe through a satisfied hard group.
   std::vector<int> readout_ok(n, 0);
   bool with_hard_stereo = false;
   for (std::size_t i = 0; i < n; ++i) {

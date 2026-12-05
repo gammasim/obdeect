@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 import pytest
-from obdeect.ray_tracing import OpticalModel
-from obdeect.ray_tracing.formats import ModelError
+from obdeect.ray_tracing.compile import optical_model_from_records
+from obdeect.ray_tracing.errors import ModelError
 from telescopes import record, segmented
 
 SEED = 20261029
@@ -27,7 +27,7 @@ def compiled(axes_offsets=None, zenith_deg=THETA_DEG):
     if axes_offsets is not None:
         changes["axes_offsets"] = record("axes_offsets", axes_offsets, ["cm", "cm"])
     records, files = segmented(**changes)
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=1,

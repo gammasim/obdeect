@@ -4,15 +4,20 @@ Pixels come from a camera definition file: ``Pixel <id> <type> <x> <y>`` lines w
 cm (the file's own unit), and ``Trigger`` lines naming groups of pixels. Pixel lists look like
 ``1 +2 3 [4,5]``: ``+`` marks a required pixel, ``[..]`` lists pre-summed slave pixels, ``%``
 starts a comment. Each lit pixel is one point emission, parallel along +z (towards the camera
-plane, cz > 0), at the pixel position in the plane z = 0.
+plane, cz > 0), at the pixel position, ``--distance-to-camera`` in front of the camera plane
+(z = -distance; 0, the default, is the pixel in the plane z = 0, without the air path from the
+shutter).
 
 ``--mirror-class`` is the mirror class of the telescope the camera belongs to. Class 1 (single
 mirror): the camera-file frame is the camera frame. Class 2 (dual mirror): the camera frame is the
-camera-file frame rotated by 180 deg about x (y -> -y, cz -> -cz), so a pixel at (x, y) is emitted
-from (x, -y, 0) along -z (docs/stream/format.md, camera-frame convention).
+camera-file frame rotated by 180 deg about x (y -> -y, z -> -z), so a pixel at (x, y) is at
+(x, -y, 0) in the camera frame. The emission direction is +z in both classes: the camera frame
+requires cz > 0 for light heading to the camera plane (docs/stream/format.md, camera-frame
+convention), and the direction is set in that frame, not rotated from the file frame.
 """
 
 import argparse
+import math
 import re
 import warnings
 from itertools import combinations
@@ -74,6 +79,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     _common.add_run_arguments(parser)
     _common.add_profile_arguments(parser, angular=None)
     parser.add_argument(
+        "--distance-to-camera",
+        type=float,
+        default=0.0,
+        metavar="M",
+        help="distance [m] of the LEDs in front of the camera plane (for LEDs on the shutter); "
+        "0 emits at the pixel in the camera plane, without the air path to the pixel",
+    )
+    parser.add_argument(
         "--photons", type=float, required=True, metavar="N", help="photons into 4 pi per LED"
     )
     parser.add_argument(
@@ -92,6 +105,8 @@ def build(args: argparse.Namespace) -> dict:
     """Run description: one event per pixel combination."""
     if args.random and args.require <= 0:
         raise ValueError("--random needs --require N with N > 0")
+    if not (args.distance_to_camera >= 0.0 and math.isfinite(args.distance_to_camera)):
+        raise ValueError("--distance-to-camera must be finite and >= 0")
     pixels, triggers = read_camera(args.camera_file, args.slaves)
     rng = _common.choice_rng(args.seed)
     spectrum = _common.profile(args.spectrum, "spectrum")
@@ -219,15 +234,17 @@ def _combinations(items: list[_Item], nreq: int) -> list[list[_Item]]:
     return [[items[k] for k in pick] for pick in picks]
 
 
-def camera_point(x_cm: float, y_cm: float, mirror_class: int) -> tuple[list[float], list[float]]:
-    """Position [m] and direction of a pixel in the camera frame of its telescope.
+def camera_point(
+    x_cm: float, y_cm: float, mirror_class: int, distance_m: float = 0.0
+) -> tuple[list[float], list[float]]:
+    """Position [m] and direction of an LED in front of a pixel, in the camera frame.
 
     Class 1: the camera-file frame. Class 2: the camera-file frame rotated 180 deg about x, so y
-    changes sign (docs/stream/format.md). In both, the light enters the camera along +z.
+    changes sign (docs/stream/format.md). In both, the light enters the camera along +z. The LED
+    sits `distance_m` in front of the camera plane (z = -distance_m); 0 puts it at the pixel.
     """
-    if mirror_class == 1:
-        return [x_cm / 100.0, y_cm / 100.0, 0.0], [0.0, 0.0, 1.0]
-    return [x_cm / 100.0, -y_cm / 100.0, 0.0], [0.0, 0.0, 1.0]
+    y_m = y_cm / 100.0 if mirror_class == 1 else -y_cm / 100.0
+    return [x_cm / 100.0, y_m, 0.0 - distance_m], [0.0, 0.0, 1.0]
 
 
 def _event(args, items: list[_Item], pixels: dict, spectrum, pulse, repeat: int) -> dict:
@@ -236,7 +253,7 @@ def _event(args, items: list[_Item], pixels: dict, spectrum, pulse, repeat: int)
     for item in items:
         for pixel_id in [item.id, *(item.slaves if args.slaves else [])]:
             x, y = pixels[pixel_id]
-            position, axis = camera_point(x, y, args.mirror_class)
+            position, axis = camera_point(x, y, args.mirror_class, args.distance_to_camera)
             emissions.append(
                 _common.point_emission(
                     photons=args.photons,

@@ -71,6 +71,7 @@ type = [
   { directory = "feature", name = "Added", showcontent = true },
   { directory = "bugfix", name = "Fixed", showcontent = true },
   { directory = "maintenance", name = "Maintenance", showcontent = true },
+  { directory = "api", name = "API Changes", showcontent = true },
 ]
 
 [[tool.dynamic-metadata]]

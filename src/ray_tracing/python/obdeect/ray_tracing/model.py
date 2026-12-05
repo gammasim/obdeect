@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from pathlib import Path
@@ -19,7 +18,6 @@ from obdeect.ray_tracing.bounds import obscurer_support as _obscurer_support
 from obdeect.ray_tracing.bounds import obscurer_top_z_m as _obscurer_top_z_m
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.hashing import model_hash
-from obdeect.ray_tracing.importers.simulation_models import compile_model, compile_telescope
 
 STATUS_NAMES: tuple[str, ...] = _core.STATUS_NAMES
 DETECTED = STATUS_NAMES.index("detected")
@@ -56,70 +54,6 @@ class OpticalModel:
     def document(self) -> dict[str, Any]:
         """Return a copy of the compiled document (internal code reads `_document` directly)."""
         return deepcopy(self._document)
-
-    @classmethod
-    def from_records(
-        cls,
-        records: Mapping[str, dict[str, Any]],
-        read_file: Callable[[str], str],
-        *,
-        configuration_seed: int,
-        propagation_group_index: float | None = None,
-        zenith_deg: float | None = None,
-        provenance: dict[str, Any] | None = None,
-        camera_window: str | None = None,
-    ) -> OpticalModel:
-        """Compile structured simulation-model parameter records into an optical model.
-
-        The importer (`obdeect.ray_tracing.importers.simulation_models`) defines the parameter
-        names. `propagation_group_index` is the group index of the air the light travels through
-        inside the telescope; pass it explicitly. Without it the former value 1.0 (vacuum) is used
-        with a DeprecationWarning, for callers written before the argument existed; a later release
-        will require it.
-        """
-        if propagation_group_index is None:
-            warnings.warn(
-                "OpticalModel.from_records without propagation_group_index uses 1.0 (vacuum); "
-                "pass the group index of the site air explicitly",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            propagation_group_index = 1.0
-        document = compile_model(
-            records,
-            read_file,
-            configuration_seed=configuration_seed,
-            zenith_deg=zenith_deg,
-            propagation_group_index=propagation_group_index,
-            provenance=provenance,
-            camera_window=camera_window,
-        )
-        return cls(document)
-
-    @classmethod
-    def from_simulation_models(
-        cls,
-        root: Path,
-        model: str,
-        version: str,
-        *,
-        configuration_seed: int,
-        zenith_deg: float | None = None,
-        propagation_group_index: float | None = None,
-        camera_window: str | None = None,
-    ) -> OpticalModel:
-        """Compile an optical model from a simulation-models checkout (see `compile_telescope`)."""
-        return cls(
-            compile_telescope(
-                root,
-                model,
-                version,
-                configuration_seed=configuration_seed,
-                zenith_deg=zenith_deg,
-                propagation_group_index=propagation_group_index,
-                camera_window=camera_window,
-            )
-        )
 
     @classmethod
     def load(cls, path: Path) -> OpticalModel:
@@ -631,7 +565,8 @@ class OpticalModel:
         (n_wavelength, n_zem) in [0, 1]; `wavelength_density` is ``(nm,
         values)``. `wavelength_law` is ``(lo_nm, hi_nm)``: it samples
         wavelength-0 bunches, with density proportional to
-        1/lambda^2 on [lo_nm, hi_nm] (1 <= lo_nm < hi_nm), continuous in nm. Give at
+        1/lambda^2 on [lo_nm, hi_nm] (1 <= lo_nm <= hi_nm; equal limits give
+        that one wavelength), continuous in nm. Give at
         most one of `wavelength_density` and `wavelength_law`.
 
         Each photon of a bunch is thinned by the acceptance and the model's

@@ -8,7 +8,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "obdeect/stream/format.hpp"
-#include "obdeect/stream/grisu.hpp"
+#include "obdeect/stream/interop/grisu.hpp"
 #include "obdeect/stream/photons.hpp"
 #include "obdeect/stream/simtel.hpp"
 #include "obdeect/stream/stdin_buffer.hpp"
