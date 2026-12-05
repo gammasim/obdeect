@@ -190,7 +190,7 @@ detection area. The asphere's outer radius is the only lateral extent of a focal
 
 Status values (`STATUS_NAMES`, in this order): `detected`, `missed_primary`, `missed_secondary`,
 `missed_focal_surface`, `blocked`, `invalid_input`, `numerical_failure`, `non_sequential`,
-`direct_focal`, `bounce_limit`. `non_sequential` is no longer produced: the reflecting face of the
-secondary is traced on (its value is kept so that the numbering is stable). `direct_focal` is
+`direct_focal`, `bounce_limit`. `non_sequential` is not produced: the reflecting face of the
+secondary is traced on. The value is reserved to keep the numbering stable. `direct_focal` is
 produced only for a plane focal surface (no extent) hit from its receiving side before the last
 mirror. Every status but `detected` has weight zero.

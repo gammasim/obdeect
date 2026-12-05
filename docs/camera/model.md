@@ -30,7 +30,7 @@ the search repeats (at most 16 steps; a photon that does not settle is in no pix
 behind the start is accepted, since a hit on a curved surface can lie slightly behind its tangent
 plane. Module-tilted pixels of a curved focal surface (simtools exports one
 normal per module, the tangent at the module centre, and the module's mean height) therefore pick
-the module plane the photon actually reaches, as sim_telarray does for `pixels_parallel` 2.
+the module plane the photon actually reaches.
 
 Pixel shapes: `size` is the flat-to-flat width of a hexagon, the side of a square and the
 diameter of a circle. At `pixel_rotation = 0` a hexagon has two vertices on the x axis and a
@@ -93,8 +93,7 @@ spe
                   night-sky photoelectrons. If absent, NSB uses amplitude_pdf. The NSB amplitudes
                   are drawn from this table. The NSB baselines (FADC
                   and discriminator AC coupling, digital-sum pedestal) use the mean of
-                  `amplitude_pdf` (the signal, prompt spectrum), a convention taken from
-                  sim_telarray. With AC
+                  `amplitude_pdf` (the signal, prompt spectrum). With AC
                   coupling the NSB pulses then leave a residual of (NSB mean - signal mean) in the
                   signal. The NSB baseline is the event-independent unsaturated expectation, so a
                   saturated pixel (`pixel_cells`) shows a negative residual (sat - 1) x baseline.
@@ -108,9 +107,7 @@ electronics
                   value 0). t0 = median photoelectron time - fadc_delay per event
                   (architecture.md, timing conventions); the FADC grid starts at t0 + trace_start.
   trace_length    ns; trace_length x sampling_rate must be a whole number of FADC bins
-  photon_delay    optional ns, default 0 (example values: 19 ns for LSTS-design, 12 ns for
-                  MSTx-FlashCam, 5 ns for SSTS-design; the value comes from the model, not the
-                  code). It is
+  photon_delay    optional ns, default 0 (the value comes from the model, not the code). It is
                   part of fadc_delay, so the light sits photon_delay later in the trace.
   gains           list, high gain first: {pulse_shape: curve (ns, peak 1), amplitude: counts
                   per mean photoelectron at the peak, pedestal: counts per sample, noise: counts,
@@ -130,7 +127,7 @@ electronics
   nsb_autoscale_airmass optional [a, e], default [0, 0] = inactive: zenith
                   auto-scale of the NSB. For a telescope at
                   zenith z, X = (1 - 0.96 sin^2 z)^(-1/2) and the NSB scale is
-                  ((1 - a) + a X) exp(-e (X - 1)). LSTN-01 at 20 deg: [0.84, 0.29] gives 1.033.
+                  ((1 - a) + a X) exp(-e (X - 1)).
                   Applied when the camera is compiled with the zenith (`zenith`, `--zenith-deg`);
                   not combined with an explicit NSB scale.
   pixel_current   optional object, absent = inactive:
@@ -272,9 +269,9 @@ discriminators.
 
 ### Telescope skip cut
 
-A telescope event below `min_photons` or `min_photoelectrons` is skipped, following the
-order of work of sim_telarray (a convention taken from sim_telarray): the photon count is compared before detection (no detection is run),
-the photoelectron count after detection and before the electronics. A skipped event has no
+A telescope event below `min_photons` or `min_photoelectrons` is skipped, in this order:
+the photon count is compared before detection (no detection is run), the photoelectron count after
+detection and before the electronics. A skipped event has no
 electronics, no NSB, no trigger and no readout, not even a forced readout (`--readout-all`,
 `forced_readout_time`). Its counts keep the photons (`rows`, `weight_in`) and, for a
 photoelectron skip, the detected photoelectrons. The comparison is strict: an event with exactly
@@ -310,16 +307,12 @@ member j is the patch `s[head] + sum s[presum_from]`. If the presum path is acti
 pre-summation each pixel is shifted by `dsum_presum_shift`. The group sum is strictly compared with
 the threshold, `sum > threshold`, and fires at the first sample where that holds. The group time is
 the sample time `t0 + k / sampling_rate` plus `delay`. The exporter writes
-`delay = -trigger_delay_compensation[2]` (a convention taken from sim_telarray).
+`delay = -trigger_delay_compensation[2]`.
 
 A digital sum runs on FADC samples: `time_step` must equal `1 / sampling_rate` (checked by
 `CompiledCamera`), and the counts must be integers. `dsum_shape` holds the integer taps inline in
-the model (non-integer values are rejected); the model has no renormalisation option. For the FlashCam model 7.0.0 (`MSTx-FlashCam`): `dsum_pedsub` false, `dsum_shape` = [1, 1, -1,
--1] with `dsum_shape_offset` 0 (the centre of gravity of this kernel is undefined, and 0 is used),
-`dsum_zero_clip` 1, `dsum_prescale` [42, 256], `dsum_clipping` 85, `dsum_presum_shift` 1,
-`dsum_presum_max` 127, `threshold` 55, `dsum_pre_clipping` 0, `dsum_ignore_below` 0, `dsum_offset`
-0 ns, `trigger_delay_compensation` 0, 48 FADC bins at 250 MHz (`dsum_threshold` 2.0.1,
-`dsum_prescale` 2.0.0, other parameters version 1.0.0).
+the model (non-integer values are rejected); the model has no renormalisation option. A shaping kernel whose centre of gravity is undefined (for example [1, 1, -1, -1]) takes
+`dsum_shape_offset` 0.
 
 AC coupling of the trigger path (`electronics.disc_ac_coupled`) subtracts the mean background
 baseline from the trigger-path signal in the telescope task, before every trigger kind. The
@@ -363,11 +356,10 @@ are not included. The weight is written for every photon of the telescope, inclu
 are not detected (gaps, disabled pixels, photons from behind a pixel) and photons of skipped
 events.
 
-Bin convention: sim_telarray evaluates its table at the integer wavelength `i` nm for QE and at
-`i + 0.5` nm for the filter cover. obdeect evaluates both at the photon wavelength. For a
-monochromatic line the two differ by the change of the cover over 0.5 nm, so a line can differ by
-about half a per cent for a filter slope of about 1 % per nm. Broadband spectra average out this
-difference. The continuous evaluation is kept on purpose.
+Wavelength binning: QE and cover are evaluated at the photon wavelength, not on a wavelength grid.
+A model with tabulated bins (for example 1 nm bins evaluated at the bin edge or centre) differs for a
+monochromatic line by the change of the cover over the bin offset: about half a per cent for a
+filter slope of 1 % per nm and an offset of 0.5 nm. Broadband spectra average out the difference.
 
 Angle reference: `filter_angle` selects the angle in `q`. `pixel_normal` (default) uses the angle
 between the photon and the pixel normal. `camera_axis` uses `atan2(sqrt(cx^2 + cy^2), cz)` of the
@@ -375,9 +367,7 @@ photon direction in the C frame, which equals `ti` for `cz > 0`. Light guides ke
 angle. A photon behind the pixel surface (`d . n <= 0`) is still counted as back-side
 (`weight_back`) in both cases.
 
-Outside its range the filter table takes its edge values; other curves are zero outside their range. The SSTS-01 table covers 200-1000 nm and 0-70
-deg. obdeect's QE is continuous in wavelength, whereas sim_telarray samples QE and cover at 1 nm
-bins (`lambda = (int) rlambda`), so the probabilities agree up to that binning.
+Outside its range the filter table takes its edge values; other curves are zero outside their range.
 
 ## Channel variations
 
@@ -405,8 +395,7 @@ AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `ampl
 gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
 input with `disc_ac_coupled`. With an NSB spectrum the subtracted mean is the signal mean, so AC-coupled
 samples keep (NSB mean - signal mean) x amplitude x gain x rate x integral. The decoupled default
-keeps the NSB baseline in the signal. The sim_telarray configuration couples both flags; the model
-default is decoupled.
+keeps the NSB baseline in the signal. The default is decoupled.
 
 Shared sensitivity: with `sensitivity_shared_between_gains`, every gain uses the draw of gain 0 of
 its pixel. `realize_run` draws the same value for both gains.
@@ -417,8 +406,7 @@ remove the delay rounded to whole steps: the delay is offset by a Gaussian with 
 `transit_time_compensate_error` before rounding, and the residual `delay - s floor(delay / s + 1/2)`
 remains. The residual is added to `pixels.time_offset`. The draws are run-level (`realize_run`,
 Philox parameters 6 and 7). A uniform error within one FADC bin (a special value of the transit-time
-error) is rejected. The calibration-time error of sim_telarray does not change the signal and is
-not represented.
+error) is rejected. A calibration-time error does not change the signal and is not represented.
 
 Discriminator output amplitude: per pixel, the output is `round(100 + sigma N(0, 1))` percent of
 nominal, with sigma `discriminator_output_var_percent` (not truncated). `realize_run` stores
@@ -440,9 +428,7 @@ up to the shape's end, so this covers every pulse that reaches the first sample 
 bin placement and shaping memory fall within the extra interval). Without the pre-history the first
 samples miss the NSB pulses that started before the trace, and an AC-coupled baseline sits about
 4 ADC low in those samples. With it, every sample averages to the pedestal (AC coupling) or to
-pedestal plus the expected baseline (DC coupling), checked for a 150 ns FADC shape at 4 ns samples
-(test_electronics). For the FlashCam model (MSTS-02, 145 ns shape, 250 MHz), a pedestal run with NSB
-is flat from sample 0 (242.5 ADC; 243.4 with the NSB scale of the sim_telarray run, see the MST comparison).
+pedestal plus the expected baseline (DC coupling).
 
 Readout window: a trigger time before the trace (or after its end) is clamped so that the window
 lies in the trace; no valid model fails.
