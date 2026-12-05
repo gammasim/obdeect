@@ -54,10 +54,13 @@ tail in straight-line vacuum geometry.
 
 Positions are in metres, with axes north, west, and up. The origin is the
 array centre at observation altitude. Telescope IDs start at one and occur
-without gaps. The primary travel azimuth increases from north towards west.
-Emission time is in nanoseconds relative to the planar shower front at
-the core on the observation plane. Wavelengths are in nanometres. The
-first-interaction input is slant depth in g/cm².
+without gaps. The primary travel azimuth (`azimuth_deg`) is measured from
+north towards west, the y axis, so it increases counterclockwise seen from
+above. The sources presets measure azimuth clockwise from north towards east,
+so the two conventions differ. Emission time is in nanoseconds relative to
+the planar shower front at the core on the observation plane. Wavelengths
+are in nanometres. The first-interaction input is slant depth in g/cm²,
+measured along the primary axis.
 
 For ensemble draws, supply a top-level `first_interaction_file` with
 `{"version": 1, "depths_g_cm2": [...]}`. Each entry represents one equally
@@ -76,3 +79,27 @@ Use the same atmosphere profile in both commands. The example carries
 geometrical acceptance and travel time through propagation. Supply the
 site transmission when modelling extinction. The resulting ground-frame
 stream can go to the existing ray tracing and camera stages.
+
+## Physics inputs
+
+- Geometry: flat, plane-parallel atmosphere with no Earth curvature (the run
+  record sets `curvature_applied` to 0).
+- Refractive index: n - 1 comes from the atmosphere profile at the emission
+  altitude. The Cherenkov cone angle and yield use this n.
+- Density: the profile's air density at the emission altitude, ρ (g/cm³),
+  converts grammage to length: a slant depth step Δ (g/cm²) spans Δ / (100 ρ)
+  metres. This sets the Cherenkov yield per depth step and the lateral
+  displacements.
+- Depth in the model: the particle model measures depth from first interaction
+  in radiation lengths, X0 = 36.66 g/cm².
+- Model range: primary energy 100 to 3000 GeV, zenith up to 40 deg
+  (`primary_energy_range_gev`, `max_zenith_deg` in the model file).
+
+## Limitations
+
+The lateral Xr density (`lateral_x_points` in the model file) is a digitised,
+rescaled trace of Figure 8 of de Naurois and Rolland. Its mean matches the
+published value (0.02359), but its standard deviation is 1.39371, not the
+published RMS of 1.021. The model file records this mismatch in its
+provenance. Tails outside the plotted range are truncated. The model is a
+research prototype, not a calibrated production model.

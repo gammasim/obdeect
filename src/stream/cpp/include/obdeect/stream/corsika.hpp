@@ -1,14 +1,15 @@
 #pragma once
 
 // CORSIKA IACT output (EventIO 1200-1217) to photon-stream records, and back to
-// sim_telarray input. Uses only eventio.hpp, telpos.hpp, constants.hpp and the stream types; the
+// sim_telarray input. Uses only eventio.hpp, units.hpp, constants.hpp and the stream types; the
 // stream Writer is not needed.
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/format.hpp"
+#include "obdeect/stream/metadata.hpp"
 #include "obdeect/stream/photons.hpp"
-#include "obdeect/stream/telpos.hpp"
+#include "obdeect/stream/units.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,15 +58,6 @@ inline constexpr int evth_flag_atmosphere_shift = 10;
 inline constexpr std::int64_t evth_flag_atmosphere_mask = 1023;
 } // namespace corsika_word
 
-// Lengths: CORSIKA cm -> stream m. The division is done in double and rounded
-// to float once. A round trip back to cm is not always exact (see test_corsika).
-[[nodiscard]] inline float corsika_cm_to_m(float value_cm) {
-  return static_cast<float>(static_cast<double>(value_cm) / 100.0);
-}
-[[nodiscard]] inline float corsika_m_to_cm(float value_m) {
-  return static_cast<float>(static_cast<double>(value_m) * 100.0);
-}
-
 namespace detail {
 
 inline float header_word(const std::vector<float> &words, std::size_t index, const char *block) {
@@ -73,44 +65,6 @@ inline float header_word(const std::vector<float> &words, std::size_t index, con
     throw std::runtime_error(std::string("CORSIKA ") + block + " block too short");
   }
   return words[index];
-}
-
-// Rounds a value read from a file to the nearest integer. std::llround is undefined for NaN,
-// infinities and values outside the 64-bit range, so those throw std::runtime_error naming `what`.
-inline std::int64_t round_to_int(double value, const char *what) {
-  constexpr double limit = 9.0e18; // below 2^63; NaN fails the comparison as well
-  if (!(std::abs(value) < limit)) {
-    throw std::runtime_error(std::string(what) + " is not a finite integer in range");
-  }
-  return static_cast<std::int64_t>(std::llround(value));
-}
-
-inline std::int64_t metadata_int(const Metadata &metadata, const std::string &key) {
-  const auto it = metadata.find(key);
-  if (it == metadata.end()) {
-    throw std::runtime_error("record lacks metadata key " + key);
-  }
-  const auto *value = std::get_if<std::int64_t>(&it->second);
-  if (value == nullptr) {
-    throw std::runtime_error("metadata key " + key + " is not an int");
-  }
-  return *value;
-}
-
-// A numeric metadata value (int or double) as a double; throws when the key is absent or not a
-// number.
-inline double metadata_number(const Metadata &metadata, const std::string &key) {
-  const auto it = metadata.find(key);
-  if (it == metadata.end()) {
-    throw std::runtime_error("record lacks metadata key " + key);
-  }
-  if (const auto *real = std::get_if<double>(&it->second)) {
-    return *real;
-  }
-  if (const auto *integer = std::get_if<std::int64_t>(&it->second)) {
-    return static_cast<double>(*integer);
-  }
-  throw std::runtime_error("metadata key " + key + " is not a number");
 }
 
 // Word 77 of an EVTH block (integer flags, see corsika_word) as an integer.
@@ -754,9 +708,8 @@ public:
         throw std::runtime_error("telescope record before telescope_end");
       }
       const auto array_key = record.metadata.find("array_index");
-      const std::int64_t array64 = array_key == record.metadata.end()
-                                       ? 0
-                                       : detail::metadata_int(record.metadata, "array_index");
+      const std::int64_t array64 =
+          array_key == record.metadata.end() ? 0 : metadata_int(record.metadata, "array_index");
       if (array64 < 0 || array64 > 32767) {
         throw std::out_of_range("array_index must be 0..32767");
       }
@@ -765,7 +718,7 @@ public:
         flush_array();
       }
       array_ = array;
-      const std::int64_t id64 = detail::metadata_int(record.metadata, "telescope_id");
+      const std::int64_t id64 = metadata_int(record.metadata, "telescope_id");
       if (id64 < 1 || id64 > 32768) {
         throw std::out_of_range("telescope_id must be 1..32768 (sim_telarray numbering)");
       }
@@ -867,14 +820,14 @@ private:
     if (!tel_open_) {
       throw std::runtime_error("telescope_end without telescope record");
     }
-    const std::int64_t id = detail::metadata_int(metadata, "telescope_id");
+    const std::int64_t id = metadata_int(metadata, "telescope_id");
     if (id != telescope_id_) {
       throw std::runtime_error("telescope_end for telescope " + std::to_string(id) +
                                " while telescope " + std::to_string(telescope_id_) + " is open");
     }
     float photons = 0.0F;
     if (metadata.find("photons") != metadata.end()) {
-      photons = static_cast<float>(detail::metadata_number(metadata, "photons"));
+      photons = static_cast<float>(metadata_number(metadata, "photons"));
     } else {
       photons = static_cast<float>(photon_sum_);
     }

@@ -73,8 +73,10 @@ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 
 ## led
 
 LEDs in front of selected camera pixels. Frame `camera`. Each lit pixel is one point emission
-in the camera plane, parallel along +z (towards the camera, cz = 1), with target `auto` (sphere of
-`--camera-radius`); see [](../stream/format.md#camera-frame-convention).
+at the pixel position, parallel along +z (towards the camera, cz = 1), with target `auto` (sphere of
+`--camera-radius`). `--distance-to-camera M` (default 0) puts the LEDs M metres in front of the
+camera plane (z = -M), for LEDs on the shutter: the light then crosses the air gap to the pixel,
+as for the `dish` flasher. With 0 the emission is at the pixel itself, without that path; see [](../stream/format.md#camera-frame-convention).
 The pixels come from `--camera-file`, a sim_telarray camera definition with `Pixel` and
 `Trigger` lines. Choose the pixels with one of `--use LIST`, `--use-trg-rand N` or
 `--use-trg-all`.

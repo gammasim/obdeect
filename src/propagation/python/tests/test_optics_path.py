@@ -2,7 +2,7 @@
 
 import pytest
 from obdeect.propagation.optics_path import _path_m, _vertex_z_m, in_telescope_path_m
-from obdeect.ray_tracing.model import OpticalModel
+from obdeect.ray_tracing.compile import optical_model_from_records
 
 MIRROR_LIST = """# x y diameter focal shape z (z = 0: automatic height)
    0.0     0.0  100.0  0.0  0  0.0
@@ -59,7 +59,7 @@ def segmented_records():
 
 def build(records, files=None):
     files = files or {}
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
 

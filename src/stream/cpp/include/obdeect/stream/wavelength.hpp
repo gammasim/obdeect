@@ -16,6 +16,9 @@ namespace obdeect::stream {
   if (!(lo_nm > 0.0 && hi_nm >= lo_nm && std::isfinite(hi_nm))) {
     throw std::invalid_argument("wavelength range must satisfy 0 < lo <= hi (finite), in nm");
   }
+  if (hi_nm == lo_nm) {
+    return lo_nm; // One wavelength, exactly (1 / (1 / lo) can differ from lo in the last bit).
+  }
   const double a = 1.0 / lo_nm;
   return 1.0 / (a - u * (a - 1.0 / hi_nm));
 }

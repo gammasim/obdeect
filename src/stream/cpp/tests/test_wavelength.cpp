@@ -34,7 +34,7 @@ int main() {
     CHECK(rejected(lo, lo - 1.0));
     CHECK(rejected(lo, std::numeric_limits<double>::infinity()));
     CHECK(!rejected(lo, lo));
-    CHECK_NEAR(inverse_square_wavelength_nm(0.3, 355.0, 355.0), 355.0, 0.0);
+    CHECK(inverse_square_wavelength_nm(0.3, 355.1, 355.1) == 355.1);
 
     // Counter-based draws: mean and variance of density (1/l^2)/(1/lo - 1/hi) within 5 sigma.
     const double norm = 1.0 / lo - 1.0 / hi;

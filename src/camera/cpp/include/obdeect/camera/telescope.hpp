@@ -282,7 +282,8 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
     // nsb_baseline, the same convention as the FADC baseline). Only when the NSB background is part
     // of the pulses.
     if (m.electronics.disc_ac_coupled && ws.pulses.nsb_included) {
-      // The integral of the spline the discriminator reads (the reference uses the spline area).
+      // The integral of the spline the discriminator reads, so the baseline matches the pulse
+      // the discriminator sees.
       const double area = camera.discriminator_shape().area();
       for (std::size_t p = 0; p < n_pix; ++p) {
         if (m.pixels.enabled[p] == 0 || !(pixel_nsb_rate(m, p) > 0.0)) {

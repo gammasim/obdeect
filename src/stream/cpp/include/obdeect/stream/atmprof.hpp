@@ -1,7 +1,8 @@
 #pragma once
 
-// Reader of CORSIKA/sim_telarray atmospheric tables (atmprof format), shared by the stream
-// adapters and propagation. Header-only, standard library only.
+// Reader of atmospheric tables in the atmprof format: the table format defined by CORSIKA and read
+// by sim_telarray. Shared by the stream adapters and propagation. Header-only, standard library
+// only.
 
 #include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/parse.hpp"

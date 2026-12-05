@@ -123,7 +123,7 @@ struct GainChannel {
 // is false.
 struct PixelCurrentLimit {
   bool active{false};
-  double limit_ua{};            // uA (default 20 uA)
+  double limit_ua{};            // uA, explicit (no default)
   double pm_gain{};             // nominal photomultiplier gain
   double spe_norm{};            // achieved / expected mean single-p.e. signal
   double elementary_charge_c{}; // C, explicit (no default)
@@ -205,7 +205,8 @@ struct Trigger {
   double min_photons{0.0};
   std::uint64_t min_photoelectrons{0};
 
-  // Optional parameters. Defaults are inactive; see docs/camera/model.md.
+  // Optional parameters; the defaults (some active, see the defaults table in docs/camera/model.md)
+  // apply when the key is absent.
   // Majority discriminator threshold = threshold * threshold_scale.
   double threshold_scale{1.0};
   // Discriminator time over threshold (ns) and integral of (signal - threshold) over it (mV ns).
@@ -242,10 +243,9 @@ struct Trigger {
   std::vector<double> pixel_output_amplitude;
 
   // Digital sum (all counts are FADC counts, all shifts are FADC
-  // samples). Defaults are inactive except dsum_pedsub, which reproduces the earlier behaviour.
-  // Order of operations: docs/camera/model.md ("Digital sum").
-  // Pedestal subtraction (the gain-0 pedestal, truncated to an integer) before
-  // shaping.
+  // samples). Order of operations: docs/camera/model.md ("Digital sum").
+  // Pedestal subtraction (the gain-0 pedestal, truncated to an integer) before shaping. On by
+  // default: the sum then adds the signal above the pedestal, not the raw counts.
   bool dsum_pedsub{true};
   // Pre-clipping: clip each pixel after pedestal subtraction, before shaping (0 = none).
   std::int64_t dsum_pre_clipping{0};

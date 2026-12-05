@@ -53,8 +53,8 @@ The rules apply to the configured settings; `obdeect.camera.simulate.decide_arra
 
 simtools sets `delay = -(focal_length + focus_offset + mirror_offset) / c_air` per telescope,
 with `c_air = c / Nair` at the observation level. The zenith-dependent bending of `focus_offset`
-must be zero. Whether the native stream time `t` has the same reference as the photon time of the
-reference simulator is not verified yet.
+must be zero. Whether the native stream time `t` has the same time origin as the photon time in
+sim_telarray is not verified yet.
 
 ## Pointing
 

@@ -9,16 +9,19 @@ namespace obdeect::stream {
 // Philox stage ids (DrawKey::stage): one per module, so draws of different modules never
 // coincide. The values are part of the results: never change a value in use. A new module
 // takes the next free value and is added to stage_ids below.
-inline constexpr std::uint32_t stage_sources = 0x444C0001U; // obdeect sources: light sources
+// Each id names the module that draws with it:
+inline constexpr std::uint32_t stage_sources =
+    0x444C0001U; // obdeect sources: photons of light sources
 inline constexpr std::uint32_t stage_programs =
-    0x444C0002U; // obdeect sources: random choices of presets (not photons)
+    0x444C0002U; // obdeect sources: random choice of a preset (not photons)
 inline constexpr std::uint32_t stage_ray_tracing =
-    0x444C0003U; // obdeect ray tracing: reserved (see docs)
+    0x444C0003U; // obdeect ray tracing: reserved, no draws yet (see docs)
 inline constexpr std::uint32_t stage_camera =
     0x444C0004U; // obdeect camera: photoelectrons, electronics and noise
-inline constexpr std::uint32_t stage_shower = 0x444C0005U;
+inline constexpr std::uint32_t stage_shower =
+    0x444C0005U; // obdeect shower: draws of the Cherenkov emission sampling
 inline constexpr std::uint32_t stage_atmosphere =
-    0x444C5546U; // obdeect propagation: atmosphere ("DLUF")
+    0x444C5546U; // obdeect propagation: atmospheric effects ("DLUF")
 
 namespace detail {
 

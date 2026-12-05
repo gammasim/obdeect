@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel, ThreadPool
+from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.model import _mirror_support, _obscurer_top_z_m
 from telescopes import dual as telescopes_dual
@@ -20,7 +21,7 @@ TRACE_COLUMNS = ("position_m", "direction", "time_ns", "weight")
 
 def compiled(**changes):
     records, files = segmented(**changes)
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
 
@@ -412,6 +413,14 @@ def test_inverse_square_law_follows_the_law():
     assert abs(w.mean() - expected) < 5 * sd / math.sqrt(len(w))
 
 
+def test_wavelength_law_with_equal_limits_is_one_wavelength():
+    model = edited(compiled(telescope_transmission=None), constant_reflectivity(1.0))
+    bunches, plane_z = star_bunches(model, 2000, wavelength_nm=0.0)
+    out = trace_bunches(model, bunches, plane_z, wavelength_law=(400.0, 400.0), roulette=False)
+    assert len(out["wavelength_nm"]) > 100
+    assert np.all(out["wavelength_nm"] == 400.0)
+
+
 def test_wavelength_law_rejects_invalid_limits():
     model = compiled(telescope_transmission=None)
     bunches, plane_z = star_bunches(model, 100, wavelength_nm=0.0)
@@ -420,7 +429,6 @@ def test_wavelength_law_rejects_invalid_limits():
         (0.0, 600.0),
         (0.5, 0.75),
         (-300.0, 600.0),
-        (600.0, 600.0),
         (600.0, 300.0),
         (300.0, np.inf),
     ):
@@ -719,7 +727,7 @@ def without_obscurers(model):
 def dual_without_obscurers():
     records, files = telescopes_dual()
     return without_obscurers(
-        OpticalModel.from_records(
+        optical_model_from_records(
             records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
         )
     )

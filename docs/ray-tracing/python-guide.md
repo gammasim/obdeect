@@ -9,8 +9,8 @@ arrivals = model.trace(photons, seed=2)
 image = arrivals["position_m"][arrivals["status"] == DETECTED]
 ```
 
-Use `OpticalModel.from_records` to compile structured simulation-model records (with the air
-group index, `propagation_group_index`), or `OpticalModel.from_simulation_models` to read them
+Use `optical_model_from_records` to compile structured simulation-model records (with the air
+group index, `propagation_group_index`), or `optical_model_from_simulation_models` to read them
 from a checkout. `save` and `load`
 store the compiled optical model as JSON.
 

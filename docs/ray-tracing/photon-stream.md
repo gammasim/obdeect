@@ -29,12 +29,13 @@ across the chunks of one telescope block, so the output does not depend on chunk
 
 | Frame | Photons | Requirements |
 | --- | --- | --- |
-| G (1) | Ground plane z = 0 through the telescope sphere centre; array axes (x north, y west, z up) | Pointing: `--pointing-zenith-deg` and `--pointing-azimuth-deg` (deg), or the run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (rad). The azimuth is the telescope azimuth in the array frame (simtools' `phi`), not the CORSIKA shower azimuth `azimuth_rad`, which is not used. |
+| G (1) | Ground plane z = 0 through the telescope sphere centre; array axes (x north, y west, z up) | Pointing: `--pointing-zenith-deg` and `--pointing-azimuth-deg` (deg), or the run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (rad). The azimuth is measured clockwise from north towards east; the optical axis is the sky-frame unit vector `(sin z cos a, -sin z sin a, cos z)`. The CORSIKA shower azimuth `azimuth_rad` is not used. |
 | T (2) | Telescope frame of `OpticalModel.trace` (+z along the optical axis, towards the sky) | Column `z` |
 
 Other frames are rejected. The input columns `x y cx cy t w` are required. `wavelength` is
 used when present, and `zem` is copied to the output. A wavelength of 0 is drawn from the run
-keys `wavelength_min_nm` and `wavelength_max_nm`, as in CORSIKA. A `cz` column must agree with
+keys `wavelength_min_nm` and `wavelength_max_nm`, continuously in nm (see
+[Air-shower photons](air-shower-photons.md#wavelength)). Equal bounds give that one wavelength. A `cz` column must agree with
 `cx` and `cy`; it may be negative (down) or positive (up). In a plane run (the default) it may
 not be zero: a horizontal photon has no input plane and is rejected with an error. Column `p`
 (acceptance already applied) is rejected: the stage does not reweight by it. Column `path` (format
@@ -55,8 +56,8 @@ and the mirrors it meets first (the primary, and the secondary if it blocks inco
 plane follows the pointing: at grazing pointing the dish top lies well above the obscurers. A
 photon moving up moves to a plane below every optic (see
 [Light sources](light-sources.md#photons-from-below)). Its time
-advances by the path length over the speed of light. The G rotation is the ground-to-telescope rotation of simtools, so a shower from the
-optical axis maps to direction (0, 0, -1). For a telescope at zenith 20° and array azimuth 0°:
+advances by the path length over the speed of light. The G rotation maps the ground frame to the telescope frame and takes the optical axis to +z, so
+a shower from the optical axis maps to direction (0, 0, -1). For a telescope at zenith 20° and array azimuth 0°:
 
 ```bash
 --pointing-zenith-deg 20 --pointing-azimuth-deg 0

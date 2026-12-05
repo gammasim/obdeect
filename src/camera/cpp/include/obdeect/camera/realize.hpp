@@ -47,6 +47,8 @@ inline constexpr std::uint64_t p_pedestal = 16;   // + gain channel
 inline constexpr std::uint64_t p_output_amplitude = 24;
 inline constexpr std::size_t max_gains = 8;
 inline constexpr std::uint32_t max_attempts = 1000;
+// Discriminator output amplitude: nominal value in integer percent of the output amplitude.
+inline constexpr double nominal_output_percent = 100.0;
 
 class Draws {
 public:
@@ -274,15 +276,16 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
       }
     }
 
-    // Discriminator output amplitude: integer percent, round(100 + sigma N), not truncated.
-    // Rounding is trunc(value + 0.5) for any sign.
+    // Discriminator output amplitude: integer percent, round(nominal_output_percent + sigma N),
+    // not truncated. Rounding is trunc(value + 0.5) for any sign.
     if (output_on) {
       const double percent =
-          std::trunc(100.0 +
+          std::trunc(realize_detail::nominal_output_percent +
                      v.discriminator_output_var_percent *
                          draws.normal(pixel, realize_detail::p_output_amplitude) +
                      0.5);
-      t.pixel_output_amplitude[p] = t.output_amplitude * percent / 100.0;
+      t.pixel_output_amplitude[p] =
+          t.output_amplitude * percent / realize_detail::nominal_output_percent;
     }
   }
 

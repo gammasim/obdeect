@@ -1,7 +1,7 @@
 """Fixtures shared by the optical-model tests: the segmented model and the stream module."""
 
 import pytest
-from obdeect.ray_tracing import OpticalModel
+from obdeect.ray_tracing.compile import optical_model_from_records
 from telescopes import segmented
 
 
@@ -13,6 +13,6 @@ def obdeect_stream():
 @pytest.fixture(scope="module")
 def model():
     records, files = segmented()
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )

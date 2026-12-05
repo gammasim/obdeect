@@ -83,8 +83,10 @@
 #include "obdeect/stream/atmprof.hpp"
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/corsika.hpp"
+#include "obdeect/stream/efficiency_policy.hpp"
 #include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/format.hpp"
+#include "obdeect/stream/metadata.hpp"
 #include "obdeect/stream/parse.hpp"
 #include "obdeect/stream/photons.hpp"
 #include "obdeect/stream/stream.hpp"
@@ -199,9 +201,9 @@ inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescop
   const double angle = camera.rotation_deg * std::numbers::pi / 180.0;
   const double c = std::cos(angle);
   const double s = std::sin(angle);
-  // Dual mirror: the C frame is the telescope frame rotated by 180 deg about x (the tracer
-  // writes y -> -y, see docs/stream/format.md). Undo it here, before the camera rotation, so
-  // that the sim_telarray input is the one the mode-2 convention has always been given.
+  // Dual mirror: the C frame is the telescope frame rotated by 180 deg about x (y -> -y, see
+  // docs/stream/format.md). This is the inverse of the ray tracer's 180 deg rotation about x,
+  // applied before the camera rotation, as sim_telarray expects in mode 2.
   for (std::size_t i = 0; i < x.size(); ++i) {
     const double xi = x[i];
     const double yi = -y[i];
@@ -414,39 +416,69 @@ namespace simtel_detail {
 using Words = std::vector<std::pair<int, double>>;
 
 inline constexpr std::size_t block_words = 273;
-inline constexpr double energy_gev = 1e-9;
-inline constexpr double date = 261022.0;
-inline constexpr double corsika_version = 6.999;
-inline constexpr std::int64_t profile_id = 99;
+// Message suffix for a metadata key that a synthesised header needs (see the accessors in
+// metadata.hpp).
+inline constexpr const char *synthesis_needed = "needed to synthesise the CORSIKA run header";
+
+// Fill values of the synthesised CORSIKA headers (RUNH 1200, EVTH 1202). The sim_telarray reader
+// needs these words to be set. They are not physics inputs of the photon stream, which does not
+// describe the primary particle or the run's energy range. Words that corsika.hpp (corsika_word)
+// names are named by their role; the other words are fill values whose role is not documented in
+// this repository. Run and event numbers, the observation level and the telescope
+// positions come from the stream metadata, not from this list.
+inline constexpr double fill_energy_gev = 1e-9;  // energy words (GeV)
+inline constexpr double fill_date = 261022.0;    // date word (CORSIKA date format)
+inline constexpr double corsika_version = 6.999; // CORSIKA version word
+inline constexpr std::int64_t profile_id = 99;   // atmospheric profile of a synthesised header
+// Word 77 bits other than the profile: a fixed set, with the atmospheric refraction bit
+// (corsika_word::evth_flag_refraction_bit) set.
 inline constexpr std::int64_t event_flags = 187;
 
-// Constant words of the event header.
-inline const Words event_constants = {{3, 1.0},
-                                      {4, energy_gev},
-                                      {10, -1.0},
-                                      {12, std::numbers::pi},
-                                      {46, corsika_version},
-                                      {45, date},
-                                      {47, 1.0},
-                                      {59, energy_gev},
-                                      {60, energy_gev},
-                                      {61, 1.0},
-                                      {62, 0.106},
-                                      {63, 0.000512},
-                                      {64, energy_gev},
-                                      {71, 20.0},
-                                      {75, 2.0},
-                                      {76, 3.0},
-                                      {80, 3.0},
-                                      {83, 180.0},
-                                      {84, 180.0},
-                                      {85, 1.0},
-                                      {86, 1.0},
-                                      {87, 1.0},
-                                      {95, 1.0},
-                                      {96, 200.0},
-                                      {97, 1000.0},
-                                      {98, 1.0}};
+// RUNH words that are constant (word 2 is the run number, words 6 the observation level).
+inline constexpr double runh_word5_fill = 1.0;                 // word 5: fill value
+inline constexpr double runh_energy_min_gev = fill_energy_gev; // word 17 (corsika_word)
+inline constexpr double runh_energy_max_gev = fill_energy_gev; // word 18 (corsika_word)
+
+// EVTH words that are constant. Words 2, 5, 7, 44 and 48 (event number, levels, run number) and
+// word 77 (flags) follow the metadata and are written in event_header().
+inline constexpr double evth_particle_fill = 1.0; // word 3 (corsika_word): CORSIKA code 1 (gamma)
+inline constexpr double evth_word10_fill = -1.0;  // word 10: fill value
+// Word 12 (corsika_word: azimuth, rad). A fill value; the event's azimuth is not written here.
+inline constexpr double evth_azimuth_fill = std::numbers::pi;
+inline constexpr double evth_word47_fill = 1.0; // word 47: fill value
+// Words 62 and 63 are masses in GeV, kept as written: the PDG values are 0.1056584 (muon) and
+// 0.000510999 (electron). The sim_telarray reader is not known to need the exact value, but a PDG
+// electron mass would change the float32 bytes of the block (golden-byte tests), so the values
+// stay here.
+inline constexpr double evth_word62_mass_gev = 0.106;
+inline constexpr double evth_word63_mass_gev = 0.000512;
+inline constexpr double evth_word61_fill = 1.0;   // word 61: fill value
+inline constexpr double evth_word71_fill = 20.0;  // word 71: fill value
+inline constexpr double evth_word75_fill = 2.0;   // word 75: fill value
+inline constexpr double evth_word76_fill = 3.0;   // word 76: fill value
+inline constexpr double evth_word80_fill = 3.0;   // word 80: fill value
+inline constexpr double evth_word83_fill = 180.0; // word 83: fill value
+inline constexpr double evth_word84_fill = 180.0; // word 84: fill value
+inline constexpr double evth_word85_fill = 1.0;   // word 85: fill value
+inline constexpr double evth_word86_fill = 1.0;   // word 86: fill value
+inline constexpr double evth_word87_fill = 1.0;   // word 87: fill value
+inline constexpr double evth_word95_fill = 1.0;   // word 95: fill value
+// Words 96 and 97 (corsika_word: wavelength range, nm).
+inline constexpr double evth_wavelength_min_nm = 200.0;
+inline constexpr double evth_wavelength_max_nm = 1000.0;
+inline constexpr double evth_word98_fill = 1.0; // word 98: fill value
+
+// Constant words of the event header (EVTH), in word order.
+inline const Words event_constants = {
+    {3, evth_particle_fill},      {4, fill_energy_gev},       {10, evth_word10_fill},
+    {12, evth_azimuth_fill},      {46, corsika_version},      {45, fill_date},
+    {47, evth_word47_fill},       {59, fill_energy_gev},      {60, fill_energy_gev},
+    {61, evth_word61_fill},       {62, evth_word62_mass_gev}, {63, evth_word63_mass_gev},
+    {64, fill_energy_gev},        {71, evth_word71_fill},     {75, evth_word75_fill},
+    {76, evth_word76_fill},       {80, evth_word80_fill},     {83, evth_word83_fill},
+    {84, evth_word84_fill},       {85, evth_word85_fill},     {86, evth_word86_fill},
+    {87, evth_word87_fill},       {95, evth_word95_fill},     {96, evth_wavelength_min_nm},
+    {97, evth_wavelength_max_nm}, {98, evth_word98_fill}};
 
 // Parses a raw top-level EventIO block (as stored in a blob record).
 inline EventioBlock parse_block(const std::vector<std::uint8_t> &raw) {
@@ -474,43 +506,6 @@ inline EventioBlock named_block(std::uint32_t type, std::uint32_t ident, const c
   return make_float_block(type, ident, values);
 }
 
-// A numeric metadata value (int or double) as a double. Throws when it is missing or not a number.
-inline double number_field(const Metadata &metadata, const char *key) {
-  const auto it = metadata.find(key);
-  if (it == metadata.end()) {
-    throw std::runtime_error(std::string("stream lacks '") + key +
-                             "', needed for sim_telarray headers of a stream without CORSIKA "
-                             "blobs");
-  }
-  if (const auto *integer = std::get_if<std::int64_t>(&it->second)) {
-    return static_cast<double>(*integer);
-  }
-  if (const auto *real = std::get_if<double>(&it->second)) {
-    return *real;
-  }
-  throw std::runtime_error(std::string("stream key '") + key + "' is not a number");
-}
-
-// A float-array metadata value by reference, or nullptr when the key is absent or not an array.
-inline const std::vector<double> *find_array(const Metadata &metadata, const char *key) {
-  const auto it = metadata.find(key);
-  return it == metadata.end() ? nullptr : std::get_if<std::vector<double>>(&it->second);
-}
-
-// A float-array metadata value by reference. Throws when it is missing or not an array.
-inline const std::vector<double> &array_field(const Metadata &metadata, const char *key) {
-  const auto it = metadata.find(key);
-  if (it == metadata.end()) {
-    throw std::runtime_error(std::string("stream lacks '") + key +
-                             "', needed for sim_telarray TELPOS");
-  }
-  const auto *values = std::get_if<std::vector<double>>(&it->second);
-  if (values == nullptr) {
-    throw std::runtime_error(std::string("stream key '") + key + "' is not a float array");
-  }
-  return *values;
-}
-
 // Telescope positions and radii from metres (run metadata) to the cm of TELPOS.
 inline TelPos telpos_from_metres(const std::vector<double> &x, const std::vector<double> &y,
                                  const std::vector<double> &z, const std::vector<double> &r) {
@@ -528,86 +523,22 @@ inline TelPos telpos_from_metres(const std::vector<double> &x, const std::vector
   return pos;
 }
 
-// Efficiency status rules for obdeect stream to-simtel (docs/stream/efficiency-status.md).
-// sim_telarray applies these factors itself, by the frame of the telescope.
-// Camera frame: the camera efficiencies. Ground frame: also mirror reflectivity
-// and telescope transmission. Atmosphere is not in either list.
+// sim_telarray's own factor table: the factors it models and applies itself, in the frame of the
+// telescope (docs/stream/efficiency-status.md). The frames and the light path are in
+// efficiency_policy.hpp. Atmosphere and the camera window are not in this table: sim_telarray does
+// not apply them.
+inline bool sim_telarray_models(const std::string &factor) {
+  static const std::set<std::string> models{"qe", "camera_transmission", "camera_filter",
+                                            "mirror_reflectivity", "telescope_transmission"};
+  return models.contains(factor);
+}
+
+// sim_telarray applies a factor in a frame when it models the factor and the factor acts on the
+// photons of that frame.
 inline bool sim_telarray_applies(const std::string &factor, bool camera_frame) {
-  static const std::set<std::string> camera_factors{"qe", "camera_transmission", "camera_filter"};
-  static const std::set<std::string> ground_factors{"qe", "camera_transmission", "camera_filter",
-                                                    "mirror_reflectivity",
-                                                    "telescope_transmission"};
-  return (camera_frame ? camera_factors : ground_factors).contains(factor);
-}
-
-// Factor names of the efficiency status vocabulary (docs/stream/format.md). Any other name is
-// unknown.
-inline bool known_factor(const std::string &factor) {
-  return sim_telarray_applies(factor, false) || factor == "atmosphere" ||
-         factor == "telescope_transmission_constant" || factor == "camera_window" ||
-         factor == "wavelength" || factor == "scattering";
-}
-
-// Factor -> state of one efficiency status record.
-using EfficiencyStates = std::map<std::string, std::string>;
-
-inline int efficiency_state_rank(const std::string &state) {
-  if (state == "pending")
-    return 0;
-  if (state == "envelope")
-    return 1;
-  return 2; // applied; callers validate the state before ranking it.
-}
-
-inline EfficiencyStates efficiency_status_states(const Metadata &efficiency_status) {
-  const auto factors = efficiency_status.find("factors");
-  if (factors == efficiency_status.end()) {
-    throw std::runtime_error("efficiency status lacks 'factors'");
-  }
-  const auto *list = std::get_if<std::string>(&factors->second);
-  if (list == nullptr) {
-    throw std::runtime_error("efficiency status 'factors' is not a string");
-  }
-  EfficiencyStates states;
-  std::istringstream in(*list);
-  std::string name;
-  while (std::getline(in, name, ',')) {
-    const auto first = name.find_first_not_of(" \t");
-    if (first == std::string::npos) {
-      continue;
-    }
-    name = name.substr(first, name.find_last_not_of(" \t") - first + 1);
-    const auto state_it = efficiency_status.find(name + ".state");
-    if (state_it == efficiency_status.end()) {
-      throw std::runtime_error("efficiency status lacks '" + name + ".state'");
-    }
-    const auto *state = std::get_if<std::string>(&state_it->second);
-    if (state == nullptr || (*state != "applied" && *state != "envelope" && *state != "pending")) {
-      throw std::runtime_error("efficiency status factor '" + name +
-                               "' has an unknown state (applied, envelope or pending)");
-    }
-    if (!states.emplace(name, *state).second) {
-      throw std::runtime_error("efficiency status lists factor '" + name + "' twice");
-    }
-  }
-  return states;
-}
-
-inline void apply_efficiency_status_update(EfficiencyStates &states, const Metadata &metadata,
-                                           const std::string &scope) {
-  for (const auto &[name, state] : efficiency_status_states(metadata)) {
-    const auto previous = states.find(name);
-    if (previous == states.end()) {
-      states.emplace(name, state);
-      continue;
-    }
-    if (efficiency_state_rank(state) <= efficiency_state_rank(previous->second)) {
-      throw std::runtime_error("efficiency status factor '" + name + "' in " + scope +
-                               " has an invalid transition from " + previous->second + " to " +
-                               state);
-    }
-    previous->second = state;
-  }
+  const std::optional<PathStage> stage = factor_stage(factor);
+  return sim_telarray_models(factor) && stage.has_value() &&
+         acts_downstream_of(camera_frame ? PhotonFrame::camera : PhotonFrame::ground, *stage);
 }
 
 // Checks the efficiency status of one telescope: run efficiency status records, then its telescope
@@ -875,8 +806,7 @@ private:
       }
       require_downward_cz(chunk, "telescope");
       note_frame(chunk, it->second);
-      telescope_to_bypass_convention(
-          chunk, simtel_detail::number_field(run_metadata_, "observation_level_m"));
+      telescope_to_bypass_convention(chunk, metadata_number(run_metadata_, "observation_level_m"));
       chunk.frame = Frame::ground;
       writer_.write_chunk(chunk);
       return;
@@ -896,7 +826,7 @@ private:
         camera_to_vertex_plane(chunk, *camera_group_index_);
       }
       camera_to_bypass_convention(chunk, it->second, *bypass_optics_);
-      add_camera_zem(chunk, simtel_detail::number_field(run_metadata_, "observation_level_m"));
+      add_camera_zem(chunk, metadata_number(run_metadata_, "observation_level_m"));
       chunk.frame = Frame::ground; // sim_telarray input is written as ground-frame bunches
       writer_.write_chunk(chunk);
       return;
@@ -1036,7 +966,7 @@ private:
 
   // Sphere radius [m] of a telescope (1-based id) from the run metadata (telescope_r_m).
   double telescope_radius(std::uint32_t telescope_id) const {
-    const std::vector<double> &radii = simtel_detail::array_field(run_metadata_, "telescope_r_m");
+    const std::vector<double> &radii = array_field(run_metadata_, "telescope_r_m");
     if (telescope_id == 0 || telescope_id > radii.size()) {
       throw std::runtime_error("telescope " + std::to_string(telescope_id) +
                                " is not in the run metadata (telescope_r_m)");
@@ -1086,7 +1016,7 @@ private:
     telescope_photons_ = false;
     camera_group_index_.reset();
     if (metadata.contains(camera_focal_surface_group_index)) {
-      camera_group_index_ = simtel_detail::number_field(metadata, camera_focal_surface_group_index);
+      camera_group_index_ = metadata_number(metadata, camera_focal_surface_group_index);
     }
     telescope_efficiency_statuses_.clear();
     const auto it = metadata.find("telescope_id");
@@ -1248,8 +1178,7 @@ private:
     atmprof_pending_ = false;
     AtmosphereTable table = *atmprof_;
     table.profile_id = profile;
-    table.observation_level_cm =
-        100.0 * simtel_detail::number_field(run_metadata_, "observation_level_m");
+    table.observation_level_cm = 100.0 * metadata_number(run_metadata_, "observation_level_m");
     emit(make_atmprof_block(table));
     if (held_telpos_) {
       writer_.write(*held_telpos_);
@@ -1269,24 +1198,23 @@ private:
   // RUNH: run number, date, version, observation level and the energy limits.
   EventioBlock run_header() const {
     using namespace simtel_detail;
-    const auto run = static_cast<std::int64_t>(number_field(run_metadata_, "run_number"));
-    const double level_cm = 100.0 * number_field(run_metadata_, "observation_level_m");
-    const Words words = {{2, static_cast<double>(run)},
-                         {3, date},
-                         {4, corsika_version},
-                         {5, 1.0},
-                         {6, level_cm},
-                         {17, energy_gev},
-                         {18, energy_gev}};
+    const auto run =
+        static_cast<std::int64_t>(metadata_number(run_metadata_, "run_number", synthesis_needed));
+    const double level_cm =
+        100.0 * metadata_number(run_metadata_, "observation_level_m", synthesis_needed);
+    const Words words = {{2, static_cast<double>(run)}, {3, fill_date}, {4, corsika_version},
+                         {5, runh_word5_fill},          {6, level_cm},  {17, runh_energy_min_gev},
+                         {18, runh_energy_max_gev}};
     return named_block(iact::runh, static_cast<std::uint32_t>(run), "RUNH", words);
   }
 
   // TELPOS: one entry per telescope id; the position in metres from run metadata.
   EventioBlock telescope_positions() const {
     using namespace simtel_detail;
-    TelPos pos = telpos_from_metres(
-        array_field(run_metadata_, "telescope_x_m"), array_field(run_metadata_, "telescope_y_m"),
-        array_field(run_metadata_, "telescope_z_m"), array_field(run_metadata_, "telescope_r_m"));
+    TelPos pos = telpos_from_metres(array_field(run_metadata_, "telescope_x_m", synthesis_needed),
+                                    array_field(run_metadata_, "telescope_y_m", synthesis_needed),
+                                    array_field(run_metadata_, "telescope_z_m", synthesis_needed),
+                                    array_field(run_metadata_, "telescope_r_m", synthesis_needed));
     for (const auto &entry : camera_) {
       if (entry.first == 0 || entry.first > pos.z.size()) {
         throw std::runtime_error("camera map telescope " + std::to_string(entry.first) +
@@ -1303,8 +1231,10 @@ private:
   // and the profile word (77) that refers to the ATMPROF block, which is not written.
   EventioBlock event_header() const {
     using namespace simtel_detail;
-    const double level_cm = 100.0 * number_field(run_metadata_, "observation_level_m");
-    const auto run = static_cast<std::int64_t>(number_field(run_metadata_, "run_number"));
+    const double level_cm =
+        100.0 * metadata_number(run_metadata_, "observation_level_m", synthesis_needed);
+    const auto run =
+        static_cast<std::int64_t>(metadata_number(run_metadata_, "run_number", synthesis_needed));
     Words words = event_constants;
     words.push_back({2, static_cast<double>(event_number_)});
     words.push_back({5, level_cm});
@@ -1346,7 +1276,8 @@ private:
   // RUNE: "RUNE", run number and number of showers.
   EventioBlock run_end_block() const {
     using namespace simtel_detail;
-    const auto run = static_cast<std::int64_t>(number_field(run_metadata_, "run_number"));
+    const auto run =
+        static_cast<std::int64_t>(metadata_number(run_metadata_, "run_number", synthesis_needed));
     std::vector<std::uint8_t> body;
     ByteWriter out{body};
     out.i32(3);

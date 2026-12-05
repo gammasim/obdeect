@@ -90,16 +90,25 @@ blocks have no key (plane); see [](command-line.md).
 
 Run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (float, rad; give
 both or neither): the telescope pointing, zenith from the vertical and azimuth from north towards
-east (the array frame, simtools' `phi`; not the CORSIKA shower azimuth). `trace-stream` reads them
+east (not the CORSIKA shower azimuth). `trace-stream` reads them
 when it gets no pointing on its command line, and writes the pointing it used to its output run
 record under the same keys: the command-line value if one is given (it overrides the input keys),
 else the input keys. A stream without a pointing has neither key.
 
 Event keys (from CORSIKA EVTH and TELOFF): `event_number`,
-`primary_id` (CORSIKA particle code), `energy_gev`, `zenith_rad`,
-`azimuth_rad` (CORSIKA convention), `first_interaction_m`, `core_x_m`,
-`core_y_m`, `time_offset_ns` (float arrays, one entry per array reuse). One
-`event` record per shower; telescope records carry the `array_index`.
+`primary_id` (integer: the CORSIKA particle code of the primary, EVTH word 3, in the producer's
+CORSIKA numbering; 1 is the gamma ray), `energy_gev` (primary energy, GeV), `zenith_rad`
+(zenith angle of the shower direction, rad, EVTH word 11), `azimuth_rad` (azimuth of the shower
+direction, rad, EVTH word 12), `first_interaction_m` (height of the first interaction, m), `core_x_m`,
+`core_y_m` (shower core on the observation level, m, sky axes) and `time_offset_ns` (float arrays,
+one entry per array reuse). One `event` record per shower; telescope records carry the
+`array_index`.
+
+The azimuth is measured in the sky axes (x north, y west), so the same angle as `atan2(cy, cx)`
+of a direction in those axes; the stream stores the value that the producer wrote and does not
+transform it. The sign convention of the CORSIKA azimuth is the producer's and is not checked by
+the stream. The telescope pointing azimuth (run keys below) uses a different convention, from north
+towards east.
 
 ## Photon chunk
 
@@ -127,6 +136,9 @@ Event keys (from CORSIKA EVTH and TELOFF): `event_number`,
 | 10 | `p` | acceptance probability already applied (for reweighting) |
 | 11 | `path` | distance [m] along the photon's path from its emission point to the row position (format 1.2); finite and >= 0; valid in any frame; written by producers that know it |
 
+For C and T photons without a `zem` column, converters take the emission altitude as the observation
+level plus z (z is measured from the observation level).
+
 Columns `x y cx cy t w` are required; the others are optional. A chunk with 0 rows has column
 mask 0. The column mask has 12 bits; bits 12 to 31 are undefined and rejected.
 
@@ -142,14 +154,15 @@ a `cz` column, (cx, cy) outside the unit disc), and in a format 1.0 stream an up
 that decodes only some telescopes
 (`keep_photons_of`) checks the header and the payload size of the others, not their values.
 
-Frames:
+Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
 
-- sky: absolute emission position (x north, y west, z up, origin at the array centre on the
-  observation level, as CORSIKA) and direction. z is the Cartesian height above the plane through
-  the origin. With Earth curvature (run key `curvature_applied`, [](../propagation/curvature.md))
+- sky: emission positions and directions in a frame fixed to the ground. Origin: the array centre
+  on the observation level. Axes: x points north, y west, z up (the vertical). These are the axes
+  of CORSIKA, which the stream keeps. z is the height above the plane through the origin. With
+  Earth curvature (run key `curvature_applied`, [](../propagation/curvature.md))
   the Earth centre lies on the vertical through the origin at z = −(R + observation level).
 - G, plane (`ground_representation` absent or `plane`): horizontal plane through the telescope
-  sphere centre; rows at z = 0 (no `z` column); x and y relative to the centre, CORSIKA axes.
+  sphere centre; rows at z = 0 (no `z` column); x and y relative to the centre, in the sky axes.
 - G, sphere (`ground_representation` `sphere`): 3D rows, relative to the telescope sphere centre
   of radius R (`telescope_r_m` of the run). Each row is the point where the photon's path inside
   the telescope sphere begins, with its direction and the time there: on the sphere (|r| = R) if
@@ -159,9 +172,11 @@ Frames:
   included), `path` is optional, and `t` is the time at the row point. Rows satisfy
   `|r| <= R (1 + 1e-6) + 1e-4 m`. Consumers check them with `validate_sphere_rows`
   (C++, `obdeect/stream/photons.hpp`).
-- T: telescope-local 3D frame (z along the optical axis towards the sky).
-- C: camera-neutral focal-plane frame (x, y on the camera entrance, telescope axes, z = 0).
-  Conversion to sim_telarray conventions happens only in `obdeect stream to-simtel`.
+- T: telescope frame, a 3D frame with its origin at the telescope reference point. z runs along the
+  optical axis towards the sky.
+- C: camera frame, a focal-plane frame: x and y on the camera entrance, along the telescope axes;
+  the camera plane is z = 0 and the optics lie at z < 0. Conversion to sim_telarray conventions
+  happens only in `obdeect stream to-simtel`.
 
 Sphere rows are not plane rows: a consumer that reads G rows must check the run's
 `ground_representation` and either handle `sphere` runs or reject them. `obdeect stream to-simtel`
@@ -183,8 +198,9 @@ z < 0; light enters the camera from there.
 - Directions: camera-frame photons travel towards the camera plane, cz > 0 (a native camera
   rejects cz <= 0). Reflected photons from `obdeect ray-tracing` have cz > 0 in this frame
   ([](../ray-tracing/photon-stream.md#output-frame-c)). For a dual mirror the focal surface lies
-  above the optics, so the camera frame of a dual mirror (mirror class 2) is the camera-definition
-  file frame rotated by 180 deg about x (y -> -y, z -> -z, cy -> -cy, cz -> -cz). The rule has one
+  above the optics (on the sky side). The camera frame of a dual mirror (mirror class 2) is therefore
+  the camera-definition file frame rotated by 180 deg about the x axis: x is kept, y, z, cy and cz
+  change sign. The rule has one
   implementation, `to_camera_frame` in `stream_trace.hpp`. trace-stream applies it to its output,
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
   through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.

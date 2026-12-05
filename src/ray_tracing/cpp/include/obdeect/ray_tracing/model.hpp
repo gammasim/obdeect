@@ -65,7 +65,8 @@ struct Mirror {
 };
 
 // Direction-dependent transmission T = on_axis / (1 + amplitude (sin(theta) /
-// scale)^power)^outer_power, theta measured from the optical axis.
+// scale)^power)^outer_power, theta measured from the optical axis (documented in
+// docs/ray-tracing/optical-models.md#telescope-transmission).
 struct TelescopeTransmission {
   double on_axis{1.0}, amplitude{}, angular_scale_rad{1.0}, power{2.0}, outer_power{1.0};
 
@@ -122,9 +123,9 @@ struct OpticalModel {
   std::optional<Window> camera_window;
   Obscurers obscurers;
   std::optional<TelescopeTransmission> telescope_transmission;
-  // Constant camera transmission in (0, 1] (sim_telarray camera_transmission), applied to every
-  // photon after the optics, including direct ones. Absent when the model has no factor other
-  // than 1.
+  // Constant camera transmission in (0, 1]: a multiplicative efficiency applied after the optics
+  // to every photon that reaches the focal surface, direct ones included (telescope transmission
+  // does not apply to direct ones). Absent when the factor is 1.
   std::optional<double> camera_transmission;
   double propagation_group_index{1.0};
   // Optical origin offset O [m, telescope frame]: a ground point P is traced at R P - O.

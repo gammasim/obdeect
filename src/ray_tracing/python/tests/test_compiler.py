@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 from obdeect.ray_tracing.compiler import compile_model, convex_hull, response_grid
-from obdeect.ray_tracing.formats import ModelError
+from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.importers.simulation_models import _sampling
 from telescopes import STRUCTURE, dual, record, segmented, window_records

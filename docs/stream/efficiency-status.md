@@ -42,14 +42,18 @@ checked.
 
 | Factor | Camera frame (C) | Ground frame (G) |
 |---|---|---|
-| `qe`, `camera_filter` | sim_telarray applies: pending ok | sim_telarray applies: pending ok |
+| `qe`, `camera_filter` | sim_telarray applies: pending ok; applied is an error | sim_telarray applies: pending ok; applied is an error |
 | `camera_transmission` | sim_telarray applies: pending ok; applied with `--unity-factor` | sim_telarray applies: pending ok; applied with `--unity-factor` |
-| `mirror_reflectivity`, `telescope_transmission` | not applied by sim_telarray: error | sim_telarray applies: pending ok |
+| `mirror_reflectivity`, `telescope_transmission` | applied upstream: ok; pending is an error | sim_telarray applies: pending ok; applied is an error |
 | `atmosphere` | must be applied upstream (absent or pending: error) | any state; with `applied` sim_telarray needs an all-zero optical-depth table |
 | `wavelength`, `scattering` | must be applied upstream | must be applied upstream |
-| `telescope_transmission_constant` | not applied by sim_telarray: error | not applied by sim_telarray: error |
-| `camera_window` | not applied by sim_telarray: error | not applied by sim_telarray: error |
+| `telescope_transmission_constant`, `camera_window` | applied upstream: ok; pending is an error | applied upstream: ok; pending is an error |
 | any other name | error | error |
+
+Each factor has a place on the light path (atmosphere, telescope, camera), and a photon frame
+sees the factors downstream of it. The table in `efficiency_policy.hpp`
+(`src/stream/cpp/include/obdeect/stream/`) gives these places; `simtel.hpp` in the same directory
+holds the list of factors that sim_telarray models itself.
 
 `camera_window` is the transmission of a camera window traced by the ray tracing (Fresnel loss at
 both surfaces and bulk absorption). sim_telarray has no traced window: it applies the flat-window

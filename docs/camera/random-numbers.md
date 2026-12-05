@@ -26,8 +26,8 @@ event (sample k at the grid origin + k / sampling rate), so the trigger path and
 the same noise.
 
 The FADC clock phase (stream 9) enters the time origin of the event: t0 = median - fadc_delay with
-fadc_delay = base + phase, phase = (u - 1/2) I uniform in [-1/2, 1/2) sampling interval. The FADC
-grid, the trigger grid and the readout window
-all start at t0 + trace_start, so one realization gives all three. The phase is always on;
-There is no switch for it. The model has one FADC per channel (the exporter rejects
-`fadc_per_channel` > 1).
+fadc_delay = base + phase, where base = (0.2 fadc_bins + 1.5) I + photon_delay (the latency term is
+a convention taken from sim_telarray, see `architecture.md`) and phase = (u - 1/2) I, uniform in
+[-1/2, 1/2) sampling interval. The FADC grid, the trigger grid and the readout window all start at
+t0 + trace_start, so one realization gives all three. The phase is always on; there is no switch
+for it. The model has one FADC per channel (the exporter rejects `fadc_per_channel` > 1).

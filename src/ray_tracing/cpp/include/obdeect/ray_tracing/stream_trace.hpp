@@ -45,7 +45,8 @@ namespace st = obdeect::stream;
 using json::Value;
 
 inline constexpr double kPi = 3.141592653589793;
-// Margin above the highest incoming obscurer for the input plane [m] (as simtools).
+// Numerical clearance [m] of the input plane above the highest incoming obscurer or mirror, so
+// that the plane lies strictly above the surfaces it must not cut.
 inline constexpr double kInputPlaneMarginM = 1.0;
 // Radial samples of an asphere mirror's aperture for its support.
 inline constexpr std::size_t kAsphereSamples = 2049;
@@ -151,7 +152,8 @@ using Vec = std::array<double, 3>;
   return false;
 }
 
-// Radius [m] of the circle that encloses a plate aperture, as in the native tracer.
+// Radius [m] of the circle that encloses a plate aperture of diameter_m. Square: side d, radius
+// d / sqrt(2). Hexagon: d across flats, radius d / sqrt(3). Otherwise (circular): d / 2.
 [[nodiscard]] inline double circumradius(const std::string &aperture, double diameter_m) {
   const double half_width = 0.5 * diameter_m;
   if (aperture == "square")
@@ -1187,8 +1189,8 @@ private:
     if (metadata.count("wavelength_min_nm") && metadata.count("wavelength_max_nm")) {
       const double lo = float_key(metadata.at("wavelength_min_nm"), "wavelength_min_nm");
       const double hi = float_key(metadata.at("wavelength_max_nm"), "wavelength_max_nm");
-      // One wavelength: the 1/lambda^2 law over [lo, lo + 1) truncates every draw to floor(lo).
-      law_ = InverseSquareLaw{lo, hi == lo ? lo + 1.0 : hi};
+      // Equal bounds are one wavelength: every draw is lo.
+      law_ = InverseSquareLaw{lo, hi};
     }
     const bool zenith = metadata.count("telescope_pointing_zenith_rad") != 0;
     const bool azimuth = metadata.count("telescope_pointing_azimuth_rad") != 0;

@@ -64,6 +64,11 @@ struct TriggerInput {
   double report_offset{};
 };
 
+// Amplitudes and multiplicity offsets are in integer percent of the nominal amplitude (1 = 1 %).
+inline constexpr int percent_per_unit = 100;
+// Sentinel for no limit on the digital-sum presum patch (2^24 - 1, dimensionless).
+inline constexpr std::int64_t dsum_presum_unlimited = (std::int64_t{1} << 24) - 1;
+
 namespace detail {
 
 // A pixel contributes to analog and digital sums when it is enabled.
@@ -113,7 +118,11 @@ inline MajoritySteps majority_steps(const Trigger &t, double sampling_rate) {
                ? static_cast<long long>((t.output_fall_time * disc_bins + 0.5) / interval)
                : 0;
   s.logic = s.rise == 0 && s.fall == 0;
-  s.offset = static_cast<long long>(100.0 * t.multiplicity_offset + 100.5) - 100;
+  // Offset in whole percent, rounded half up. The cast truncates, so 100 is added before it and
+  // removed after it.
+  s.offset =
+      static_cast<long long>(percent_per_unit * t.multiplicity_offset + (percent_per_unit + 0.5)) -
+      percent_per_unit;
   return s;
 }
 
@@ -294,7 +303,7 @@ inline bool majority_group(const MajoritySteps &s, const Pixels &pixels, const T
         q += static_cast<double>(count) + 0.5 - static_cast<double>(m);
       }
     } else {
-      const long long n_eff = (sum - s.offset) / 100;
+      const long long n_eff = (sum - s.offset) / percent_per_unit;
       over_threshold = n_eff >= m;
       if (over_threshold) {
         ++over;
@@ -337,7 +346,7 @@ inline bool majority_group(const MajoritySteps &s, const Pixels &pixels, const T
 // Analog sum. Each enabled member's signal is shaped by the
 // analog-sum shaping (asum_shape, empty = delta), offset by asum_offset (ns, truncated to whole
 // steps; the shaped sample k takes input k + offset/dt, minus the shape index), and
-// clipped per pixel after shaping (asum_clipping, 0 = none). The group fires at the first step
+// clipped per pixel after shaping (clipping, 0 = none). The group fires at the first step
 // where the sum is strictly above the threshold. Returns true and sets `time` (ns, delay not
 // added) if the group fires.
 inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const TriggerGroup &g,
@@ -381,7 +390,7 @@ inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const Trigg
 //      an empty shape is the delta {1}
 //   4. dsum_ignore_below > 0: s < ignore_below gives 0; otherwise dsum_zero_clip > 0: s < 0 gives 0
 //   5. dsum_prescale: s = (s x num) / den when num != den (truncated toward zero)
-//   6. dsum_clipping > 0: s = min(s, clipping)
+//   6. clipping > 0: s = min(s, clipping)
 // Masked and trigger-disabled pixels give 0. Per group: with pre-summed
 // members (presum_from), the patch of member j is its sample plus the listed pixels; in the presum
 // path (dsum_presum_shift > 0, dsum_presum_max > 0 or dsum_zero_clip < 0) the patch is limited to
@@ -466,8 +475,8 @@ inline bool digital_sum_group(const Trigger &t, const TriggerGroup &g, const std
                               const TriggerInput &in, double &time) {
   const std::size_t n = in.n_steps;
   const std::int64_t shift = t.dsum_presum_shift;
-  const std::int64_t max_patch = t.dsum_presum_max > 0 ? t.dsum_presum_max : 16777215;
-  const bool presum_path = shift > 0 || max_patch < 16777215 || t.dsum_zero_clip < 0;
+  const std::int64_t max_patch = t.dsum_presum_max > 0 ? t.dsum_presum_max : dsum_presum_unlimited;
+  const bool presum_path = shift > 0 || max_patch < dsum_presum_unlimited || t.dsum_zero_clip < 0;
   const bool with_presum = !g.presum_from.empty();
   for (std::size_t k = 0; k < n; ++k) {
     std::int64_t sum = 0;
@@ -559,10 +568,10 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
     }
     // Full output per pixel (percent): nominal 100, or the realized output amplitude relative to
     // the nominal one (a percentage of the nominal amplitude).
-    pixels.scale.assign(n_pix, 100);
+    pixels.scale.assign(n_pix, percent_per_unit);
     for (std::size_t p = 0; p < t.pixel_output_amplitude.size(); ++p) {
       pixels.scale[p] = static_cast<std::int32_t>(
-          std::floor(100.0 * t.pixel_output_amplitude[p] / t.output_amplitude + 0.5));
+          std::floor(percent_per_unit * t.pixel_output_amplitude[p] / t.output_amplitude + 0.5));
     }
     const detail::PreSumMap presum = detail::majority_presum_map(t, n_pix);
     std::vector<double> summed(n_steps, 0.0);

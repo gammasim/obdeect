@@ -12,7 +12,7 @@ The EventIO code is this project's own; hessio is the reference for the layouts.
 Every object written here was checked against the hessio writers at the pinned
 revision (see References). The native reader (next section) reads the output back, and the
 pyeventio `SimTelFile` reader, used as an external cross-check, reads it too. The writer's files
-have not been compared at the object level with a reference output file; the reader was run on one (see Reader).
+have not been compared at the object level with a sim_telarray EventIO file; the reader was run on one (see Reader).
 
 ## Reader
 
@@ -82,9 +82,9 @@ its bytes with the bytes built by hand from the layout above, and reads it back;
 type-0 and a type-3 event and a 2028 of an unsupported version (rejected, or counted with
 `skip_unsupported`).
 
-Reference check (not a test fixture): see "Calibration events in reference runs" below.
+Check against sim_telarray (not a test fixture): see "Calibration events in sim_telarray runs" below.
 
-Checked on a reference EventIO file (LSTN-01, not a test fixture; provenance in the project notes;
+Checked on a sim_telarray EventIO file (LSTN-01, not a test fixture; provenance in the project notes;
 200 events,
 one telescope, 1,855 pixels, two gains, 40 samples, camera rotation 0.19011872 rad, 474 trigger
 sectors, 265 drawers). Every object of the description block of the telescope and of the 200 array
@@ -99,7 +99,7 @@ counts, pixel indices and times equal pyeventio's `SimTelFile` values for all ev
 trigger-sector times and of the camera values agrees with pyeventio's printed values; the other
 objects are decoded without error (byte counts are exact, `require_payload_end`).
 
-A second reference file (2 events with ADC sums) decodes its
+A second sim_telarray file (2 events with ADC sums) decodes its
 2012 v3 ADC sums; they equal pyeventio's `adc_sums` for both telescopes of event 1.
 
 ## Objects written
@@ -199,7 +199,7 @@ from bit 24 (`io_hess.c`); the writer rejects ids above 255. Trigger type mask:
 - Times in ns, in the frames of the events (`docs/camera/architecture.md`, timing conventions):
   - Readout time (2011) is the photon-frame start of the readout window: the time origin t0 of
     the telescope event plus the readout start on the trace grid. The clock offset of the array is
-    zero, so this is the same frame as the central times before the reference correction.
+    zero, so this is the same frame as the central times before the sim_telarray time correction.
   - Relative trigger time (2011) is the local trigger time minus the readout start, both in the
     trace frame. The local trigger time in the photon frame is therefore readout time - t0 +
     relative trigger time.
@@ -217,8 +217,8 @@ from bit 24 (`io_hess.c`); the writer rejects ids above 255. Trigger type mask:
   hexagon at rotation 0 has vertices on the x axis (flat sides towards +-y,
   `docs/camera/model.md`), so it is code 3. The flat-to-flat width of a hexagon is the model's pixel size; the
   hexagon area is (size / 2)^2 * 6 / sqrt(3), as the hessio converter computes it.
-- ADC sums are the raw sums of the samples per gain and pixel, pedestal included. The reference
-  convention sums the FADC counts over the summing window and subtracts the pedestal only
+- ADC sums are the raw sums of the samples per gain and pixel, pedestal included. The sim_telarray
+  convention (EventIO interop) sums the FADC counts over the summing window and subtracts the pedestal only
   for the significance test. This writer integrates all samples and does
   not clip the sum at the maximum sum (`fadc_max_sum`), which is not in the model.
 - Trigger type masks (`teltrg_type_mask`, `io_hess.h`): bit 0 (mostly analog) majority,
@@ -250,7 +250,7 @@ event analysis. None is a physics default of the camera.
   (no zero suppression), both verified against the hessio writer, which is what
   this file contains. The dynamic trigger, HV and pedestal modes, their thresholds and periods, and
   the unbiased scale have no definition in hessio at this revision, so they are written as zero and
-  not verified against a reference file.
+  not verified against a sim_telarray file.
 - Pointing correction: function type 0 with no parameters is "none" (`io_hess.c`).
 - Tracking setup: drive types 0 ("0 for now", `io_hess.h`). The block is not needed for event
   analysis (`io_hess.h`). Zero points 0 (no offset), signs +1 (the simulation's axes; a real
@@ -313,7 +313,7 @@ from the stream, the QE table and the filter cover of the model, read with pyeve
 skipped).
 
 Optional cross-check: `test_pyeventio_cross_check` reads the same file with pyeventio's
-`SimTelFile`. pyeventio is an external reference, not a dependency: the test is skipped when it is
+`SimTelFile`. pyeventio is an independent reader, not a dependency: the test is skipped when it is
 not importable, also under `OBDEECT_REQUIRE_TOOLS=1`.
 
 ## References
@@ -376,15 +376,15 @@ writer uses `put_scount32` or `put_count32` (`eventio_basic/eventio.c`).
 - Photo-electron sum 2026 v2 (`write_simtel_mc_pe_sum`): shower int32, telescopes int32, int32 per
   telescope: npe and pixels; for telescopes with both positive: int16 count, int16 pixel indices,
   int32 counts; then five float32 vectors per telescope (photons, atm, atm 3-6, atm qe, atm 400).
-  The 36-byte 2026 of the reference file (no pixel lists) matches.
+  The 36-byte 2026 of the sim_telarray file (no pixel lists) matches.
 - Telescope data 1204: container with the 1208 objects of one event (SIMTEL base types in
   `io_hess.h`, `corsika/mc_tel.h` for IO_TYPE_MC_PE = 1208).
 - Telescope event header and the other types unchanged from the writer section.
 
-## Calibration events in reference runs
+## Calibration events in sim_telarray runs
 
-Three simulated files of the reference runs were read with `eventio.read` and compared with pyeventio
-2.2.0 (`SimTelFile`, reference only; not a test fixture, and not a dependency). Each file has 200
+Three simulated sim_telarray files were read with `eventio.read` and compared with pyeventio
+2.2.0 (`SimTelFile`, comparison only; not a test fixture, and not a dependency). Each file has 200
 calibration events of one telescope, read out by the calibration run; the telescope events have ADC
 samples only (the runs did not request ADC sums, so `adc_sums` is None, as in pyeventio).
 
@@ -403,18 +403,18 @@ LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 
 
 ## Limitations
 
-- The writer is compared with a reference file at the camera-settings level only (LSTN-01, below):
+- The writer is compared with a sim_telarray file at the camera-settings level only (LSTN-01, below):
   positions to float precision, shape code, cam_rot, areas and sizes equal. The other objects are not
   compared with the writer's output at the object level; pyeventio is an independent reader, not a
   parity test.
 - The focal lengths are the model's `optics` section when it is given (flen = focal_length,
   eff_flen = effective_focal_length, or the focal length when that is 0). Without it the focal length
   must be given by the caller. Models without `optics` write the focal length as the effective one.
-  For LSTN-01 the exported model gives 28.0 m and 29.237 m, as the reference file stores them.
+  For LSTN-01 the exported model gives 28.0 m and 29.237 m, as the sim_telarray file stores them.
 - Camera settings version 6 (separate x and y effective focal lengths and their displacements) is not
   read; trigger-sector and physical-address lists, per-type times and the other versions listed under
   Reader are read as documented there.
-- Writer for LSTN-01 against the reference file (`obdeect.camera.eventio.read` of a file written with
+- Writer for LSTN-01 against the sim_telarray file (`obdeect.camera.eventio.read` of a file written with
   `EventioWriter` from the model `LSTN-01-7.0.0`): pixel positions equal to 3e-17 m, shape code 3 in
   both, cam_rot 0.19011872 rad in both, pixel areas exact, pixel sizes 0.049 m in both.
 - The telescope frame (x north, y west) and the trigger-type bits are the caller's responsibility;

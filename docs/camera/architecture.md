@@ -119,17 +119,17 @@ sample. The rules below are fixed conventions of the camera model, not model fie
     readout and samples (tests `test_telescope.cpp`, `test_simulate.py`). The flasher tests compare
     photon-frame times (t0 + ADC time, `obdeect-validation` camera timing).
   - The FADC phase is inside t0: trace, trigger grid and readout of one realization share it.
-  - Parity with the reference simulator of the median-anchored origin and the photon-delay term
-    has not been established.
+  - Parity with sim_telarray of the median-anchored origin and the photon-delay term has not been
+    established.
 - Trigger-path offset (`trigger_path_offset` = -disc_start I): the discriminator frame is the trace
   frame plus disc_start I, and the offset cancels in the pulse placement. The analog-sum and
   majority trigger times are reported in the discriminator frame, with no further correction. The
   readout is anchored to that time (`istart = trigger_time / I - noff`). Native: `TriggerInput::report_offset`
   = -trigger_path_offset, applied to all reported group and camera times and to the readout.
 - Analog sum: the group sums the members' sub-bin
-  signals (asum_shaping none = delta; asum_offset shifts by whole sub-bins), clips each pixel
-  when `asum_clipping` > 0, and reports the first sub-bin whose sum is strictly above
-  `asum_threshold`. The time is the sub-bin start. The model's grid step must be I / 4
+  signals (`asum_shape` empty = delta; `asum_offset` shifts by whole sub-bins), clips each pixel
+  when `clipping` > 0, and reports the first sub-bin whose sum is strictly above
+  `threshold` (keys as in `docs/camera/model.md`, trigger). The time is the sub-bin start. The model's grid step must be I / 4
   (checked by the model validation).
 - Majority: the same discriminator input and the same reporting.
 
@@ -155,12 +155,31 @@ skipped ones. The decision does not depend on the order of the summaries.
 A group with `min_separation` also needs separated members; see
 [array trigger](array-trigger.md) for the configuration format and the rules.
 
+## Named conventions
+
+Deliberate choices in the code that differ from a plain physical model. "Convention taken from
+sim_telarray" marks choices whose physics reason is not recorded in the code; the physics-first
+alternative is what a model without the convention would do.
+
+| Quantity | What the code does | Physics-first alternative | Status |
+| --- | --- | --- | --- |
+| FADC phase quantisation | PE time quantised to the centre of 1/40-sample phase bins (`fadc_phase_time`); the pulse is sampled at that phase, so the phase error is at most I/80 | Integrate the pulse over each sample bin | Convention taken from sim_telarray |
+| FADC latency term | `fadc_delay = (0.2 fadc_bins + 1.5 + phase) I + photon_delay`; t0 = median - fadc_delay | Anchor the trace to a documented, fixed position of the light | Convention taken from sim_telarray; parity not established |
+| Median of an even count | Mean of the sorted values t[n/2] and t[n/2 + 1] (upper pair) | Mean of t[n/2 - 1] and t[n/2] (standard median); the two differ by (t[n/2 + 1] - t[n/2 - 1]) / 2 | Convention taken from sim_telarray; differs from the standard median |
+| Multiplicity offset | Group sum counted as (sum - offset) / 100 with the offset in whole percent. The default -0.5 gives (sum + 50) / 100, the output sum rounded to the nearest pixel; it acts in amplitude mode only | Count the output sum as a continuous number and compare it with the multiplicity | Integer-percent resolution; default active in amplitude mode |
+| Discriminator output amplitude | Per-pixel output in whole percent of nominal (round half up) | Fractional output | Rounding to 1 % |
+| Ramp and sub-bin rounding | Rise and fall lengths in whole discriminator sub-bins, `(int)((t x 4 + 0.5) / I)` (`disc_bits_per_bin` = 4) | Fractional ramp lengths on a continuous time axis | Convention taken from sim_telarray; sub-bin grid I/4 |
+| Array gate allowance | A member up to 0.1 ns before the anchor is accepted; a member at or above anchor + window is not | Strict window with no allowance, or an allowance set by the timing resolution | Convention taken from sim_telarray (`common/sim_signal.c`); see [array trigger](array-trigger.md) |
+| SiPM saturation | All pulses of a pixel with n primary photo-electrons scale by exp(-(n - 1) / cells) | Explicit cell model with N cells: n photons fire N (1 - exp(-n / N)) cells | Physical reading: a new photon finds an unfired cell with probability exp(-(n - 1) / N) when the n - 1 earlier photons hit distinct random cells; the form is as in sim_telarray (`sim_signal.c`) |
+| NSB airmass law | `X = (1 - 0.96 sin^2 z)^(-1/2)`; scale `((1 - a) + a X) exp(-e (X - 1))` | Compute X from the spherical-atmosphere geometry (altitude, Earth radius) | The constant 0.96 has no derivation in the code; a and e are model inputs |
+| Minimum photons, minimum photoelectrons | A telescope event below the minimum is skipped: no electronics, trigger or readout | Keep every event and correct the statistics for the selection | Off by default (0); a selection on truth-level quantities that biases the statistics of the kept events |
+
 ## Limitations
 
 - The camera command accepts at most one run record. EventIO output requires array index 0 and
   does not include pedestal events or curved cameras; see [EventIO](eventio.md).
 - Required trigger types in array groups are not represented. Scientific validation of the array
-  decision against a reference simulation is incomplete; see [array trigger](array-trigger.md).
+  decision against a sim_telarray simulation is incomplete; see [array trigger](array-trigger.md).
 - The camera model cannot represent all simulation-model settings; see [camera model](model.md#limits).
 - The trigger-sector list of the telescope event header (2011) and its per-sector times: the
   EventIO writer writes no sector table.
