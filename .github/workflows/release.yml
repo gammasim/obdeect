@@ -1,0 +1,59 @@
+---
+name: Release
+# Pushing a stable tag vX.Y.Z (no prerelease suffix) is the only manual release step. This workflow then
+#  1. creates the GitHub release: title vX.Y.Z, the text of .github/release-description.md
+#     and the Towncrier notes built from docs/changes;
+#  2. opens a pull request that consumes the fragments into CHANGELOG.md and sets the
+#     version and date in CITATION.cff.
+# The wheels are built and published by pypi.yml from the same tag.
+# Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+# Pushing a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-slim
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.14"
+      - name: Validate the tag
+        run: |
+          [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a vX.Y.Z tag: ${TAG}" >&2; exit 1; }
+      # Keep in step with .pre-commit-config.yaml.
+      - name: Install Towncrier
+        run: python -m pip install towncrier==26.9.0
+      - name: Create the GitHub release
+        run: |
+          # Drop the first line (the version heading): the release has its own title.
+          towncrier build --draft --version "${TAG}" | tail -n +2 > notes.md
+          { cat .github/release-description.md; printf '\n## Changes\n'; cat notes.md; } > body.md
+          gh release create "${TAG}" --title "${TAG}" --notes-file body.md --verify-tag
+      - name: Open a pull request with the changelog and citation update
+        run: |
+          version="${TAG#v}"
+          branch="release-${TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "${branch}" origin/main
+          towncrier build --yes --version "${TAG}"
+          sed -i "s/^version: .*/version: ${version}/; s/^date-released: .*/date-released: $(date -u +%F)/" CITATION.cff
+          git add -A CHANGELOG.md CITATION.cff docs/changes
+          git commit -m "${TAG}"
+          git push origin "${branch}"
+          gh pr create --base main --head "${branch}" --title "${TAG}" \
+            --body "Changelog and citation update for release ${TAG}." --label no-changelog-needed
