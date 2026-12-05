@@ -73,6 +73,7 @@ obdeect::ray_tracing::json::Value python_value(nb::handle value, unsigned depth 
 }
 
 template <class T> using In1 = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+template <class T> using In2 = nb::ndarray<const T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
 using In3 = nb::ndarray<const double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 
 // A NumPy array that owns its buffer, left uninitialised: the tracer writes
@@ -512,15 +513,29 @@ public:
                  vec3(disk_centre_m, "disk_centre_m"),
                  vec3(disk_normal, "disk_normal"),
                  disk_radius_m,
-                 wavelength_nm} {
+                 wavelength_nm,
+                 std::nullopt} {
     if (intensity_u.shape(0) == 0)
       throw nb::value_error("the intensity table must not be empty");
-    if (std::abs(obdeect::ray_tracing::norm(emitter_.axis) - 1.0) > 1e-9 ||
-        std::abs(obdeect::ray_tracing::norm(emitter_.disk_normal) - 1.0) > 1e-9)
-      throw nb::value_error("axis and disk_normal must be unit vectors");
-    if (!(disk_radius_m > 0.0) || !(wavelength_nm > 0.0) || !(emitter_.disk_distance_m() > 0.0))
-      throw nb::value_error(
-          "disk radius and wavelength must be positive and the emitter off the disk plane");
+    check(disk_radius_m, wavelength_nm);
+  }
+
+  // A two-dimensional intensity: offsets theta_x_deg and theta_y_deg from the axis (beam frame) and
+  // value[j, i] at (theta_x_deg[i], theta_y_deg[j]).
+  Emitter(In1<double> position_m, In1<double> axis, In1<double> theta_x_deg,
+          In1<double> theta_y_deg, In2<double> value, In1<double> pulse_time_ns, In1<double> pulse,
+          In1<double> disk_centre_m, In1<double> disk_normal, double disk_radius_m,
+          double wavelength_nm)
+      : emitter_{vec3(position_m, "position_m"),
+                 vec3(axis, "axis"),
+                 {},
+                 density(pulse_time_ns, pulse),
+                 vec3(disk_centre_m, "disk_centre_m"),
+                 vec3(disk_normal, "disk_normal"),
+                 disk_radius_m,
+                 wavelength_nm,
+                 grid(theta_x_deg, theta_y_deg, value)} {
+    check(disk_radius_m, wavelength_nm);
   }
 
   [[nodiscard]] double candidates_per_photon() const { return emitter_.candidates_per_photon(); }
@@ -539,6 +554,35 @@ public:
   }
 
 private:
+  void check(double disk_radius_m, double wavelength_nm) const {
+    if (std::abs(obdeect::ray_tracing::norm(emitter_.axis) - 1.0) > 1e-9 ||
+        std::abs(obdeect::ray_tracing::norm(emitter_.disk_normal) - 1.0) > 1e-9)
+      throw nb::value_error("axis and disk_normal must be unit vectors");
+    if (!(disk_radius_m > 0.0) || !(wavelength_nm > 0.0) || !(emitter_.disk_distance_m() > 0.0))
+      throw nb::value_error(
+          "disk radius and wavelength must be positive and the emitter off the disk plane");
+  }
+
+  static std::optional<obdeect::ray_tracing::AngularGrid>
+  grid(const In1<double> &theta_x_deg, const In1<double> &theta_y_deg, const In2<double> &value) {
+    if (value.shape(0) != theta_y_deg.shape(0) || value.shape(1) != theta_x_deg.shape(0))
+      throw nb::value_error(
+          "value needs one row per theta_y_deg entry and one column per theta_x_deg entry");
+    const auto radians = [](const In1<double> &degrees) {
+      std::vector<double> out(degrees.data(), degrees.data() + degrees.shape(0));
+      for (double &v : out)
+        v *= obdeect::stream::pi / 180.0;
+      return out;
+    };
+    try {
+      return obdeect::ray_tracing::AngularGrid(
+          radians(theta_x_deg), radians(theta_y_deg),
+          std::vector<double>(value.data(), value.data() + value.size()));
+    } catch (const std::invalid_argument &error) {
+      throw nb::value_error(error.what());
+    }
+  }
+
   static obdeect::ray_tracing::LinearDensity density(const In1<double> &x, const In1<double> &y) {
     if (x.shape(0) == 0 && y.shape(0) == 0)
       return {};
@@ -753,6 +797,10 @@ NB_MODULE(_core, module) {
                     In1<double>, In1<double>, double, double>(),
            "position_m"_a, "axis"_a, "intensity_u"_a, "intensity"_a, "pulse_time_ns"_a, "pulse"_a,
            "disk_centre_m"_a, "disk_normal"_a, "disk_radius_m"_a, "wavelength_nm"_a)
+      .def(nb::init<In1<double>, In1<double>, In1<double>, In1<double>, In2<double>, In1<double>,
+                    In1<double>, In1<double>, In1<double>, double, double>(),
+           "position_m"_a, "axis"_a, "theta_x_deg"_a, "theta_y_deg"_a, "value"_a, "pulse_time_ns"_a,
+           "pulse"_a, "disk_centre_m"_a, "disk_normal"_a, "disk_radius_m"_a, "wavelength_nm"_a)
       .def("candidates_per_photon", &Emitter::candidates_per_photon)
       .def("candidate_count", &Emitter::candidate_count, "emitted"_a, "first_id"_a, "seed"_a)
       .def("sample", &Emitter::sample, "first_id"_a, "count"_a, "seed"_a);

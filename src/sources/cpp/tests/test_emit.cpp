@@ -145,15 +145,12 @@ void line_fixed_angle_no_target() {
 }
 
 void point_disc_preparation_preserves_seeded_photons() {
-  Source s;
-  s.photons = 256.0;
-  s.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
-  const auto &disc = std::get<DiscTarget>(s.target);
+  const DiscTarget disc{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   for (const double half_angle : {0.01, 0.08}) {
-    s.geometry = Point{{0.0, 0.0, 100.0},
-                       normalised({0.01, 0.0, -1.0}),
-                       FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
-    const auto &point = std::get<Point>(s.geometry);
+    const Point point{{0.0, 0.0, 100.0},
+                      normalised({0.01, 0.0, -1.0}),
+                      FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
+    const Source s{.geometry = point, .photons = 256.0, .target = disc};
     const Prepared prepared = prepare(s);
     const auto region = disc_region(point, disc);
     CHECK(region.disc_cone == (half_angle > 0.02));
@@ -166,8 +163,9 @@ void point_disc_preparation_preserves_seeded_photons() {
     for (std::uint64_t i = 0; i < 256; ++i) {
       Photon reference{};
       const Uniforms ud = philox_draw(17, 3, 5, i, Stream::direction);
-      detail::sample_point_disc(point, disc, region, cone_basis, intensity_maximum(point.angular),
-                                ud, 17, 3, 5, i, reference);
+      detail::sample_point_disc(point, prepared.angular, disc, region, cone_basis,
+                                std::get<FilledCone>(point.angular).maximum(), ud, 17, 3, 5, i,
+                                reference);
       const auto row = static_cast<std::size_t>(i);
       CHECK(chunk[Column::cx][row] == static_cast<float>(reference.direction.x));
       CHECK(chunk[Column::cy][row] == static_cast<float>(reference.direction.y));
@@ -518,6 +516,170 @@ void plane_wave_start_distance() {
   }
 }
 
+// Gaussian table of a point: intensity exp(-|theta - centre|^2 / (2 sigma^2)) on 1 deg nodes in
+// [-range, range] (degrees) about the axis; the centre and the range are in degrees.
+AngularTable2D gaussian_table_2d(double sigma_deg, double cx_deg, double cy_deg, double range_deg) {
+  const double sigma = sigma_deg * pi / 180.0;
+  const double cx = cx_deg * pi / 180.0, cy = cy_deg * pi / 180.0;
+  std::vector<double> nodes_x, nodes_y, values;
+  const int n = static_cast<int>(2.0 * range_deg) + 1;
+  for (int i = 0; i < n; ++i) {
+    nodes_x.push_back((-range_deg + i) * pi / 180.0);
+    nodes_y.push_back((-range_deg + i) * pi / 180.0);
+  }
+  for (const double y : nodes_y)
+    for (const double x : nodes_x)
+      values.push_back(
+          std::exp(-((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (2.0 * sigma * sigma)));
+  return AngularTable2D(nodes_x, nodes_y, values);
+}
+
+// Mean and variance of theta_x and theta_y under the table density (density() per unit of
+// theta), by midpoint quadrature over the grid: {mean x, variance x, mean y, variance y}.
+std::array<double, 4> expected_offsets(const AngularTable2D &t) {
+  const double x0 = t.nodes_x().front(), x1 = t.nodes_x().back();
+  const double y0 = t.nodes_y().front(), y1 = t.nodes_y().back();
+  constexpr int m = 600;
+  double w = 0.0, sx = 0.0, sxx = 0.0, sy = 0.0, syy = 0.0;
+  for (int i = 0; i < m; ++i) {
+    const double tx = x0 + (x1 - x0) * (i + 0.5) / m;
+    for (int j = 0; j < m; ++j) {
+      const double ty = y0 + (y1 - y0) * (j + 0.5) / m;
+      const double f = t.density(tx, ty);
+      w += f;
+      sx += f * tx;
+      sxx += f * tx * tx;
+      sy += f * ty;
+      syy += f * ty * ty;
+    }
+  }
+  const double mx = sx / w, my = sy / w;
+  return {mx, sxx / w - mx * mx, my, syy / w - my * my};
+}
+
+// Offsets (theta_x, theta_y) of emitted photons about the axis: direction = axis + tan(theta_x) e1
+// + tan(theta_y) e2 (normalised), so theta_x = atan((d . e1) / (d . axis)).
+std::array<std::vector<double>, 2> offsets_of(const Photons &c, const Vec3 &axis) {
+  const Basis basis = table_basis(axis);
+  std::array<std::vector<double>, 2> out;
+  for (std::size_t i = 0; i < c.rows(); ++i) {
+    const Vec3 d = direction_of(c, i);
+    const double along = dot(d, axis);
+    out[0].push_back(std::atan(dot(d, basis.e1) / along));
+    out[1].push_back(std::atan(dot(d, basis.e2) / along));
+  }
+  return out;
+}
+
+// Sample mean and variance of x.
+std::pair<double, double> mean_variance(const std::vector<double> &x) {
+  double s = 0.0, s2 = 0.0;
+  for (const double v : x) {
+    s += v;
+    s2 += v * v;
+  }
+  const double m = s / static_cast<double>(x.size());
+  return {m, s2 / static_cast<double>(x.size()) - m * m};
+}
+
+// Sample statistics of a table_2d point against the quadrature of its density (five standard
+// errors for the mean; five times the standard error of a Gaussian variance for the variance).
+void check_table_2d_statistics(const Vec3 &axis, const AngularTable2D &table, std::uint64_t n) {
+  Source s;
+  s.photons = static_cast<double>(n);
+  s.geometry = PointTable2D{.position = {0.0, 0.0, 100.0}, .axis = axis, .table = table};
+  const Photons c = emit_all(s, 17, n);
+  CHECK(c.rows() == n);
+  const auto expected = expected_offsets(table);
+  const auto offsets = offsets_of(c, axis);
+  for (int k = 0; k < 2; ++k) {
+    const auto [mean, variance] = mean_variance(offsets[static_cast<std::size_t>(k)]);
+    const double e_mean = expected[static_cast<std::size_t>(2 * k)];
+    const double e_variance = expected[static_cast<std::size_t>(2 * k + 1)];
+    std::fprintf(stderr,
+                 "table_2d axis (%g %g %g) axis %d: mean %.6g (expected %.6g), variance "
+                 "%.6g (expected %.6g)\n",
+                 axis.x, axis.y, axis.z, k, mean, e_mean, variance, e_variance);
+    CHECK(std::abs(mean - e_mean) <= 5.0 * std::sqrt(e_variance / static_cast<double>(n)));
+    CHECK(std::abs(variance - e_variance) <=
+          5.0 * e_variance * std::sqrt(2.0 / static_cast<double>(n)));
+  }
+}
+
+// The basis of table_basis is orthonormal and right-handed with the axis; the z axis gives x and y.
+void table_basis_frame() {
+  const Basis z = table_basis({0.0, 0.0, 1.0});
+  CHECK_NEAR(z.e1.x, 1.0, 1e-15);
+  CHECK_NEAR(z.e2.y, 1.0, 1e-15);
+  CHECK_NEAR(norm(z.e1 - Vec3{1.0, 0.0, 0.0}) + norm(z.e2 - Vec3{0.0, 1.0, 0.0}), 0.0, 1e-15);
+  for (const Vec3 axis : {normalised({1.0, 0.0, 0.0}), normalised({0.3, -0.4, 0.8}),
+                          normalised({0.0, 0.9, -0.1}), normalised({0.0, 0.0, -1.0})}) {
+    const Basis b = table_basis(axis);
+    CHECK(is_unit(b.e1) && is_unit(b.e2));
+    CHECK_NEAR(dot(b.e1, axis), 0.0, 1e-12);
+    CHECK_NEAR(dot(b.e2, axis), 0.0, 1e-12);
+    CHECK_NEAR(dot(b.e1, b.e2), 0.0, 1e-12);
+    CHECK_NEAR(dot(cross(b.e1, b.e2), axis), 1.0, 1e-12);
+  }
+}
+
+// Distribution of a 2-D table: the z axis, a tilted axis and two axes other than z give the
+// statistics of their own frame (the table is in the frame of table_basis(axis)).
+void table_2d_statistics() {
+  const AngularTable2D gaussian = gaussian_table_2d(3.0, 2.0, -1.0, 12.0);
+  check_table_2d_statistics({0.0, 0.0, 1.0}, gaussian, 200000);
+  check_table_2d_statistics(normalised({1.0, 0.0, 0.0}), gaussian, 200000);
+  check_table_2d_statistics(normalised({0.3, -0.4, 0.8}), gaussian, 200000);
+  check_table_2d_statistics({0.0, 0.0, -1.0}, gaussian, 200000);
+  // Gaussian reference (the solid-angle factor is 1 - O(sigma^2), so the table's variance is the
+  // Gaussian sigma^2 to a few 1e-3 at 3 deg).
+  const auto expected = expected_offsets(gaussian);
+  CHECK_NEAR(expected[1], std::pow(3.0 * pi / 180.0, 2), 0.02 * std::pow(3.0 * pi / 180.0, 2));
+  // The mean follows the centre to within the solid-angle factor (a shift of order sigma^2, about
+  // 2e-4 rad here).
+  CHECK_NEAR(expected[0], 2.0 * pi / 180.0, 5e-4);
+  CHECK_NEAR(expected[2], -1.0 * pi / 180.0, 5e-4);
+}
+
+// Deterministic: a fixed seed gives the same photons, whatever the chunk size.
+void table_2d_deterministic() {
+  Source s;
+  s.photons = 5000.0;
+  s.geometry = PointTable2D{.position = {0.0, 0.0, 100.0},
+                            .axis = normalised({0.2, 0.1, -1.0}),
+                            .table = gaussian_table_2d(2.0, 0.0, 0.0, 8.0)};
+  const Photons a = emit_all(s, 9, 5000, 1000);
+  const Photons b = emit_all(s, 9, 5000, 65536);
+  const Photons c = emit_all(s, 10, 5000, 65536);
+  CHECK(same_chunk(a, b));
+  CHECK(!same_chunk(a, c));
+  for (std::size_t i = 0; i < a.rows(); ++i)
+    CHECK_NEAR(norm(direction_of(a, i)), 1.0, 1e-6);
+}
+
+// Validation of a table_2d point (the table itself is validated by AngularTable2D).
+void table_2d_validation() {
+  const AngularTable2D table = gaussian_table_2d(3.0, 0.0, 0.0, 6.0);
+  Source s;
+  s.photons = 10.0;
+  s.geometry =
+      PointTable2D{.position = {0.0, 0.0, 100.0}, .axis = {0.0, 0.0, -1.0}, .table = table};
+  CHECK(accepts([&] { validate(s); }));
+  Source disc = s;
+  disc.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 1.0};
+  CHECK(throws_with([&] { validate(disc); }, "takes no target"));
+  Source sphere = s;
+  sphere.target = SphereTarget{.centre = {0.0, 0.0, 0.0}, .radius_m = 1.0};
+  CHECK(throws_with([&] { validate(sphere); }, "takes no target"));
+  Source empty = s;
+  empty.geometry = PointTable2D{.position = {0.0, 0.0, 100.0}, .axis = {0.0, 0.0, -1.0}};
+  CHECK(throws_with([&] { validate(empty); }, "table is empty"));
+  Source tilted = s;
+  tilted.geometry =
+      PointTable2D{.position = {0.0, 0.0, 100.0}, .axis = {0.0, 0.0, -2.0}, .table = table};
+  CHECK(throws_with([&] { validate(tilted); }, "unit vector"));
+}
+
 } // namespace
 
 int main() {
@@ -534,5 +696,9 @@ int main() {
     arc_on_axis();
     line_validation();
     plane_wave_start_distance();
+    table_basis_frame();
+    table_2d_statistics();
+    table_2d_deterministic();
+    table_2d_validation();
   });
 }

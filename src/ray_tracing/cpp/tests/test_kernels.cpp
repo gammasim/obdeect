@@ -1360,6 +1360,72 @@ template <class F> bool throws_invalid(F &&f) {
   return false;
 }
 
+void emitters_2d() {
+  const double deg = 3.141592653589793 / 180.0;
+  // A flat grid on the tangent-plane square |tan| <= T: its solid angle is 4 atan(T^2 /
+  // sqrt(1 + 2 T^2)), the weight is the same at every direction inside it, and zero outside.
+  const double reach = 30.0 * deg, tangent = std::tan(reach);
+  const AngularGrid flat({-reach, 0.0, reach}, {-reach, 0.0, reach}, std::vector<double>(9, 2.0));
+  CHECK_NEAR(flat.integral(),
+             4.0 * std::atan(tangent * tangent / std::sqrt(1.0 + 2.0 * tangent * tangent)), 1e-9);
+  CHECK_NEAR(flat.maximum(), 1.0, 0.0); // The intensity is relative: its peak is one.
+  Emitter lamp{.position = {0.0, 0.0, 10.0},
+               .axis = {0.0, 0.0, -1.0},
+               .pulse = LinearDensity({-1.0, 1.0}, {1.0, 1.0}),
+               .disk_centre = {0.0, 0.0, 0.0},
+               .disk_normal = {0.0, 0.0, 1.0},
+               .disk_radius_m = 2.0,
+               .wavelength_nm = 355.0,
+               .grid = flat};
+  // Within 11 deg of the axis the disk lies inside the grid: every photon crossing it has the
+  // weight (h / r)^3, and the mean number per emitted photon is the disk solid angle over the grid
+  // solid angle times the grid maximum over its mean.
+  const std::size_t n = 100000;
+  double weights = 0.0;
+  for (std::uint64_t i = 0; i < n; ++i) {
+    const auto p = sample_emitter(lamp, i, 5);
+    CHECK(p.weight > 0.0 && p.weight <= 1.0);
+    weights += p.weight;
+  }
+  const double solid_angle = 2.0 * 3.141592653589793 * (1.0 - 10.0 / std::sqrt(104.0));
+  CHECK_NEAR(weights / n * lamp.candidates_per_photon(), solid_angle / flat.integral(), 3e-4);
+  // The beam frame follows the axis: the offsets of the direction (tilted by +10 deg in x about
+  // the z axis) are (10 deg, 0) for the axis z, and the intensity is looked up there.
+  const Vec3 z{0.0, 0.0, 1.0};
+  const auto basis = beam_basis(z);
+  CHECK_NEAR(basis.e_x.x, 1.0, 1e-15);
+  CHECK_NEAR(basis.e_y.y, 1.0, 1e-15);
+  const AngularGrid ramp({-reach, reach}, {-reach, reach},
+                         {0.0, 1.0, 0.0, 1.0}); // Rises with theta_x only.
+  const Vec3 tilted = normalized({std::tan(10.0 * deg), 0.0, 1.0});
+  CHECK_NEAR(ramp.at_direction(tilted, z, basis), (10.0 + 30.0) / 60.0, 1e-12);
+  CHECK_NEAR(ramp.at_direction(-tilted, z, basis), 0.0, 0.0); // Behind the axis.
+  // A tilted axis: e_x x e_y = axis.
+  const Vec3 axis = normalized({0.3, -0.5, 0.8});
+  const auto tilted_basis = beam_basis(axis);
+  CHECK_NEAR(norm(cross(tilted_basis.e_x, tilted_basis.e_y) - axis), 0.0, 1e-12);
+  CHECK_NEAR(dot(tilted_basis.e_x, axis), 0.0, 1e-12);
+  // A wide coarse cell: the integral of a constant table over (-79, 79) deg is the solid angle of
+  // the tangent-plane square, accurate to 1e-9 relative.
+  const double wide = 79.0 * deg, tan_wide = std::tan(wide);
+  const AngularGrid coarse({-wide, wide}, {-wide, wide}, {1.0, 1.0, 1.0, 1.0});
+  CHECK_NEAR(coarse.integral() / (4.0 * std::atan(tan_wide * tan_wide /
+                                                  std::sqrt(1.0 + 2.0 * tan_wide * tan_wide))),
+             1.0, 1e-9);
+  // The scale of the intensity does not matter: huge and tiny positive values integrate like unity.
+  for (const double scale : {1e308, 1e-300}) {
+    const AngularGrid scaled({-wide, wide}, {-wide, wide}, {scale, scale, scale, scale});
+    CHECK_NEAR(scaled.integral(), coarse.integral(), 1e-12 * coarse.integral());
+    CHECK_NEAR(scaled.maximum(), 1.0, 0.0);
+    CHECK_NEAR(scaled.at(0.1, 0.2), 1.0, 1e-15);
+  }
+  CHECK(throws_invalid([&] { AngularGrid({0.0}, {-reach, reach}, {1.0, 1.0}); }));
+  CHECK(throws_invalid([&] { AngularGrid({0.0, 0.0}, {-reach, reach}, {1.0, 1.0, 1.0, 1.0}); }));
+  CHECK(
+      throws_invalid([&] { AngularGrid({-reach, reach}, {-reach, reach}, {0.0, 0.0, 0.0, 0.0}); }));
+  CHECK(throws_invalid([&] { AngularGrid({-reach, 85.0 * deg}, {-reach, reach}, {1, 1, 1, 1}); }));
+}
+
 // Poisson counts of the emitters: the inversion matches the cumulative distribution, and the
 // keyed draws have the right mean and variance, for one block and for several blocks.
 void poisson() {
@@ -1634,6 +1700,7 @@ void all_tests() {
   sources();
   densities();
   emitters();
+  emitters_2d();
   poisson();
   transmission();
 }

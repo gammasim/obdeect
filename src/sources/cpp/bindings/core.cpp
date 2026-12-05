@@ -55,6 +55,8 @@ public:
     return path_.empty() ? std::string(key) : path_ + "." + key;
   }
 
+  const std::string &path() const { return path_; }
+
   nb::object get(const char *key) const {
     if (!has(key))
       bad(where(key), "missing");
@@ -212,8 +214,45 @@ double cone_u0(double angle_deg, const std::string &where) {
   return 1.0 - std::cos(angle_deg * pi / 180.0);
 }
 
+// The two-dimensional table of a point: theta_x_deg, theta_y_deg, and value as rows (one per
+// theta_y_deg node, each with one entry per theta_x_deg node).
+AngularTable2D table2d_of(const Section &s) {
+  const auto theta_x = s.numbers("theta_x_deg");
+  const auto theta_y = s.numbers("theta_y_deg");
+  const nb::object rows_object = s.get("value");
+  if (!nb::isinstance<nb::list>(rows_object))
+    bad(s.where("value"), "expected a list of rows (one per theta_y_deg entry)");
+  std::vector<double> values;
+  std::size_t rows = 0;
+  for (nb::handle row_object : nb::borrow<nb::list>(rows_object)) {
+    const std::string where = s.where("value") + "[" + std::to_string(rows) + "]";
+    std::vector<double> row;
+    if (nb::isinstance<nb::str>(row_object) || !nb::try_cast(row_object, row))
+      bad(where, "expected a list of numbers");
+    if (row.size() != theta_x.size())
+      bad(where, "needs one entry per theta_x_deg node (" + std::to_string(theta_x.size()) + ")");
+    values.insert(values.end(), row.begin(), row.end());
+    ++rows;
+  }
+  if (rows != theta_y.size())
+    bad(s.where("value"), "needs one row per theta_y_deg node (" + std::to_string(theta_y.size()) +
+                              "), got " + std::to_string(rows));
+  std::vector<double> x_rad, y_rad;
+  for (const double d : theta_x)
+    x_rad.push_back(d * pi / 180.0);
+  for (const double d : theta_y)
+    y_rad.push_back(d * pi / 180.0);
+  try {
+    return AngularTable2D(std::move(x_rad), std::move(y_rad), std::move(values));
+  } catch (const std::invalid_argument &error) {
+    bad(s.path(), error.what());
+  }
+}
+
 Angular angular_of(const Section &s) {
   const std::string kind = s.text("kind");
+  if (kind == "table_2d")
+    bad(s.where("kind"), "table_2d is only supported for point emissions");
   if (kind == "isotropic")
     return Isotropic{};
   if (kind == "lambertian")
@@ -304,10 +343,18 @@ Target target_of(const Section &s) {
 
 Geometry geometry_of(const Section &s, const std::string &kind) {
   if (kind == "point") {
+    const Section angular = s.section("angular");
+    if (angular.text("kind") == "table_2d") {
+      PointTable2D p;
+      p.position = s.vec3("position_m");
+      p.axis = s.unit("axis");
+      p.table = table2d_of(angular);
+      return p;
+    }
     Point p;
     p.position = s.vec3("position_m");
     p.axis = s.unit("axis");
-    p.angular = angular_of(s.section("angular"));
+    p.angular = angular_of(angular);
     return p;
   }
   if (kind == "line") {

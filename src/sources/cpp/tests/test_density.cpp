@@ -265,11 +265,138 @@ void angular_profiles() {
 
 } // namespace
 
+// Two-dimensional table: validation, bilinear intensity, the solid-angle factor and the envelope.
+void angular_table_2d() {
+  const std::vector<double> x{-0.1, 0.0, 0.2}, y{-0.2, 0.1};
+  const std::vector<double> values{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // values[j * 3 + i]
+  const AngularTable2D t(x, y, values);
+  CHECK(!t.empty());
+  // The table is relative: normalised to a peak of one.
+  CHECK_NEAR(t.intensity(-0.1, -0.2), 1.0 / 6.0, 1e-15);
+  CHECK_NEAR(t.intensity(0.0, -0.2), 2.0 / 6.0, 1e-15);
+  CHECK_NEAR(t.intensity(0.2, 0.1), 1.0, 1e-15);
+  CHECK_NEAR(t.intensity(0.1, -0.2), 2.5 / 6.0, 1e-15);  // linear along x
+  CHECK_NEAR(t.intensity(0.1, -0.05), 4.0 / 6.0, 1e-15); // bilinear at the cell centre
+  CHECK_NEAR(t.intensity(0.3, 0.0), 0.0, 1e-15);         // outside the grid
+  CHECK_NEAR(t.intensity(0.0, 0.2), 0.0, 1e-15);
+
+  // Solid-angle factor: 1 at the axis; (1 + tan^2 a)(1 + tan^2 b) / (1 + tan^2 a + tan^2 b)^1.5.
+  CHECK_NEAR(AngularTable2D::solid_angle_factor(0.0, 0.0), 1.0, 1e-15);
+  CHECK_NEAR(AngularTable2D::solid_angle_factor(pi / 3.0, 0.0), 0.5, 1e-12);
+  CHECK_NEAR(AngularTable2D::solid_angle_factor(0.01, -0.02), 1.0, 1e-3);
+
+  // The Jacobian against the closed form of the solid angle of the square |X|, |Y| <= T in the
+  // tangent plane (X = tan theta_x): 4 atan(T^2 / sqrt(1 + 2 T^2)).
+  const double half = pi / 3.0; // T = tan(60 deg) = sqrt(3)
+  const int steps = 800;
+  double omega = 0.0;
+  for (int i = 0; i < steps; ++i)
+    for (int j = 0; j < steps; ++j) {
+      const double tx = -half + 2.0 * half * (i + 0.5) / steps;
+      const double ty = -half + 2.0 * half * (j + 0.5) / steps;
+      omega += AngularTable2D::solid_angle_factor(tx, ty);
+    }
+  omega *= (2.0 * half / steps) * (2.0 * half / steps);
+  const double T2 = 3.0;
+  CHECK_NEAR(omega, 4.0 * std::atan(T2 / std::sqrt(1.0 + 2.0 * T2)), 1e-5);
+
+  // The envelope bounds the density in every cell (checked on a sub-grid of each cell).
+  const std::vector<double> xr{-1.0, -0.3, 0.2, 0.9, 1.3}, yr{-0.5, 0.1, 0.6, 1.0};
+  std::vector<double> vr;
+  for (std::size_t k = 0; k < xr.size() * yr.size(); ++k)
+    vr.push_back(0.1 + std::fmod(0.37 * static_cast<double>(k) * static_cast<double>(k), 1.0));
+  const AngularTable2D r(xr, yr, vr);
+  for (std::size_t c = 0; c < r.cells_x() * (yr.size() - 1); ++c) {
+    const std::size_t i = c % r.cells_x(), j = c / r.cells_x();
+    for (int a = 0; a <= 16; ++a)
+      for (int b = 0; b <= 16; ++b) {
+        const double tx = xr[i] + (xr[i + 1] - xr[i]) * a / 16.0;
+        const double ty = yr[j] + (yr[j + 1] - yr[j]) * b / 16.0;
+        CHECK(r.density(tx, ty) <= r.cell_maximum(c) * (1.0 + 1e-12));
+      }
+  }
+  CHECK(r.cell_for(0.0) < r.cells_x() * (yr.size() - 1));
+  CHECK(r.cell_for(0.999999) < r.cells_x() * (yr.size() - 1));
+
+  // Validation (std::invalid_argument with the key name in the message).
+  CHECK(throws_with([] { AngularTable2D({0.0}, {0.0, 0.1}, {1.0, 1.0}); }, "at least two"));
+  CHECK(throws_with([&] { AngularTable2D({0.2, 0.1}, y, values); }, "strictly increasing"));
+  CHECK(throws_with([&] { AngularTable2D({0.1, 0.1}, y, values); }, "strictly increasing"));
+  CHECK(throws_with([&] { AngularTable2D(x, {-0.2, 0.1}, {1.0, 2.0}); }, "one row per theta_y"));
+  CHECK(throws_with([&] { AngularTable2D(x, y, {1.0, 2.0, 3.0, 4.0, 5.0}); }, "one row per"));
+  CHECK(
+      throws_with([&] { AngularTable2D(x, y, {1.0, 2.0, -3.0, 4.0, 5.0, 6.0}); }, "non-negative"));
+  CHECK(throws_with([&] { AngularTable2D(x, y, {1.0, 2.0, 3.0, 4.0, 5.0, std::nan("")}); },
+                    "finite"));
+  CHECK(throws_with([&] { AngularTable2D(x, y, std::vector<double>(6, 0.0)); }, "all-zero"));
+  // The scale of the table does not matter: huge and tiny positive values give the same table,
+  // also on a wide grid where the envelope factor is largest and on tiny cells.
+  const std::vector<double> wide{-1.37, 1.37};
+  for (const double scale : {1e308, 1e-300}) {
+    const AngularTable2D scaled(wide, wide, {scale, 0.5 * scale, 0.25 * scale, scale});
+    const AngularTable2D unit(wide, wide, {1.0, 0.5, 0.25, 1.0});
+    CHECK_NEAR(scaled.envelope_total(), unit.envelope_total(), 1e-12 * unit.envelope_total());
+    CHECK_NEAR(scaled.intensity(0.3, -0.2), unit.intensity(0.3, -0.2), 1e-12);
+    for (std::size_t c = 0; c < 1; ++c)
+      CHECK_NEAR(scaled.cell_maximum(c), unit.cell_maximum(c), 1e-12 * unit.cell_maximum(c));
+  }
+  const AngularTable2D tiny_cells({0.0, 1e-15}, {0.0, 1e-15}, std::vector<double>(4, 1e-300));
+  CHECK(tiny_cells.envelope_total() > 0.0);
+  CHECK(throws_with([] { AngularTable2D({-1.5, 0.0}, {0.0, 0.1}, {1.0, 1.0, 1.0, 1.0}); },
+                    "within (-80, 80) deg"));
+  CHECK(throws_with([] { AngularTable2D({0.0, 0.1}, {0.0, 1.5}, {1.0, 1.0, 1.0, 1.0}); },
+                    "within (-80, 80) deg"));
+  CHECK(throws_with([] { AngularTable2D({0.0, std::nan("")}, {0.0, 0.1}, {1.0, 1.0, 1.0, 1.0}); },
+                    "finite"));
+  CHECK(AngularTable2D{}.empty());
+}
+
+// The resolved kernels give exactly the values of the variants they come from.
+void kernels_match_variants() {
+  const std::vector<Angular> angulars{Isotropic{}, FixedAngle{.u0 = 0.2}, FilledCone{.u0 = 0.3},
+                                      Lambertian{},
+                                      TabulatedAngular{.density = rayleigh_angular_table()}};
+  for (const auto &angular : angulars) {
+    const AngularKernel kernel(angular);
+    for (const double u : {0.0, 0.1, 0.25, 0.7, 1.0, 1.9})
+      CHECK_NEAR(kernel.intensity(u), angle_intensity(angular, u), 0.0);
+    for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0})
+      CHECK_NEAR(kernel.quantile(p), angle_quantile(angular, p), 0.0);
+  }
+  const LinearDensity table({300.0, 400.0, 500.0}, {1.0, 3.0, 1.0});
+  const std::vector<Spectrum> spectra{Fixed{450.0}, UniformRange{.low = 300.0, .high = 600.0},
+                                      InverseSquare{.low = 300.0, .high = 600.0},
+                                      Tabulated{.density = table}};
+  const std::vector<Pulse> pulses{Fixed{1.0},
+                                  UniformRange{.low = -1.0, .high = 2.0},
+                                  GaussianShape{.mean_value = 1.0, .sigma = 0.5},
+                                  GaussianShape{.mean_value = 1.0, .sigma = 0.0},
+                                  Exponential{.mean_value = 0.0, .tau = 2.0},
+                                  ComplexPulse{.flat_width = 1.0, .gauss_rms = 0.3, .decay = 0.5},
+                                  Tabulated{.density = table}};
+  const Uniforms u{0.13, 0.52, 0.77, 0.31};
+  for (const auto &spectrum : spectra) {
+    const ShapeKernel kernel(spectrum);
+    CHECK_NEAR(kernel.sample(u), sample(spectrum, u), 0.0);
+    CHECK(kernel.ignores_draw() == ignores_draw(spectrum));
+  }
+  for (const auto &pulse : pulses) {
+    const ShapeKernel kernel(pulse);
+    CHECK_NEAR(kernel.sample(u), sample(pulse, u), 0.0);
+    CHECK(kernel.ignores_draw() == ignores_draw(pulse));
+  }
+  // A default kernel is isotropic and fixed at zero.
+  CHECK_NEAR(AngularKernel{}.quantile(0.25), 0.5, 0.0);
+  CHECK_NEAR(ShapeKernel{}.sample(u), 0.0, 0.0);
+}
+
 int main() {
   return run_checks([] {
     quantile_reference();
     tabulated_density();
     one_dimensional_shapes();
     angular_profiles();
+    angular_table_2d();
+    kernels_match_variants();
   });
 }

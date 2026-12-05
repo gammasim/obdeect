@@ -62,6 +62,18 @@ photons = model.emitter_photons(
 arrivals = model.trace(photons, seed=3, direct=True)
 ```
 
+`intensity` is a pair `(angles_deg, values)` for an axisymmetric profile, or a triple
+`(theta_x_deg, theta_y_deg, value)` for a two-dimensional table. In the table, the emission
+direction is `normalise(axis + tan(theta_x) e_x + tan(theta_y) e_y)` in the beam frame of `axis`:
+`e_x = normalise(h x axis)` with `h = y` (`h = x` when `|axis_y| >= 0.9`) and `e_y = axis x e_x`;
+for the z axis, `e_x = x` and `e_y = y`. The offsets are strictly increasing within (-80, 80) deg,
+`value[j, i]` is the non-negative intensity per solid angle at `(theta_x_deg[i], theta_y_deg[j])`,
+bilinear between the nodes and zero outside the grid. The mean number of emitted photons uses the
+solid-angle integral of the table, evaluated with a Gauss-Legendre rule on subcells of at most one
+degree (relative accuracy 1e-9 for a constant table up to 79 deg). The intensity is relative: it is
+scaled to a peak of one, so every positive scale gives the same photons. Directions at 90 deg or
+more from the axis have zero intensity.
+
 The candidate count is Poisson distributed and weights lie in [0, 1]. Keeping each
 candidate with the probability of its weight gives the photons crossing the target disk;
 the sum of weights estimates their mean number.
