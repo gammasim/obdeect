@@ -194,7 +194,7 @@ class OpticalModel:
         beyond the last angle). A two-dimensional intensity is the tuple
         (`theta_x_deg`, `theta_y_deg`, `value`): offsets of the direction from
         `axis` in its beam frame (`d = normalise(axis + tan(theta_x) e_x + tan(theta_y) e_y)`,
-        e_x = normalise(h x axis) with h = y, or x for |axis_y| >= 0.9, and
+        e_x = normalise(h x axis) with h = y, or x when abs(axis[1]) >= 0.9, and
         e_y = axis x e_x), strictly increasing within (-80, 80) deg, and
         `value[j, i]` at (`theta_x_deg[i]`, `theta_y_deg[j]`), bilinear and zero outside
         the grid. Emission times from the relative density

@@ -314,13 +314,13 @@ private:
 struct Emitter {
   Vec3 position;
   Vec3 axis{0.0, 0.0, 1.0};
-  LinearDensity intensity; // Over u = 1 - cos(theta) in [0, 2].
-  LinearDensity pulse;     // Over emission time [ns]; empty: all at 0.
+  LinearDensity intensity{}; // Over u = 1 - cos(theta) in [0, 2].
+  LinearDensity pulse;       // Over emission time [ns]; empty: all at 0.
   Vec3 disk_centre;
   Vec3 disk_normal{0.0, 0.0, 1.0};
   double disk_radius_m{};
   double wavelength_nm{400.0};
-  std::optional<AngularGrid> grid;
+  std::optional<AngularGrid> grid{};
 
   [[nodiscard]] double disk_distance_m() const {
     return std::abs(dot(disk_centre - position, disk_normal));
