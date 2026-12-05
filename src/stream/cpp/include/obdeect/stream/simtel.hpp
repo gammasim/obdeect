@@ -966,7 +966,8 @@ private:
 
   // Sphere radius [m] of a telescope (1-based id) from the run metadata (telescope_r_m).
   double telescope_radius(std::uint32_t telescope_id) const {
-    const std::vector<double> &radii = array_field(run_metadata_, "telescope_r_m");
+    const std::string key = "telescope_r_m";  // named: avoids GCC -Wdangling-reference
+    const std::vector<double> &radii = array_field(run_metadata_, key);
     if (telescope_id == 0 || telescope_id > radii.size()) {
       throw std::runtime_error("telescope " + std::to_string(telescope_id) +
                                " is not in the run metadata (telescope_r_m)");
