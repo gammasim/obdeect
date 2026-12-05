@@ -4,6 +4,33 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.13.0] - 2026-12-05
+
+### Added
+
+- Add a self-contained `shower` example (`src/shower/examples/gamma-1tev/`) with typical
+  parameters (1 TeV gamma, 20° zenith, compact four-telescope array, standard atmosphere) that
+  runs with a single `obdeect shower run` command and is shipped with the installed package. (#102)
+- The convex hull of `convex_polyhedron` structure elements uses the exhaustive search for up to 16
+  corners and an incremental algorithm above that, instead of always testing every vertex triple
+  (issue #84). The face planes, their order and the model hash are unchanged. (#103)
+- Two-dimensional tabulated angular profile for point sources: the run-file angular kind `table_2d`
+  (`theta_x_deg`, `theta_y_deg`, `value`) gives the intensity per solid angle over the offsets of the
+  emitted direction from the source axis in x and y. Sampling uses the counter-based random numbers of
+  the direction stream and is deterministic. Points only, with no target. The ray-tracing point
+  emitter (`emitter_photons`, `trace_emitter`, `trace_emitter_blocks`) takes the same table as
+  `intensity=(theta_x_deg, theta_y_deg, value)`. (#105)
+
+### API Changes
+
+- Compiling an optical model moved out of the core class: `OpticalModel.from_records` and
+  `OpticalModel.from_simulation_models` are replaced by `optical_model_from_records` and
+  `optical_model_from_simulation_models` (importable from `obdeect.ray_tracing`), so that the core
+  model no longer depends on the importers. The cubic-spline helper moved to
+  `obdeect.ray_tracing.numerics`; the shim modules `obdeect.ray_tracing.simtel_tables` and
+  `obdeect.ray_tracing.formats` were removed (use `obdeect.ray_tracing.importers.sim_telarray`). (#104)
+
+
 ## [v0.12.0] - 2026-12-04
 
 ### Added
