@@ -328,6 +328,10 @@ void angular_table_2d() {
   CHECK(throws_with([&] { AngularTable2D(x, y, {1.0, 2.0, 3.0, 4.0, 5.0, std::nan("")}); },
                     "finite"));
   CHECK(throws_with([&] { AngularTable2D(x, y, std::vector<double>(6, 0.0)); }, "all-zero"));
+  // Finite values whose sampling envelope overflows are rejected explicitly.
+  CHECK(throws_with(
+      [] { AngularTable2D({-1.37, 1.37}, {-1.37, 1.37}, std::vector<double>(4, 1e308)); },
+      "too large"));
   CHECK(throws_with([] { AngularTable2D({-1.5, 0.0}, {0.0, 0.1}, {1.0, 1.0, 1.0, 1.0}); },
                     "within (-80, 80) deg"));
   CHECK(throws_with([] { AngularTable2D({0.0, 0.1}, {0.0, 1.5}, {1.0, 1.0, 1.0, 1.0}); },

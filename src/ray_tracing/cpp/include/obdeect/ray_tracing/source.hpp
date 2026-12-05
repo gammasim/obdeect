@@ -200,11 +200,12 @@ public:
     if (!(maximum_ > 0.0))
       throw std::invalid_argument("a 2D intensity must be positive at some node");
     integral_ = solid_angle_integral();
+    if (!std::isfinite(integral_) || !(integral_ > 0.0))
+      throw std::invalid_argument("2D intensity values are too large to normalise: rescale them");
   }
 
   [[nodiscard]] double maximum() const { return maximum_; }
-  // Integral of the intensity over the sphere (solid angle), by the midpoint rule on 16 x 16
-  // subcells per grid cell.
+  // Integral of the intensity over the sphere (solid angle), see solid_angle_integral.
   [[nodiscard]] double integral() const { return integral_; }
 
   [[nodiscard]] double at(double theta_x, double theta_y) const {
@@ -248,26 +249,49 @@ private:
         std::clamp<std::ptrdiff_t>(upper - 1, 0, static_cast<std::ptrdiff_t>(nodes.size()) - 2));
   }
 
+  // Integral of the intensity over the solid angle: sum over grid cells of the density
+  // I(theta_x, theta_y) K(theta_x, theta_y), K = (1 + X^2)(1 + Y^2) / (1 + X^2 + Y^2)^(3/2),
+  // X = tan(theta_x), Y = tan(theta_y). Each cell is split into subcells of at most one degree and
+  // each subcell uses a four-point Gauss-Legendre rule in both axes. The error comes from K
+  // alone (the intensity is bilinear in each subcell).
   [[nodiscard]] double solid_angle_integral() const {
-    constexpr int sub = 16;
+    constexpr double max_subcell = obdeect::stream::pi / 180.0;
     double total = 0.0;
     for (std::size_t j = 0; j + 1 < y_.size(); ++j) {
-      const double dy = (y_[j + 1] - y_[j]) / sub;
+      const auto ny = static_cast<int>(std::ceil((y_[j + 1] - y_[j]) / max_subcell));
+      const double dy = (y_[j + 1] - y_[j]) / ny;
       for (std::size_t i = 0; i + 1 < x_.size(); ++i) {
-        const double dx = (x_[i + 1] - x_[i]) / sub;
-        for (int b = 0; b < sub; ++b) {
-          const double ty = y_[j] + (b + 0.5) * dy;
-          for (int a = 0; a < sub; ++a) {
-            const double tx = x_[i] + (a + 0.5) * dx;
-            const double X = std::tan(tx), Y = std::tan(ty);
-            const double factor =
-                (1.0 + X * X) * (1.0 + Y * Y) / std::pow(1.0 + X * X + Y * Y, 1.5);
-            total += at(tx, ty) * factor * dx * dy;
+        const auto nx = static_cast<int>(std::ceil((x_[i + 1] - x_[i]) / max_subcell));
+        const double dx = (x_[i + 1] - x_[i]) / nx;
+        for (int b = 0; b < ny; ++b) {
+          for (int a = 0; a < nx; ++a) {
+            total += subcell_integral(x_[i] + a * dx, dx, y_[j] + b * dy, dy);
           }
         }
       }
     }
     return total;
+  }
+
+  // Four-point Gauss-Legendre rule in both axes on the subcell [x0, x0 + dx] x [y0, y0 + dy].
+  [[nodiscard]] double subcell_integral(double x0, double dx, double y0, double dy) const {
+    constexpr double node[4] = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563,
+                                0.8611363115940526};
+    constexpr double weight[4] = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461,
+                                  0.3478548451374538};
+    double sum = 0.0;
+    for (int p = 0; p < 4; ++p) {
+      const double ty = y0 + 0.5 * dy * (1.0 + node[p]);
+      const double tan_y = std::tan(ty);
+      for (int q = 0; q < 4; ++q) {
+        const double tx = x0 + 0.5 * dx * (1.0 + node[q]);
+        const double tan_x = std::tan(tx);
+        const double factor = (1.0 + tan_x * tan_x) * (1.0 + tan_y * tan_y) /
+                              std::pow(1.0 + tan_x * tan_x + tan_y * tan_y, 1.5);
+        sum += weight[p] * weight[q] * at(tx, ty) * factor;
+      }
+    }
+    return 0.25 * sum * dx * dy;
   }
 
   std::vector<double> x_, y_, values_;

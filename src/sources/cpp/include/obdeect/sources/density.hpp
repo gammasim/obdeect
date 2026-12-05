@@ -385,6 +385,9 @@ public:
       if (!std::isfinite(v) || v < 0.0)
         throw std::invalid_argument("table_2d: value must be finite and non-negative");
     build_envelope();
+    if (!std::isfinite(envelope_cdf_.back()))
+      throw std::invalid_argument(
+          "table_2d: value is too large to sample (the sampling envelope overflows): rescale it");
     if (!(envelope_cdf_.back() > 0.0))
       throw std::invalid_argument("table_2d: value must be positive at some node (all-zero table)");
   }

@@ -1368,7 +1368,7 @@ void emitters_2d() {
   const AngularGrid flat({-reach, 0.0, reach}, {-reach, 0.0, reach}, std::vector<double>(9, 2.0));
   CHECK_NEAR(flat.integral(),
              2.0 * 4.0 * std::atan(tangent * tangent / std::sqrt(1.0 + 2.0 * tangent * tangent)),
-             3e-4);
+             1e-9);
   CHECK_NEAR(flat.maximum(), 2.0, 0.0);
   Emitter lamp{.position = {0.0, 0.0, 10.0},
                .axis = {0.0, 0.0, -1.0},
@@ -1406,6 +1406,16 @@ void emitters_2d() {
   const auto tilted_basis = beam_basis(axis);
   CHECK_NEAR(norm(cross(tilted_basis.e_x, tilted_basis.e_y) - axis), 0.0, 1e-12);
   CHECK_NEAR(dot(tilted_basis.e_x, axis), 0.0, 1e-12);
+  // A wide coarse cell: the integral of a constant table over (-79, 79) deg is the solid angle of
+  // the tangent-plane square, accurate to 1e-9 relative.
+  const double wide = 79.0 * deg, tan_wide = std::tan(wide);
+  const AngularGrid coarse({-wide, wide}, {-wide, wide}, {1.0, 1.0, 1.0, 1.0});
+  CHECK_NEAR(coarse.integral() / (4.0 * std::atan(tan_wide * tan_wide /
+                                                  std::sqrt(1.0 + 2.0 * tan_wide * tan_wide))),
+             1.0, 1e-9);
+  // Values too large to normalise are rejected, not silently given a zero photon yield.
+  CHECK(throws_invalid(
+      [&] { AngularGrid({-wide, wide}, {-wide, wide}, {1e308, 1e308, 1e308, 1e308}); }));
   CHECK(throws_invalid([&] { AngularGrid({0.0}, {-reach, reach}, {1.0, 1.0}); }));
   CHECK(throws_invalid([&] { AngularGrid({0.0, 0.0}, {-reach, reach}, {1.0, 1.0, 1.0, 1.0}); }));
   CHECK(
