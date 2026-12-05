@@ -70,8 +70,9 @@ for the z axis, `e_x = x` and `e_y = y`. The offsets are strictly increasing wit
 `value[j, i]` is the non-negative intensity per solid angle at `(theta_x_deg[i], theta_y_deg[j])`,
 bilinear between the nodes and zero outside the grid. The mean number of emitted photons uses the
 solid-angle integral of the table, evaluated with a Gauss-Legendre rule on subcells of at most one
-degree (relative accuracy 1e-9 for a constant table up to 79 deg). Values too large to normalise are
-rejected. Directions at 90 deg or more from the axis have zero intensity.
+degree (relative accuracy 1e-9 for a constant table up to 79 deg). The intensity is relative: it is
+scaled to a peak of one, so every positive scale gives the same photons. Directions at 90 deg or
+more from the axis have zero intensity.
 
 The candidate count is Poisson distributed and weights lie in [0, 1]. Keeping each
 candidate with the probability of its weight gives the photons crossing the target disk;

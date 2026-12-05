@@ -196,15 +196,20 @@ public:
     for (const double v : values_)
       if (!std::isfinite(v) || v < 0.0)
         throw std::invalid_argument("2D intensity values must be finite and >= 0");
-    maximum_ = *std::max_element(values_.begin(), values_.end());
-    if (!(maximum_ > 0.0))
+    const double peak = *std::max_element(values_.begin(), values_.end());
+    if (!(peak > 0.0))
       throw std::invalid_argument("a 2D intensity must be positive at some node");
+    // The intensity is relative: scale it to a peak of one, so that no scale can overflow or
+    // underflow the integral.
+    for (double &v : values_)
+      v /= peak;
     integral_ = solid_angle_integral();
     if (!std::isfinite(integral_) || !(integral_ > 0.0))
-      throw std::invalid_argument("2D intensity values are too large to normalise: rescale them");
+      throw std::invalid_argument("the 2D intensity grid is too small to integrate");
   }
 
-  [[nodiscard]] double maximum() const { return maximum_; }
+  // Peak of the relative intensity (one).
+  [[nodiscard]] double maximum() const { return 1.0; }
   // Integral of the intensity over the sphere (solid angle), see solid_angle_integral.
   [[nodiscard]] double integral() const { return integral_; }
 
@@ -295,7 +300,7 @@ private:
   }
 
   std::vector<double> x_, y_, values_;
-  double maximum_{}, integral_{};
+  double integral_{};
 };
 
 // A point emitter such as a calibration light source. Its intensity per solid

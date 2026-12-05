@@ -80,6 +80,11 @@ wavelength (spectrum stream) first, then the geometry. Draws a profile ignores a
 result is the same. `emit(source, seed, event, telescope, first, candidates, chunk)` samples
 candidates `first .. first + candidates - 1` and returns the rows written (line misses dropped).
 
+`prepare(source)` resolves the constants of an emission once: the axis basis, the disc region and
+the pulse, spectrum and angular profiles as kernels (`ShapeKernel`, `AngularKernel`). A kernel
+holds the kind and constants of a profile, so the per-photon samplers switch on a tag and never
+visit a `std::variant`. The result is the same as sampling the variants directly.
+
 Point, no target: direction = profile quantile of `u[0]` about the axis; azimuth `2 pi u[1]`.
 Weight 1.
 

@@ -144,18 +144,12 @@ void line_fixed_angle_no_target() {
   CHECK(std::abs(var - law.variance()) <= 4.0 * law.variance() * std::sqrt(2.0 / n));
 }
 
-// Not inlined: with the cone type visible to the optimiser, GCC 15 reports the unused tabulated
-// alternative of the angular variant as maybe-uninitialized when the profile is sampled.
-[[gnu::noinline]] Point cone_point(double half_angle) {
-  return Point{{0.0, 0.0, 100.0},
-               normalised({0.01, 0.0, -1.0}),
-               FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
-}
-
 void point_disc_preparation_preserves_seeded_photons() {
   const DiscTarget disc{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
   for (const double half_angle : {0.01, 0.08}) {
-    const Point point = cone_point(half_angle);
+    const Point point{{0.0, 0.0, 100.0},
+                      normalised({0.01, 0.0, -1.0}),
+                      FilledCone{.u0 = 1.0 - std::cos(half_angle)}};
     const Source s{.geometry = point, .photons = 256.0, .target = disc};
     const Prepared prepared = prepare(s);
     const auto region = disc_region(point, disc);
@@ -169,8 +163,9 @@ void point_disc_preparation_preserves_seeded_photons() {
     for (std::uint64_t i = 0; i < 256; ++i) {
       Photon reference{};
       const Uniforms ud = philox_draw(17, 3, 5, i, Stream::direction);
-      detail::sample_point_disc(point, disc, region, cone_basis, intensity_maximum(point.angular),
-                                ud, 17, 3, 5, i, reference);
+      detail::sample_point_disc(point, prepared.angular, disc, region, cone_basis,
+                                std::get<FilledCone>(point.angular).maximum(), ud, 17, 3, 5, i,
+                                reference);
       const auto row = static_cast<std::size_t>(i);
       CHECK(chunk[Column::cx][row] == static_cast<float>(reference.direction.x));
       CHECK(chunk[Column::cy][row] == static_cast<float>(reference.direction.y));

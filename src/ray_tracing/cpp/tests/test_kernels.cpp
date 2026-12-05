@@ -1367,9 +1367,8 @@ void emitters_2d() {
   const double reach = 30.0 * deg, tangent = std::tan(reach);
   const AngularGrid flat({-reach, 0.0, reach}, {-reach, 0.0, reach}, std::vector<double>(9, 2.0));
   CHECK_NEAR(flat.integral(),
-             2.0 * 4.0 * std::atan(tangent * tangent / std::sqrt(1.0 + 2.0 * tangent * tangent)),
-             1e-9);
-  CHECK_NEAR(flat.maximum(), 2.0, 0.0);
+             4.0 * std::atan(tangent * tangent / std::sqrt(1.0 + 2.0 * tangent * tangent)), 1e-9);
+  CHECK_NEAR(flat.maximum(), 1.0, 0.0); // The intensity is relative: its peak is one.
   Emitter lamp{.position = {0.0, 0.0, 10.0},
                .axis = {0.0, 0.0, -1.0},
                .pulse = LinearDensity({-1.0, 1.0}, {1.0, 1.0}),
@@ -1389,7 +1388,7 @@ void emitters_2d() {
     weights += p.weight;
   }
   const double solid_angle = 2.0 * 3.141592653589793 * (1.0 - 10.0 / std::sqrt(104.0));
-  CHECK_NEAR(weights / n * lamp.candidates_per_photon(), solid_angle / flat.integral() * 2.0, 3e-4);
+  CHECK_NEAR(weights / n * lamp.candidates_per_photon(), solid_angle / flat.integral(), 3e-4);
   // The beam frame follows the axis: the offsets of the direction (tilted by +10 deg in x about
   // the z axis) are (10 deg, 0) for the axis z, and the intensity is looked up there.
   const Vec3 z{0.0, 0.0, 1.0};
@@ -1413,9 +1412,13 @@ void emitters_2d() {
   CHECK_NEAR(coarse.integral() / (4.0 * std::atan(tan_wide * tan_wide /
                                                   std::sqrt(1.0 + 2.0 * tan_wide * tan_wide))),
              1.0, 1e-9);
-  // Values too large to normalise are rejected, not silently given a zero photon yield.
-  CHECK(throws_invalid(
-      [&] { AngularGrid({-wide, wide}, {-wide, wide}, {1e308, 1e308, 1e308, 1e308}); }));
+  // The scale of the intensity does not matter: huge and tiny positive values integrate like unity.
+  for (const double scale : {1e308, 1e-300}) {
+    const AngularGrid scaled({-wide, wide}, {-wide, wide}, {scale, scale, scale, scale});
+    CHECK_NEAR(scaled.integral(), coarse.integral(), 1e-12 * coarse.integral());
+    CHECK_NEAR(scaled.maximum(), 1.0, 0.0);
+    CHECK_NEAR(scaled.at(0.1, 0.2), 1.0, 1e-15);
+  }
   CHECK(throws_invalid([&] { AngularGrid({0.0}, {-reach, reach}, {1.0, 1.0}); }));
   CHECK(throws_invalid([&] { AngularGrid({0.0, 0.0}, {-reach, reach}, {1.0, 1.0, 1.0, 1.0}); }));
   CHECK(

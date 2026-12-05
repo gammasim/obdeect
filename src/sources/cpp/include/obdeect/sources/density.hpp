@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -293,6 +294,167 @@ struct TabulatedAngular {
 
 using Angular = std::variant<Isotropic, FixedAngle, FilledCone, Lambertian, TabulatedAngular>;
 
+// Resolved profiles for the per-photon samplers. The variants above describe a source; prepare()
+// turns each one into a kernel once per emission, so the per-photon code switches on a tag and
+// never visits a variant.
+
+// An angular profile resolved to its kind and constants.
+class AngularKernel {
+public:
+  AngularKernel() = default; // Isotropic.
+
+  explicit AngularKernel(const Angular &angular) {
+    if (const auto *a = std::get_if<FixedAngle>(&angular)) {
+      kind_ = Kind::fixed;
+      u0_ = a->u0;
+    } else if (const auto *c = std::get_if<FilledCone>(&angular)) {
+      kind_ = Kind::cone;
+      u0_ = c->u0;
+    } else if (std::holds_alternative<Lambertian>(angular)) {
+      kind_ = Kind::lambertian;
+    } else if (const auto *t = std::get_if<TabulatedAngular>(&angular)) {
+      kind_ = Kind::tabulated;
+      table_ = t->density;
+    }
+  }
+
+  // Intensity per solid angle at u = 1 - cos(theta), relative.
+  [[nodiscard]] double intensity(double u) const {
+    switch (kind_) {
+    case Kind::fixed:
+      return FixedAngle{u0_}.intensity(u);
+    case Kind::cone:
+      return FilledCone{u0_}.intensity(u);
+    case Kind::lambertian:
+      return Lambertian{}.intensity(u);
+    case Kind::tabulated:
+      return table_.at(u);
+    case Kind::isotropic:
+      break;
+    }
+    return Isotropic{}.intensity(u);
+  }
+
+  // The u below which a fraction p of the emitted light lies.
+  [[nodiscard]] double quantile(double p) const {
+    switch (kind_) {
+    case Kind::fixed:
+      return FixedAngle{u0_}.quantile(p);
+    case Kind::cone:
+      return FilledCone{u0_}.quantile(p);
+    case Kind::lambertian:
+      return Lambertian{}.quantile(p);
+    case Kind::tabulated:
+      return table_.sample(p);
+    case Kind::isotropic:
+      break;
+    }
+    return Isotropic{}.quantile(p);
+  }
+
+private:
+  enum class Kind : std::uint8_t { isotropic, fixed, cone, lambertian, tabulated };
+  Kind kind_{Kind::isotropic};
+  double u0_{};
+  LinearDensity table_;
+};
+
+// A one-dimensional shape of a spectrum or a pulse resolved to its kind and constants.
+class ShapeKernel {
+public:
+  ShapeKernel() = default; // Fixed at 0.
+
+  explicit ShapeKernel(const Spectrum &spectrum) {
+    if (const auto *f = std::get_if<Fixed>(&spectrum)) {
+      set(f);
+    } else if (const auto *r = std::get_if<UniformRange>(&spectrum)) {
+      set(r);
+    } else if (const auto *i = std::get_if<InverseSquare>(&spectrum)) {
+      kind_ = Kind::inverse_square;
+      inverse_square_ = *i;
+    } else if (const auto *t = std::get_if<Tabulated>(&spectrum)) {
+      set(t);
+    }
+  }
+
+  explicit ShapeKernel(const Pulse &pulse) {
+    if (const auto *f = std::get_if<Fixed>(&pulse)) {
+      set(f);
+    } else if (const auto *r = std::get_if<UniformRange>(&pulse)) {
+      set(r);
+    } else if (const auto *g = std::get_if<GaussianShape>(&pulse)) {
+      kind_ = Kind::gaussian;
+      gaussian_ = *g;
+    } else if (const auto *e = std::get_if<Exponential>(&pulse)) {
+      kind_ = Kind::exponential;
+      exponential_ = *e;
+    } else if (const auto *c = std::get_if<ComplexPulse>(&pulse)) {
+      kind_ = Kind::complex;
+      complex_ = *c;
+    } else if (const auto *t = std::get_if<Tabulated>(&pulse)) {
+      set(t);
+    }
+  }
+
+  [[nodiscard]] double sample(const Uniforms &u) const {
+    switch (kind_) {
+    case Kind::uniform:
+      return uniform_.sample(u);
+    case Kind::gaussian:
+      return gaussian_.sample(u);
+    case Kind::exponential:
+      return exponential_.sample(u);
+    case Kind::complex:
+      return complex_.sample(u);
+    case Kind::inverse_square:
+      return inverse_square_.sample(u);
+    case Kind::tabulated:
+      return table_.sample(u[0]);
+    case Kind::fixed:
+      break;
+    }
+    return fixed_.value;
+  }
+
+  // True when sample(u) does not depend on u, so its draw may be skipped (draws are stateless).
+  [[nodiscard]] bool ignores_draw() const {
+    return kind_ == Kind::fixed || (kind_ == Kind::gaussian && gaussian_.sigma == 0.0);
+  }
+
+private:
+  enum class Kind : std::uint8_t {
+    fixed,
+    uniform,
+    gaussian,
+    exponential,
+    complex,
+    inverse_square,
+    tabulated
+  };
+
+  void set(const Fixed *f) {
+    kind_ = Kind::fixed;
+    fixed_ = *f;
+  }
+  void set(const UniformRange *r) {
+    kind_ = Kind::uniform;
+    uniform_ = *r;
+  }
+  void set(const Tabulated *t) {
+    kind_ = Kind::tabulated;
+    table_ = t->density;
+  }
+
+  Kind kind_{Kind::fixed};
+  Fixed fixed_;
+  UniformRange uniform_;
+  GaussianShape gaussian_;
+  Exponential exponential_;
+  ComplexPulse complex_;
+  InverseSquare inverse_square_;
+  LinearDensity table_;
+};
+
 inline double intensity_maximum(const Angular &a) {
   return std::visit([](const auto &x) { return x.maximum(); }, a);
 }
@@ -381,15 +543,21 @@ public:
     if (values_.size() != x_.size() * y_.size())
       throw std::invalid_argument("table_2d: value needs one row per theta_y_deg node, each with "
                                   "one entry per theta_x_deg node");
-    for (const double v : values_)
+    double peak = 0.0;
+    for (const double v : values_) {
       if (!std::isfinite(v) || v < 0.0)
         throw std::invalid_argument("table_2d: value must be finite and non-negative");
-    build_envelope();
-    if (!std::isfinite(envelope_cdf_.back()))
-      throw std::invalid_argument(
-          "table_2d: value is too large to sample (the sampling envelope overflows): rescale it");
-    if (!(envelope_cdf_.back() > 0.0))
+      peak = std::max(peak, v);
+    }
+    if (!(peak > 0.0))
       throw std::invalid_argument("table_2d: value must be positive at some node (all-zero table)");
+    // The table is relative: scale it to a peak of one, so that no scale can overflow or underflow
+    // the envelope and every positive scale gives the same samples.
+    for (double &v : values_)
+      v /= peak;
+    build_envelope();
+    if (!(envelope_cdf_.back() > 0.0) || !std::isfinite(envelope_cdf_.back()))
+      throw std::invalid_argument("table_2d: the grid cells are too small to sample");
   }
 
   [[nodiscard]] bool empty() const { return x_.empty(); }
@@ -409,7 +577,8 @@ public:
     return std::min(static_cast<std::size_t>(it - envelope_cdf_.begin()), envelope_cdf_.size() - 1);
   }
 
-  // Intensity per solid angle, bilinear in (theta_x, theta_y) [rad]; zero outside the grid.
+  // Relative intensity per solid angle (peak one), bilinear in (theta_x, theta_y) [rad]; zero
+  // outside the grid.
   [[nodiscard]] double intensity(double theta_x, double theta_y) const {
     if (theta_x < x_.front() || theta_x > x_.back() || theta_y < y_.front() || theta_y > y_.back())
       return 0.0;

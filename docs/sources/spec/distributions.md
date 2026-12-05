@@ -105,7 +105,7 @@ Grid rules (`std::invalid_argument`, messages name the key):
   at every node. The grid is for angles well below 90 deg; a larger grid is rejected.
 - `value`: one row per `theta_y` node, each with one entry per `theta_x` node; finite and `>= 0`.
 - The table must be positive somewhere (not all zero).
-- Values must be small enough that the sampling envelope stays finite (values near the largest double
-  are rejected for wide grids); rescale such a table.
+- The table is relative: it is scaled to a peak of one, so every positive scale gives the same
+  samples (no overflow or underflow of the sampling envelope).
 
 Run-file keys: [run file, angular kinds](run-file.md#angular-kinds) (`table_2d`).
