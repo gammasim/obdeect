@@ -1,13 +1,26 @@
-"""Resolve the uniform ambient refractive index from an explicit site profile."""
+"""Ambient group index at the observation level, from an explicit site profile."""
 
 import bisect
 import math
 
-from obdeect.ray_tracing.importers.sim_telarray import interval_coefficients
+from obdeect.ray_tracing.numerics import interval_coefficients
+
+# Nodes of the uniform height grid on which the profile spline is evaluated (39,999 intervals).
+AMBIENT_GRID_POINTS = 40_000
 
 
 def ambient_group_index(contents: str, observation_level_m: float) -> float:
-    """Use the reference natural spline and 40,000-point logarithmic lookup grid."""
+    """Return the air index 1 + (n - 1) at the observation level, from a profile of n - 1.
+
+    The `refractive_index` column holds n - 1 (refractivity) at the profile's reference
+    wavelength, so the returned value is the phase index n at that wavelength. It is used as the
+    group index of the air: the dispersion term n_g - n is neglected (k_group = 1).
+
+    Model: natural cubic spline of ln(n - 1) against height through the profile levels, sampled
+    on a uniform height grid of `AMBIENT_GRID_POINTS` nodes and interpolated linearly in
+    ln(n - 1) between nodes. Below the first level the first value is used; at or above the
+    last level the index is 1.
+    """
     lines = [
         line.split()
         for line in contents.splitlines()
@@ -40,7 +53,7 @@ def ambient_group_index(contents: str, observation_level_m: float) -> float:
             coefficient * fraction**power for power, coefficient in enumerate(coefficients[lower])
         )
 
-    step = (heights[-1] - heights[0]) / 39999
+    step = (heights[-1] - heights[0]) / (AMBIENT_GRID_POINTS - 1)
     coordinate = (observation_level_m - heights[0]) / step
     lower = int(coordinate)
     fraction = coordinate - lower

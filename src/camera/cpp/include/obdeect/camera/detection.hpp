@@ -22,6 +22,7 @@
 #include "obdeect/camera/geometry.hpp"
 #include "obdeect/camera/model.hpp"
 #include "obdeect/camera/random.hpp"
+#include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
 
@@ -36,8 +37,8 @@
 
 namespace obdeect::camera {
 
-// Speed of light in vacuum (m/ns).
-inline constexpr double speed_of_light = 0.299792458;
+// Speed of light in vacuum (m/ns), the stream component's constant.
+inline constexpr double speed_of_light = obdeect::stream::speed_of_light_m_per_ns;
 
 // Largest mean photoelectron count of one photon row that the kernel samples.
 inline constexpr double max_photoelectron_mean = 1e6;
@@ -74,9 +75,9 @@ struct DetectionCounts {
   double weight_masked{}; // in a disabled pixel
   double weight_back{};   // incidence cosine <= 0
   std::uint64_t photoelectrons{};
-  // sum of w * qe_weight(wavelength) over all photons: the photons after the angle-independent
-  // quantum efficiency (the sim_telarray photons_atm_qe of an MC shower, before the pixel-level
-  // and angle-dependent detection factors)
+  // sum of w * qe_weight(wavelength) over all photons: the angle-independent efficiency-weighted
+  // photon sum, before the pixel-level and angle-dependent detection factors. Written as
+  // photons_atm_qe in EventIO (interop name); the npz key is weight_qe.
   double weight_qe{};
 
   void add(const DetectionCounts &other) {
@@ -120,10 +121,10 @@ struct DetectionCounts {
   return m.detection.filter.u.empty() ? Curve{} : filter_cover(m.detection.filter);
 }
 
-// sim_telarray photons_atm_qe weight of one photon of wavelength (nm): QE(lambda) x
-// envelope(lambda) x collection_efficiency x camera_transmission. These are the angle-independent
-// factors that sim_telarray folds into the quantum-efficiency table of the telescope; the
-// light-guide and the angle-dependent filter factor are not included. An empty envelope is
+// Photon-sum weight of one photon of wavelength (nm): QE(lambda) x envelope(lambda) x
+// collection_efficiency x camera_transmission, the angle-independent efficiency of the photon
+// (the photons_atm_qe field of the sim_telarray EventIO output; weight_qe is the npz key).
+// The light-guide and the angle-dependent filter factor are not included. An empty envelope is
 // factor 1. The envelope is evaluated at the wavelength clamped to its range, as
 // detection_probability clamps the filter.
 [[nodiscard]] inline double qe_weight(const CameraModel &m, const Curve &envelope,
@@ -201,8 +202,14 @@ struct DetectionCounts {
 
 namespace detail {
 
-// Largest integer weight that is sampled as a bunch of Bernoulli trials.
+// Largest integer weight (photons) that is sampled as a bunch of Bernoulli trials. Dimensionless
+// count; above it the Poisson sampler is used.
 inline constexpr double max_bunch_weight = 2048.0;
+
+// Half-width of the Poisson inversion window: sqrt(mu) multiples (standard deviations) plus a
+// constant (both dimensionless). 12 sigma leaves a tail mass below 1e-30.
+inline constexpr double poisson_window_sigmas = 12.0;
+inline constexpr double poisson_window_offset = 10.0;
 
 // Direction cosine of the photon along the camera axis (the cz column; detect() requires it).
 inline double photon_cz(const obdeect::stream::PhotonChunk &chunk, std::size_t i) {
@@ -216,7 +223,7 @@ inline std::uint64_t poisson_inversion(double mu, double u) {
   if (!(mu > 0.0)) {
     return 0;
   }
-  const double half = 12.0 * std::sqrt(mu) + 10.0;
+  const double half = poisson_window_sigmas * std::sqrt(mu) + poisson_window_offset;
   const auto lo = static_cast<std::uint64_t>(std::max(0.0, std::floor(mu - half)));
   const auto hi = static_cast<std::uint64_t>(std::floor(mu + half));
   double pmf = std::exp(-mu + static_cast<double>(lo) * std::log(mu) -

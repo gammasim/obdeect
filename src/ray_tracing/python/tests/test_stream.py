@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel
 from obdeect.ray_tracing._core import camera_frame
+from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.compiler import model_hash
-from obdeect.ray_tracing.formats import ModelError
+from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.model import STATUS_NAMES, _obscurer_support
 from obdeect.ray_tracing.psf import containment
 from obdeect.ray_tracing.stream import (
@@ -456,11 +457,11 @@ def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
     tmp_path, obdeect_stream
 ):
     records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
-    camera = OpticalModel.from_records(
+    camera = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     plain_records, plain_files = segmented()
-    plain = OpticalModel.from_records(
+    plain = optical_model_from_records(
         plain_records, plain_files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     photons = beam(3000, (0.0, 0.0))
@@ -496,7 +497,7 @@ def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
 )
 def test_camera_transmission_input_status_must_be_pending(tmp_path, obdeect_stream, state, message):
     records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
-    camera = OpticalModel.from_records(
+    camera = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     status = {"factors": "camera_transmission", **state}
@@ -815,7 +816,7 @@ def test_angular_efficiency_status_marks_telescope_level_transmission(
 @pytest.fixture
 def window_model():
     records, files = window_records()
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=1,
@@ -826,7 +827,7 @@ def window_model():
 
 def test_traced_window_compares_the_same_off_axis_rays(window_model):
     records, files = window_records()
-    flat = OpticalModel.from_records(
+    flat = optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=1,
@@ -900,7 +901,7 @@ def test_traced_camera_window_leaves_filter_pending(window_model, tmp_path, obde
 def test_window_and_camera_transmission_are_both_recorded(tmp_path, obdeect_stream):
     records, files = window_records()
     records["camera_transmission"] = telescope_record("camera_transmission", 0.8)
-    model = OpticalModel.from_records(
+    model = optical_model_from_records(
         records,
         files.__getitem__,
         configuration_seed=1,
@@ -933,7 +934,7 @@ def test_camera_window_already_applied_is_rejected(window_model, tmp_path, obdee
 
 def test_angular_transmission_needs_a_model_with_transmission(model, tmp_path, obdeect_stream):
     records, files = segmented(telescope_transmission=None)
-    bare = OpticalModel.from_records(
+    bare = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     with pytest.raises(ModelError, match="has none"):
@@ -1004,7 +1005,7 @@ def test_unknown_transmission_part_and_existing_constant_are_rejected(
 def dual_without_obscurers():
     """SST-like dual mirror with no obscurers: its dish reaches above the camera at grazing."""
     records, files = dual()
-    model = OpticalModel.from_records(
+    model = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     document = model.document
@@ -1084,7 +1085,7 @@ def test_input_plane_clears_the_mirror_at_grazing_pointing():
 @pytest.fixture(scope="module")
 def dual_model():
     records, files = dual()
-    return OpticalModel.from_records(
+    return optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
 
@@ -1387,10 +1388,8 @@ def test_acceptance_column_is_rejected(model, tmp_path):
         trace_stream(model, source, tmp_path / "p.out", seed=SEED, pointing=(0.0, 0.0))
 
 
-def test_single_wavelength_run_draws_from_one_nanometre_above_that_wavelength(
-    model, tmp_path, obdeect_stream
-):
-    # One wavelength: the 1/lambda^2 law over [lo, lo + 1) nm (a wavelength-0 photon is drawn).
+def test_single_wavelength_run_gives_exactly_that_wavelength(model, tmp_path, obdeect_stream):
+    # Equal bounds are one wavelength: every wavelength-0 photon gets exactly that value.
     photons = beam(300, (0.0, 0.0), radius_m=6.0)
     photons["wavelength"] = np.zeros(300, np.float32)
     run = dict(RUN, wavelength_min_nm=400.0, wavelength_max_nm=400.0)
@@ -1399,7 +1398,7 @@ def test_single_wavelength_run_draws_from_one_nanometre_above_that_wavelength(
     trace_stream(model, source, output, seed=SEED, pointing=(0.0, 0.0))
     wavelength = camera_photons(output, obdeect_stream)["wavelength"]
     assert wavelength.size > 0
-    assert np.all((wavelength >= 400.0) & (wavelength < 401.0))
+    assert np.all(wavelength == np.float32(400.0))
 
 
 def test_stream_and_optical_model_camera_frames_agree_for_a_dual_mirror(

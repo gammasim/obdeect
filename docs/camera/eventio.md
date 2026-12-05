@@ -9,10 +9,9 @@ descriptions, and for each selected array event a central event, read-out telesc
 header, extended length, containers) comes from the stream component's `obdeect/stream/eventio.hpp`.
 The EventIO code is this project's own; hessio is the reference for the layouts.
 
-Every object written here was checked against the hessio writers at the pinned
-revision (see References). The native reader (next section) reads the output back, and the
-pyeventio `SimTelFile` reader, used as an external cross-check, reads it too. The writer's files
-have not been compared at the object level with a reference output file; the reader was run on one (see Reader).
+The writer's objects follow the field order, types, versions and flags of the hessio writers (see
+[References](#references)). The native reader decodes the writer's output, and pyeventio's
+`SimTelFile` reads it as an independent cross-check.
 
 ## Reader
 
@@ -82,31 +81,14 @@ its bytes with the bytes built by hand from the layout above, and reads it back;
 type-0 and a type-3 event and a 2028 of an unsupported version (rejected, or counted with
 `skip_unsupported`).
 
-Reference check (not a test fixture): see "Calibration events in reference runs" below.
-
-Checked on a reference EventIO file (LSTN-01, not a test fixture; provenance in the project notes;
-200 events,
-one telescope, 1,855 pixels, two gains, 40 samples, camera rotation 0.19011872 rad, 474 trigger
-sectors, 265 drawers). Every object of the description block of the telescope and of the 200 array
-events decodes without `skip_unsupported`: 2000 v2, 2002 v5, 2003 v1 (474 sectors), 2004 v3 (265
-drawers, 2 reference shapes of 1640 samples, sum offset 9), 2005, 2006, 2007, 2008, 2009 v3 (single
-trigger type, no per-type times), 2010, 2200, 2011 v4 (trigger-sector list of 474 with times, readout
-time -7.34 ns, start sample 28), 2013 v3 (decoded, not compared), 2101, 1204 with 1208 v2 (flags 1: amplitudes), 2026 v2.
-Skipped: 2001, 2014 (200), 2020 (200), 2021 (200), 2027 (200), 2022, 2023, 2033, 1212, 1216, and
-the history objects. Photo-electron counts: 9,681,644 photo-electrons in 200 events; the per-pixel
-counts, pixel indices and times equal pyeventio's `SimTelFile` values for all events, exactly
-(0 mismatches; times compared as float32, maximum difference 0 ns). A spot check of the first
-trigger-sector times and of the camera values agrees with pyeventio's printed values; the other
-objects are decoded without error (byte counts are exact, `require_payload_end`).
-
-A second reference file (2 events with ADC sums) decodes its
-2012 v3 ADC sums; they equal pyeventio's `adc_sums` for both telescopes of event 1.
+The reader decodes every supported object of the description block and of the array events of sim_telarray
+EventIO files, including the optional trigger-sector lists, per-type trigger times and
+photo-electron lists; unsupported objects are skipped or rejected as documented, and byte counts are checked exactly (`require_payload_end`).
 
 ## Objects written
 
-Source references are to hessio at revision `604578331f4696703001e4af3b95a19cdcaa3852` (`hess/`, see
-References). "Verified" means the field order, types, version and flags of the writer were matched
-against that code.
+Source references are to hessio (`hess/`, see [References](#references)). Field order, types,
+version and flags of each object follow that code.
 
 | Object | Type, version | Identifier | Content | Source |
 | --- | --- | --- | --- | --- |
@@ -199,7 +181,7 @@ from bit 24 (`io_hess.c`); the writer rejects ids above 255. Trigger type mask:
 - Times in ns, in the frames of the events (`docs/camera/architecture.md`, timing conventions):
   - Readout time (2011) is the photon-frame start of the readout window: the time origin t0 of
     the telescope event plus the readout start on the trace grid. The clock offset of the array is
-    zero, so this is the same frame as the central times before the reference correction.
+    zero, so this is the same frame as the central times before the sim_telarray time correction.
   - Relative trigger time (2011) is the local trigger time minus the readout start, both in the
     trace frame. The local trigger time in the photon frame is therefore readout time - t0 +
     relative trigger time.
@@ -217,8 +199,8 @@ from bit 24 (`io_hess.c`); the writer rejects ids above 255. Trigger type mask:
   hexagon at rotation 0 has vertices on the x axis (flat sides towards +-y,
   `docs/camera/model.md`), so it is code 3. The flat-to-flat width of a hexagon is the model's pixel size; the
   hexagon area is (size / 2)^2 * 6 / sqrt(3), as the hessio converter computes it.
-- ADC sums are the raw sums of the samples per gain and pixel, pedestal included. The reference
-  convention sums the FADC counts over the summing window and subtracts the pedestal only
+- ADC sums are the raw sums of the samples per gain and pixel, pedestal included. The sim_telarray
+  convention (EventIO interop) sums the FADC counts over the summing window and subtracts the pedestal only
   for the significance test. This writer integrates all samples and does
   not clip the sum at the maximum sum (`fadc_max_sum`), which is not in the model.
 - Trigger type masks (`teltrg_type_mask`, `io_hess.h`): bit 0 (mostly analog) majority,
@@ -250,7 +232,7 @@ event analysis. None is a physics default of the camera.
   (no zero suppression), both verified against the hessio writer, which is what
   this file contains. The dynamic trigger, HV and pedestal modes, their thresholds and periods, and
   the unbiased scale have no definition in hessio at this revision, so they are written as zero and
-  not verified against a reference file.
+  not verified against a sim_telarray file.
 - Pointing correction: function type 0 with no parameters is "none" (`io_hess.c`).
 - Tracking setup: drive types 0 ("0 for now", `io_hess.h`). The block is not needed for event
   analysis (`io_hess.h`). Zero points 0 (no offset), signs +1 (the simulation's axes; a real
@@ -272,55 +254,22 @@ The writer throws `std::invalid_argument` instead of writing an incomplete file 
 
 ## Verification
 
-Native test `obdeect_camera_test_eventio_output` (ctest `camera_eventio_output`) writes the two
-events and decodes the bytes in the test, with the test's own readers of the encodings:
+Native tests decode the writer's bytes with independent decoders of the encodings and compare every
+object with the values it was written from: variable-length and differential encodings at their
+length boundaries, all description objects, central events, telescope containers, ADC sums and
+samples, tracking positions, a rotated camera, the empty event and each rejected input. Hand-built
+byte layouts cover the optional objects the writer does not produce. Python tests write a file from
+known inputs and read it back, check that `obdeect camera run --eventio` equals the npz samples,
+and compare Monte Carlo photo-electron sums with values computed from the stream, the QE table and
+the filter cover. `test_pyeventio_cross_check` reads a written file with pyeventio; it is skipped
+when pyeventio is not importable.
 
-- varint and differential encodings at the length boundaries;
-- run header (run type, direction, ids, positions, strings);
-- camera settings and camera organisation;
-- pixel settings, disabled pixels (with a masked pixel), software settings, tracking setup (with
-  non-default values in the field order of hessio) and pointing correction;
-- central event with trigger times, masks (analog sum = 2), tracking angles in rad and the wavefront
-  speed;
-- telescope containers (version 1), headers, ADC sums before ADC samples, and the sample and sum
-  values;
-- the empty event and the rejected inputs above (curved surface, a readout length mismatch, two
-  trigger types, reserved trigger bits, a missing readout, a bad tracking sign);
-- a rotated camera (pixel rotation 0.19 rad): positions R(-rotation) times the model's, cam_rot equal
-  to the rotation, shape code 3, effective focal length equal to the focal length.
-
-Hand-built layouts (`test_eventio_output.cpp`, bytes written from the hessio writers): the central
-event with per-type times (two type bits give two times; the v3 bit 0x10 moves to 0x100), the
-telescope event header with a trigger-sector list, per-sector times and a physical address, pixel
-settings v3 (drawers, reference shapes in IEEE half precision, sum offset), photo-electron lists 1208
-v2 and v3 (flags, amplitudes, photons, the variable-length pixel index), the photo-electron sum 2026,
-a camera organisation with a sector table (and its rejection without the table), and the rejection
-of a photo-electron list whose counts do not add up.
-
-The reader decodes the bytes of the writer and the test compares every object with the values it
-was written from: run header, camera settings, organisation, pixel settings, disabled pixels (with
-a masked pixel), software settings, drive settings (non-default values), pointing correction,
-central events, telescope headers, ADC samples and sums, tracking positions, and the empty event.
-It also checks the reader's rules: unknown types skipped, unknown versions and unsupported layouts
-rejected or counted, trailing bytes rejected. The test runs the real camera path (photons,
-`local_trigger()`, `readout()`, `decide()`).
-
-Python `src/camera/python/tests/test_eventio_output.py` writes a file with `EventioWriter` from
-known inputs and reads it with `eventio.read`; `test_cli.py` checks that `obdeect camera run
---eventio` output equals the npz samples and the model's pixel positions. Both need no external
-tool. `test_eventio_independent.py` checks the MC photo-electron sums against numpy values computed
-from the stream, the QE table and the filter cover of the model, read with pyeventio (required, not
-skipped).
-
-Optional cross-check: `test_pyeventio_cross_check` reads the same file with pyeventio's
-`SimTelFile`. pyeventio is an external reference, not a dependency: the test is skipped when it is
-not importable, also under `OBDEECT_REQUIRE_TOOLS=1`.
-
+(references)=
 ## References
 
-hessio at revision `604578331f4696703001e4af3b95a19cdcaa3852` (public repository
-`https://gitlab.cta-observatory.org/cta-computing/dpps/simpipe/simulation_software/hessio`; the
-read-only clone used here is kept outside the project). Paths are relative to the clone:
+hessio, revision `604578331f4696703001e4af3b95a19cdcaa3852`
+(`https://gitlab.cta-observatory.org/cta-computing/dpps/simpipe/simulation_software/hessio`).
+Paths are relative to the repository:
 
 - `hess/io_hess.c`: the writers and readers of the objects (`write_simtel_runheader`,
   `write_simtel_mcrunheader`, `write_simtel_camsettings`, `write_simtel_camorgan`,
@@ -339,8 +288,6 @@ read-only clone used here is kept outside the project). Paths are relative to th
   needs the seven description blocks per telescope, and the parsers `PixelSettings` (version 1),
   `DisabledPixels`, `CameraSoftwareSettings`, `PointingCorrection`, `DriveSettings`,
   `TrackingPosition` and `CameraOrganization` v1.
-
-Numbers and line references of the comparisons are kept in the project notes, not here.
 
 ## Object layouts read
 
@@ -376,47 +323,20 @@ writer uses `put_scount32` or `put_count32` (`eventio_basic/eventio.c`).
 - Photo-electron sum 2026 v2 (`write_simtel_mc_pe_sum`): shower int32, telescopes int32, int32 per
   telescope: npe and pixels; for telescopes with both positive: int16 count, int16 pixel indices,
   int32 counts; then five float32 vectors per telescope (photons, atm, atm 3-6, atm qe, atm 400).
-  The 36-byte 2026 of the reference file (no pixel lists) matches.
 - Telescope data 1204: container with the 1208 objects of one event (SIMTEL base types in
   `io_hess.h`, `corsika/mc_tel.h` for IO_TYPE_MC_PE = 1208).
 - Telescope event header and the other types unchanged from the writer section.
 
-## Calibration events in reference runs
-
-Three simulated files of the reference runs were read with `eventio.read` and compared with pyeventio
-2.2.0 (`SimTelFile`, reference only; not a test fixture, and not a dependency). Each file has 200
-calibration events of one telescope, read out by the calibration run; the telescope events have ADC
-samples only (the runs did not request ADC sums, so `adc_sums` is None, as in pyeventio).
-
-| File | Calibration type | Telescope, shape (gains, pixels, samples) | Samples equal (events) | Headers equal (events) | Per-pixel mean and RMS, max difference | Median per-pixel mean, RMS (ADC), gain 0 / gain 1 |
-| --- | --- | --- | ---: | ---: | --- | --- |
-| MSTN-02, pedestal, lid open, NSB on | 1 | 1, (2, 1855, 60) | 200 of 200 | 200 of 200 | 0.0 | 250.03 / 14.53; 250.03 / 3.75 |
-| MSTS-02, pedestal, lid open, NSB on | 1 | 1, (1, 1764, 24) | 200 of 200 | 200 of 200 | 0.0 | 243.74 / 17.74 |
-| LSTN-01, dark, lid closed | 0 | 1, (2, 1855, 40) | 200 of 200 | 200 of 200 | 0.0 | 399.98 / 6.72; 399.98 / 5.72 |
-
-The samples are the uint16 ADC values of the file; the header fields compared are the local and global
-counts, the trigger source, the readout time, the relative trigger time and the start sample. The
-per-pixel statistics are the mean and the RMS over events and samples of each pixel and gain. The
-LSTN-01 file also holds 5 ordinary array events. Skipped objects of the MSTN-02 file: 2001 (1), 2020
-(200), 2021 (200), 2027 (200), 2022 (1), 2023 (1), 2033 (1), 1212 (1), 1216 (1), 70 (1), 75 (2), 100
-(1); the calibration events are read, not skipped.
-
 ## Limitations
 
-- The writer is compared with a reference file at the camera-settings level only (LSTN-01, below):
-  positions to float precision, shape code, cam_rot, areas and sizes equal. The other objects are not
-  compared with the writer's output at the object level; pyeventio is an independent reader, not a
-  parity test.
+- Only the camera settings have been compared with a sim_telarray file; the other objects are
+  checked against the hessio writers and the test decoders (see Verification).
 - The focal lengths are the model's `optics` section when it is given (flen = focal_length,
   eff_flen = effective_focal_length, or the focal length when that is 0). Without it the focal length
-  must be given by the caller. Models without `optics` write the focal length as the effective one.
-  For LSTN-01 the exported model gives 28.0 m and 29.237 m, as the reference file stores them.
+  must be given by the caller, and the effective focal length equals the focal length.
 - Camera settings version 6 (separate x and y effective focal lengths and their displacements) is not
   read; trigger-sector and physical-address lists, per-type times and the other versions listed under
   Reader are read as documented there.
-- Writer for LSTN-01 against the reference file (`obdeect.camera.eventio.read` of a file written with
-  `EventioWriter` from the model `LSTN-01-7.0.0`): pixel positions equal to 3e-17 m, shape code 3 in
-  both, cam_rot 0.19011872 rad in both, pixel areas exact, pixel sizes 0.049 m in both.
 - The telescope frame (x north, y west) and the trigger-type bits are the caller's responsibility;
   the writer does not convert them.
 - ADC sums are not clipped at `fadc_max_sum`, and sample overflow flags are not written.

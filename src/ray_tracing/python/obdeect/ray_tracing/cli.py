@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from obdeect.ray_tracing import __version__
+from obdeect.ray_tracing.compile import optical_model_from_simulation_models
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.importers.simulation_models import CAMERA_WINDOW_MODES
 from obdeect.ray_tracing.model import STATUS_NAMES, OpticalModel
@@ -36,7 +37,7 @@ def _trace(args: argparse.Namespace) -> None:
 
 
 def _compile(args: argparse.Namespace) -> None:
-    model = OpticalModel.from_simulation_models(
+    model = optical_model_from_simulation_models(
         args.simulation_models,
         args.model,
         args.version,

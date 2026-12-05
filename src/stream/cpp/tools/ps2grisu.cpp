@@ -1,7 +1,7 @@
 // obdeect stream to-grisu: ground-frame photon stream (file or stdin) to GrISU/GrOptics photon text
 // on stdout or -o FILE.
 
-#include "obdeect/stream/grisu.hpp"
+#include "obdeect/stream/interop/grisu.hpp"
 #include "obdeect/stream/parse.hpp"
 #include "tool_io.hpp"
 #include "tool_version.hpp"

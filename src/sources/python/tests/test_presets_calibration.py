@@ -241,6 +241,18 @@ def test_led_mirror_class_2_rotates_pixels_about_x(camera_file):
     assert all(em["axis"] == [0.0, 0.0, 1.0] for em in emissions)
 
 
+def test_led_distance_to_camera_puts_the_leds_in_front_of_the_camera_plane(camera_file):
+    args = ["--camera-file", camera_file, "--use", "1 2", "--events", "1"]
+    args += ["--photons", "1e3", "--camera-radius", "1.2", "--mirror-class", "2"]
+    d = led.build(parse(led, args + ["--distance-to-camera", "0.05"]))
+    emissions = d["events"][0]["emissions"]
+    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, -0.05], [0.0, -0.2, -0.05]]
+    assert all(em["axis"] == [0.0, 0.0, 1.0] for em in emissions)
+    for bad in ("-0.1", "nan"):
+        with pytest.raises(ValueError, match="distance-to-camera"):
+            led.build(parse(led, args + ["--distance-to-camera", bad]))
+
+
 def test_led_mirror_class_is_required(camera_file):
     with pytest.raises(SystemExit):
         parse(led, drop(["--camera-file", camera_file, "--use", "1"] + LED, "--mirror-class"))

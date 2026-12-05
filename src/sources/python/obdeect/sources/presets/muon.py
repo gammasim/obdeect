@@ -1,28 +1,20 @@
 """Cherenkov light of a muon-like track on a telescope sphere, sky frame.
 
-Physics as in the former C++ muon-track program (removed; see the git history before the
-source presets were rewritten):
-
 - Track from the start height down to the impact point (x, y, 0). The light comes from the
   direction of ``--zenith`` and ``--azimuth`` (astronomical, sky frame; see docs/sources/presets.md,
   "Directions"), so the track runs along their reverse, ``-(sin z cos a, -sin z sin a, cos z)``.
 - Cherenkov light with the Frank-Tamm yield of ``_cherenkov``. A constant index gives one line
-  for the whole track. An index table or exponential gives lines of steps of 10 m, each with the
-  index at its midpoint (the old program's stepping).
+  for the whole track. An index table or exponential is sampled in lines of 10 m steps
+  (``PROFILE_STEP_M``), each with the index at its step midpoint; the step is numerical.
+- The refractive index is given as n - 1 only. Wavelengths are required, there is no default.
 - Emission times: light reaches the impact point at t = 0.
+- Mass, charge and beta: the mass defaults from the primary (``mass_charge``); beta defaults
+  to 1. ``--primary`` defaults to muon (mu-).
+- Core scattering (``--core-scatter-radius``, ``--core-scatter-count``): ``count`` core positions
+  are drawn uniformly in a disc of the given radius around the impact point
+  (``_common.choice_rng(--seed)``); each position is one event entry with ``--events`` repeats.
+- Multiple scattering and atmosphere tables are not modelled, and the bunch size has no effect.
 - The telescope is a sphere; ``target: auto`` samples the photons that reach it.
-
-Changes from the old program:
-
-- Index as n - 1 only (the old program also accepted n). Index is required (no default).
-- Wavelengths are required. Mass, charge and beta keep the old meaning; ``--primary`` defaults
-  to muon (mu-), beta to 1.
-- Core scattering (``--core-scatter-radius``, ``--core-scatter-count``): the old program
-  rejected it. Here ``count`` core positions are drawn uniformly in a disc of the given radius
-  around the impact point (``_common.choice_rng(--seed)``); each position is one event entry
-  with ``--events`` repeats.
-- Not ported: multiple scattering (rejected by the old program too), atmosphere tables
-  (``-I``, ``-A``), and bunch size (no effect in the old program).
 
 Run description: one telescope, one event entry per core position with ``repeat = --events``.
 The event metadata holds primary id, energy [GeV] and core position.
@@ -40,7 +32,7 @@ from obdeect.sources.presets._beam import travel_from_source
 NAME = "muon"
 HELP = "Cherenkov light of a muon-like track on a telescope sphere (sky frame)"
 
-#: Step length of index profiles [m] (numerical, as in the old program).
+#: Step length of index profiles [m] (numerical: the lines are sampled in these steps).
 PROFILE_STEP_M = 10.0
 
 #: Primary names for ``--primary``.
@@ -54,7 +46,9 @@ PRIMARY_NAMES = {
     "proton": 14,
 }
 
-#: CORSIKA particle id -> (charge, mass [GeV]) for the particles of the old program's table.
+#: CORSIKA particle id -> (charge, mass [GeV]). Masses are cited to the PDG review (S. Navas et
+#: al., Phys. Rev. D 110, 030001 (2024)); the values are rounded and were not re-checked row by row.
+#: Placeholders, not PDG values: 1e-11 GeV for the neutrino ids (66-69, 133, 134).
 _PARTICLES = {
     3: (-1, 0.000511),
     2: (1, 0.000511),
@@ -70,7 +64,7 @@ _PARTICLES = {
     10: (0, 0.497648),
     16: (0, 0.497648),
     15: (-1, 0.938272),
-    66: (0, 1e-11),
+    66: (0, 1e-11),  # Placeholder neutrino mass (see above).
     67: (0, 1e-11),
     68: (0, 1e-11),
     69: (0, 1e-11),
@@ -100,14 +94,14 @@ def primary_id(text: str) -> int:
 
 
 def mass_charge(pid: int) -> tuple[float, float]:
-    """Mass [GeV] and charge of a CORSIKA particle id (as the old program)."""
+    """Mass [GeV] and charge of a CORSIKA particle id; placeholders are listed in _PARTICLES."""
     if pid in _PARTICLES:
         charge, mass = _PARTICLES[pid]
         return mass, float(charge)
     if pid <= 1:
-        return 0.0, 0.0
+        return 0.0, 0.0  # Unknown or photon-like id: massless, uncharged.
     if 1 < pid < 100 or 110 < pid < 199:
-        return 1.2, 0.0
+        return 1.2, 0.0  # Placeholder mass 1.2 GeV for unlisted hadrons (not a PDG value).
     if pid == 402:
         return 0.931845 * 4.0, 2.0
     return (0.931494 - 0.000511) * (pid // 100), float(pid % 100)

@@ -82,6 +82,17 @@ parameter names and sim_telarray conventions; the core model does not depend on 
 - Parameters without a no-op default (`mirror_class`, `camera_body_shape`, `dish_shape_length`)
   are required.
 
+### Simulator conventions
+
+The Bypass_Optics route of the simtools shower chain takes the telescope transmission with
+`normalise_transmission=False`. In that route, sim_telarray evaluates the atmospheric airmass of
+each bunch from its camera-frame direction, not from its sky direction. The route therefore
+multiplies each weight by the ratio of the native transmission to the transmission sim_telarray
+applies, computed with sim_telarray's formula at the ground airmass and at the bypass airmass.
+sim_telarray then applies the rest (bypass transmission and quantum efficiency), and the total
+equals the native chain. Cross-tool comparisons are in
+[obdeect-validation](https://github.com/gammasim/obdeect-validation).
+
 ## Axes offset
 
 Some telescopes have the optical origin displaced from the rotation axes. The sim_telarray
@@ -98,6 +109,24 @@ Only `trace_bunches` applies the offset (see [Air-shower photons](air-shower-pho
 
 For mirrors, obscurers and the telescope-structure table, see
 [Optical elements](optical-elements.md).
+
+## Telescope transmission
+
+The direction-dependent telescope transmission is
+
+$$T(\theta) = \frac{t_0}{\left(1 + a\,(\sin\theta / s)^{p}\right)^{q}}$$
+
+- $t_0$ (`on_axis`, in (0, 1]): transmission on the optical axis.
+- $a$ (`amplitude`, >= 0): strength of the angular term. With $a = 0$, T is the constant $t_0$.
+- $s$ (`angular_scale_rad`, > 0): scale of the angular term; the term equals $a$ at $\sin\theta = s$.
+- $p$ (`power`, > 0; default 2): exponent of the angular term.
+- $q$ (`outer_power`, >= 0; default 1): exponent of the whole denominator. Dual-mirror models use 1.
+
+$\theta$ is the angle between the optical axis (telescope +z) and the direction of the photon
+at detection, in the telescope frame, so $\sin\theta$ is the length of its transverse part.
+The trace multiplies each detected photon that did not start inside the telescope by $T(\theta)$.
+Photons that start inside the telescope (see [Light sources](light-sources.md)) do not receive it.
+The camera transmission is a separate constant factor (see [Photon streams](photon-stream.md#efficiency-status)).
 
 ## Reflecting sides and photons from below
 
@@ -161,7 +190,7 @@ detection area. The asphere's outer radius is the only lateral extent of a focal
 
 Status values (`STATUS_NAMES`, in this order): `detected`, `missed_primary`, `missed_secondary`,
 `missed_focal_surface`, `blocked`, `invalid_input`, `numerical_failure`, `non_sequential`,
-`direct_focal`, `bounce_limit`. `non_sequential` is no longer produced: the reflecting face of the
-secondary is traced on (its value is kept so that the numbering is stable). `direct_focal` is
+`direct_focal`, `bounce_limit`. `non_sequential` is not produced: the reflecting face of the
+secondary is traced on. The value is reserved to keep the numbering stable. `direct_focal` is
 produced only for a plane focal surface (no extent) hit from its receiving side before the last
 mirror. Every status but `detected` has weight zero.

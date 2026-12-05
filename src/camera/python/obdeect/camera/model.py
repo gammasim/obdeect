@@ -2,7 +2,9 @@
 
 A model file is JSON written by simtools. :func:`load` checks the schema name and version and
 rejects missing or unknown keys; the native core (``_core.validate_model``) then checks the
-values. Nothing here fills in defaults.
+values. :func:`check` returns the model unchanged: no default is written into it here. The
+defaults of optional keys are applied by the native loader (``cpp/bindings/core.cpp``); they are
+listed in the defaults table of ``docs/camera/model.md``.
 """
 
 import json
@@ -94,7 +96,7 @@ _GAIN = {"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"}
 _TRIGGER_ANALOG_PATH = {"pulse_shape", "amplitude"}
 # Telescope skip cut (0 = off, docs/camera/model.md).
 _TRIGGER_SKIP = {"min_photons", "min_photoelectrons"}
-# Optional parameters (defaults are inactive, docs/camera/model.md).
+# Optional parameters (defaults: docs/camera/model.md, defaults table).
 _TRIGGER_SIM = {
     "threshold_scale",
     "time_over_threshold",
@@ -109,7 +111,7 @@ _TRIGGER_SIM = {
     "asum_shape",
     "asum_offset",
 }
-# Optional digital sum parameters (defaults inactive, dsum_pedsub on).
+# Optional digital sum parameters (defaults: docs/camera/model.md, defaults table; dsum_pedsub on).
 _TRIGGER_DSUM = {
     "dsum_pedsub",
     "dsum_pre_clipping",

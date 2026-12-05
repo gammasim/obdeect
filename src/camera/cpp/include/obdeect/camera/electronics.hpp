@@ -51,9 +51,9 @@ struct PixelPulses {
   // the expected NSB baseline only then.
   bool nsb_included{false};
   // Mean of the signal amplitude sampler (spe.amplitude_pdf, the prompt spectrum). Every NSB
-  // baseline (FADC and discriminator AC coupling, digital-sum pedestal) carries this factor, as the
-  // reference does (spe_norm). The NSB amplitudes themselves are drawn from the NSB sampler
-  // (spe.amplitude_pdf_nsb), so their mean can differ from this one.
+  // baseline (FADC and discriminator AC coupling, digital-sum pedestal) carries this factor, a
+  // convention taken from sim_telarray. The NSB amplitudes themselves are drawn from the NSB
+  // sampler (spe.amplitude_pdf_nsb), so their mean can differ from this one.
   double signal_spe_mean{1.0};
   // ns, time origin of the event (photon frame, see telescope.hpp). The FADC grid
   // starts at time_origin + trace_start. Set by build_pulses.
@@ -77,8 +77,9 @@ struct PixelPulses {
 // Expected NSB baseline (mean signal of the background) of one pixel in a signal path: scale x
 // signal_spe_mean x gain_scale x nsb_rate x integral of the path's pulse (ns). `scale` is the
 // path's amplitude per mean photoelectron (GainChannel::amplitude for the FADC, Trigger::amplitude
-// for the trigger path). The baseline uses the mean of the signal (prompt) spectrum, as the
-// reference does, although the NSB amplitudes are drawn from the NSB sampler. Every baseline term
+// for the trigger path). The baseline uses the mean of the signal (prompt) spectrum, a convention
+// taken from sim_telarray, although the NSB amplitudes are drawn from the NSB sampler
+// (spe.amplitude_pdf_nsb). Every baseline term
 // (FADC and discriminator AC coupling, digital-sum pedestal) uses this helper. The NSB pulses then
 // leave a residual of (nsb mean - signal mean) x scale x rate x area in the AC-coupled signal.
 [[nodiscard]] inline double nsb_baseline(double scale, double pulse_area_ns, double gain_scale,
@@ -112,14 +113,21 @@ struct PixelPulses {
   return (photon_uniforms(key, Stream::fadc_phase, 0)[0] - 0.5) * interval;
 }
 
-// fadc_delay (ns): (0.2 fadc_bins + 1.5 + phase) x
+// Readout latency of the FADC trace (sim_telarray convention, not a physical value): a fraction
+// of the trace length, in FADC bins (dimensionless).
+inline constexpr double fadc_latency_trace_fraction = 0.2;
+// Fixed readout latency offset (FADC bins, dimensionless), added to the trace-length term.
+inline constexpr double fadc_latency_offset_bins = 1.5;
+
+// fadc_delay (ns): (fadc_latency_trace_fraction fadc_bins + fadc_latency_offset_bins + phase) x
 // interval + photon_delay, with fadc_bins the trace length in FADC bins. The phase is the event's
 // one draw, so the trace, trigger grid and readout share it.
 [[nodiscard]] inline double fadc_delay(const CameraModel &m, const EventKey &key) {
   const Electronics &e = m.electronics;
   const double interval = 1.0 / e.sampling_rate;
   const double fadc_bins = std::round(e.trace_length * e.sampling_rate);
-  return (0.2 * fadc_bins + 1.5) * interval + fadc_sampling_phase(key, interval) + e.photon_delay;
+  return (fadc_latency_trace_fraction * fadc_bins + fadc_latency_offset_bins) * interval +
+         fadc_sampling_phase(key, interval) + e.photon_delay;
 }
 
 // End of a pulse shape table (ns): its last node, 0 for an empty table.
@@ -252,13 +260,14 @@ inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
     edges_[i] = 0.5 * (x[i - 1] + x[i]);
   }
   edges_[n] = xhigh;
-  // Mean over u = 0.5 dr, 1.5 dr, ... < 1 with dr = 1e-4.
-  constexpr int steps = 10000;
+  // Mean over u = 0.5 dr, 1.5 dr, ... < 1 with dr = 1 / mean_quadrature_steps (midpoint rule).
+  // Number of quadrature points (dimensionless); a discretisation choice, not a physical constant.
+  constexpr int mean_quadrature_steps = 10000;
   double sum = 0.0;
-  for (int k = 0; k < steps; ++k) {
-    sum += sample((k + 0.5) / steps);
+  for (int k = 0; k < mean_quadrature_steps; ++k) {
+    sum += sample((k + 0.5) / mean_quadrature_steps);
   }
-  mean_ = sum / steps;
+  mean_ = sum / mean_quadrature_steps;
 }
 
 inline double SpeSampler::sample(double u) const {
@@ -312,8 +321,13 @@ inline void accumulate_pulses(const PixelPulses &pulses, std::uint32_t pixel, co
 
 // Sampling conventions: the FADC pulse shape is evaluated on 40 phases per sample, and the
 // discriminator input has 4 sub-bins per sample.
-inline constexpr int fadc_phases = 40;
-inline constexpr int disc_bits_per_bin = 4;
+inline constexpr int fadc_phases = 40;      // phase bins per FADC sample (dimensionless)
+inline constexpr int disc_bits_per_bin = 4; // discriminator sub-bins per FADC sample
+// Width of the FADC sample index in a digitizer noise counter: gain << 20 | sample, so one gain
+// channel covers 2^20 samples (bits).
+inline constexpr int fadc_sample_index_bits = 20;
+// Full scale of the digitized ADC signal (counts, 16-bit unsigned range).
+inline constexpr double adc_full_scale = 65535.0;
 
 // PE time on the FADC phase grid: the centre of its phase bin, counted from the grid origin
 // (ibin0 = floor(t/I), is = floor(40 t/I) mod 40, shape at (is + 0.5)/40).
@@ -343,7 +357,10 @@ inline constexpr int disc_bits_per_bin = 4;
   if (!(peak > 0.0)) {
     throw std::invalid_argument("discriminator_shape_onset: shape needs a positive peak");
   }
-  const double threshold = 1e-3 * peak;
+  // Onset threshold as a fraction of the peak (dimensionless): the level where the shape is taken
+  // to start.
+  constexpr double onset_fraction = 1e-3;
+  const double threshold = onset_fraction * peak;
   double onset = nodes.x.front();
   for (double t = tpeak; t >= nodes.x.front();) {
     const double next = t - sub_step;
@@ -631,10 +648,10 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
     throw std::invalid_argument("digitize: gain index " + std::to_string(gain) + " out of range");
   }
   const GainChannel &g = m.electronics.gains[gain];
-  if (g.max_signal > 65535.0) {
+  if (g.max_signal > adc_full_scale) {
     throw std::invalid_argument("digitize: max_signal must not exceed 65535");
   }
-  if (first_sample + n > (std::uint64_t{1} << 20)) {
+  if (first_sample + n > (std::uint64_t{1} << fadc_sample_index_bits)) {
     throw std::invalid_argument("digitize: FADC grid index of 2^20 or more");
   }
   const std::size_t n_pix = m.pixels.size();
@@ -644,7 +661,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
   const double dt = 1.0 / m.electronics.sampling_rate;
   const double t0 = pulses.grid_origin + static_cast<double>(first_sample) * dt;
   const double ceiling = std::floor(g.max_signal);
-  const std::uint64_t gain_draw = static_cast<std::uint64_t>(gain) << 20;
+  const std::uint64_t gain_draw = static_cast<std::uint64_t>(gain) << fadc_sample_index_bits;
   // Pedestal offset common to all pixels of this event and gain.
   double event_offset = 0.0;
   if (gain < m.variations.pedestal_event_sigma.size() &&
@@ -656,10 +673,15 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
   // mean photoelectron amplitude. AC coupling subtracts it.
   const double area = pulse_area(g.pulse_shape);
 
-  // Bounds searches repay their cost for long windows and short pulse shapes.
+  // Bounds searches repay their cost for long windows and short pulse shapes. Both paths give the
+  // same samples (the shape is zero outside its support), so these thresholds only select the
+  // faster path: a performance heuristic, not a model parameter. n / 8 is integer division.
+  constexpr std::size_t support_search_min_samples = 128;
+  constexpr std::size_t support_search_window_divisor = 8;
   const auto &support = g.pulse_shape.x;
   const bool restrict_support =
-      n >= 128 && !support.empty() && support.back() - support.front() <= dt * (n / 8);
+      n >= support_search_min_samples && !support.empty() &&
+      support.back() - support.front() <= dt * (n / support_search_window_divisor);
   const auto accumulate = restrict_support ? detail::accumulate_fadc_pulses<true>
                                            : detail::accumulate_fadc_pulses<false>;
   samples.assign(n_pix * n, 0);

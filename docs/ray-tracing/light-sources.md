@@ -129,8 +129,7 @@ traced with the model's `propagation_group_index` $n_g$; a sphere row is traced 
 its entry point. For the same photon the detected times therefore differ by
 $(n_g - 1)\,\Delta s / c$, with $\Delta s$ the signed distance along the ray between the sphere
 entry point and the plane row's start point on the input plane (about $3 \times 10^{-4}$ of that
-distance at a 2 km site, so at most a few hundredths of a nanosecond). The plane convention is kept
-unchanged for compatibility with existing results.
+distance at a 2 km site, so at most a few hundredths of a nanosecond).
 
 ## Air-shower photons and custom inputs
 

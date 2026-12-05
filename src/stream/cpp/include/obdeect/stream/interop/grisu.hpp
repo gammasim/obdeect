@@ -13,7 +13,8 @@
 // written are sin(ze) cos(az_g) and sin(ze) sin(az_g) with sin(ze) =
 // sqrt(cx^2 + cy^2). Values below 1e-8 in magnitude are written as 0.
 
-#include "obdeect/stream/simtel.hpp"
+#include "obdeect/stream/efficiency_policy.hpp"
+#include "obdeect/stream/metadata.hpp"
 #include "obdeect/stream/stream.hpp"
 
 #include <algorithm>
@@ -231,7 +232,7 @@ private:
     if (metadata.find(key) == metadata.end()) {
       return std::nullopt;
     }
-    return simtel_detail::number_field(metadata, key);
+    return metadata_number(metadata, key);
   }
 
   void put(const char *format, auto... values) {
@@ -264,7 +265,7 @@ private:
       return;
     }
     header_done_ = true;
-    const double height = simtel_detail::number_field(run_metadata_, "observation_level_m");
+    const double height = metadata_number(run_metadata_, "observation_level_m");
     out_ << "* HEADF  <-- Start of header flag\n";
     out_ << "* Produced by " << options_.producer;
     if (!stream_producer_.empty()) {
@@ -317,12 +318,11 @@ private:
     event_ = metadata;
     event_open_ = true;
     last_array_ = -1;
-    event_energy_tev_ = simtel_detail::number_field(metadata, "energy_gev") * 1e-3;
-    event_zenith_ = simtel_detail::number_field(metadata, "zenith_rad");
-    event_azimuth_ = simtel_detail::number_field(metadata, "azimuth_rad");
-    event_first_interaction_ = simtel_detail::number_field(metadata, "first_interaction_m");
-    event_number_ =
-        static_cast<std::int64_t>(simtel_detail::number_field(metadata, "event_number"));
+    event_energy_tev_ = metadata_number(metadata, "energy_gev") * 1e-3;
+    event_zenith_ = metadata_number(metadata, "zenith_rad");
+    event_azimuth_ = metadata_number(metadata, "azimuth_rad");
+    event_first_interaction_ = metadata_number(metadata, "first_interaction_m");
+    event_number_ = static_cast<std::int64_t>(metadata_number(metadata, "event_number"));
   }
 
   void begin_telescope(const Metadata &metadata) {
@@ -348,8 +348,8 @@ private:
       x = *px;
       y = *py;
     } else {
-      const auto *xs = simtel_detail::find_array(run_metadata_, "telescope_x_m");
-      const auto *ys = simtel_detail::find_array(run_metadata_, "telescope_y_m");
+      const auto *xs = find_array(run_metadata_, "telescope_x_m");
+      const auto *ys = find_array(run_metadata_, "telescope_y_m");
       if (xs == nullptr || ys == nullptr || telescope_id_ == 0 || telescope_id_ > xs->size() ||
           telescope_id_ > ys->size()) {
         throw std::runtime_error("obdeect stream to-grisu: no position for telescope " +
@@ -395,8 +395,8 @@ private:
   void write_shower(std::int64_t array_index) {
     double core_x = 0.0;
     double core_y = 0.0;
-    const auto *xs = simtel_detail::find_array(event_, "core_x_m");
-    const auto *ys = simtel_detail::find_array(event_, "core_y_m");
+    const auto *xs = find_array(event_, "core_x_m");
+    const auto *ys = find_array(event_, "core_y_m");
     if (xs != nullptr && ys != nullptr) {
       if (array_index < 0 || static_cast<std::size_t>(array_index) >= xs->size() ||
           static_cast<std::size_t>(array_index) >= ys->size()) {
@@ -419,15 +419,15 @@ private:
   // The atmosphere must be applied upstream: state of the factor from the run efficiency status
   // records, overridden per factor by the efficiency status records of the telescope.
   void check_atmosphere() {
-    simtel_detail::EfficiencyStates run_states;
+    EfficiencyStates run_states;
     for (const Metadata &status : run_efficiency_statuses_) {
-      simtel_detail::apply_efficiency_status_update(run_states, status, "run status records");
+      apply_efficiency_status_update(run_states, status, "run status records");
     }
-    simtel_detail::EfficiencyStates telescope_states;
+    EfficiencyStates telescope_states;
     for (const Metadata &status : telescope_efficiency_statuses_) {
-      simtel_detail::apply_efficiency_status_update(telescope_states, status,
-                                                    "telescope " + std::to_string(telescope_id_) +
-                                                        " status records");
+      apply_efficiency_status_update(telescope_states, status,
+                                     "telescope " + std::to_string(telescope_id_) +
+                                         " status records");
     }
     const auto telescope_state = telescope_states.find("atmosphere");
     const auto run_state = run_states.find("atmosphere");
@@ -511,8 +511,8 @@ private:
       const auto [gx, gy] = corsika_to_grisu_position(telescope_x_ + static_cast<double>(x[i]),
                                                       telescope_y_ + static_cast<double>(y[i]));
       const auto [dcx, dcy] = corsika_to_grisu_direction(cx[i], cy[i]);
-      const std::int64_t wavelength = detail::round_to_int(static_cast<double>(lambda[i]),
-                                                           "obdeect stream to-grisu: wavelength");
+      const std::int64_t wavelength =
+          round_to_int(static_cast<double>(lambda[i]), "obdeect stream to-grisu: wavelength");
       line.clear();
       line += 'P';
       grisu_detail::append_g9_field(line, grisu_detail::zero_tiny(gx));

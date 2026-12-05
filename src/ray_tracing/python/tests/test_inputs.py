@@ -7,9 +7,9 @@ import random
 
 import numpy as np
 import pytest
-from obdeect.ray_tracing import OpticalModel
 from obdeect.ray_tracing.bounds import circumradius, obscurer_top_z_m, optics_top_z_m
 from obdeect.ray_tracing.cli import main
+from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.importers import hull as hull_module
 from obdeect.ray_tracing.importers.hull import convex_hull_exhaustive, convex_hull_incremental
@@ -111,8 +111,8 @@ def test_from_records_without_group_index_warns_and_keeps_the_former_value():
     # exactly the model of an explicit 1.0.
     records, files = segmented()
     with pytest.warns(DeprecationWarning, match="propagation_group_index"):
-        implicit = OpticalModel.from_records(records, files.__getitem__, configuration_seed=1)
-    explicit = OpticalModel.from_records(
+        implicit = optical_model_from_records(records, files.__getitem__, configuration_seed=1)
+    explicit = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     assert implicit.sha256 == explicit.sha256
@@ -484,7 +484,7 @@ def test_model_positions_and_pools():
     with pytest.raises(ModelError, match="not an obscurer"):
         _positions([4], [3, 5, 7])
     records, files = segmented()
-    model = OpticalModel.from_records(
+    model = optical_model_from_records(
         records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
     )
     assert model._shared_pool(2) is model._shared_pool(2)

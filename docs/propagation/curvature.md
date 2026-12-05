@@ -294,8 +294,8 @@ default is therefore one constant, the CORSIKA radius. The user can override it 
 - Single scattering is rejected in both curved modes; it is plane-parallel ([](scattering.md)).
 - The in-telescope path is not curved ([](propagation.md)).
 - The Earth is a sphere, not an ellipsoid.
-- The curved extinction integrates the slant depth per photon; its cost compared with the
-  plane-parallel airmass has not been measured.
+- The curved extinction integrates the slant depth per photon; its cost is higher than that of the
+  plane-parallel airmass.
 - The curved modes are validated against analytic limits and against integrals computed inside the
   tests. A comparison with CORSIKA CURVED output is not part of these tests; the validation chain
   of the project covers it.

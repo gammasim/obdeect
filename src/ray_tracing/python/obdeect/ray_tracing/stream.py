@@ -58,11 +58,11 @@ def _input_planes(model: OpticalModel, theta_deg: float, phi_deg: float) -> tupl
 def ground_to_telescope_rotation(theta_deg: float, phi_deg: float) -> np.ndarray:
     """Rotation R with p_telescope = R p_ground for a telescope at zenith theta, azimuth phi.
 
-    The ground frame has x north, y west and z up (the array frame, as simtools
-    ``ground_direction_to_telescope_frame``). phi is the telescope azimuth in that
-    frame, not the CORSIKA propagation azimuth of a shower. The telescope frame has
-    +z along the optical axis. A shower that propagates along -axis maps to
-    direction (0, 0, -1).
+    The ground frame has x north, y west and z up. phi is the telescope azimuth,
+    measured clockwise from north towards east, so the optical axis is the ground
+    unit vector (sin theta cos phi, -sin theta sin phi, cos theta). It is not the
+    CORSIKA propagation azimuth of a shower. The telescope frame has +z along the
+    optical axis. A shower that propagates along -axis maps to direction (0, 0, -1).
     """
     return np.asarray(_core.ground_to_telescope_rotation(float(theta_deg), float(phi_deg)))
 
@@ -122,8 +122,8 @@ def trace_stream(
         Telescope ids to trace; other telescopes are dropped. None traces all (with a mapping
         of models: all telescopes with a model). Each id needs a model.
     pointing: (float, float) or None
-        Telescope (zenith, azimuth) [deg]; azimuth in the array frame (x north,
-        y west), as simtools' telescope phi. None takes it from the run keys
+        Telescope (zenith, azimuth) [deg]; azimuth clockwise from north towards east
+        (ground frame x north, y west, z up). None takes it from the run keys
         telescope_pointing_zenith_rad and telescope_pointing_azimuth_rad [rad].
         Ground-frame photons need one of the two; the event header has no pointing.
         The output run record gets the pointing used (the argument overrides the run keys).

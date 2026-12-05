@@ -3,11 +3,13 @@
 import math
 
 import pytest
-from obdeect.ray_tracing.formats import (
-    ModelError,
+from obdeect.ray_tracing.errors import ModelError
+from obdeect.ray_tracing.importers.sim_telarray import (
     components,
+    evaluate,
     length_m,
     lengths_m,
+    parse_rpol_table,
     read_mirror_list,
     read_response,
     read_segmentation,
@@ -16,7 +18,6 @@ from obdeect.ray_tracing.formats import (
     secondary_segment_frame,
     segmentation_from_record,
 )
-from obdeect.ray_tracing.simtel_tables import evaluate, parse_rpol_table
 from telescopes import MIRROR_LIST, STRUCTURE
 
 

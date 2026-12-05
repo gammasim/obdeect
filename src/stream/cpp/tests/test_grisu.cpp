@@ -1,6 +1,6 @@
 #include "check.hpp"
 
-#include "obdeect/stream/grisu.hpp"
+#include "obdeect/stream/interop/grisu.hpp"
 
 #include <cmath>
 #include <cstdint>
