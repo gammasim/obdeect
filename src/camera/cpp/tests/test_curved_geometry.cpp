@@ -83,10 +83,15 @@ std::int32_t oracle_pixel(const CameraModel &m, const Photon &p) {
       continue;
     }
     const Vec3 hit = s + path * d;
-    const Vec3 xhat{1.0, 0.0, 0.0};
-    const Vec3 e1 = normalize(xhat - dot(xhat, n) * n);
-    const Vec3 e2 =
-        normalize(Vec3{n.y * e1.z - n.z * e1.y, n.z * e1.x - n.x * e1.z, n.x * e1.y - n.y * e1.x});
+    // Rotate the transverse camera axes using Rodrigues' formula. The flat fixture
+    // has no tilt and the curved fixture normals all face the camera +z direction.
+    const double sin_tilt = std::hypot(n.x, n.y);
+    const Vec3 axis =
+        sin_tilt > 0.0 ? Vec3{-n.y / sin_tilt, n.x / sin_tilt, 0.0} : Vec3{1.0, 0.0, 0.0};
+    const Vec3 e1 = n.z * Vec3{1.0, 0.0, 0.0} + Vec3{0.0, 0.0, -sin_tilt * axis.y} +
+                    ((1.0 - n.z) * axis.x) * axis;
+    const Vec3 e2 = n.z * Vec3{0.0, 1.0, 0.0} + Vec3{0.0, 0.0, sin_tilt * axis.x} +
+                    ((1.0 - n.z) * axis.y) * axis;
     const Vec3 u = hit - c;
     const double half = 0.5 * m.pixel_size + pixel_boundary_tolerance;
     if (std::abs(dot(u, e1)) <= half && std::abs(dot(u, e2)) <= half) {
@@ -183,6 +188,21 @@ int main() {
     CHECK(side_hit.pixel == 0);
     CHECK_NEAR(side_hit.path, 0.005, 1e-12);
     CHECK(sindex.locate(-0.005, 0.0, 0.015, 1.0, 0.0, 0.0).pixel == -1);
+
+    // SST pixel 1416 and LED 1454 from the South 7.0.0 camera comparison, in metres
+    // and in the obdeect camera frame. The module rotation puts this ray 3.72 um
+    // outside the x edge. Projecting camera x into the pixel plane accepts it.
+    CameraModel sst_pixel;
+    sst_pixel.name = "SSTS-01 pixel 1416, model 7.0.0";
+    sst_pixel.pixel_shape = PixelShape::square;
+    sst_pixel.pixel_size = 0.006;
+    camera_fixtures::add_pixel(sst_pixel, -0.09610, -0.11041, 0.01157375442724856,
+                               0.07620915682649618, 0.12646364951772862, 0.9890394884768007);
+    camera_fixtures::set_common(sst_pixel);
+    const PixelIndex sst_index(sst_pixel);
+    CHECK(sst_index.locate(-0.09908217, -0.11301176, 0.0, 0.0, 0.0, 1.0).pixel == -1);
+    // Move the ray 10 um inward along camera x to put it inside the aperture.
+    CHECK(sst_index.locate(-0.09907217, -0.11301176, 0.0, 0.0, 0.0, 1.0).pixel == 0);
 
     // A photon that starts above the camera plane (hit height z = 4 mm on a curved surface) is
     // followed from there: to flat pixel B (plane at 10 mm) the path is 6 mm.
