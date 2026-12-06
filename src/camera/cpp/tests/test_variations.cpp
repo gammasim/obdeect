@@ -5,6 +5,7 @@
 #include "obdeect/camera/model.hpp"
 #include "obdeect/camera/random.hpp"
 #include "obdeect/camera/realize.hpp"
+#include "obdeect/camera/telescope.hpp"
 #include "obdeect/camera/variations.hpp"
 
 #include <algorithm>
@@ -47,6 +48,7 @@ Variations all_active() {
   v.voltage_relative_sigma = 0.03;
   v.sensitivity_relative_sigma = {0.02, 0.02};
   v.pedestal_sigma = {0.75, 0.75};
+  v.pedestal_calibration_sigma = {0.8, 1.1};
   v.discriminator_threshold_sigma = 0.5;
   v.discriminator_gate_length_sigma = 0.1;
   v.discriminator_time_over_threshold_sigma = 0.1;
@@ -110,6 +112,31 @@ int main() {
   return run_checks([] {
     const std::uint64_t seed = 20261129;
 
+    // Calibration uncertainty changes the run-fixed estimate and digital pedestal, but
+    // leaves raw ADC samples untouched.
+    {
+      CameraModel nominal = grid_camera(1);
+      nominal.electronics.gains[0].pedestal = 12.0;
+      nominal.variations.pedestal_calibration_sigma = {2.0, 0.0};
+      const auto realized = realize_run(nominal, seed, 4, 2);
+      CHECK(realized.pixels.pedestal_calibration_offset.size() == 2);
+      CHECK(realized.pixels.pedestal_calibration_offset[0][0] != 0.0);
+      CHECK(realize_run(nominal, seed, 4, 2).pixels.pedestal_calibration_offset ==
+            realized.pixels.pedestal_calibration_offset);
+      PixelPulses pulses;
+      pulses.offsets = {0, 0};
+      pulses.signal_spe_mean = 1.0;
+      std::vector<double> p0, p1;
+      digital_pedestal(nominal, pulses, p0);
+      digital_pedestal(realized, pulses, p1);
+      CHECK(p1[0] == 12.0 + realized.pixels.pedestal_calibration_offset[0][0]);
+      std::vector<std::uint16_t> raw0, raw1;
+      const EventKey key{seed, 9, 2, 0};
+      digitize_samples(nominal, pulses, 0, 0, nominal.electronics.n_samples, key, raw0);
+      digitize_samples(realized, pulses, 0, 0, realized.electronics.n_samples, key, raw1);
+      CHECK(raw0 == raw1);
+    }
+
     // Layout QE (camera config relative QE) is divided out of the gain when
     // flatfielded: a pixel with QE 0.956 gets gain 1/0.956 with no variations,
     // and the NSB rate and photon detection keep the layout factor once.
@@ -137,6 +164,7 @@ int main() {
       CHECK(column(r, "time") == column(nominal, "time"));
       CHECK(column(r, "nsb") == column(nominal, "nsb"));
       CHECK(r.pixels.pedestal_offset.empty());
+      CHECK(r.pixels.pedestal_calibration_offset.empty());
       CHECK(r.pixels.sensitivity.empty());
       CHECK(r.trigger.pixel_threshold_offset.empty());
       CHECK(r.trigger.pixel_gate_length.empty());
@@ -154,6 +182,7 @@ int main() {
       CHECK(column(a, "gain") == column(b, "gain"));
       CHECK(column(a, "time") == column(b, "time"));
       CHECK(a.pixels.pedestal_offset[0] == b.pixels.pedestal_offset[0]);
+      CHECK(a.pixels.pedestal_calibration_offset[0] == b.pixels.pedestal_calibration_offset[0]);
       CHECK(a.trigger.pixel_gate_length == b.trigger.pixel_gate_length);
     }
 

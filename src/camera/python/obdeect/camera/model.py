@@ -152,6 +152,7 @@ _VARIATIONS = {
     "discriminator_time_over_threshold_sigma",
     "transit_time_sigma",
     "pedestal_event_sigma",
+    "pedestal_calibration_sigma",
     "flatfielding",
     "voltage",
     "sensitivity_shared_between_gains",
@@ -161,6 +162,7 @@ _VARIATIONS = {
     "discriminator_output_var_percent",
 }
 _VARIATIONS_OPTIONAL = frozenset({
+    "pedestal_calibration_sigma",
     "sensitivity_shared_between_gains",
     "transit_time_error",
     "transit_time_compensate_step",
@@ -168,7 +170,12 @@ _VARIATIONS_OPTIONAL = frozenset({
     "discriminator_output_var_percent",
 })
 _VOLTAGE = {"transit_time", "transit_time_first_dynode", "first_dynode_fraction", "gain_index"}
-_VARIATIONS_LISTS = ("sensitivity_relative_sigma", "pedestal_sigma", "pedestal_event_sigma")
+_VARIATIONS_LISTS = (
+    "sensitivity_relative_sigma",
+    "pedestal_sigma",
+    "pedestal_event_sigma",
+    "pedestal_calibration_sigma",
+)
 _PROVENANCE = {"model_version", "telescope", "parameters", "ignored", "applied_upstream"}
 _PROVENANCE_OPTIONAL = {"ignored", "applied_upstream"}
 PIXEL_SHAPES = ("circle", "hexagon", "square")
@@ -199,7 +206,7 @@ def _variations(value: Any):
     optional ones, which default to inactive)."""
     _keys(value, "model.variations", _VARIATIONS, _VARIATIONS_OPTIONAL)
     for key in _VARIATIONS_LISTS:
-        if not isinstance(value[key], list):
+        if key in value and not isinstance(value[key], list):
             raise ModelError(f"model.variations.{key}: expected a list (one value per gain)")
     if not isinstance(value["flatfielding"], bool):
         raise ModelError("model.variations.flatfielding: expected true or false")

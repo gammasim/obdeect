@@ -12,7 +12,7 @@ supported.
 | night-sky background | 3 | (pixel, draw j): exponential gap of NSB pulse j |
 | transit-time jitter | 4 | as the amplitude stream |
 | electronic noise | 5 | (pixel, gain · 2^20 + absolute FADC grid index) |
-| run-level channel variation | 6 | event = run, telescope as given, reuse 0; identity (pixel · 2^8 + parameter), Philox block = attempt of a truncated draw. Parameters: 0 QE, 1 gain, 2 voltage, 3 threshold, 4 gate length, 5 time over threshold, 6 transit-time error, 7 transit-time compensation error, 8 + gain sensitivity (shared draws use gain 0), 16 + gain pedestal, 24 discriminator output amplitude |
+| run-level channel variation | 6 | event = run, telescope as given, reuse 0; identity (pixel · 2^8 + parameter), Philox block = attempt of a truncated draw. Parameters: 0 QE, 1 gain, 2 voltage, 3 threshold, 4 gate length, 5 time over threshold, 6 transit-time error, 7 transit-time compensation error, 8 + gain sensitivity (shared draws use gain 0), 16 + gain pedestal, 24 discriminator output amplitude, 32 + gain pedestal calibration error |
 | event pedestal offset | 7 | (pixel 0, draw = gain): one offset per event and gain, common to all pixels |
 | event transit-time spread | 8 | (pixel, draw 0): one draw per pixel and event, applied to its primary photoelectrons |
 | FADC clock phase | 9 | (pixel 0, draw 0): one draw per telescope event, `u` in (0, 1); phase = (u - 1/2) x sampling interval |

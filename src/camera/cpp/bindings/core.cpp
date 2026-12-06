@@ -418,6 +418,8 @@ CameraModel to_model(nb::handle h) {
     v.discriminator_time_over_threshold_sigma = vs.real("discriminator_time_over_threshold_sigma");
     v.transit_time_sigma = vs.real("transit_time_sigma");
     v.pedestal_event_sigma = vs.reals("pedestal_event_sigma");
+    if (vs.has_value("pedestal_calibration_sigma"))
+      v.pedestal_calibration_sigma = vs.reals("pedestal_calibration_sigma");
     // Optional settings (absent = inactive); see docs/camera/model.md.
     if (vs.has_value("sensitivity_shared_between_gains")) {
       const nb::object shared = vs.get("sensitivity_shared_between_gains");

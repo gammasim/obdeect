@@ -45,6 +45,7 @@ inline constexpr std::uint64_t p_transit_compensate = 7;
 inline constexpr std::uint64_t p_sensitivity = 8; // + gain channel
 inline constexpr std::uint64_t p_pedestal = 16;   // + gain channel
 inline constexpr std::uint64_t p_output_amplitude = 24;
+inline constexpr std::uint64_t p_pedestal_calibration = 32;
 inline constexpr std::size_t max_gains = 8;
 inline constexpr std::uint32_t max_attempts = 1000;
 // Discriminator output amplitude: nominal value in integer percent of the output amplitude.
@@ -127,6 +128,10 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
     }
   }
   for (std::size_t k = 0; k < n_gains; ++k) {
+    if (k < v.pedestal_calibration_sigma.size() && v.pedestal_calibration_sigma[k] > 0.0) {
+      m.pixels.pedestal_calibration_offset.resize(n_gains);
+      m.pixels.pedestal_calibration_offset[k].assign(n, 0.0);
+    }
     if (k < v.pedestal_sigma.size() && v.pedestal_sigma[k] > 0.0) {
       m.pixels.pedestal_offset.resize(n_gains);
       m.pixels.pedestal_offset[k].assign(n, 0.0);
@@ -248,6 +253,11 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
         m.pixels.pedestal_offset[k][p] =
             v.pedestal_sigma[k] * draws.normal(pixel, realize_detail::p_pedestal + k);
       }
+      if (k < v.pedestal_calibration_sigma.size() && v.pedestal_calibration_sigma[k] > 0.0) {
+        m.pixels.pedestal_calibration_offset[k][p] =
+            v.pedestal_calibration_sigma[k] *
+            draws.normal(pixel, realize_detail::p_pedestal_calibration + k);
+      }
     }
 
     // Discriminator threshold: Gaussian offset, not truncated.
@@ -314,6 +324,7 @@ inline CameraModel realize_run(const CameraModel &nominal, std::uint64_t seed, s
   m.variations.sensitivity_relative_sigma.clear();
   m.variations.sensitivity_shared_between_gains = false;
   m.variations.pedestal_sigma.clear();
+  m.variations.pedestal_calibration_sigma.clear();
   m.variations.discriminator_threshold_sigma = 0.0;
   m.variations.discriminator_gate_length_sigma = 0.0;
   m.variations.discriminator_time_over_threshold_sigma = 0.0;
