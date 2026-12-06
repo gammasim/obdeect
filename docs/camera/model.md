@@ -213,7 +213,7 @@ variations        optional; absent = no channel variation (see below)
   voltage_relative_sigma              relative sigma of the total voltage
   sensitivity_relative_sigma          list per gain: FADC sensitivity
   pedestal_sigma                      list per gain: counts
-  pedestal_calibration_sigma          list per gain: counts, calibration estimate error
+  pedestal_calibration_sigma          optional list per gain: counts, calibration estimate error
   discriminator_threshold_sigma       mV
   discriminator_gate_length_sigma     ns
   discriminator_time_over_threshold_sigma  ns
@@ -377,10 +377,11 @@ Outside its range the filter table takes its edge values; other curves are zero 
 The `variations` section holds the pixel-to-pixel and event-to-event spread of the electronics.
 The run-level settings are drawn once per run and telescope by
 `realize_run` (`realize.hpp`), which fills the per-pixel columns (`qe_scale`, `gain_scale`,
-`nsb_rate`, `time_offset`, `Pixels::pedestal_offset`, `Pixels::sensitivity`) and the realized
-discriminator arrays of `trigger`. Its output has zero run-level sigmas, so realizing it again
-changes nothing. The event-level settings (`transit_time_sigma`, `pedestal_event_sigma`) stay in
-the model and are drawn for each event by the telescope task.
+`nsb_rate`, `time_offset`, `Pixels::pedestal_offset`, `Pixels::pedestal_calibration_offset`,
+`Pixels::sensitivity`) and the realized discriminator arrays of `trigger`. Its output has zero
+run-level sigmas, so realizing it again changes nothing. The event-level settings
+(`transit_time_sigma`, `pedestal_event_sigma`) stay in the model and are drawn for each event by
+the telescope task.
 
 Each draw is Gaussian with mean 1 (relative) or 0 (offsets). Relative QE, gain, voltage and
 sensitivity factors are truncated to positive values by rejection (the draws are repeated until
