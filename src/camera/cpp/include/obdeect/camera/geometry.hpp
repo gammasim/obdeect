@@ -332,35 +332,30 @@ inline PixelLanding PixelIndex::locate(double x, double y, double z, double cx, 
     const double lx = x + path * ux;
     const double ly = y + path * uy;
     const double lz = z + path * uz;
-    // Orthonormal in-plane axes: e_x = (a - (a.n) n) / |...| with a = x_hat, or y_hat when the
-    // normal is parallel to x (the in-plane orientation is arbitrary in that case); e_y = n x e_x.
-    const double gx = 1.0 - nx * nx;
-    double ex0 = 0.0;
-    double ex1 = 0.0;
-    double ex2 = 0.0;
-    if (gx > 1e-12) {
-      const double norm_x = std::sqrt(gx);
-      ex0 = gx / norm_x;
-      ex1 = -nx * ny / norm_x;
-      ex2 = -nx * nz / norm_x;
+    // Rotate the camera axes with the pixel normal, as for a tilted module. The
+    // tilt axis is (-ny, nx, 0), so there is no additional roll about the normal.
+    // The correction is the transverse outer product divided by 1 + nz.
+    double xx = 0.0, xy = 0.0, yy = 0.0;
+    if (nz >= 0.0) {
+      const double scale = 1.0 / (1.0 + nz);
+      xx = nx * nx * scale;
+      xy = nx * ny * scale;
+      yy = ny * ny * scale;
     } else {
-      const double gy = 1.0 - ny * ny;
-      if (!(gy > 0.0)) {
-        return {};
-      }
-      const double norm_y = std::sqrt(gy);
-      ex0 = -ny * nx / norm_y;
-      ex1 = gy / norm_y;
-      ex2 = -ny * nz / norm_y;
+      // Use the axis direction instead near the antiparallel normal to avoid
+      // cancellation in 1 + nz. At exactly -z choose a half turn about x.
+      const double transverse = std::hypot(nx, ny);
+      const double tx = transverse > 0.0 ? nx / transverse : 0.0;
+      const double ty = transverse > 0.0 ? ny / transverse : 1.0;
+      xx = (1.0 - nz) * tx * tx;
+      xy = (1.0 - nz) * tx * ty;
+      yy = (1.0 - nz) * ty * ty;
     }
-    const double ey0 = ny * ex2 - nz * ex1;
-    const double ey1 = nz * ex0 - nx * ex2;
-    const double ey2 = nx * ex1 - ny * ex0;
     const double dx = lx - x_[i];
     const double dy = ly - y_[i];
     const double dz = lz - z_[i];
-    const double u = dx * ex0 + dy * ex1 + dz * ex2;
-    const double v = dx * ey0 + dy * ey1 + dz * ey2;
+    const double u = (1.0 - xx) * dx - xy * dy - nx * dz;
+    const double v = (1.0 - yy) * dy - xy * dx - ny * dz;
     if (detail::contains_frame(shape_, size_, 0.0, 0.0, cos_, sin_, u, v)) {
       return {candidate, path};
     }

@@ -30,7 +30,9 @@ the search repeats (at most 16 steps; a photon that does not settle is in no pix
 behind the start is accepted, since a hit on a curved surface can lie slightly behind its tangent
 plane. Module-tilted pixels of a curved focal surface (simtools exports one
 normal per module, the tangent at the module centre, and the module's mean height) therefore pick
-the module plane the photon actually reaches.
+the module plane the photon actually reaches. The aperture axes follow the shortest rotation
+from the camera axis to the pixel normal, as in sim_telarray's module tilt.
+This fixes the orientation of a square or hexagonal aperture within its pixel plane.
 
 Pixel shapes: `size` is the flat-to-flat width of a hexagon, the side of a square and the
 diameter of a circle. At `pixel_rotation = 0` a hexagon has two vertices on the x axis and a
