@@ -4,6 +4,13 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.13.1] - 2026-12-06
+
+### Maintenance
+
+- Add release workflow: `git tag vX.Y.Z && git push origin vX.Y.Z` opens a pull request with the changelog and citation update; merging it moves the tag, creates the GitHub release and publishes to PyPI. (#107)
+
+
 ## [v0.13.0] - 2026-12-05
 
 ### Added
