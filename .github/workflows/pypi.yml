@@ -1,6 +1,6 @@
 ---
 name: Build and publish obdeect
-# One tag vX.Y.Z releases all components and the obdeect package at version X.Y.Z.
+# One tag vX.Y.Z (see release.yml) releases all components and the obdeect package at version X.Y.Z.
 
 on:
   pull_request:
@@ -12,9 +12,8 @@ on:
       - "src/*/pyproject.toml"
       - "pyproject.toml"
       - ".github/workflows/pypi.yml"
-  push:
-    tags:
-      - "v*"
+  # Releases are started by release.yml on the merged release pull request: it runs this
+  # workflow on the tag with workflow_dispatch. A tag push alone does not publish.
   workflow_dispatch:
 
 concurrency:
@@ -127,7 +126,7 @@ jobs:
   # One job and GitHub environment per PyPI project: a PyPI trusted publisher is
   # registered per project, with the environment pypi-<project>.
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
     needs: [wheels, sdist-test]
     strategy:
       # A misconfigured publisher must not cancel the uploads of the other projects.
