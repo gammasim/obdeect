@@ -19,6 +19,7 @@ def variations_section() -> dict:
         "discriminator_time_over_threshold_sigma": 0.1,
         "transit_time_sigma": 0.2,
         "pedestal_event_sigma": [0.04, 0.04],
+        "pedestal_calibration_sigma": [0.0, 0.0],
         "flatfielding": True,
         "voltage": {
             "transit_time": 20.0,
@@ -74,6 +75,18 @@ def test_variations_native_value_errors(model):
 
     model["variations"] = variations_section()
     model["variations"]["pedestal_sigma"] = [0.75, 0.75, 0.75]
+    with pytest.raises(ValueError, match="one value per gain"):
+        _core.validate_model(model)
+
+    model["variations"] = variations_section()
+    model["variations"]["pedestal_calibration_sigma"] = [0.4, 0.6]
+    assert _core.validate_model(model) == 7
+
+    model["variations"]["pedestal_calibration_sigma"] = [-0.1, 0.0]
+    with pytest.raises(ValueError, match="pedestal_calibration_sigma"):
+        _core.validate_model(model)
+
+    model["variations"]["pedestal_calibration_sigma"] = [0.4]
     with pytest.raises(ValueError, match="one value per gain"):
         _core.validate_model(model)
 

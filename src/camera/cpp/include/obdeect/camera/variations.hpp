@@ -48,6 +48,9 @@ struct Variations {
   // Pedestal per pixel and gain, counts, Gaussian with mean 0 and no truncation. Index = gain
   // channel. Empty = no variation.
   std::vector<double> pedestal_sigma;
+  // Error of the calibrated pedestal estimate per pixel and gain, counts.
+  // Does not change digitized samples; used by calibration-dependent outputs.
+  std::vector<double> pedestal_calibration_sigma;
   // Discriminator threshold per pixel, mV, Gaussian with mean 0 and no truncation, added to
   // Trigger::threshold x Trigger::threshold_scale.
   double discriminator_threshold_sigma{};
@@ -105,9 +108,10 @@ inline bool Variations::run_level_active() const {
   };
   return qe_relative_sigma != 0.0 || gain_relative_sigma != 0.0 || voltage_relative_sigma != 0.0 ||
          nonzero(sensitivity_relative_sigma) || nonzero(pedestal_sigma) ||
-         discriminator_threshold_sigma != 0.0 || discriminator_gate_length_sigma != 0.0 ||
-         discriminator_time_over_threshold_sigma != 0.0 || transit_time_error != 0.0 ||
-         transit_time_compensate_step != 0.0 || discriminator_output_var_percent != 0.0;
+         nonzero(pedestal_calibration_sigma) || discriminator_threshold_sigma != 0.0 ||
+         discriminator_gate_length_sigma != 0.0 || discriminator_time_over_threshold_sigma != 0.0 ||
+         transit_time_error != 0.0 || transit_time_compensate_step != 0.0 ||
+         discriminator_output_var_percent != 0.0;
 }
 
 inline void Variations::validate(std::size_t n_gains) const {
@@ -134,6 +138,7 @@ inline void Variations::validate(std::size_t n_gains) const {
   non_negative(voltage_relative_sigma, "voltage_relative_sigma");
   per_gain(sensitivity_relative_sigma, "sensitivity_relative_sigma");
   per_gain(pedestal_sigma, "pedestal_sigma");
+  per_gain(pedestal_calibration_sigma, "pedestal_calibration_sigma");
   if (sensitivity_shared_between_gains) {
     for (const double x : sensitivity_relative_sigma) {
       if (x != sensitivity_relative_sigma.front()) {

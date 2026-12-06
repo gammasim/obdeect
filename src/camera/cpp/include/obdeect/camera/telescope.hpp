@@ -123,15 +123,15 @@ struct TelescopeWorkspace {
 }
 
 // Digital-sum pedestal per pixel (counts): the gain-0 pedestal with the realized per-pixel
-// offset, plus the mean NSB baseline of the pixel when the FADC is DC coupled and the NSB is
-// in the signal (the AC-coupled baseline is removed from the samples instead, so the pedestal
-// stays). Not included: the event-level pedestal offset and the calibration error of the
-// pedestal. The kernel truncates it.
+// offset and calibration error, plus the mean NSB baseline when the FADC is DC coupled and NSB
+// is in the signal. The event-level pedestal offset is not included. The kernel truncates it.
 inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
                              std::vector<double> &out) {
   const GainChannel &g0 = m.electronics.gains[0];
   const double area = pulse_area(g0.pulse_shape);
   const bool offsets = !m.pixels.pedestal_offset.empty() && !m.pixels.pedestal_offset[0].empty();
+  const bool calibration = !m.pixels.pedestal_calibration_offset.empty() &&
+                           !m.pixels.pedestal_calibration_offset[0].empty();
   const bool dc_nsb = !m.electronics.fadc_ac_coupled && pulses.nsb_included;
   const std::size_t n_pix = m.pixels.size();
   out.assign(n_pix, g0.pedestal);
@@ -139,6 +139,8 @@ inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
     if (offsets) {
       out[p] += m.pixels.pedestal_offset[0][p];
     }
+    if (calibration)
+      out[p] += m.pixels.pedestal_calibration_offset[0][p];
     if (dc_nsb && m.pixels.enabled[p] != 0) {
       out[p] += nsb_baseline_per_sample(g0, area, m.pixels.gain_scale[p] * pulses.saturation_of(p),
                                         pixel_nsb_rate(m, p), pulses.signal_spe_mean);

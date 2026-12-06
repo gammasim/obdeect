@@ -50,6 +50,8 @@ struct Pixels {
   // Realized per-gain, per-pixel deviations (realize_run; the schema does not carry them):
   // [gain][pixel]. Pedestal offset in counts and relative FADC sensitivity. Empty = none.
   std::vector<std::vector<double>> pedestal_offset;
+  // Calibrated pedestal estimate error realized per gain and pixel; empty = nominal pedestal.
+  std::vector<std::vector<double>> pedestal_calibration_offset;
   std::vector<std::vector<double>> sensitivity;
   // Signal-only readout correction relative to the trigger-path gain.
   std::vector<std::vector<double>> readout_gain_correction;
@@ -411,8 +413,22 @@ inline void CameraModel::validate() const {
   if (!pixels.pedestal_offset.empty() && pixels.pedestal_offset.size() != e.gains.size()) {
     fail("pixels.pedestal_offset needs one list per gain channel or none");
   }
+  if (!pixels.pedestal_calibration_offset.empty() &&
+      pixels.pedestal_calibration_offset.size() != e.gains.size()) {
+    fail("pixels.pedestal_calibration_offset needs one list per gain channel or none");
+  }
   if (!pixels.sensitivity.empty() && pixels.sensitivity.size() != e.gains.size()) {
     fail("pixels.sensitivity needs one list per gain channel or none");
+  }
+  for (const auto &column : pixels.pedestal_calibration_offset) {
+    if (!column.empty() && column.size() != n) {
+      fail("pixels.pedestal_calibration_offset needs one value per pixel");
+    }
+    for (double value : column) {
+      if (!std::isfinite(value)) {
+        fail("pixels.pedestal_calibration_offset must be finite");
+      }
+    }
   }
   for (const auto &column : pixels.pedestal_offset) {
     if (!column.empty() && column.size() != n) {

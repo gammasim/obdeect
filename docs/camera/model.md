@@ -213,6 +213,7 @@ variations        optional; absent = no channel variation (see below)
   voltage_relative_sigma              relative sigma of the total voltage
   sensitivity_relative_sigma          list per gain: FADC sensitivity
   pedestal_sigma                      list per gain: counts
+  pedestal_calibration_sigma          list per gain: counts, calibration estimate error
   discriminator_threshold_sigma       mV
   discriminator_gate_length_sigma     ns
   discriminator_time_over_threshold_sigma  ns
@@ -287,12 +288,12 @@ For each pixel, in this order (masked and trigger-disabled pixels give 0):
 
 1. `z = counts - (dsum_pedsub ? (int) pedestal_p : 0)`; `pedestal_p` is the gain-0 pedestal of
    pixel p, truncated. It is the calibrated per-pixel pedestal, `pedestal` + the realized
-   `pixels.pedestal_offset[0][p]`, plus the mean NSB baseline of the pixel,
+   `pixels.pedestal_offset[0][p]` and the realized calibration estimate error, plus the mean NSB baseline of the pixel,
    `amplitude x signal_mean x gain_scale x nsb_rate x integral(pulse shape)` (signal_mean: the mean
    of `amplitude_pdf`, the signal spectrum, also when `amplitude_pdf_nsb` is set), when the FADC is DC coupled
    (`fadc_ac_coupled` false) and the NSB is in the signal. With AC coupling the baseline is removed
    from the samples instead, so the pedestal is the plain one. The event-level pedestal offset
-   (`pedestal_event_sigma`) and the calibration error of the pedestal are not subtracted here.
+   (`pedestal_event_sigma`) is not subtracted here.
 2. `z = min(z, dsum_pre_clipping)` if `dsum_pre_clipping > 0`.
 3. Shaping: `s[j] = sum_i shape[i] z[clamp(j - i + ks)]`, `ks = dsum_shape_offset +
    (int)(dsum_offset x sampling_rate)`. Indices are clamped to the trace (the first and last sample
@@ -392,6 +393,11 @@ follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `q
 
 Event-level: the transit time is drawn once per pixel and applies to its primary photoelectrons.
 The pedestal offset is common to all pixels of an event and is applied to the digitized samples.
+
+`pedestal_calibration_sigma` sets the Gaussian error of the initial pedestal estimate per gain
+and pixel, in ADC counts per sample. It is drawn once per run and telescope independently of
+the physical pedestal variation. It affects digital-sum pedestal subtraction, not raw samples.
+Calibration updates and interleaved-ADC-specific estimates are not modeled.
 
 AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x signal_mean x
 gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
