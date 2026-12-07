@@ -805,7 +805,7 @@ def _emitter_spectrum(wavelength_nm, fwhm_nm, spectrum):
     if fwhm_nm == 0:
         return spectrum
     if spectrum is not None:
-        raise ValueError("Specify either a spectrum or wavelength FWHM")
+        raise ValueError("A spectrum cannot be combined with a nonzero wavelength FWHM")
     sigma = fwhm_nm / (2 * np.sqrt(2 * np.log(2)))
     if not np.isfinite(wavelength_nm) or wavelength_nm <= 6 * sigma:
         raise ValueError("Wavelength FWHM extends to non-positive wavelengths")
