@@ -182,6 +182,7 @@ class OpticalModel:
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
+        wavelength_fwhm_nm: float = 0.0,
         spectrum: tuple[np.ndarray, np.ndarray] | None = None,
         disk: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None,
         first_id: int = 0,
@@ -206,7 +207,10 @@ class OpticalModel:
         estimates their mean number. Start positions are the emitter, times
         are emission times. Optional `spectrum` gives wavelength nodes [nm] and
         relative densities, linearly interpolated; otherwise `wavelength_nm` is used.
+        `wavelength_fwhm_nm` specifies a Gaussian tabulated to six standard deviations;
+        it cannot be combined with `spectrum`.
         """
+        spectrum = _emitter_spectrum(wavelength_nm, wavelength_fwhm_nm, spectrum)
         source = self._emitter(position_m, intensity, axis, pulse, wavelength_nm, disk)
         photons = source.sample(first_id, _emitter_count(source, emitted, seed, first_id), seed)
         _apply_spectrum(photons, spectrum, first_id, seed)
@@ -231,6 +235,7 @@ class OpticalModel:
         axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         pulse: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_nm: float = 400.0,
+        wavelength_fwhm_nm: float = 0.0,
         spectrum: tuple[np.ndarray, np.ndarray] | None = None,
         disk: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None,
         first_id: int = 0,
@@ -258,6 +263,7 @@ class OpticalModel:
             raise ModelError("block_size must be positive")
         if frame not in _EMITTER_FRAMES:
             raise ModelError(f"frame must be one of {_EMITTER_FRAMES}, not {frame!r}")
+        spectrum = _emitter_spectrum(wavelength_nm, wavelength_fwhm_nm, spectrum)
         source = self._emitter(position_m, intensity, axis, pulse, wavelength_nm, disk)
         count = _emitter_count(source, emitted, seed, first_id)
         for start in range(0, count, block_size) or [0]:
@@ -790,6 +796,21 @@ def _emitter_count(source: _core.Emitter, emitted: float, seed: int, first_id: i
     Drawn by the core from the Philox key of (seed, first_id), like the other photon draws.
     """
     return source.candidate_count(float(emitted), first_id, seed)
+
+
+def _emitter_spectrum(wavelength_nm, fwhm_nm, spectrum):
+    """Return a six-sigma tabulation of a Gaussian wavelength distribution."""
+    if not np.isfinite(fwhm_nm) or fwhm_nm < 0:
+        raise ValueError("Wavelength FWHM must be finite and non-negative")
+    if fwhm_nm == 0:
+        return spectrum
+    if spectrum is not None:
+        raise ValueError("Specify either a spectrum or wavelength FWHM")
+    sigma = fwhm_nm / (2 * np.sqrt(2 * np.log(2)))
+    if not np.isfinite(wavelength_nm) or wavelength_nm <= 6 * sigma:
+        raise ValueError("Wavelength FWHM extends to non-positive wavelengths")
+    offsets = np.linspace(-6.0, 6.0, 241)
+    return wavelength_nm + sigma * offsets, np.exp(-0.5 * offsets**2)
 
 
 def _apply_spectrum(photons, spectrum, first_id, seed):
