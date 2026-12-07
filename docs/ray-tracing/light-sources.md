@@ -38,6 +38,11 @@ optional pulse shape. `emitted` is the mean number of photons emitted into all d
 Sampling targets a disk and uses photon weights for the illumination; it does not generate
 every emitted photon.
 
+For a Gaussian spectrum, set `wavelength_fwhm_nm` with `wavelength_nm` as its peak.
+The sampler linearly interpolates 241 nodes spanning six standard deviations on each
+side. Zero width uses the fixed wavelength. Alternatively, supply a tabulated
+`spectrum`; it cannot be combined with a nonzero Gaussian width.
+
 A **flasher** illuminates the camera directly from inside the telescope. Set the target
 disk at the camera and trace with `direct=True`: obscurers are tested, but mirrors and
 telescope transmission are bypassed.
