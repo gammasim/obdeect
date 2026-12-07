@@ -909,3 +909,13 @@ def test_emitter_gaussian_spectrum():
     assert abs(np.std(photons) - 10.0 / 2.35482) < 0.2
     with pytest.raises(ValueError, match="FWHM"):
         model.emitter_photons(1, **(options | {"wavelength_fwhm_nm": -1.0}))
+    spectrum = ([350.0, 380.0], [1.0, 1.0])
+    with pytest.raises(ValueError, match="cannot be combined"):
+        model.emitter_photons(1, **(options | {"spectrum": spectrum}))
+    with pytest.raises(ValueError, match="cannot be combined"):
+        next(model.trace_emitter_blocks(1, **(options | {"spectrum": spectrum})))
+    blocks = list(
+        model.trace_emitter_blocks(1_000, block_size=250, **(options | {"wavelength_fwhm_nm": 0.0}))
+    )
+    assert len(blocks) >= 1
+    assert all("wavelength_nm" in block for block in blocks)
