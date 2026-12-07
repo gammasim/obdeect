@@ -4,6 +4,18 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.14.0] - 2026-12-07
+
+### Added
+
+- Model run-level pedestal calibration errors in camera digital-sum triggers without changing raw ADC samples. (#112)
+- Add Gaussian wavelength spectra to ray-tracing emitters using a peak wavelength and full width at half maximum. (#113)
+
+### Fixed
+
+- Rotate tilted camera pixel apertures with their module to match the sim_telarray edge convention. (#111)
+
+
 ## [v0.13.1] - 2026-12-06
 
 ### Maintenance
