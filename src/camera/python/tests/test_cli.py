@@ -1643,8 +1643,12 @@ def _native_run():
     return exe
 
 
-def test_native_run_matches_python(tmp_path, model):
-    """The native program gives the same arrays as the Python reference `run`."""
+@pytest.mark.parametrize("input_form", ["positional", "option"])
+def test_native_run_matches_python(tmp_path, model, input_form):
+    """The native program gives the same arrays as the Python reference `run`.
+
+    The positional form (MODEL INPUT) is the one `obdeect camera run` passes on.
+    """
     grid = _grid_model(model, sigma=0.1)
     model_path = tmp_path / "grid.json"
     model_path.write_text(json.dumps(grid), encoding="utf-8")
@@ -1652,7 +1656,11 @@ def test_native_run_matches_python(tmp_path, model):
     _grid_stream(stream, grid, run_number=7)
     python_out, native_out = tmp_path / "python.npz", tmp_path / "native.npz"
     assert run([str(model_path), str(stream), "--seed", "3", "--output", str(python_out)]) == 0
-    native_cmd = [_native_run(), str(model_path), "-i", str(stream), "--seed", "3"]
+    if input_form == "positional":
+        inputs = [str(model_path), str(stream)]
+    else:
+        inputs = [str(model_path), "-i", str(stream)]
+    native_cmd = [_native_run(), *inputs, "--seed", "3"]
     done = subprocess.run(
         [*native_cmd, "--output", str(native_out)],
         capture_output=True,

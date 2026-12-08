@@ -66,10 +66,12 @@ inline double response_bound(const Mirror &mirror, double wavelength_nm, double 
 // The bound of one mirror, prepared once: the facets and segments of a real mirror nearly all
 // carry the same reflectivity, so the distinct ones are collected (max over them equals the max
 // over all elements, bit for bit) and a wavelength costs one lookup per distinct response.
+// A default-constructed one holds no mirror and must not be evaluated (ResponseBound tracks that).
 class MirrorBound {
 public:
+  MirrorBound() = default;
   explicit MirrorBound(const Mirror &mirror)
-      : mirror_(mirror), degradation_max_(degradation_maximum(mirror)) {
+      : mirror_(&mirror), degradation_max_(degradation_maximum(mirror)) {
     const auto include = [&](const ElementOptics &optics) {
       if (!optics.reflectivity) {
         has_plain_ = true;
@@ -90,20 +92,20 @@ public:
   // Same value as response_bound(mirror, wavelength_nm, degradation_maximum(mirror)).
   [[nodiscard]] double at(double wavelength_nm) const {
     double bound = 1.0;
-    if (mirror_.reflectivity)
-      bound *= response_bound(*mirror_.reflectivity, wavelength_nm);
+    if (mirror_->reflectivity)
+      bound *= response_bound(*mirror_->reflectivity, wavelength_nm);
     double element_bound = 0.0;
     if (has_plain_)
-      element_bound = std::max(element_bound, mirror_.reflectivity ? 0.0 : 1.0);
+      element_bound = std::max(element_bound, mirror_->reflectivity ? 0.0 : 1.0);
     for (const Response *r : distinct_)
       element_bound = std::max(element_bound, response_bound(*r, wavelength_nm));
     if (element_bound > 0.0) {
-      if (mirror_.reflectivity)
+      if (mirror_->reflectivity)
         bound = std::max(bound, element_bound);
       else
         bound = element_bound;
     }
-    if (mirror_.degradation)
+    if (mirror_->degradation)
       bound *= degradation_max_;
     return bound;
   }
@@ -116,8 +118,8 @@ private:
            a.values == b.values;
   }
 
-  const Mirror &mirror_;
-  double degradation_max_;
+  const Mirror *mirror_{nullptr};
+  double degradation_max_{1.0};
   bool has_plain_ = false;
   std::vector<const Response *> distinct_;
 };
@@ -147,17 +149,18 @@ inline void validate_bound_support(const OpticalModel &model) {
 // The model must outlive the object.
 class ResponseBound {
 public:
-  explicit ResponseBound(const OpticalModel &model)
-      : model_(model), primary_(model.primary) {
-    if (model.secondary)
-      secondary_.emplace(*model.secondary);
+  explicit ResponseBound(const OpticalModel &model) : model_(model), primary_(model.primary) {
+    if (model.secondary) {
+      secondary_ = detail::MirrorBound(*model.secondary);
+      has_secondary_ = true;
+    }
     validate_bound_support(model);
   }
 
   [[nodiscard]] double at(double wavelength_nm) const {
     double bound = primary_.at(wavelength_nm);
-    if (secondary_)
-      bound *= secondary_->at(wavelength_nm);
+    if (has_secondary_)
+      bound *= secondary_.at(wavelength_nm);
     if (const auto &t = model_.telescope_transmission)
       bound *= t->on_axis;
     if (model_.camera_window)
@@ -170,7 +173,8 @@ public:
 private:
   const OpticalModel &model_;
   detail::MirrorBound primary_;
-  std::optional<detail::MirrorBound> secondary_;
+  detail::MirrorBound secondary_; // used only if has_secondary_
+  bool has_secondary_{false};
 };
 
 [[nodiscard]] inline double response_bound(const OpticalModel &model, double wavelength_nm) {

@@ -47,8 +47,8 @@ using Keys = std::initializer_list<std::string_view>;
 
 inline constexpr std::string_view schema_name = "obdeect.camera.array_trigger";
 inline constexpr std::string_view schema_major = "0";
-inline const Keys array_keys{"schema",          "schema_version", "name",
-                             "provenance",      "telescopes",     "groups",
+inline const Keys array_keys{"schema",          "schema_version",  "name",
+                             "provenance",      "telescopes",      "groups",
                              "wavefront_speed", "pointing_zenith", "pointing_azimuth"};
 inline const Keys telescope_keys{"telescope", "name", "x", "y", "z", "delay"};
 inline const Keys group_keys{"telescopes", "multiplicity", "window", "hard_stereo",
@@ -127,16 +127,17 @@ inline std::uint32_t integer_of(const json::Value &section, const std::string &k
 }
 
 // Python _entries_of: a non-empty list of objects with the allowed keys only.
-inline const json::Value::Array &entries_of(const json::Value &document, const std::string &key,
+inline const json::Value::Array &entries_of(const json::Value &document, std::string_view key,
                                             Keys allowed, const std::string &where) {
+  const std::string name(key);
   const json::Value *list = document.find(key);
   if (list == nullptr || list->kind() != Kind::array ||
       std::get<json::Value::Array>(list->data).empty()) {
-    fail(where + ": '" + key + "' must be a non-empty list");
+    fail(where + ": '" + name + "' must be a non-empty list");
   }
   const auto &items = std::get<json::Value::Array>(list->data);
   for (std::size_t index = 0; index < items.size(); ++index) {
-    const std::string item = where + ": " + key + "[" + std::to_string(index) + "]";
+    const std::string item = where + ": " + name + "[" + std::to_string(index) + "]";
     if (items[index].kind() != Kind::object) {
       fail(item + " must be an object");
     }

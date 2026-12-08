@@ -283,6 +283,31 @@ int main() {
     CHECK(rejects(std::string(kValid) + " x", "not valid JSON"));
     CHECK(rejects("[1, 2]", "model: expected an object"));
 
+    // Integer fields take integer literals only, as in Python: 40.0 is a float there.
+    CHECK(rejects(edit(std::string(kValid), "\"n_samples\": 40", "\"n_samples\": 40.0"),
+                  "model.electronics.n_samples: expected an integer"));
+    CHECK(rejects(edit(std::string(kValid), "\"n_samples\": 40", "\"n_samples\": 4e1"),
+                  "model.electronics.n_samples: expected an integer"));
+    CHECK(rejects(edit(std::string(kValid), "\"id\": [0, 1]", "\"id\": [0.0, 1]"),
+                  "model.pixels.id: expected an integer"));
+
+    // Canonical text: layout and key order do not change it; a changed value does; a float 1.0
+    // is not the integer 1 (Python's json.dumps(sort_keys=True) differs too).
+    const std::string canonical = json_model::canonical_text(json::Parser::parse(kValid));
+    const std::string reformatted =
+        edit(std::string(kValid), "\"pixel_size\": 0.05,", "\"pixel_size\":0.05,");
+    const std::string reordered =
+        edit(std::string(kValid), "\"pixel_size\": 0.05,\n  \"pixel_rotation\": 0.0,",
+             "\"pixel_rotation\": 0.0,\n  \"pixel_size\": 0.05,");
+    CHECK(json_model::canonical_text(json::Parser::parse(reformatted)) == canonical);
+    CHECK(json_model::canonical_text(json::Parser::parse(reordered)) == canonical);
+    CHECK(json_model::canonical_text(json::Parser::parse(edit(
+              std::string(kValid), "\"pixel_size\": 0.05", "\"pixel_size\": 0.5"))) != canonical);
+    CHECK(json_model::canonical_text(
+              json::Parser::parse(edit(std::string(kValid), "\"collection_efficiency\": 1.0",
+                                       "\"collection_efficiency\": 1"))) !=
+          json_model::canonical_text(json::Parser::parse(kValid)));
+
     // Files: the same loader; a missing file is an error.
     const std::filesystem::path dir =
         std::filesystem::temp_directory_path() / "obdeect_test_model_json";
@@ -293,6 +318,9 @@ int main() {
       out << kValid;
     }
     check_same_model(load_camera_model_file(good), expected_model());
+    const CameraModelFile document = load_camera_model_document(good);
+    check_same_model(document.model, expected_model());
+    CHECK(document.canonical == canonical);
     const std::filesystem::path bad = dir / "bad.json";
     {
       std::ofstream out(bad);

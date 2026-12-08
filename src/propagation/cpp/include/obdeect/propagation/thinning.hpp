@@ -94,8 +94,8 @@ private:
     if (!factors_.empty() || wavelength_.size() < 2) {
       return;
     }
-    const double width = (wavelength_.back() - wavelength_.front()) /
-                         static_cast<double>(wavelength_.size());
+    const double width =
+        (wavelength_.back() - wavelength_.front()) / static_cast<double>(wavelength_.size());
     inverse_width_ = 1.0 / width;
     bucket_.resize(wavelength_.size() + 1);
     for (std::size_t k = 0; k < bucket_.size(); ++k) {

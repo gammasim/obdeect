@@ -382,6 +382,58 @@ inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const Trigg
   return false;
 }
 
+// Shaped (and clipped) analog-sum rows of all active pixels, row-major [pixel][step]: the per-pixel
+// part of analog_sum_group. The groups overlap, so shaping once per pixel instead of once per
+// group member gives the same values with far fewer operations.
+inline void analog_sum_rows(const Trigger &t, const Pixels &pixels, const TriggerInput &in,
+                            std::vector<double> &rows) {
+  const auto offset_steps = static_cast<long long>(t.asum_offset / in.dt);
+  const std::size_t taps = t.asum_shape.empty() ? 1 : t.asum_shape.size();
+  const auto tap = [&t](std::size_t i) { return t.asum_shape.empty() ? 1.0 : t.asum_shape[i]; };
+  const auto n = static_cast<long long>(in.n_steps);
+  rows.assign(in.n_pixels * in.n_steps, 0.0);
+  for (std::size_t p = 0; p < in.n_pixels; ++p) {
+    if (!detail::sum_active(pixels, p)) {
+      continue;
+    }
+    const double *row = in.signal + p * in.n_steps;
+    double *out = rows.data() + p * in.n_steps;
+    for (std::size_t k = 0; k < in.n_steps; ++k) {
+      double shaped = 0.0;
+      for (std::size_t i = 0; i < taps; ++i) {
+        const long long idx = static_cast<long long>(k) + offset_steps - static_cast<long long>(i);
+        if (idx >= 0 && idx < n) {
+          shaped += row[idx] * tap(i);
+        }
+      }
+      if (t.clipping > 0.0 && shaped > t.clipping) {
+        shaped = t.clipping;
+      }
+      out[k] = shaped;
+    }
+  }
+}
+
+// analog_sum_group on rows from analog_sum_rows (same sums in the same order).
+inline bool analog_sum_group_rows(const Trigger &t, const Pixels &pixels, const TriggerGroup &g,
+                                  const TriggerInput &in, const std::vector<double> &rows,
+                                  double &time) {
+  for (std::size_t k = 0; k < in.n_steps; ++k) {
+    double sum = 0.0;
+    for (const std::uint32_t p : g.pixels) {
+      if (!detail::sum_active(pixels, p)) {
+        continue;
+      }
+      sum += rows[p * in.n_steps + k];
+    }
+    if (sum > t.threshold) {
+      time = in.t0 + static_cast<double>(k) * in.dt + in.report_offset;
+      return true;
+    }
+  }
+  return false;
+}
+
 // Digital sum, integer arithmetic. Per pixel, in order:
 //   1. z = counts - (dsum_pedsub ? (int) pedestal : 0)
 //   2. z = min(z, dsum_pre_clipping) when dsum_pre_clipping > 0
@@ -623,13 +675,17 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
     digital_samples(t, m.pixels, m.electronics.sampling_rate, in, dsum);
   }
 
+  std::vector<double> asum_rows;
+  if (t.kind == TriggerKind::analog_sum) {
+    analog_sum_rows(t, m.pixels, in, asum_rows);
+  }
   for (std::size_t g = 0; g < n_groups; ++g) {
     const TriggerGroup &group = t.groups[g];
     double raw = 0.0;
     bool fired = false;
     switch (t.kind) {
     case TriggerKind::analog_sum:
-      fired = analog_sum_group(t, m.pixels, group, in, raw);
+      fired = analog_sum_group_rows(t, m.pixels, group, in, asum_rows, raw);
       break;
     case TriggerKind::majority:
       fired = detail::majority_group(steps, m.pixels, group, pixels, in, raw);

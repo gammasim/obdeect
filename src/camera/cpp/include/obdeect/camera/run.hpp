@@ -47,12 +47,13 @@ struct Options {
 };
 
 // The camera model of each telescope: --telescope-model ID=FILE, else the default. Each model
-// comes with the text of its file, to tell whether the telescopes share one model.
+// comes with the canonical text of its file (json_model::canonical_text), by which the telescopes
+// tell whether they share one model.
 class Models {
 public:
   struct Entry {
     std::shared_ptr<const CameraModel> model;
-    std::string text;
+    std::string canonical;
   };
   void set_default(Entry entry) { default_ = std::move(entry); }
   void set(std::uint32_t telescope, Entry entry) { by_id_[telescope] = std::move(entry); }
@@ -81,7 +82,7 @@ public:
       throw std::invalid_argument("no camera model");
     }
     for (const Entry *entry : all) {
-      if (entry->text != all.front()->text) {
+      if (entry->canonical != all.front()->canonical) {
         throw std::invalid_argument("the npz output (--output) needs one camera model for all "
                                     "telescopes; mixed arrays write EventIO (--eventio) only");
       }
@@ -192,15 +193,14 @@ public:
   }
   // True if every camera of the run was realized (run-level variations drawn).
   [[nodiscard]] bool realized() const {
-    return !cameras_.empty() &&
-           std::all_of(cameras_.begin(), cameras_.end(),
-                       [](const auto &item) { return item.second.realized; });
+    return !cameras_.empty() && std::all_of(cameras_.begin(), cameras_.end(),
+                                            [](const auto &item) { return item.second.realized; });
   }
 
 private:
   using CameraKey =
-      std::tuple<std::uint32_t, std::vector<std::tuple<std::string, std::vector<double>,
-                                                       std::vector<double>>>,
+      std::tuple<std::uint32_t,
+                 std::vector<std::tuple<std::string, std::vector<double>, std::vector<double>>>,
                  bool>;
 
   [[nodiscard]] double forced_readout_time(const CameraModel &model) const {
@@ -234,8 +234,8 @@ private:
     out.nsb_scale = scale;
     const auto run = info_.run;
     if (options_.nominal) {
-      model = model_to_compile(std::move(model), std::nullopt, std::nullopt, std::nullopt, true,
-                               scale);
+      model =
+          model_to_compile(std::move(model), std::nullopt, std::nullopt, std::nullopt, true, scale);
     } else if (!run) {
       // Without a run number only a model without active variations compiles (nominal).
       model = model_to_compile(std::move(model), std::nullopt, std::nullopt, std::nullopt, false,
@@ -244,8 +244,7 @@ private:
       model = model_to_compile(std::move(model), options_.seed, *run, telescope, false, scale);
       out.realized = true;
     }
-    out.compiled =
-        std::make_shared<const CompiledCamera>(with_bounds(std::move(model), envelopes));
+    out.compiled = std::make_shared<const CompiledCamera>(with_bounds(std::move(model), envelopes));
     cameras_.emplace(std::move(key), out);
     return out;
   }
@@ -257,8 +256,9 @@ private:
         pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
     PhotonColumns none;
     static constexpr std::array<obdeect::stream::Column, 8> required{
-        obdeect::stream::Column::x,  obdeect::stream::Column::y,  obdeect::stream::Column::cx,
-        obdeect::stream::Column::cy, obdeect::stream::Column::cz, obdeect::stream::Column::t,
+        obdeect::stream::Column::x,  obdeect::stream::Column::y,
+        obdeect::stream::Column::cx, obdeect::stream::Column::cy,
+        obdeect::stream::Column::cz, obdeect::stream::Column::t,
         obdeect::stream::Column::w,  obdeect::stream::Column::wavelength};
     for (const auto c : required) {
       none.arrays.push_back({c, nullptr});

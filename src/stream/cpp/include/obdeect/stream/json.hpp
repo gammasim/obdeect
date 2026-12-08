@@ -20,7 +20,8 @@
 
 namespace obdeect::stream::json {
 
-// Nesting limit of model documents (optical and camera models): the parser and the canonical hash reject deeper input.
+// Nesting limit of model documents (optical and camera models): the parser and the canonical hash
+// reject deeper input.
 inline constexpr int max_depth = 64;
 
 // JSON white space: exactly these four characters (std::isspace also takes \f and \v).
@@ -58,6 +59,9 @@ struct Value {
   };
 
   std::variant<std::monostate, bool, double, std::string, Array, Object> data;
+  // True for a number written as an integer literal (no fraction or exponent, as Python's int).
+  // The value itself is always a double.
+  bool integer_literal{false};
 
   [[nodiscard]] Kind kind() const { return static_cast<Kind>(data.index()); }
   [[nodiscard]] const Value *find(std::string_view key) const {
@@ -125,7 +129,7 @@ private:
     case 'n':
       return literal("null", Value{});
     default:
-      return Value{number()};
+      return number();
     }
   }
 
@@ -191,7 +195,7 @@ private:
     fail("unterminated string");
   }
 
-  double number() {
+  Value number() {
     const std::size_t start = at_;
     take('-');
     if (!take('0')) {
@@ -199,9 +203,14 @@ private:
         fail("invalid number");
       digits();
     }
-    if (take('.') && !digits())
-      fail("invalid fraction");
+    bool integer = true;
+    if (take('.')) {
+      integer = false;
+      if (!digits())
+        fail("invalid fraction");
+    }
     if (take('e') || take('E')) {
+      integer = false;
       if (!take('+'))
         take('-');
       if (!digits())
@@ -213,7 +222,9 @@ private:
     double result = 0.0;
     if (!stream::parse::finite_number(literal, result))
       fail("number out of range");
-    return result;
+    Value out{result};
+    out.integer_literal = integer;
+    return out;
   }
   bool digits() {
     const std::size_t start = at_;

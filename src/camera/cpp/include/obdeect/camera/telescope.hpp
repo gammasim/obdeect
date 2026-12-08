@@ -272,12 +272,19 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
     in.pixel_pedestal = ws.pixel_pedestal.data();
     in.pedestal = m.electronics.gains[0].pedestal;
   } else {
+    const SplineCurve &disc_shape = camera.discriminator_shape();
+    const double fadc_interval = 1.0 / m.electronics.sampling_rate;
+    const DiscriminatorKernel kernel =
+        disc_shape.nodes.x.empty()
+            ? DiscriminatorKernel{}
+            : DiscriminatorKernel(disc_shape, disc_shape.nodes.x.front(), disc_shape.nodes.x.back(),
+                                  camera.discriminator_onset(), ws.pulses.grid_origin,
+                                  fadc_interval, in.t0, in.dt);
     for (std::size_t p = 0; p < n_pix; ++p) {
-      accumulate_discriminator_pulses(ws.pulses, static_cast<std::uint32_t>(p),
-                                      camera.discriminator_shape(), camera.discriminator_onset(),
-                                      t.amplitude, ws.pulses.grid_origin,
-                                      1.0 / m.electronics.sampling_rate, in.t0, in.dt, n_steps,
-                                      ws.trigger_signal.data() + p * n_steps);
+      accumulate_discriminator_pulses(ws.pulses, static_cast<std::uint32_t>(p), disc_shape,
+                                      camera.discriminator_onset(), t.amplitude,
+                                      ws.pulses.grid_origin, fadc_interval, in.t0, in.dt, n_steps,
+                                      ws.trigger_signal.data() + p * n_steps, &kernel);
     }
     // AC-coupled discriminators subtract the expected NSB baseline of each pixel: the trigger
     // amplitude x signal_spe_mean x gain_scale x rate x integral of the trigger pulse (see

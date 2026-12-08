@@ -1,7 +1,7 @@
 #pragma once
 
-// The npz output of `obdeect camera run` (layout in the RUN_EPILOG of python/obdeect/camera/cli.py):
-// one row per telescope event, one array per quantity.
+// The npz output of `obdeect camera run` (layout in the RUN_EPILOG of
+// python/obdeect/camera/cli.py): one row per telescope event, one array per quantity.
 
 #include "obdeect/camera/npz.hpp"
 #include "obdeect/camera/run.hpp"
@@ -107,8 +107,8 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
       pe_nsb_pixel[i * n_pixels + p] = e.truth.nsb.at(p);
       pe_first_time[i * n_pixels + p] = static_cast<float>(e.truth.first_time.at(p));
     }
-    readout_start[i] = e.read ? e.readout_start + e.time_origin
-                              : std::numeric_limits<double>::quiet_NaN();
+    readout_start[i] =
+        e.read ? e.readout_start + e.time_origin : std::numeric_limits<double>::quiet_NaN();
     forced[i] = e.read && (r.pedestal || !e.local.trigger.triggered);
   }
 

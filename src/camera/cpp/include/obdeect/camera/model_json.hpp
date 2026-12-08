@@ -4,10 +4,10 @@
 // python/obdeect/camera/model.py: the key and schema checks (a port of check() there), then the
 // shared conversion obdeect::camera::source::to_model, the same code the nanobind loader runs.
 //
-// Number rules (see JsonSection::to_integer): json::Value keeps every number as a double, so an
-// integer is a JSON number with an integral value in int64 range. A literal such as 3.0 is taken
-// as an integer, which Python rejects. Exact int64 values above 2^53 are not preserved. Closing
-// this needs the parser to keep the literal (obdeect/stream/json.hpp is outside this component).
+// Number rules (see JsonSection::to_integer): json::Value keeps every number as a double, and
+// json::Value::integer_literal tells whether the literal was an integer (no fraction or exponent).
+// An integer field takes an integer literal in int64 range, so 3.0 is rejected as in Python. Exact
+// int64 values above 2^53 are not preserved (the value is a double).
 //
 // Messages: key-check errors and value errors use std::invalid_argument with the same text as
 // the Python ModelError and the nanobind loader. Syntax errors are std::invalid_argument too
@@ -225,12 +225,12 @@ private:
     return out;
   }
 
-  // See the header note: integral double values stand for JSON integers.
+  // See the header note: only an integer literal is an integer (3.0 is not).
   static std::int64_t to_integer(const json::Value &v, const std::string &w) {
-    if (v.kind() != Kind::number)
+    if (v.kind() != Kind::number || !v.integer_literal)
       source::bad(w, "expected an integer");
     const double d = std::get<double>(v.data);
-    if (!std::isfinite(d) || std::trunc(d) != d)
+    if (!std::isfinite(d))
       source::bad(w, "expected an integer");
     // -2^63 is representable; 2^63 is not.
     if (d < -9223372036854775808.0 || d >= 9223372036854775808.0)
@@ -529,6 +529,96 @@ inline json::Value parse_checked(std::string_view text, const std::string &name)
   return root;
 }
 
+// ---- Canonical text: equal for two documents that hold the same model ----
+// Object keys are sorted, strings escaped, and a number keeps its JSON kind (an integer literal
+// prints as an integer, any other number as a float: 1 and 1.0 differ, as in Python's
+// json.dumps(model, sort_keys=True), which this follows).
+
+inline void canonical_string(const std::string &s, std::string &out) {
+  out += '"';
+  for (const char c : s) {
+    const auto u = static_cast<unsigned char>(c);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (u < 0x20) {
+      constexpr char hex[] = "0123456789abcdef";
+      out += "\\u00";
+      out += hex[u >> 4];
+      out += hex[u & 0xf];
+    } else {
+      out += c;
+    }
+  }
+  out += '"';
+}
+
+inline void canonical_append(const json::Value &v, std::string &out) {
+  switch (v.kind()) {
+  case Kind::null:
+    out += "null";
+    return;
+  case Kind::boolean:
+    out += std::get<bool>(v.data) ? "true" : "false";
+    return;
+  case Kind::number: {
+    const double d = std::get<double>(v.data);
+    char buf[512];
+    if (v.integer_literal) {
+      // Fixed notation prints every integer digit (no exponent), for any magnitude.
+      const auto result = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::fixed);
+      out.append(buf, result.ptr);
+    } else {
+      const auto result = std::to_chars(buf, buf + sizeof buf, d);
+      const std::string_view text(buf, static_cast<std::size_t>(result.ptr - buf));
+      out.append(text);
+      if (text.find_first_of(".e") == std::string_view::npos)
+        out += ".0";
+    }
+    return;
+  }
+  case Kind::string:
+    canonical_string(std::get<std::string>(v.data), out);
+    return;
+  case Kind::array: {
+    out += '[';
+    bool first = true;
+    for (const json::Value &item : std::get<json::Value::Array>(v.data)) {
+      out += first ? "" : ",";
+      canonical_append(item, out);
+      first = false;
+    }
+    out += ']';
+    return;
+  }
+  case Kind::object: {
+    const auto &object = std::get<json::Value::Object>(v.data);
+    std::vector<std::size_t> order(object.names.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+      order[i] = i;
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return object.names[a] < object.names[b]; });
+    out += '{';
+    bool first = true;
+    for (const std::size_t i : order) {
+      out += first ? "" : ",";
+      canonical_string(object.names[i], out);
+      out += ':';
+      canonical_append(object.values[i], out);
+      first = false;
+    }
+    out += '}';
+    return;
+  }
+  }
+}
+
+inline std::string canonical_text(const json::Value &root) {
+  std::string out;
+  canonical_append(root, out);
+  return out;
+}
+
 } // namespace json_model
 
 // Loads and validates a camera model from JSON text (the schema of docs/camera/model.md).
@@ -537,8 +627,15 @@ inline CameraModel load_camera_model_json(std::string_view text) {
   return source::to_model(json_model::JsonSection(root, "model"));
 }
 
-// Loads and validates a camera model from a JSON file.
-inline CameraModel load_camera_model_file(const std::filesystem::path &path) {
+// A checked camera model file: the model, and the canonical text of its document (see
+// json_model::canonical_text), by which the models of one run are compared.
+struct CameraModelFile {
+  CameraModel model;
+  std::string canonical;
+};
+
+// Loads and validates a camera model from a JSON file; errors name the file.
+inline CameraModelFile load_camera_model_document(const std::filesystem::path &path) {
   std::ifstream file(path, std::ios::binary);
   if (!file)
     throw std::runtime_error("cannot open camera model file " + path.string());
@@ -546,7 +643,13 @@ inline CameraModel load_camera_model_file(const std::filesystem::path &path) {
   buffer << file.rdbuf();
   const std::string text = buffer.str();
   const json::Value root = json_model::parse_checked(text, path.string());
-  return source::to_model(json_model::JsonSection(root, "model"));
+  return CameraModelFile{source::to_model(json_model::JsonSection(root, "model")),
+                         json_model::canonical_text(root)};
+}
+
+// Loads and validates a camera model from a JSON file.
+inline CameraModel load_camera_model_file(const std::filesystem::path &path) {
+  return load_camera_model_document(path).model;
 }
 
 } // namespace obdeect::camera

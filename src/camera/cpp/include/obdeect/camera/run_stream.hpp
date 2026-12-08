@@ -32,7 +32,7 @@ using obdeect::stream::RecordType;
 
 // Telescope pointing keys of the run record (simtools convention, rad).
 inline constexpr const char *run_pointing_keys[2] = {"telescope_pointing_zenith_rad",
-                                                      "telescope_pointing_azimuth_rad"};
+                                                     "telescope_pointing_azimuth_rad"};
 
 // Efficiency factors that the camera applies itself: absent or pending, in full; envelope, divided
 // by the bound; applied, rejected (it would be applied twice).
@@ -40,12 +40,8 @@ inline constexpr std::array<const char *, 2> camera_factors{"qe", "camera_filter
 inline constexpr const char *camera_transmission = "camera_transmission";
 // Factors of camera-frame photons that the camera does not apply: they must be applied upstream.
 inline constexpr std::array<const char *, 7> upstream_factors{
-    "atmosphere",
-    "camera_window",
-    "mirror_reflectivity",
-    "scattering",
-    "telescope_transmission",
-    "telescope_transmission_constant",
+    "atmosphere", "camera_window",          "mirror_reflectivity",
+    "scattering", "telescope_transmission", "telescope_transmission_constant",
     "wavelength"};
 
 struct StatusEntry {
@@ -98,13 +94,24 @@ struct RunInfo {
   throw std::invalid_argument(key + ": expected a number");
 }
 
-[[nodiscard]] inline std::int64_t integer_of(const obdeect::stream::Value &v,
+// An id, a run or event number or an array index: an integer from 0 to 2^32 - 1 (the keys of the
+// random numbers). A fractional, negative or larger value is rejected, never truncated or wrapped.
+[[nodiscard]] inline std::uint32_t uint32_of(const obdeect::stream::Value &v,
                                              const std::string &key) {
+  constexpr std::int64_t max = 4294967295;
   if (const auto *i = std::get_if<std::int64_t>(&v)) {
-    return *i;
+    if (*i < 0 || *i > max) {
+      throw std::invalid_argument(key + ": must be an integer from 0 to 4294967295, not " +
+                                  std::to_string(*i));
+    }
+    return static_cast<std::uint32_t>(*i);
   }
   if (const auto *d = std::get_if<double>(&v)) {
-    return static_cast<std::int64_t>(*d);
+    if (!std::isfinite(*d) || std::trunc(*d) != *d || *d < 0.0 || *d > static_cast<double>(max)) {
+      throw std::invalid_argument(key + ": must be an integer from 0 to 4294967295, not " +
+                                  std::to_string(*d));
+    }
+    return static_cast<std::uint32_t>(*d);
   }
   throw std::invalid_argument(key + ": expected an integer");
 }
@@ -199,12 +206,10 @@ bound_of(const std::string &where, const std::string &name, const StatusEntry &e
                                 "length");
   }
   if (wavelengths && (wavelengths->first < nodes.front() || wavelengths->second > nodes.back())) {
-    throw std::invalid_argument(where + ": photon wavelengths [" +
-                                std::to_string(wavelengths->first) + ", " +
-                                std::to_string(wavelengths->second) +
-                                "] nm lie outside the envelope of " + name + " [" +
-                                std::to_string(nodes.front()) + ", " +
-                                std::to_string(nodes.back()) + "] nm");
+    throw std::invalid_argument(
+        where + ": photon wavelengths [" + std::to_string(wavelengths->first) + ", " +
+        std::to_string(wavelengths->second) + "] nm lie outside the envelope of " + name + " [" +
+        std::to_string(nodes.front()) + ", " + std::to_string(nodes.back()) + "] nm");
   }
   return {nodes, values};
 }
@@ -281,8 +286,8 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
                         const std::function<void(Block &&)> &handle) {
   using obdeect::stream::Frame;
   // The columns of the simulation: the required ones, and the optional z.
-  static constexpr std::array<Column, 8> required{Column::x,  Column::y, Column::cx,
-                                                  Column::cy, Column::cz, Column::t,
+  static constexpr std::array<Column, 8> required{Column::x,  Column::y,         Column::cx,
+                                                  Column::cy, Column::cz,        Column::t,
                                                   Column::w,  Column::wavelength};
   obdeect::stream::Reader reader(in);
   if (!selected.empty()) {
@@ -302,7 +307,7 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
             "the stream has more than one run record; obdeect camera reads one run");
       }
       if (const auto it = record.metadata.find("run_number"); it != record.metadata.end()) {
-        info.run = static_cast<std::uint32_t>(integer_of(it->second, "run_number"));
+        info.run = uint32_of(it->second, "run_number");
       }
       info.run_pointing = run_pointing(record.metadata);
       break;
@@ -322,9 +327,8 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
     case RecordType::event: {
       ++event_index;
       const auto it = record.metadata.find("event_number");
-      event = static_cast<std::uint32_t>(it != record.metadata.end()
-                                             ? integer_of(it->second, "event_number")
-                                             : event_index);
+      event = it != record.metadata.end() ? uint32_of(it->second, "event_number")
+                                          : static_cast<std::uint32_t>(event_index);
       info.events[*event] = record.metadata;
       break;
     }
@@ -337,15 +341,13 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
       if (!event) {
         throw std::invalid_argument("telescope record outside an event");
       }
-      const auto telescope = static_cast<std::uint32_t>(integer_of(id->second, "telescope_id"));
+      const std::uint32_t telescope = uint32_of(id->second, "telescope_id");
       if (selected.empty() || selected.count(telescope) != 0) {
         block.emplace();
         block->event = *event;
         block->telescope = telescope;
         const auto index = metadata.find("array_index");
-        block->reuse = index == metadata.end()
-                           ? 0
-                           : static_cast<std::uint32_t>(integer_of(index->second, "array_index"));
+        block->reuse = index == metadata.end() ? 0U : uint32_of(index->second, "array_index");
         block->position = position_of(metadata);
         telescope_status.clear();
       } else {
@@ -403,8 +405,7 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
         for (const Column c : required) {
           if (done.storage[static_cast<std::uint32_t>(c)].empty()) {
             throw std::invalid_argument("telescope " + std::to_string(done.telescope) +
-                                        ": photon columns lack " +
-                                        obdeect::stream::column_name(c));
+                                        ": photon columns lack " + obdeect::stream::column_name(c));
           }
           done.photons.arrays.push_back({c, done.storage[static_cast<std::uint32_t>(c)].data()});
         }
@@ -428,6 +429,13 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
     default:
       break;
     }
+  }
+  // The loop also ends at EOF: the stream must end with stream_end and nothing may follow it.
+  if (!reader.ended()) {
+    throw std::invalid_argument("truncated photon stream (no stream_end record)");
+  }
+  if (!reader.at_clean_end()) {
+    throw std::invalid_argument("data after stream_end");
   }
 }
 

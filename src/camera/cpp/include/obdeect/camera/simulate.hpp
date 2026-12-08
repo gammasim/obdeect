@@ -37,9 +37,10 @@ struct PhotonColumns {
 
 // Rows [begin, begin + rows) of the photon columns as a camera-frame chunk with photon identities
 // first_index + row.
-[[nodiscard]] inline obdeect::stream::PhotonChunk
-photon_chunk(const PhotonColumns &cols, std::size_t begin, std::size_t rows,
-             std::uint64_t first_index, std::uint32_t telescope) {
+[[nodiscard]] inline obdeect::stream::PhotonChunk photon_chunk(const PhotonColumns &cols,
+                                                               std::size_t begin, std::size_t rows,
+                                                               std::uint64_t first_index,
+                                                               std::uint32_t telescope) {
   obdeect::stream::PhotonChunk chunk;
   chunk.telescope_id = telescope;
   chunk.frame = obdeect::stream::Frame::camera;
@@ -241,20 +242,19 @@ struct EventOptions {
 // The result of one telescope event. Times are in the ADC frame of the event: relative to
 // `time_origin` (the photon-frame time origin t0); NaN stays NaN.
 struct EventResult {
-  LocalTrigger local;       // trigger.group_time already relative to time_origin
+  LocalTrigger local; // trigger.group_time already relative to time_origin
   DetectionCounts counts;
   PixelTruth truth;
   double time_origin{};
-  double grid_origin{};     // relative to time_origin
+  double grid_origin{}; // relative to time_origin
   bool skipped{false};
   bool read{false};
   double readout_start{std::numeric_limits<double>::quiet_NaN()}; // relative to time_origin
-  std::vector<std::uint16_t> samples; // [gain][pixel][sample] when read
+  std::vector<std::uint16_t> samples;                             // [gain][pixel][sample] when read
 };
 
-[[nodiscard]] inline EventResult simulate_event(const CompiledCamera &cam,
-                                                const PhotonColumns &cols,
-                                                const EventOptions &options) {
+[[nodiscard]] inline EventResult
+simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const EventOptions &options) {
   if (options.reuse > max_reuse) {
     throw std::invalid_argument("reuse must be 0 to 4095");
   }
@@ -282,8 +282,8 @@ struct EventResult {
   if (cut && below_min_photons(trig, photons_in)) {
     for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
       const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
-      const auto chunk = photon_chunk(cols, begin, rows, options.first_index + begin,
-                                      options.telescope);
+      const auto chunk =
+          photon_chunk(cols, begin, rows, options.first_index + begin, options.telescope);
       check_photons(chunk);
       add_skipped_qe(cam, chunk, ws.counts);
     }
@@ -293,8 +293,8 @@ struct EventResult {
   } else {
     for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
       const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
-      const auto chunk = photon_chunk(cols, begin, rows, options.first_index + begin,
-                                      options.telescope);
+      const auto chunk =
+          photon_chunk(cols, begin, rows, options.first_index + begin, options.telescope);
       add_photons(cam, chunk, key, ws, options.allow_weighted);
     }
     out.skipped = cut && below_min_photoelectrons(trig, ws.photoelectrons.size());
@@ -315,8 +315,8 @@ struct EventResult {
     const bool forced = options.forced_readout_time.has_value() &&
                         (options.calibration || !out.local.trigger.triggered);
     if (options.with_readout && (out.local.trigger.triggered || forced)) {
-      const double trigger_time = forced ? out.local.time_origin + *options.forced_readout_time
-                                         : out.local.trigger.time;
+      const double trigger_time =
+          forced ? out.local.time_origin + *options.forced_readout_time : out.local.trigger.time;
       start = readout_start(cam.model().electronics, ws.pulses.grid_origin, trigger_time);
       obdeect::camera::readout(cam, key, trigger_time, ws, out.samples);
       out.read = true;

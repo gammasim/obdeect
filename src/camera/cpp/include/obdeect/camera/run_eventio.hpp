@@ -85,7 +85,8 @@ inline void check_array_telescopes(const ArrayConfig &array,
   }
   if (!absent.empty()) {
     throw std::invalid_argument("--array-config lacks telescopes " +
-                                id_list({absent.begin(), absent.end()}) + " of the stream");
+                                id_list(std::vector<std::uint32_t>(absent.begin(), absent.end())) +
+                                " of the stream");
   }
 }
 
@@ -237,8 +238,8 @@ inline std::int64_t hessio_primary(std::int64_t corsika_id) {
 
 // The event-record fields of the MC truth (Python _EVENT_KEYS).
 inline constexpr std::array<const char *, 7> mc_event_keys{
-    "primary_id",       "energy_gev",   "zenith_rad",  "azimuth_rad",
-    "first_interaction_m", "core_x_m", "core_y_m"};
+    "primary_id",          "energy_gev", "zenith_rad", "azimuth_rad",
+    "first_interaction_m", "core_x_m",   "core_y_m"};
 
 inline const obdeect::stream::Value &metadata_value(const Metadata &record, const char *key,
                                                     std::uint32_t event) {
@@ -257,8 +258,7 @@ inline double metadata_number(const Metadata &record, const char *key, std::uint
   if (const auto *i = std::get_if<std::int64_t>(&v)) {
     return static_cast<double>(*i);
   }
-  throw std::invalid_argument("event " + std::to_string(event) + ": " + key +
-                              " must be a number");
+  throw std::invalid_argument("event " + std::to_string(event) + ": " + key + " must be a number");
 }
 
 // Shower core (m) at one array index: the stream has one value per index of the record's list.
@@ -292,10 +292,9 @@ struct McTruth {
   std::vector<double> photons_atm_qe;
 };
 
-inline std::optional<McTruth>
-mc_truth(std::uint32_t event, const std::vector<EventRecord> &records,
-         const std::vector<std::size_t> &indices,
-         const std::map<std::uint32_t, Metadata> &events) {
+inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<EventRecord> &records,
+                                       const std::vector<std::size_t> &indices,
+                                       const std::map<std::uint32_t, Metadata> &events) {
   const auto it = events.find(event);
   if (it == events.end()) {
     return std::nullopt;
@@ -310,12 +309,11 @@ mc_truth(std::uint32_t event, const std::vector<EventRecord> &records,
   McTruth truth;
   const auto primary = metadata_number(record, "primary_id", event);
   truth.shower.shower = event;
-  truth.shower.primary_id = static_cast<std::int32_t>(
-      hessio_primary(static_cast<std::int64_t>(primary)));
+  truth.shower.primary_id =
+      static_cast<std::int32_t>(hessio_primary(static_cast<std::int64_t>(primary)));
   truth.shower.energy_gev = metadata_number(record, "energy_gev", event);
   truth.shower.azimuth_rad = metadata_number(record, "azimuth_rad", event);
-  truth.shower.altitude_rad =
-      std::numbers::pi / 2.0 - metadata_number(record, "zenith_rad", event);
+  truth.shower.altitude_rad = std::numbers::pi / 2.0 - metadata_number(record, "zenith_rad", event);
   truth.shower.first_interaction_cm = 100.0 * metadata_number(record, "first_interaction_m", event);
   truth.shower.core_x_cm = 100.0 * core_at_reuse(record, "core_x_m", reuse, event);
   truth.shower.core_y_cm = 100.0 * core_at_reuse(record, "core_y_m", reuse, event);
@@ -347,8 +345,7 @@ inline void write_mc_run_header(std::ostream &out,
     tev.push_back(metadata_number(record, "energy_gev", event) / 1000.0);
   }
   const auto [low, high] = std::minmax_element(tev.begin(), tev.end());
-  eventio_output::write_mc_run_header(
-      out, {static_cast<std::int32_t>(events.size()), *low, *high});
+  eventio_output::write_mc_run_header(out, {static_cast<std::int32_t>(events.size()), *low, *high});
 }
 
 // Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the

@@ -43,14 +43,6 @@ void usage() {
       "                          [--output OUT.npz]\n");
 }
 
-std::string read_text(const std::string &path) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error("cannot open camera model: " + path);
-  }
-  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -62,8 +54,9 @@ int main(int argc, char **argv) {
         std::vector<std::pair<std::uint32_t, std::string>> telescope_models;
         std::optional<std::uint64_t> seed;
         std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
-        std::optional<std::string> array_config, eventio_path, output_path;
-        std::string input = "-";
+        std::optional<std::string> array_config, eventio_path, output_path, input_path;
+        // Positionals: INPUT, or MODEL INPUT (the form `obdeect camera run` passes on).
+        std::vector<std::string> positionals;
         {
           obdeect::stream::cli::Args args(argc, argv);
           std::string arg;
@@ -129,19 +122,34 @@ int main(int argc, char **argv) {
             } else if (arg == "--output") {
               output_path = value("--output");
             } else if (arg == "-i" || arg == "--input") {
-              input = value("--input");
+              input_path = value("--input");
             } else if (arg == "-h" || arg == "--help") {
               usage();
               return 0;
             } else if (!arg.empty() && arg[0] == '-' && arg != "-") {
               throw UsageError("unknown option: " + arg);
-            } else if (!model_path) {
-              model_path = arg;
             } else {
-              throw UsageError("unexpected argument: " + arg);
+              positionals.push_back(arg);
             }
           }
         }
+        // With -i/--input the positionals are the model only; without it, INPUT or MODEL INPUT.
+        if (input_path) {
+          if (positionals.size() > 1) {
+            throw UsageError("unexpected argument: " + positionals[1]);
+          }
+          if (!positionals.empty()) {
+            model_path = positionals.front();
+          }
+        } else if (positionals.size() > 2) {
+          throw UsageError("unexpected argument: " + positionals[2]);
+        } else if (positionals.size() == 2) {
+          model_path = positionals[0];
+          input_path = positionals[1];
+        } else if (positionals.size() == 1) {
+          input_path = positionals[0];
+        }
+        const std::string input = input_path.value_or("-");
         if (!seed) {
           throw UsageError("--seed is required");
         }
@@ -154,7 +162,8 @@ int main(int argc, char **argv) {
           throw UsageError("--zenith-deg must be from 0 to 90");
         }
         if (pointing_zenith_deg.has_value() != pointing_azimuth_deg.has_value()) {
-          throw UsageError("give both --pointing-zenith-deg and --pointing-azimuth-deg, or neither");
+          throw UsageError(
+              "give both --pointing-zenith-deg and --pointing-azimuth-deg, or neither");
         }
         if (pointing_zenith_deg && !(*pointing_zenith_deg >= 0.0 && *pointing_zenith_deg <= 90.0)) {
           throw UsageError("--pointing-zenith-deg must be from 0 to 90");
@@ -177,14 +186,14 @@ int main(int argc, char **argv) {
         }
         if (pointing_zenith_deg) {
           constexpr double deg = 3.14159265358979323846 / 180.0;
-          options.pointing = std::array<double, 2>{*pointing_zenith_deg * deg,
-                                                   *pointing_azimuth_deg * deg};
+          options.pointing =
+              std::array<double, 2>{*pointing_zenith_deg * deg, *pointing_azimuth_deg * deg};
         }
         if (!model_path && telescope_models.empty()) {
           throw UsageError("give a camera model (MODEL) or --telescope-model ID=FILE");
         }
 
-        // Camera models: each file once.
+        // Camera models: each file once; errors name the file.
         cam::run::Models models;
         std::map<std::string, cam::run::Models::Entry> loaded;
         const auto load = [&](const std::string &path) {
@@ -192,10 +201,10 @@ int main(int argc, char **argv) {
           if (it != loaded.end()) {
             return it->second;
           }
-          std::string text = read_text(path);
+          cam::CameraModelFile file = cam::load_camera_model_document(path);
           cam::run::Models::Entry entry{
-              std::make_shared<const cam::CameraModel>(cam::load_camera_model_json(text)),
-              std::move(text)};
+              std::make_shared<const cam::CameraModel>(std::move(file.model)),
+              std::move(file.canonical)};
           return loaded.emplace(path, entry).first->second;
         };
         for (const auto &[id, path] : telescope_models) {
@@ -254,8 +263,7 @@ int main(int argc, char **argv) {
           if (!array) {
             array = cam::run::stream_array_config(run.stream_telescopes(), run.positions());
           }
-          decided_pointing =
-              cam::run::require_pointing(run.pointing(), "the array decision");
+          decided_pointing = cam::run::require_pointing(run.pointing(), "the array decision");
           decisions = cam::run::decide_events(*array, records, n_stream, *decided_pointing);
         }
         if (array_config) {
@@ -279,9 +287,9 @@ int main(int argc, char **argv) {
         if (eventio_path) {
           // The EventIO output reads only the telescopes that the decision reads out, so the
           // readout mask above does not change it.
-          const std::size_t events = cam::run::write_eventio(
-              *eventio_path, records, decisions, *array, *decided_pointing, run.info(), models_ref,
-              focal_length);
+          const std::size_t events =
+              cam::run::write_eventio(*eventio_path, records, decisions, *array, *decided_pointing,
+                                      run.info(), models_ref, focal_length);
           std::printf("obdeect camera run: %zu array events written to %s\n", events,
                       eventio_path->c_str());
         }

@@ -89,14 +89,14 @@ void test_defaults() {
 void test_invalid() {
   CHECK(throws_with([&] { (void)parse(with("\"name\": \"test-array\",", "\"extra\": 1,")); },
                     "unknown keys ['extra']"));
-  CHECK(throws_with([&] { (void)parse(with("\"name\": \"A\",", "\"name\": \"A\", \"colour\": 1,")); },
-                    "telescopes[0] has unknown keys ['colour']"));
+  CHECK(
+      throws_with([&] { (void)parse(with("\"name\": \"A\",", "\"name\": \"A\", \"colour\": 1,")); },
+                  "telescopes[0] has unknown keys ['colour']"));
   CHECK(throws_with(
       [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": \"1.0.0\"")); },
       "unsupported schema_version '1.0.0'"));
-  CHECK(throws_with(
-      [&] { (void)parse(with("\"obdeect.camera.array_trigger\"", "\"other\"")); },
-      "schema must be 'obdeect.camera.array_trigger'"));
+  CHECK(throws_with([&] { (void)parse(with("\"obdeect.camera.array_trigger\"", "\"other\"")); },
+                    "schema must be 'obdeect.camera.array_trigger'"));
   CHECK(throws_with([&] { (void)parse(with("\"x\": 100.0", "\"x\": \"100\"")); },
                     "telescopes[1]: 'x' must be a number, not '100'"));
   CHECK(throws_with([&] { (void)parse(with("\"telescope\": 2", "\"telescope\": 2.5")); },
@@ -105,8 +105,8 @@ void test_invalid() {
                     "'telescope' must be an integer from 0 to 4294967295, not -2"));
   CHECK(throws_with([&] { (void)parse(with("\"hard_stereo\": true", "\"hard_stereo\": \"yes\"")); },
                     "'hard_stereo' must be true or false"));
-  CHECK(throws_with([&] { (void)parse(with("\"window\": 10.0,", "")); },
-                    "groups[0] lacks 'window'"));
+  CHECK(
+      throws_with([&] { (void)parse(with("\"window\": 10.0,", "")); }, "groups[0] lacks 'window'"));
   CHECK(throws_with([&] { (void)parse(with("\"pointing_azimuth\": 3.1,", "")); },
                     "pointing_zenith and pointing_azimuth must be given together"));
   CHECK(throws_with(
