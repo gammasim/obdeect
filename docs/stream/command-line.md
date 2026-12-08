@@ -101,7 +101,8 @@ Run(s) completed as expected after 3 events (3 showers).
 
 A telescope listed with `mirror_class` 2 may carry telescope-frame (T) photons instead of
 camera-frame photons, for example four flashers at the camera firing onto the secondary mirror.
-The T frame has its origin at the secondary centre and z along the optical axis towards the sky.
+The T frame has its origin at the telescope reference point (the dish vertex lies at z = -`mirror_offset`)
+and z along the optical axis towards the sky.
 Each photon is an emission point (`x`, `y`, `z`) with direction (`cx`, `cy`, `cz`) and emission
 time `t`. `obdeect stream to-simtel` writes one bunch per photon at the plane z = 0 of that frame,
 and needs `--bypass-optics 1`:

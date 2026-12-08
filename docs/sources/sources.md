@@ -89,7 +89,7 @@ Each kind and its keys: [run file](spec/run-file.md).
 
 - The run sets one frame for all its photons: `sky` (default), `telescope`, `camera` or `ground`.
   Positions and directions are in that frame; `sky` is the default, with the origin at the
-  telescope on the observation level and z up. Photons in the sky frame also get `zem`, the
+  array centre on the observation level (telescope positions are given in this frame) and z up. Photons in the sky frame also get `zem`, the
   height above sea level.
 - `ground` (G) is the sphere representation of the [stream format](../stream/format.md): positions
   are relative to the centre of the one telescope sphere (z up, sky axes), and the rows are the

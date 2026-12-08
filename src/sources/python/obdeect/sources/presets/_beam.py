@@ -1,6 +1,6 @@
 """Direction and value helpers of the presets (beams, sky sources, pulsed lasers).
 
-Sky frame (docs/sources/spec/conventions.md): origin at the telescope, z up, x north, y west.
+Sky frame (docs/sources/spec/conventions.md): origin at the array centre on the observation level (telescope positions are given in it), z up, x north, y west.
 Directions are zenith and azimuth in degrees. Zenith is measured from +z. Azimuth is
 astronomical: 0 deg is +x (north) and 90 deg is -y (east), increasing clockwise seen from above.
 

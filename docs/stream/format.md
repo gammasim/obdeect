@@ -172,8 +172,8 @@ Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
   included), `path` is optional, and `t` is the time at the row point. Rows satisfy
   `|r| <= R (1 + 1e-6) + 1e-4 m`. Consumers check them with `validate_sphere_rows`
   (C++, `obdeect/stream/photons.hpp`).
-- T: telescope frame, a 3D frame with its origin at the telescope reference point. z runs along the
-  optical axis towards the sky.
+- T: telescope frame, a 3D frame with its origin at the telescope reference point of the optical model (the dish
+  vertex lies at z = −`mirror_offset`). z runs along the optical axis towards the sky.
 - C: camera frame, a focal-plane frame: x and y on the camera entrance, along the telescope axes;
   the camera plane is z = 0 and the optics lie at z < 0. Conversion to sim_telarray conventions
   happens only in `obdeect stream to-simtel`.
@@ -199,7 +199,7 @@ z < 0; light enters the camera from there.
   rejects cz <= 0). Reflected photons from `obdeect ray-tracing` have cz > 0 in this frame
   ([](../ray-tracing/photon-stream.md#output-frame-c)). For a dual mirror the focal surface lies
   above the optics (on the sky side). The camera frame of a dual mirror (mirror class 2) is therefore
-  the camera-definition file frame rotated by 180 deg about the x axis: x is kept, y, z, cy and cz
+  the frame of a single mirror (the camera file rotated by its `Rotate` angle) rotated by 180 deg about the x axis: x is kept, y, z, cy and cz
   change sign. The rule has one
   implementation, `to_camera_frame` in `stream_trace.hpp`. trace-stream applies it to its output,
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
