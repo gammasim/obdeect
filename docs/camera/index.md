@@ -37,6 +37,11 @@ calibration-like events for the selected telescopes. `--eventio OUT.simtel` addi
 the read-out stream events in EventIO format, subject to the pointing, geometry and other
 constraints described in [EventIO](eventio.md). Run `obdeect camera run --help` for all options.
 
+`obdeect camera run` starts the native program `obdeect-camera-run` (installed in the package's `bin`
+folder), which reads the camera model JSON itself and needs no Python. It can be called directly
+(`obdeect-camera-run MODEL.json -i INPUT.pst ...`) with the same options. Its npz file is written
+uncompressed.
+
 Run-level channel variations (the `variations` section of the model and the pixel current limit)
 are realized for each telescope with `realize_run`. The key is `--seed`, the `run_number` of the
 stream's run record and the telescope id, so one telescope keeps its camera for all events of a

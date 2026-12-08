@@ -46,6 +46,7 @@ public:
         throw std::invalid_argument("envelope wavelengths must be strictly increasing");
       }
     }
+    build_buckets();
   }
 
   // Interpolate each factor before multiplying; outside a factor the edge value is returned.
@@ -64,8 +65,7 @@ public:
     if (lambda_nm >= wavelength_.back()) {
       return value_.back();
     }
-    const auto hi = static_cast<std::size_t>(
-        std::upper_bound(wavelength_.begin(), wavelength_.end(), lambda_nm) - wavelength_.begin());
+    const std::size_t hi = upper_index(lambda_nm);
     const std::size_t lo = hi - 1;
     const double t = (lambda_nm - wavelength_[lo]) / (wavelength_[hi] - wavelength_[lo]);
     return value_[lo] * (1.0 - t) + value_[hi] * t;
@@ -75,9 +75,42 @@ public:
   [[nodiscard]] double max_wavelength_nm() const noexcept { return wavelength_.back(); }
 
 private:
+  // Index of the first wavelength above lambda_nm (what std::upper_bound returns), found by
+  // scanning from a bucket start: lookups need no binary search over the whole table. Bucket k
+  // holds the answer for the wavelength front + k * width; the scan starts one bucket early, so
+  // rounding of the bucket number never skips the answer.
+  [[nodiscard]] std::size_t upper_index(double lambda_nm) const {
+    const double position = (lambda_nm - wavelength_.front()) * inverse_width_;
+    std::size_t k = position > 1.0 ? static_cast<std::size_t>(position) - 1 : 0;
+    k = std::min(k, bucket_.size() - 1);
+    std::size_t index = bucket_[k];
+    while (index < wavelength_.size() && wavelength_[index] <= lambda_nm) {
+      ++index;
+    }
+    return index;
+  }
+
+  void build_buckets() {
+    if (!factors_.empty() || wavelength_.size() < 2) {
+      return;
+    }
+    const double width = (wavelength_.back() - wavelength_.front()) /
+                         static_cast<double>(wavelength_.size());
+    inverse_width_ = 1.0 / width;
+    bucket_.resize(wavelength_.size() + 1);
+    for (std::size_t k = 0; k < bucket_.size(); ++k) {
+      bucket_[k] = static_cast<std::size_t>(
+          std::upper_bound(wavelength_.begin(), wavelength_.end(),
+                           wavelength_.front() + static_cast<double>(k) * width) -
+          wavelength_.begin());
+    }
+  }
+
   std::vector<double> wavelength_;
   std::vector<double> value_;
   std::vector<Envelope> factors_;
+  std::vector<std::size_t> bucket_;
+  double inverse_width_{0.0};
 };
 
 // Deviate number `index` of a photon key: uniform4 block index / 4, lane index % 4.

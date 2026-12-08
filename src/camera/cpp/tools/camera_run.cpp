@@ -1,0 +1,290 @@
+// obdeect camera run: the camera response of a camera-frame photon stream (docs/camera/index.md).
+// Reads a photon stream from a file or stdin, simulates every telescope event with the camera
+// model (detection, electronics, local trigger, readout) and writes the results.
+
+#include "obdeect/camera/array_config.hpp"
+#include "obdeect/camera/model_json.hpp"
+#include "obdeect/camera/run.hpp"
+#include "obdeect/camera/run_eventio.hpp"
+#include "obdeect/camera/run_output.hpp"
+#include "obdeect/stream/cli.hpp"
+#include "obdeect/stream/stdin_buffer.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace cam = obdeect::camera;
+using obdeect::stream::cli::UsageError;
+
+void usage() {
+  std::fprintf(
+      stderr,
+      "usage: obdeect camera run [MODEL] [--telescope-model ID=FILE]... --seed N [-i FILE|-]\n"
+      "                          [--workers N] [--telescope ID]... [--nsb] [--nsb-scale X]\n"
+      "                          [--zenith-deg DEG] [--pointing-zenith-deg DEG\n"
+      "                          --pointing-azimuth-deg DEG] [--nominal] [--allow-weighted]\n"
+      "                          [--readout-all] [--forced-readout-time NS]\n"
+      "                          [--pedestal-events N] [--focal-length M]\n"
+      "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
+      "                          [--output OUT.npz]\n");
+}
+
+std::string read_text(const std::string &path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("cannot open camera model: " + path);
+  }
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  std::ios::sync_with_stdio(false);
+  return obdeect::stream::cli::run_tool(
+      "obdeect camera run", obdeect::stream::cli::core_version(), argc, argv, usage, [&] {
+        cam::run::Options options;
+        std::optional<std::string> model_path;
+        std::vector<std::pair<std::uint32_t, std::string>> telescope_models;
+        std::optional<std::uint64_t> seed;
+        std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
+        std::optional<std::string> array_config, eventio_path, output_path;
+        std::string input = "-";
+        {
+          obdeect::stream::cli::Args args(argc, argv);
+          std::string arg;
+          while (args.next(arg)) {
+            const auto value = [&](const char *name) { return args.value(name); };
+            const auto number = [&](const char *name) {
+              return obdeect::stream::cli::number(value(name), name);
+            };
+            if (arg == "--telescope-model") {
+              const std::string spec = value("--telescope-model");
+              const auto equals = spec.find('=');
+              if (equals == std::string::npos || equals == 0 || equals + 1 == spec.size() ||
+                  spec.find_first_not_of("0123456789") < equals) {
+                throw UsageError("--telescope-model needs ID=FILE, got " + spec);
+              }
+              telescope_models.emplace_back(
+                  static_cast<std::uint32_t>(obdeect::stream::cli::integer(
+                      spec.substr(0, equals), "--telescope-model", 0, 0xFFFFFFFFLL)),
+                  spec.substr(equals + 1));
+            } else if (arg == "--seed") {
+              const std::string text = value("--seed");
+              if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+                throw UsageError("--seed: not an unsigned integer: " + text);
+              }
+              try {
+                seed = std::stoull(text);
+              } catch (const std::exception &) {
+                throw UsageError("--seed: out of range (0 to 2^64 - 1): " + text);
+              }
+            } else if (arg == "--workers") {
+              options.workers = static_cast<std::size_t>(
+                  obdeect::stream::cli::integer(value("--workers"), "--workers", 1, 1 << 16));
+            } else if (arg == "--telescope") {
+              options.telescopes.insert(static_cast<std::uint32_t>(obdeect::stream::cli::integer(
+                  value("--telescope"), "--telescope", 0, 0xFFFFFFFFLL)));
+            } else if (arg == "--nsb") {
+              options.nsb = true;
+            } else if (arg == "--nsb-scale") {
+              options.nsb_scale = number("--nsb-scale");
+            } else if (arg == "--zenith-deg") {
+              options.zenith_deg = number("--zenith-deg");
+            } else if (arg == "--pointing-zenith-deg") {
+              pointing_zenith_deg = number("--pointing-zenith-deg");
+            } else if (arg == "--pointing-azimuth-deg") {
+              pointing_azimuth_deg = number("--pointing-azimuth-deg");
+            } else if (arg == "--nominal") {
+              options.nominal = true;
+            } else if (arg == "--allow-weighted") {
+              options.allow_weighted = true;
+            } else if (arg == "--readout-all") {
+              options.readout_all = true;
+            } else if (arg == "--forced-readout-time") {
+              options.forced_readout_time = number("--forced-readout-time");
+            } else if (arg == "--pedestal-events") {
+              options.pedestal_events = static_cast<std::uint32_t>(obdeect::stream::cli::integer(
+                  value("--pedestal-events"), "--pedestal-events", 0, 0x7FFFFFFFLL));
+            } else if (arg == "--focal-length") {
+              focal_length = number("--focal-length");
+            } else if (arg == "--array-config") {
+              array_config = value("--array-config");
+            } else if (arg == "--eventio") {
+              eventio_path = value("--eventio");
+            } else if (arg == "--output") {
+              output_path = value("--output");
+            } else if (arg == "-i" || arg == "--input") {
+              input = value("--input");
+            } else if (arg == "-h" || arg == "--help") {
+              usage();
+              return 0;
+            } else if (!arg.empty() && arg[0] == '-' && arg != "-") {
+              throw UsageError("unknown option: " + arg);
+            } else if (!model_path) {
+              model_path = arg;
+            } else {
+              throw UsageError("unexpected argument: " + arg);
+            }
+          }
+        }
+        if (!seed) {
+          throw UsageError("--seed is required");
+        }
+        options.seed = *seed;
+        // Option checks (the same as the Python command).
+        if (options.nsb_scale && options.zenith_deg) {
+          throw UsageError("--nsb-scale and --zenith-deg conflict: give one of them");
+        }
+        if (options.zenith_deg && !(*options.zenith_deg >= 0.0 && *options.zenith_deg <= 90.0)) {
+          throw UsageError("--zenith-deg must be from 0 to 90");
+        }
+        if (pointing_zenith_deg.has_value() != pointing_azimuth_deg.has_value()) {
+          throw UsageError("give both --pointing-zenith-deg and --pointing-azimuth-deg, or neither");
+        }
+        if (pointing_zenith_deg && !(*pointing_zenith_deg >= 0.0 && *pointing_zenith_deg <= 90.0)) {
+          throw UsageError("--pointing-zenith-deg must be from 0 to 90");
+        }
+        if (options.nsb_scale && !(*options.nsb_scale >= 0.0)) {
+          throw UsageError("--nsb-scale must be >= 0");
+        }
+        if (options.pedestal_events > 0 && options.telescopes.empty()) {
+          throw UsageError("--pedestal-events needs --telescope (the telescopes to simulate)");
+        }
+        if (options.forced_readout_time && !(options.readout_all || options.pedestal_events > 0)) {
+          throw UsageError("--forced-readout-time needs --readout-all or --pedestal-events");
+        }
+        if (focal_length && !(*focal_length > 0.0)) {
+          throw UsageError("--focal-length must be positive");
+        }
+        if (array_config && options.readout_all) {
+          throw UsageError("--array-config conflicts with --readout-all: the array decision reads "
+                           "out triggered telescopes only");
+        }
+        if (pointing_zenith_deg) {
+          constexpr double deg = 3.14159265358979323846 / 180.0;
+          options.pointing = std::array<double, 2>{*pointing_zenith_deg * deg,
+                                                   *pointing_azimuth_deg * deg};
+        }
+        if (!model_path && telescope_models.empty()) {
+          throw UsageError("give a camera model (MODEL) or --telescope-model ID=FILE");
+        }
+
+        // Camera models: each file once.
+        cam::run::Models models;
+        std::map<std::string, cam::run::Models::Entry> loaded;
+        const auto load = [&](const std::string &path) {
+          const auto it = loaded.find(path);
+          if (it != loaded.end()) {
+            return it->second;
+          }
+          std::string text = read_text(path);
+          cam::run::Models::Entry entry{
+              std::make_shared<const cam::CameraModel>(cam::load_camera_model_json(text)),
+              std::move(text)};
+          return loaded.emplace(path, entry).first->second;
+        };
+        for (const auto &[id, path] : telescope_models) {
+          models.set(id, load(path));
+        }
+        if (model_path) {
+          models.set_default(load(*model_path));
+        }
+        // The array configuration; its pointing is the telescope pointing unless the command line
+        // gives one (Python _explicit_pointing).
+        std::optional<cam::ArrayConfig> array;
+        if (array_config) {
+          array = cam::load_array_config(*array_config);
+          if (array->pointing) {
+            if (options.pointing) {
+              throw std::invalid_argument(
+                  "give the telescope pointing once: --pointing-zenith-deg or pointing_zenith in "
+                  "--array-config, not both");
+            }
+            options.pointing = array->pointing;
+          }
+        }
+
+        std::ifstream in_file;
+        if (input != "-") {
+          in_file.open(input, std::ios::binary);
+          if (!in_file) {
+            throw std::runtime_error("cannot open input stream: " + input);
+          }
+        }
+        obdeect::stream::StdinBuffer stdin_buffer;
+        std::istream stdin_stream(&stdin_buffer);
+        std::istream &in = input == "-" ? stdin_stream : static_cast<std::istream &>(in_file);
+
+        const cam::run::Models &models_ref = models;
+        cam::run::Run run(options, models);
+        auto records = run.simulate(in);
+
+        if (!options.telescopes.empty() && options.pedestal_events == 0) {
+          for (const std::uint32_t t : options.telescopes) {
+            if (run.stream_telescopes().count(t) == 0) {
+              std::fprintf(stderr, "obdeect camera run: telescope %u is not in the stream\n", t);
+            }
+          }
+        }
+        // The array decision (Python _run): the telescopes of the stream must be in the array; the
+        // stream's own array (positions of the stream) when there is no --array-config.
+        const std::size_t n_stream = run.stream_records();
+        if (array) {
+          cam::run::check_array_telescopes(*array, records, n_stream);
+        }
+        std::optional<cam::run::ArrayFields> fields;
+        std::optional<std::array<double, 2>> decided_pointing;
+        std::vector<cam::run::ArrayEvent> decisions;
+        if (array || eventio_path) {
+          if (!array) {
+            array = cam::run::stream_array_config(run.stream_telescopes(), run.positions());
+          }
+          decided_pointing =
+              cam::run::require_pointing(run.pointing(), "the array decision");
+          decisions = cam::run::decide_events(*array, records, n_stream, *decided_pointing);
+        }
+        if (array_config) {
+          fields = cam::run::array_fields(*array, records, decisions);
+          cam::run::apply_readout_mask(records, n_stream, *fields);
+        }
+        std::size_t triggered = 0, skipped = 0, read_out = 0;
+        for (const auto &r : records) {
+          triggered += r.result.local.trigger.triggered ? 1 : 0;
+          skipped += r.result.skipped ? 1 : 0;
+          read_out += r.result.read ? 1 : 0;
+        }
+        if (output_path) {
+          cam::run::write_npz(*output_path, records, models_ref.single(), *seed, run.realized(),
+                              run.info().run, fields ? &*fields : nullptr);
+        }
+        std::printf("obdeect camera run: %zu telescope events, %zu triggered, %zu skipped, %zu "
+                    "read out, written to %s\n",
+                    records.size(), triggered, skipped, read_out,
+                    output_path ? output_path->c_str() : "None");
+        if (eventio_path) {
+          // The EventIO output reads only the telescopes that the decision reads out, so the
+          // readout mask above does not change it.
+          const std::size_t events = cam::run::write_eventio(
+              *eventio_path, records, decisions, *array, *decided_pointing, run.info(), models_ref,
+              focal_length);
+          std::printf("obdeect camera run: %zu array events written to %s\n", events,
+                      eventio_path->c_str());
+        }
+        return 0;
+      });
+}

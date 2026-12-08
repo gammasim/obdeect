@@ -422,8 +422,10 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
         }
       }
     }
+    // Increasing arguments: the interval of the shape only moves forward (same values as at()).
+    std::size_t interval = 0;
     for (std::size_t k = first; k < last; ++k) {
-      out[k] += a * shape.at(relative_time(k));
+      out[k] += a * shape.at_from(relative_time(k), interval);
     }
   }
 }
@@ -464,9 +466,41 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     const double a = pulses.amplitude[j] * scale;
     const double bin_start = origin + std::floor((pulses.time[j] - origin) / interval) * interval;
-    for (std::size_t k = 0; k < n; ++k) {
+    // The shape is zero outside its nodes, so only the samples inside them add anything (a * 0 is
+    // 0 for a finite a). The argument is nondecreasing in k, so two bisections on the same
+    // expression as the accumulation give the exact range; a non-finite a keeps the full window
+    // so that a * 0 still propagates NaN.
+    const auto relative = [&](std::size_t k) {
       const double tau = t0 + static_cast<double>(k) * dt;
-      out[k] += a * shape.at(tau - bin_start + onset);
+      return tau - bin_start + onset;
+    };
+    std::size_t first = 0;
+    std::size_t last = n;
+    if (std::isfinite(a) && !shape.nodes.x.empty()) {
+      const double low = shape.nodes.x.front();
+      const double high = shape.nodes.x.back();
+      std::size_t hi = last;
+      while (first < hi) {
+        const std::size_t mid = first + (hi - first) / 2;
+        if (relative(mid) < low) {
+          first = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      std::size_t lo = first;
+      while (lo < last) {
+        const std::size_t mid = lo + (last - lo) / 2;
+        if (relative(mid) <= high) {
+          lo = mid + 1;
+        } else {
+          last = mid;
+        }
+      }
+    }
+    std::size_t interval = 0;
+    for (std::size_t k = first; k < last; ++k) {
+      out[k] += a * shape.at_from(relative(k), interval);
     }
   }
 }
