@@ -86,11 +86,28 @@ public:
     pos_ += n;
     return value;
   }
-  [[nodiscard]] std::uint32_t u32() { return static_cast<std::uint32_t>(take(4)); }
-  [[nodiscard]] std::int32_t i32() { return static_cast<std::int32_t>(take(4)); }
-  [[nodiscard]] std::int16_t i16() { return static_cast<std::int16_t>(take(2)); }
+  // The same with the size known at compile time (n <= 8): the copy is a plain load.
+  template <std::size_t N> [[nodiscard]] std::uint64_t take_fixed() {
+    static_assert(N <= 8);
+    if (N > size_ - pos_) {
+      throw std::runtime_error("EventIO: payload truncated");
+    }
+    std::uint64_t value = 0;
+    if constexpr (std::endian::native == std::endian::little) {
+      std::memcpy(&value, data_ + pos_, N);
+    } else {
+      for (std::size_t i = 0; i < N; ++i) {
+        value |= std::uint64_t{data_[pos_ + i]} << (8 * i);
+      }
+    }
+    pos_ += N;
+    return value;
+  }
+  [[nodiscard]] std::uint32_t u32() { return static_cast<std::uint32_t>(take_fixed<4>()); }
+  [[nodiscard]] std::int32_t i32() { return static_cast<std::int32_t>(take_fixed<4>()); }
+  [[nodiscard]] std::int16_t i16() { return static_cast<std::int16_t>(take_fixed<2>()); }
   [[nodiscard]] float f32() { return std::bit_cast<float>(u32()); }
-  [[nodiscard]] double f64() { return std::bit_cast<double>(take(8)); }
+  [[nodiscard]] double f64() { return std::bit_cast<double>(take_fixed<8>()); }
   [[nodiscard]] std::size_t remaining() const { return size_ - pos_; }
 
 private:

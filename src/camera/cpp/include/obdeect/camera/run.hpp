@@ -1,0 +1,299 @@
+#pragma once
+
+// The run of `obdeect camera run`: the telescope events of a camera-frame photon stream through
+// the camera model(s). The C++ counterpart of _simulate_stream, _simulate_pedestals and
+// _compiled_camera of python/obdeect/camera/cli.py. No command line and no output format here.
+
+#include "obdeect/camera/run_stream.hpp"
+#include "obdeect/camera/simulate.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <future>
+#include <istream>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace obdeect::camera::run {
+
+// Offset of the event key of the pedestal events (the event numbers of these events are 0, 1, ...;
+// their random keys never share a key with a stream event of the same run).
+inline constexpr std::uint32_t pedestal_event_offset = 1U << 31;
+
+struct Options {
+  std::uint64_t seed{};
+  std::size_t workers{1};
+  std::set<std::uint32_t> telescopes; // empty: all
+  bool nsb{false};
+  std::optional<double> nsb_scale;
+  std::optional<double> zenith_deg;
+  std::optional<std::array<double, 2>> pointing; // zenith, azimuth [rad]; explicit
+  bool nominal{false};
+  bool allow_weighted{false};
+  bool readout_all{false};
+  std::optional<double> forced_readout_time;
+  std::uint32_t pedestal_events{0};
+};
+
+// The camera model of each telescope: --telescope-model ID=FILE, else the default. Each model
+// comes with the canonical text of its file (json_model::canonical_text), by which the telescopes
+// tell whether they share one model.
+class Models {
+public:
+  struct Entry {
+    std::shared_ptr<const CameraModel> model;
+    std::string canonical;
+  };
+  void set_default(Entry entry) { default_ = std::move(entry); }
+  void set(std::uint32_t telescope, Entry entry) { by_id_[telescope] = std::move(entry); }
+  [[nodiscard]] const CameraModel &at(std::uint32_t telescope) const {
+    const auto it = by_id_.find(telescope);
+    if (it != by_id_.end()) {
+      return *it->second.model;
+    }
+    if (!default_.model) {
+      throw std::invalid_argument("no camera model for telescope " + std::to_string(telescope) +
+                                  ": give --telescope-model " + std::to_string(telescope) +
+                                  "=FILE (or a positional model for all telescopes)");
+    }
+    return *default_.model;
+  }
+  // The one camera model of the run (the npz output holds one camera only).
+  [[nodiscard]] const CameraModel &single() const {
+    std::vector<const Entry *> all;
+    if (default_.model) {
+      all.push_back(&default_);
+    }
+    for (const auto &item : by_id_) {
+      all.push_back(&item.second);
+    }
+    if (all.empty()) {
+      throw std::invalid_argument("no camera model");
+    }
+    for (const Entry *entry : all) {
+      if (entry->canonical != all.front()->canonical) {
+        throw std::invalid_argument("the npz output (--output) needs one camera model for all "
+                                    "telescopes; mixed arrays write EventIO (--eventio) only");
+      }
+    }
+    return *all.front()->model;
+  }
+
+private:
+  Entry default_;
+  std::map<std::uint32_t, Entry> by_id_;
+};
+
+// A compiled camera with what the output needs to know of its compilation.
+struct Camera {
+  std::shared_ptr<const CompiledCamera> compiled;
+  double nsb_scale{1.0};
+  bool realized{false};
+};
+
+// One simulated telescope event.
+struct EventRecord {
+  std::uint32_t event{};
+  std::uint32_t telescope{};
+  std::uint32_t reuse{};
+  double nsb_scale{1.0};
+  bool pedestal{false};
+  EventResult result;
+};
+
+class Run {
+public:
+  Run(Options options, Models models) : options_(std::move(options)), models_(std::move(models)) {}
+
+  // Simulates the stream; returns the records in stream order (pedestal events follow, if asked).
+  std::vector<EventRecord> simulate(std::istream &in) {
+    std::vector<EventRecord> records;
+    std::deque<std::future<EventRecord>> pending;
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> seen;
+    const auto drain = [&](std::size_t keep) {
+      while (pending.size() > keep) {
+        records.push_back(pending.front().get());
+        pending.pop_front();
+      }
+    };
+    read_blocks(in, options_.telescopes, info_, [&](Block &&block) {
+      const auto key = std::make_tuple(block.event, block.telescope, block.reuse);
+      if (!seen.insert(key).second) {
+        throw std::invalid_argument("event " + std::to_string(block.event) + ": telescope " +
+                                    std::to_string(block.telescope) + " with array index " +
+                                    std::to_string(block.reuse) + " occurs twice in the stream");
+      }
+      if (block.position) {
+        positions_.emplace(block.telescope, *block.position);
+      }
+      stream_telescopes_.insert(block.telescope);
+      const auto pointing = this->pointing();
+      const std::optional<double> zenith =
+          pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
+      const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
+      const bool upstream = upstream_camera_transmission(block.status);
+      const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream);
+      EventOptions eo;
+      eo.seed = options_.seed;
+      eo.event = block.event;
+      eo.telescope = block.telescope;
+      eo.reuse = block.reuse;
+      eo.first_index = block.first_index;
+      eo.include_nsb = options_.nsb;
+      eo.allow_weighted = options_.allow_weighted;
+      if (options_.readout_all) {
+        eo.forced_readout_time = forced_readout_time(models_.at(block.telescope));
+      }
+      auto task = [camera, eo, block = std::make_shared<Block>(std::move(block))]() {
+        EventRecord record;
+        record.event = eo.event;
+        record.telescope = eo.telescope;
+        record.reuse = eo.reuse;
+        record.nsb_scale = camera.nsb_scale;
+        record.result = simulate_event(*camera.compiled, block->photons, eo);
+        return record;
+      };
+      if (options_.workers > 1) {
+        pending.push_back(std::async(std::launch::async, std::move(task)));
+        drain(options_.workers - 1);
+      } else {
+        records.push_back(task());
+      }
+    });
+    drain(0);
+    stream_records_ = records.size();
+    if (options_.pedestal_events > 0) {
+      simulate_pedestals(records);
+    }
+    return records;
+  }
+
+  [[nodiscard]] const RunInfo &info() const { return info_; }
+  [[nodiscard]] std::size_t stream_records() const { return stream_records_; }
+  [[nodiscard]] const std::set<std::uint32_t> &stream_telescopes() const {
+    return stream_telescopes_;
+  }
+  [[nodiscard]] const std::map<std::uint32_t, std::array<double, 3>> &positions() const {
+    return positions_;
+  }
+  // The telescope pointing (zenith, azimuth) [rad]: explicit, else the run record's.
+  [[nodiscard]] std::optional<std::array<double, 2>> pointing() const {
+    return options_.pointing ? options_.pointing : info_.run_pointing;
+  }
+  // True if every camera of the run was realized (run-level variations drawn).
+  [[nodiscard]] bool realized() const {
+    return !cameras_.empty() && std::all_of(cameras_.begin(), cameras_.end(),
+                                            [](const auto &item) { return item.second.realized; });
+  }
+
+private:
+  using CameraKey =
+      std::tuple<std::uint32_t,
+                 std::vector<std::tuple<std::string, std::vector<double>, std::vector<double>>>,
+                 bool>;
+
+  [[nodiscard]] double forced_readout_time(const CameraModel &model) const {
+    return options_.forced_readout_time ? *options_.forced_readout_time
+                                        : model.electronics.trace_start;
+  }
+
+  // The compiled camera of one telescope (compiled once per telescope, efficiency bounds and
+  // camera-transmission state; the NSB scale follows --nsb-scale, --zenith-deg or the pointing).
+  Camera camera_of(std::uint32_t telescope, std::optional<double> zenith,
+                   const EfficiencyBounds &envelopes, bool upstream) {
+    CameraKey key{telescope, {}, upstream};
+    for (const auto &[name, nodes] : envelopes) {
+      std::get<1>(key).emplace_back(name, nodes.first, nodes.second);
+    }
+    if (const auto it = cameras_.find(key); it != cameras_.end()) {
+      return it->second;
+    }
+    CameraModel model = models_.at(telescope);
+    if (upstream) {
+      model.detection.camera_transmission = 1.0;
+    }
+    if (options_.zenith_deg) {
+      zenith = *options_.zenith_deg * std::numbers::pi / 180.0;
+    }
+    if (options_.nsb_scale) {
+      zenith.reset();
+    }
+    const double scale = nsb_scale_of(model, options_.nsb_scale, zenith);
+    Camera out;
+    out.nsb_scale = scale;
+    const auto run = info_.run;
+    if (options_.nominal) {
+      model =
+          model_to_compile(std::move(model), std::nullopt, std::nullopt, std::nullopt, true, scale);
+    } else if (!run) {
+      // Without a run number only a model without active variations compiles (nominal).
+      model = model_to_compile(std::move(model), std::nullopt, std::nullopt, std::nullopt, false,
+                               scale);
+    } else {
+      model = model_to_compile(std::move(model), options_.seed, *run, telescope, false, scale);
+      out.realized = true;
+    }
+    out.compiled = std::make_shared<const CompiledCamera>(with_bounds(std::move(model), envelopes));
+    cameras_.emplace(std::move(key), out);
+    return out;
+  }
+
+  // Pedestal events of the telescopes in --telescope: no photons, read out at the forced time.
+  void simulate_pedestals(std::vector<EventRecord> &records) {
+    const auto pointing = this->pointing();
+    const std::optional<double> zenith =
+        pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
+    PhotonColumns none;
+    static constexpr std::array<obdeect::stream::Column, 8> required{
+        obdeect::stream::Column::x,  obdeect::stream::Column::y,
+        obdeect::stream::Column::cx, obdeect::stream::Column::cy,
+        obdeect::stream::Column::cz, obdeect::stream::Column::t,
+        obdeect::stream::Column::w,  obdeect::stream::Column::wavelength};
+    for (const auto c : required) {
+      none.arrays.push_back({c, nullptr});
+    }
+    for (const std::uint32_t telescope : options_.telescopes) {
+      const auto envelopes = envelopes_of(info_.run_status, telescope, std::nullopt);
+      const bool upstream = upstream_camera_transmission(info_.run_status);
+      const Camera camera = camera_of(telescope, zenith, envelopes, upstream);
+      const double forced = forced_readout_time(models_.at(telescope));
+      for (std::uint32_t number = 0; number < options_.pedestal_events; ++number) {
+        EventOptions eo;
+        eo.seed = options_.seed;
+        eo.event = pedestal_event_offset + number;
+        eo.telescope = telescope;
+        eo.include_nsb = options_.nsb;
+        eo.forced_readout_time = forced;
+        eo.calibration = true;
+        EventRecord record;
+        record.event = number;
+        record.telescope = telescope;
+        record.nsb_scale = camera.nsb_scale;
+        record.pedestal = true;
+        record.result = simulate_event(*camera.compiled, none, eo);
+        records.push_back(std::move(record));
+      }
+    }
+  }
+
+  Options options_;
+  Models models_;
+  RunInfo info_;
+  std::map<CameraKey, Camera> cameras_;
+  std::map<std::uint32_t, std::array<double, 3>> positions_;
+  std::set<std::uint32_t> stream_telescopes_;
+  std::size_t stream_records_{0};
+};
+
+} // namespace obdeect::camera::run

@@ -87,6 +87,59 @@ int main() {
                              actual.data());
       CHECK(actual == expected);
     }
+    // Tabulated pulse shapes (FadcKernel, DiscriminatorKernel) give the direct values up to the
+    // rounding of the shape argument, for pulses before, inside and after the window.
+    {
+      PixelPulses many;
+      constexpr std::size_t n_pulses = 400;
+      many.offsets = {0, n_pulses};
+      std::uint64_t state = 12345;
+      const auto uniform = [&state] {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) / 9007199254740992.0;
+      };
+      for (std::size_t j = 0; j < n_pulses; ++j) {
+        many.time.push_back(-30.0 + 160.0 * uniform());
+        many.amplitude.push_back(0.2 + 3.0 * uniform());
+      }
+      many.is_nsb.assign(n_pulses, 0);
+      const Curve shape{.x = {-1.0, 0.0, 1.0, 2.0, 5.0}, .y = {0.0, 0.25, 1.0, 0.5, 0.0}};
+      constexpr double origin = -7.0;
+      constexpr double interval = 0.5;
+      const double t0 = origin + 12.0 * interval;
+      constexpr std::size_t n = 200;
+      FadcKernel fadc_kernel(shape, shape.x.front(), shape.x.back(), interval, origin, t0, 40);
+      CHECK(fadc_kernel.valid);
+      std::vector<double> direct(n), tabulated(n);
+      detail::accumulate_fadc_pulses<false>(many, 0, shape, 1.3, origin, interval, t0, n,
+                                            direct.data());
+      detail::accumulate_fadc_pulses<false>(many, 0, shape, 1.3, origin, interval, t0, n,
+                                            tabulated.data(), &fadc_kernel);
+      for (std::size_t k = 0; k < n; ++k) {
+        CHECK_NEAR(tabulated[k], direct[k], 1e-12 * (1.0 + std::fabs(direct[k])));
+      }
+      const SplineCurve spline(shape);
+      constexpr double step = interval / 4.0;
+      const double t0_disc = origin + 3.3; // not a multiple of the step
+      DiscriminatorKernel disc_kernel(spline, spline.nodes.x.front(), spline.nodes.x.back(), 0.4,
+                                      origin, interval, t0_disc, step);
+      CHECK(disc_kernel.valid);
+      constexpr std::size_t n_steps = 4 * n;
+      std::vector<double> disc_direct(n_steps), disc_table(n_steps);
+      accumulate_discriminator_pulses(many, 0, spline, 0.4, 1.3, origin, interval, t0_disc, step,
+                                      n_steps, disc_direct.data());
+      accumulate_discriminator_pulses(many, 0, spline, 0.4, 1.3, origin, interval, t0_disc, step,
+                                      n_steps, disc_table.data(), &disc_kernel);
+      for (std::size_t k = 0; k < n_steps; ++k) {
+        CHECK_NEAR(disc_table[k], disc_direct[k], 1e-12 * (1.0 + std::fabs(disc_direct[k])));
+      }
+      // A non-finite amplitude keeps the direct evaluation (and its NaN).
+      many.amplitude[7] = std::numeric_limits<double>::quiet_NaN();
+      std::fill(tabulated.begin(), tabulated.end(), 0.0);
+      detail::accumulate_fadc_pulses<false>(many, 0, shape, 1.3, origin, interval, t0, n,
+                                            tabulated.data(), &fadc_kernel);
+      CHECK(std::isnan(tabulated[n / 2]));
+    }
     // Discriminator input: a PE at 1.6 ns sits in bin [1, 2), so the pulse starts at 1 ns and is
     // identical to one at 1.0 ns. Triangle shape (peak 1 at 1 ns), amplitude 2 x scale 1.5 = 3.
     PixelPulses one_pe;

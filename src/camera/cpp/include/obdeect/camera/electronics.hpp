@@ -198,6 +198,10 @@ public:
 private:
   std::vector<double> edges_; // amplitude at each cumulative node (n + 1 values)
   std::vector<double> cdf_;   // cumulative probability at each node (cdf_[0] = 0, cdf_.back() = 1)
+  // bucket_[j] = first index with cdf_ > j / buckets_: a start for the search of sample(), so that
+  // the result equals the bisection (upper_bound) of the whole table.
+  std::vector<std::uint32_t> bucket_;
+  double buckets_{1.0};
   double mean_{1.0};
 };
 
@@ -260,6 +264,16 @@ inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
     edges_[i] = 0.5 * (x[i - 1] + x[i]);
   }
   edges_[n] = xhigh;
+  {
+    const std::size_t count = 4 * cdf_.size();
+    buckets_ = static_cast<double>(count);
+    bucket_.resize(count + 1);
+    for (std::size_t j = 0; j <= count; ++j) {
+      bucket_[j] = static_cast<std::uint32_t>(
+          std::upper_bound(cdf_.begin(), cdf_.end(), static_cast<double>(j) / buckets_) -
+          cdf_.begin());
+    }
+  }
   // Mean over u = 0.5 dr, 1.5 dr, ... < 1 with dr = 1 / mean_quadrature_steps (midpoint rule).
   // Number of quadrature points (dimensionless); a discretisation choice, not a physical constant.
   constexpr int mean_quadrature_steps = 10000;
@@ -272,7 +286,15 @@ inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
 
 inline double SpeSampler::sample(double u) const {
   const double v = std::clamp(u, 0.0, 1.0);
-  auto hi = static_cast<std::size_t>(std::upper_bound(cdf_.begin(), cdf_.end(), v) - cdf_.begin());
+  // Start one bucket early (rounding of v * buckets_), then walk to the first cdf_ above v.
+  std::size_t hi = cdf_.size(); // a NaN deviate: upper_bound gives the end
+  if (!std::isnan(v)) {
+    const auto bucket = static_cast<std::size_t>(v * buckets_);
+    hi = bucket_[bucket > 0 ? bucket - 1 : 0];
+    while (hi < cdf_.size() && cdf_[hi] <= v) {
+      ++hi;
+    }
+  }
   hi = std::clamp<std::size_t>(hi, 1, cdf_.size() - 1);
   const std::size_t lo = hi - 1;
   const double dc = cdf_[hi] - cdf_[lo];
@@ -375,12 +397,112 @@ inline constexpr double adc_full_scale = 65535.0;
   return onset;
 }
 
+// Pulse shape sampled on the grids that the pulse times are snapped to. The FADC pulse time is
+// quantised to 1/fadc_phases of a sample, and the discriminator pulse starts at a whole FADC bin,
+// so the shape at a sample depends only on the sample offset from the pulse and, for the FADC, on
+// the phase: it is tabulated once (per event) and a pulse then costs one multiply-add per sample.
+// The argument of the shape is formed as (offset * step) - phase instead of
+// (grid time) - (pulse time), so it differs from the direct expression by rounding (about 1e-16
+// relative), far below the 1e-3 level of any physical parameter; a pixel with a non-finite
+// amplitude or time keeps the direct evaluation.
+struct FadcKernel {
+  bool valid = false;
+  double interval = 0.0;
+  long long first = 0; // grid index of t0 counted from the origin: t0 = origin + first * interval
+  long long s_lo = 0;  // lowest sample offset s of the table
+  std::size_t width = 0;
+  std::vector<double> table; // [phase][s - s_lo]
+
+  FadcKernel() = default;
+  template <class Shape>
+  FadcKernel(const Shape &shape, double low, double high, double interval_, double origin,
+             double t0, std::size_t phases)
+      : interval(interval_) {
+    if (!(interval > 0.0) || !std::isfinite(low) || !std::isfinite(high) || !(low <= high)) {
+      return;
+    }
+    const double steps = (t0 - origin) / interval;
+    if (!std::isfinite(steps) || std::fabs(steps) > 1e12) {
+      return;
+    }
+    first = std::llround(steps);
+    if (std::fabs(steps - static_cast<double>(first)) > 1e-9) {
+      return;
+    }
+    s_lo = static_cast<long long>(std::floor(low / interval)) - 1;
+    const long long s_hi = static_cast<long long>(std::ceil(high / interval)) + 1;
+    width = static_cast<std::size_t>(s_hi - s_lo + 1);
+    table.assign(phases * width, 0.0);
+    for (std::size_t r = 0; r < phases; ++r) {
+      const double phase = (static_cast<double>(r) + 0.5) * interval / static_cast<double>(phases);
+      for (std::size_t i = 0; i < width; ++i) {
+        const double s = static_cast<double>(s_lo + static_cast<long long>(i));
+        table[r * width + i] = shape.at(s * interval - phase);
+      }
+    }
+    valid = true;
+  }
+};
+
+struct DiscriminatorKernel {
+  bool valid = false;
+  double interval = 0.0;
+  long long ratio = 0; // FADC interval / trigger step (4)
+  long long j_lo = 0;
+  std::size_t width = 0;
+  std::vector<double> table; // [j - j_lo]
+
+  DiscriminatorKernel() = default;
+  template <class Shape>
+  DiscriminatorKernel(const Shape &shape, double low, double high, double onset, double origin,
+                      double interval_, double t0, double dt)
+      : interval(interval_) {
+    if (!(interval > 0.0) || !(dt > 0.0) || !std::isfinite(low) || !std::isfinite(high) ||
+        !(low <= high)) {
+      return;
+    }
+    const double r = interval / dt;
+    ratio = std::llround(r);
+    if (ratio < 1 || std::fabs(r - static_cast<double>(ratio)) > 1e-9) {
+      return;
+    }
+    const double c = (t0 - origin) + onset;
+    j_lo = static_cast<long long>(std::floor((low - c) / dt)) - 1;
+    const long long j_hi = static_cast<long long>(std::ceil((high - c) / dt)) + 1;
+    width = static_cast<std::size_t>(j_hi - j_lo + 1);
+    table.resize(width);
+    for (std::size_t i = 0; i < width; ++i) {
+      table[i] = shape.at(c + static_cast<double>(j_lo + static_cast<long long>(i)) * dt);
+    }
+    valid = true;
+  }
+};
+
+namespace detail {
+
+// Are all amplitudes and times of the pixel finite and in the range that the integer grid
+// indices below can hold?
+[[nodiscard]] inline bool pixel_pulses_regular(const PixelPulses &pulses, std::uint32_t pixel,
+                                               double scale) {
+  const std::uint32_t end = pulses.offsets[pixel + 1];
+  for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+    const double a = pulses.amplitude[j] * scale;
+    if (!std::isfinite(a) || !std::isfinite(pulses.time[j]) || std::fabs(pulses.time[j]) > 1e12) {
+      return false;
+    }
+  }
+  return true;
+}
+
+} // namespace detail
+
 namespace detail {
 
 template <bool RestrictSupport>
 inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixel,
                                    const Curve &shape, double scale, double origin, double interval,
-                                   double t0, std::size_t n, double *out) {
+                                   double t0, std::size_t n, double *out,
+                                   const FadcKernel *kernel = nullptr) {
   if (!(interval > 0.0)) {
     throw std::invalid_argument("accumulate_fadc_pulses: interval must be > 0");
   }
@@ -389,6 +511,41 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
   }
   std::fill(out, out + n, 0.0);
   const std::uint32_t end = pulses.offsets[pixel + 1];
+  if (kernel != nullptr && kernel->valid && kernel->interval == interval &&
+      pixel_pulses_regular(pulses, pixel, scale)) {
+    const long long phases = static_cast<long long>(fadc_phases);
+    const long long count = static_cast<long long>(n);
+    const long long width = static_cast<long long>(kernel->width);
+    for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+      const double a = pulses.amplitude[j] * scale;
+      const double x =
+          std::floor((pulses.time[j] - origin) / interval * static_cast<double>(phases));
+      if (!(std::fabs(x) < 1e15)) {
+        // Not representable on the integer phase grid: the direct evaluation below handles it.
+        const double tq = fadc_phase_time(pulses.time[j], origin, interval);
+        for (std::size_t k = 0; k < n; ++k) {
+          out[k] += a * shape.at((t0 + static_cast<double>(k + 1) * interval) - tq);
+        }
+        continue;
+      }
+      const long long phase_index = static_cast<long long>(x);
+      long long bin = phase_index / phases;
+      long long r = phase_index - bin * phases;
+      if (r < 0) {
+        r += phases;
+        --bin;
+      }
+      // sample k sees s = first + k + 1 - bin; the table starts at s_lo
+      const long long k0 = kernel->s_lo - 1 - kernel->first + bin;
+      const long long i0 = std::max(0LL, -k0);
+      const long long i1 = std::min(width, count - k0);
+      const double *row = kernel->table.data() + static_cast<std::size_t>(r) * kernel->width;
+      for (long long i = i0; i < i1; ++i) {
+        out[k0 + i] += a * row[i];
+      }
+    }
+    return;
+  }
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     const double a = pulses.amplitude[j] * scale;
     const double tq = fadc_phase_time(pulses.time[j], origin, interval);
@@ -422,8 +579,10 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
         }
       }
     }
+    // Increasing arguments: the interval of the shape only moves forward (same values as at()).
+    std::size_t interval = 0;
     for (std::size_t k = first; k < last; ++k) {
-      out[k] += a * shape.at(relative_time(k));
+      out[k] += a * shape.at_from(relative_time(k), interval);
     }
   }
 }
@@ -452,7 +611,8 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
 inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint32_t pixel,
                                             const SplineCurve &shape, double onset, double scale,
                                             double origin, double interval, double t0, double dt,
-                                            std::size_t n, double *out) {
+                                            std::size_t n, double *out,
+                                            const DiscriminatorKernel *kernel = nullptr) {
   if (!(interval > 0.0) || !(dt > 0.0)) {
     throw std::invalid_argument("accumulate_discriminator_pulses: interval and dt must be > 0");
   }
@@ -461,12 +621,69 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
   }
   std::fill(out, out + n, 0.0);
   const std::uint32_t end = pulses.offsets[pixel + 1];
+  if (kernel != nullptr && kernel->valid && kernel->interval == interval &&
+      detail::pixel_pulses_regular(pulses, pixel, scale)) {
+    const long long count = static_cast<long long>(n);
+    const long long width = static_cast<long long>(kernel->width);
+    for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+      const double a = pulses.amplitude[j] * scale;
+      const double bin = std::floor((pulses.time[j] - origin) / interval);
+      if (!(std::fabs(bin) < 1e12)) {
+        // Not representable on the integer bin grid: direct evaluation.
+        const double bin_start = origin + bin * interval;
+        for (std::size_t k = 0; k < n; ++k) {
+          out[k] += a * shape.at((t0 + static_cast<double>(k) * dt) - bin_start + onset);
+        }
+        continue;
+      }
+      const long long k0 = kernel->ratio * static_cast<long long>(bin) + kernel->j_lo;
+      const long long i0 = std::max(0LL, -k0);
+      const long long i1 = std::min(width, count - k0);
+      const double *row = kernel->table.data();
+      for (long long i = i0; i < i1; ++i) {
+        out[k0 + i] += a * row[i];
+      }
+    }
+    return;
+  }
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     const double a = pulses.amplitude[j] * scale;
     const double bin_start = origin + std::floor((pulses.time[j] - origin) / interval) * interval;
-    for (std::size_t k = 0; k < n; ++k) {
+    // The shape is zero outside its nodes, so only the samples inside them add anything (a * 0 is
+    // 0 for a finite a). The argument is nondecreasing in k, so two bisections on the same
+    // expression as the accumulation give the exact range; a non-finite a keeps the full window
+    // so that a * 0 still propagates NaN.
+    const auto relative = [&](std::size_t k) {
       const double tau = t0 + static_cast<double>(k) * dt;
-      out[k] += a * shape.at(tau - bin_start + onset);
+      return tau - bin_start + onset;
+    };
+    std::size_t first = 0;
+    std::size_t last = n;
+    if (std::isfinite(a) && !shape.nodes.x.empty()) {
+      const double low = shape.nodes.x.front();
+      const double high = shape.nodes.x.back();
+      std::size_t hi = last;
+      while (first < hi) {
+        const std::size_t mid = first + (hi - first) / 2;
+        if (relative(mid) < low) {
+          first = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      std::size_t lo = first;
+      while (lo < last) {
+        const std::size_t mid = lo + (last - lo) / 2;
+        if (relative(mid) <= high) {
+          lo = mid + 1;
+        } else {
+          last = mid;
+        }
+      }
+    }
+    std::size_t interval = 0;
+    for (std::size_t k = first; k < last; ++k) {
+      out[k] += a * shape.at_from(relative(k), interval);
     }
   }
 }
@@ -684,6 +901,11 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
       support.back() - support.front() <= dt * (n / support_search_window_divisor);
   const auto accumulate = restrict_support ? detail::accumulate_fadc_pulses<true>
                                            : detail::accumulate_fadc_pulses<false>;
+  const FadcKernel kernel =
+      g.pulse_shape.x.empty()
+          ? FadcKernel{}
+          : FadcKernel(g.pulse_shape, g.pulse_shape.x.front(), g.pulse_shape.x.back(), dt,
+                       pulses.grid_origin, t0, fadc_phases);
   samples.assign(n_pix * n, 0);
   std::vector<double> signal(n, 0.0);
   for (std::size_t p = 0; p < n_pix; ++p) {
@@ -700,7 +922,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
     double baseline_shift = 0.0;
     if (m.pixels.enabled[p] != 0) {
       accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
-                 signal.data());
+                 signal.data(), &kernel);
       if (m.electronics.fadc_ac_coupled && pulses.nsb_included) {
         baseline_shift =
             nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p] * pulses.saturation_of(p),

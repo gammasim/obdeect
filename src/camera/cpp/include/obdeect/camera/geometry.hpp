@@ -274,6 +274,7 @@ inline std::int32_t PixelIndex::nearest(double x, double y) const {
   std::int32_t best = -1;
   double best_d2 = std::numeric_limits<double>::infinity();
   const std::ptrdiff_t rmax = std::max(nxl, nyl);
+  constexpr double index_margin = 5e-10; // half of the index padding of the constructor
   // Ring r holds the cells at Chebyshev distance r from the cell of (xc, yc). A pixel listed in a
   // cell of ring r + 1 or further has its centre at least r * cell - radius from the point, so the
   // search stops once the best centre is closer than that.
@@ -300,7 +301,11 @@ inline std::int32_t PixelIndex::nearest(double x, double y) const {
         }
       }
     }
-    if (best >= 0 && std::sqrt(best_d2) <= static_cast<double>(r) * cell_ - radius_) {
+    // Ring 0: a pixel that is not listed in the cell of the point has a bounding box (centre +-
+    // radius_) that does not reach the cell, so its centre is farther than radius_ from the point.
+    // The margin keeps the stop inside the index padding.
+    const double reach = r == 0 ? radius_ - index_margin : static_cast<double>(r) * cell_ - radius_;
+    if (best >= 0 && std::sqrt(best_d2) <= reach) {
       break;
     }
   }
