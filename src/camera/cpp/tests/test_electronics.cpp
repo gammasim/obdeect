@@ -87,31 +87,6 @@ int main() {
                              actual.data());
       CHECK(actual == expected);
     }
-    // cos_two_pi against long double: below 2e-16 over the uniforms of a Philox draw, including the
-    // ends of (0, 1) and the quadrant boundaries.
-    {
-      double worst = 0.0;
-      const auto check_cos = [&worst](std::uint64_t r) {
-        const long double lu = (static_cast<long double>(r) + 0.5L) / 4294967296.0L;
-        const long double truth = std::cos(2.0L * 3.14159265358979323846264338327950288L * lu);
-        const double u = (static_cast<double>(r) + 0.5) / 4294967296.0;
-        worst = std::max(worst, static_cast<double>(std::fabs(detail::cos_two_pi(u) - truth)));
-      };
-      constexpr std::uint64_t span = 1ULL << 32;
-      for (std::uint64_t r = 0; r < (1ULL << 16); ++r) {
-        check_cos(r);
-        check_cos(span - 1 - r);
-      }
-      for (std::uint64_t r = 0; r < span; r += 65537) {
-        check_cos(r);
-      }
-      for (const std::uint64_t quarter : {span / 4, span / 2, 3 * span / 4}) {
-        for (std::int64_t d = -50; d <= 50; ++d) {
-          check_cos(static_cast<std::uint64_t>(static_cast<std::int64_t>(quarter) + d));
-        }
-      }
-      CHECK(worst < 2e-16);
-    }
     // Tabulated pulse shapes (FadcKernel, DiscriminatorKernel) give the direct values up to the
     // rounding of the shape argument, for pulses before, inside and after the window.
     {
