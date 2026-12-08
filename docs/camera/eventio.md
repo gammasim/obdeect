@@ -101,7 +101,7 @@ version and flags of each object follow that code.
 | Tracking setup | 2008, v0 | telescope id | int16 drive types, 12 float32 values (rad) | `io_hess.c`, `io_hess.h` |
 | Pointing correction | 2007, v0 | telescope id | function type 0, no parameters (none) | `io_hess.c`, `io_hess.c` |
 | Array event | 2010, v0 (container) | event number | central event, then telescope containers, then tracking positions | `io_hess.c`, `io_hess.c` |
-| Central event | 2009, v3 | event number | cpu and gps time (zero), trigger pattern, data pattern, triggered telescopes with times (relative to the earliest triggered telescope) and trigger type masks, telescopes with data, plane wavefront compensation (rad, rad, cm/ns) | `io_hess.c`, `io_hess.h` |
+| Central event | 2009, v3 | event number | cpu and gps time (zero), trigger pattern, data pattern (bits for the first 32 telescopes only; the lists are complete), triggered telescopes with times (relative to the earliest triggered telescope) and trigger type masks, telescopes with data, plane wavefront compensation (rad, rad, cm/ns) | `io_hess.c`, `io_hess.h` |
 | Telescope event | 2200 + id % 100 + 1000 * (id / 100) (container, v1) | event number | telescope event header, ADC sums, ADC samples | `io_hess.c`, `io_hess.c` |
 | Telescope event header | 2011, v4 | telescope id | local and global counts, cpu and gps time (zero), trigger source 1 (internal), readout time (ns, photon frame), relative trigger time (ns), start sample | `io_hess.c`, `io_hess.h` |
 | ADC sums | 2012, v3 | flags: telescope id << 12 | pixel count, gains; sum of the samples per gain and pixel, differential | `io_hess.c` (mode 0), `io_hess.c` |
@@ -244,7 +244,6 @@ event analysis. None is a physics default of the camera.
 
 The writer throws `std::invalid_argument` instead of writing an incomplete file for:
 
-- more than 32 telescopes in an array event (trigger pattern bits);
 - telescope ids above 32767 (int16 lists), above 255 for tracking positions, and above 65535 for
   telescope events;
 - a readout for a telescope the decision does not read out, a missing readout for a read-out

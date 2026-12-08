@@ -699,8 +699,8 @@ make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
                  const ArrayDecision &decision, const std::vector<TelescopeSummary> &summaries,
                  const std::vector<TelescopeReadout> &readouts) {
   const std::size_t n = config.telescopes.size();
-  if (n == 0 || n > 32) {
-    encoding::fail("an array event needs 1 to 32 telescopes (trigger pattern bits)");
+  if (n == 0) {
+    encoding::fail("an array event needs at least one telescope");
   }
   if (decision.central_time.size() != n || decision.readout.size() != n) {
     encoding::fail("decision does not match the telescope configuration");
@@ -759,7 +759,11 @@ make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
         encoding::fail("telescope " + std::to_string(telescope) +
                        ": trigger types with individual times are not written yet");
       }
-      trigger_pattern |= 1U << i;
+      // The patterns are historical and only useful for small arrays (io_hess.h): bit i is the
+      // i-th telescope, telescopes from 32 on appear in the lists only.
+      if (i < 32) {
+        trigger_pattern |= 1U << i;
+      }
       triggered.push_back(encoding::small_id(telescope, "telescope id"));
       trigger_times.push_back(static_cast<float>(decision.central_time[i]));
       type_masks.push_back(mask);
@@ -769,7 +773,9 @@ make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
         encoding::fail("telescope " + std::to_string(telescope) +
                        " is read out but has no readout");
       }
-      data_pattern |= 1U << i;
+      if (i < 32) {
+        data_pattern |= 1U << i;
+      }
       with_data.push_back(encoding::small_id(telescope, "telescope id"));
     }
   }

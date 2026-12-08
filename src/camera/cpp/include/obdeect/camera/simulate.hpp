@@ -198,6 +198,48 @@ struct PixelTruth {
   return total;
 }
 
+// Photons that entered the camera for the skip cut. A stream thinned by efficiency bounds keeps a
+// photon with the probability bound_qe(lambda) x bound_filter(lambda), so each kept photon stands
+// for 1 / (bound_qe x bound_filter) photons of the unthinned stream, which is what the minimum
+// photon count of the model refers to. Without bounds this is the sum of the weights.
+[[nodiscard]] inline double photons_before_thinning(const CompiledCamera &cam,
+                                                    const PhotonColumns &cols) {
+  const Detection &d = cam.model().detection;
+  const bool qe = !d.quantum_efficiency_bound.x.empty();
+  const bool filter = !d.filter_bound.x.empty();
+  if (!qe && !filter) {
+    return photon_weight_sum(cols);
+  }
+  const float *w = nullptr;
+  const float *wavelength = nullptr;
+  for (const auto &item : cols.arrays) {
+    if (item.column == obdeect::stream::Column::w) {
+      w = item.data;
+    } else if (item.column == obdeect::stream::Column::wavelength) {
+      wavelength = item.data;
+    }
+  }
+  if (w == nullptr || wavelength == nullptr) {
+    return photon_weight_sum(cols);
+  }
+  double total = 0.0;
+  for (std::size_t i = 0; i < cols.rows; ++i) {
+    if (!(w[i] >= 0.0F)) {
+      throw std::invalid_argument("photon weight must be >= 0");
+    }
+    double keep = 1.0;
+    if (qe) {
+      keep *= bound_at(d.quantum_efficiency_bound, static_cast<double>(wavelength[i]),
+                       "quantum efficiency");
+    }
+    if (filter) {
+      keep *= bound_at(d.filter_bound, static_cast<double>(wavelength[i]), "filter");
+    }
+    total += static_cast<double>(w[i]) / keep;
+  }
+  return total;
+}
+
 // Photons of a skipped chunk are not detected, but photons_atm_qe still counts them: adds the
 // sum of w * qe_weight(wavelength) of the chunk to counts.weight_qe, as detect() does. The chunk
 // has passed check_photons.
@@ -279,7 +321,7 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
   const Trigger &trig = cam.model().trigger;
   const bool cut = !options.calibration;
   const double photons_in = photon_weight_sum(cols);
-  if (cut && below_min_photons(trig, photons_in)) {
+  if (cut && below_min_photons(trig, photons_before_thinning(cam, cols))) {
     for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
       const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
       const auto chunk =
