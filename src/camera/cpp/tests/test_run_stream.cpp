@@ -1,0 +1,83 @@
+#include "check.hpp"
+
+#include "obdeect/camera/run_stream.hpp"
+#include "obdeect/stream/stream.hpp"
+
+#include <cstdint>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+using namespace obdeect::stream;
+namespace run = obdeect::camera::run;
+
+namespace {
+
+// A stream of one run with one event and one telescope without photons. `event_number` is the
+// event's metadata value; `finish` writes stream_end (without it the stream is truncated).
+std::string stream_text(const Value &event_number, bool finish) {
+  std::ostringstream out;
+  Writer writer(out, "obdeect test");
+  writer.write_metadata(RecordType::run, {});
+  writer.write_metadata(RecordType::event, Metadata{{"event_number", event_number}});
+  writer.write_metadata(RecordType::telescope, Metadata{{"telescope_id", std::int64_t{1}}});
+  writer.write_metadata(RecordType::telescope_end, {});
+  writer.write_metadata(RecordType::event_end, {});
+  writer.write_metadata(RecordType::run_end, {});
+  if (finish) {
+    writer.finish();
+  }
+  return out.str();
+}
+
+// Reads a stream text; returns the number of telescope events handled.
+int read_events(const std::string &text, run::RunInfo &info) {
+  std::istringstream in(text);
+  int blocks = 0;
+  run::read_blocks(in, {}, info, [&](run::Block &&) { ++blocks; });
+  return blocks;
+}
+
+} // namespace
+
+int main() {
+  return run_checks([] {
+    // A complete stream reads; the event number is the metadata value.
+    {
+      run::RunInfo info;
+      CHECK(read_events(stream_text(Value{std::int64_t{7}}, true), info) == 1);
+      CHECK(info.events.count(7) == 1);
+    }
+
+    // The event number is an integer from 0 to 2^32 - 1: a fractional, negative or larger value
+    // is rejected instead of being truncated or wrapped (it would change the random keys).
+    {
+      run::RunInfo info;
+      CHECK(read_events(stream_text(Value{std::int64_t{4294967295}}, true), info) == 1);
+      CHECK(throws_with([&] { read_events(stream_text(Value{2.5}, true), info); },
+                        "event_number: must be an integer from 0 to 4294967295, not 2.5"));
+      CHECK(throws_with([&] { read_events(stream_text(Value{std::int64_t{-1}}, true), info); },
+                        "event_number: must be an integer from 0 to 4294967295"));
+      CHECK(throws_with(
+          [&] { read_events(stream_text(Value{std::int64_t{4294967296}}, true), info); },
+          "event_number: must be an integer from 0 to 4294967295"));
+      CHECK(throws_with([&] { read_events(stream_text(Value{4.0e9 + 0.5}, true), info); },
+                        "event_number"));
+    }
+
+    // A truncated stream (no stream_end) is an error, not a shorter result.
+    {
+      run::RunInfo info;
+      CHECK(throws_with([&] { read_events(stream_text(Value{std::int64_t{1}}, false), info); },
+                        "truncated photon stream (no stream_end record)"));
+    }
+
+    // Data after stream_end is an error.
+    {
+      run::RunInfo info;
+      CHECK(throws_with(
+          [&] { read_events(stream_text(Value{std::int64_t{1}}, true) + "trailing", info); },
+          "data after stream_end"));
+    }
+  });
+}

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
+#include <vector>
 
 namespace obdeect::ray_tracing {
 
@@ -61,6 +63,67 @@ inline double response_bound(const Mirror &mirror, double wavelength_nm, double 
   return bound;
 }
 
+// The bound of one mirror, prepared once: the facets and segments of a real mirror nearly all
+// carry the same reflectivity, so the distinct ones are collected (max over them equals the max
+// over all elements, bit for bit) and a wavelength costs one lookup per distinct response.
+// A default-constructed one holds no mirror and must not be evaluated (ResponseBound tracks that).
+class MirrorBound {
+public:
+  MirrorBound() = default;
+  explicit MirrorBound(const Mirror &mirror)
+      : mirror_(&mirror), degradation_max_(degradation_maximum(mirror)) {
+    const auto include = [&](const ElementOptics &optics) {
+      if (!optics.reflectivity) {
+        has_plain_ = true;
+        return;
+      }
+      const Response &r = *optics.reflectivity;
+      for (const Response *known : distinct_)
+        if (same(*known, r))
+          return;
+      distinct_.push_back(&r);
+    };
+    for (const auto &facet : mirror.facets)
+      include(facet.optics);
+    for (const auto &segment : mirror.segments)
+      include(segment.optics);
+  }
+
+  // Same value as response_bound(mirror, wavelength_nm, degradation_maximum(mirror)).
+  [[nodiscard]] double at(double wavelength_nm) const {
+    double bound = 1.0;
+    if (mirror_->reflectivity)
+      bound *= response_bound(*mirror_->reflectivity, wavelength_nm);
+    double element_bound = 0.0;
+    if (has_plain_)
+      element_bound = std::max(element_bound, mirror_->reflectivity ? 0.0 : 1.0);
+    for (const Response *r : distinct_)
+      element_bound = std::max(element_bound, response_bound(*r, wavelength_nm));
+    if (element_bound > 0.0) {
+      if (mirror_->reflectivity)
+        bound = std::max(bound, element_bound);
+      else
+        bound = element_bound;
+    }
+    if (mirror_->degradation)
+      bound *= degradation_max_;
+    return bound;
+  }
+
+private:
+  static bool same(const Response &a, const Response &b) {
+    return a.wavelength_min_nm == b.wavelength_min_nm &&
+           a.wavelength_step_nm == b.wavelength_step_nm &&
+           a.wavelength_count == b.wavelength_count && a.incidence_deg == b.incidence_deg &&
+           a.values == b.values;
+  }
+
+  const Mirror *mirror_{nullptr};
+  double degradation_max_{1.0};
+  bool has_plain_ = false;
+  std::vector<const Response *> distinct_;
+};
+
 } // namespace detail
 
 // Throws ModelError for a telescope transmission whose maximum is not known.
@@ -86,17 +149,18 @@ inline void validate_bound_support(const OpticalModel &model) {
 // The model must outlive the object.
 class ResponseBound {
 public:
-  explicit ResponseBound(const OpticalModel &model)
-      : model_(model), primary_degradation_(detail::degradation_maximum(model.primary)),
-        secondary_degradation_(model.secondary ? detail::degradation_maximum(*model.secondary)
-                                               : 1.0) {
+  explicit ResponseBound(const OpticalModel &model) : model_(model), primary_(model.primary) {
+    if (model.secondary) {
+      secondary_ = detail::MirrorBound(*model.secondary);
+      has_secondary_ = true;
+    }
     validate_bound_support(model);
   }
 
   [[nodiscard]] double at(double wavelength_nm) const {
-    double bound = detail::response_bound(model_.primary, wavelength_nm, primary_degradation_);
-    if (model_.secondary)
-      bound *= detail::response_bound(*model_.secondary, wavelength_nm, secondary_degradation_);
+    double bound = primary_.at(wavelength_nm);
+    if (has_secondary_)
+      bound *= secondary_.at(wavelength_nm);
     if (const auto &t = model_.telescope_transmission)
       bound *= t->on_axis;
     if (model_.camera_window)
@@ -108,7 +172,9 @@ public:
 
 private:
   const OpticalModel &model_;
-  double primary_degradation_, secondary_degradation_;
+  detail::MirrorBound primary_;
+  detail::MirrorBound secondary_; // used only if has_secondary_
+  bool has_secondary_{false};
 };
 
 [[nodiscard]] inline double response_bound(const OpticalModel &model, double wavelength_nm) {

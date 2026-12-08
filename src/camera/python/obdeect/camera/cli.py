@@ -1333,7 +1333,7 @@ group = Group(
         "check": Command("validate a camera model and print a summary", function=check),
         "run": Command(
             "simulate the telescope cameras of a photon stream and write triggers and samples",
-            function=run,
+            program="obdeect-camera-run",
         ),
     },
 )

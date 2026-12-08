@@ -103,6 +103,10 @@ struct TelescopeWorkspace {
   PixelPulses pulses;
   std::vector<double> trigger_signal;
   std::vector<std::uint16_t> trigger_samples;
+  // trigger_samples hold the gain-0 FADC samples of the pulses of this event, from grid index 0, n
+  // per pixel (digital-sum triggers); the readout copies them instead of drawing the same noise.
+  bool trigger_samples_valid{false};
+  std::size_t trigger_samples_per_pixel{0};
   std::vector<double> pixel_pedestal;
   std::vector<std::size_t> order;
   std::vector<std::uint32_t> sorted_pixel;
@@ -230,6 +234,7 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
   const CameraModel &m = camera.model();
   const PhotoElectrons &pe = ws.photoelectrons;
   const std::size_t n_pe = pe.size();
+  ws.trigger_samples_valid = false;
   ws.order.resize(n_pe);
   std::iota(ws.order.begin(), ws.order.end(), std::size_t{0});
   std::stable_sort(ws.order.begin(), ws.order.end(),
@@ -266,18 +271,27 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
   if (t.kind == TriggerKind::digital_sum) {
     // FADC samples of the first gain over the whole trace: the same noise as the readout.
     digitize_samples(m, ws.pulses, 0, 0, n_steps, key, ws.trigger_samples);
+    ws.trigger_samples_valid = true;
+    ws.trigger_samples_per_pixel = n_steps;
     std::transform(ws.trigger_samples.begin(), ws.trigger_samples.end(), ws.trigger_signal.begin(),
                    [](std::uint16_t v) { return static_cast<double>(v); });
     digital_pedestal(m, ws.pulses, ws.pixel_pedestal);
     in.pixel_pedestal = ws.pixel_pedestal.data();
     in.pedestal = m.electronics.gains[0].pedestal;
   } else {
+    const SplineCurve &disc_shape = camera.discriminator_shape();
+    const double fadc_interval = 1.0 / m.electronics.sampling_rate;
+    const DiscriminatorKernel kernel =
+        disc_shape.nodes.x.empty()
+            ? DiscriminatorKernel{}
+            : DiscriminatorKernel(disc_shape, disc_shape.nodes.x.front(), disc_shape.nodes.x.back(),
+                                  camera.discriminator_onset(), ws.pulses.grid_origin,
+                                  fadc_interval, in.t0, in.dt);
     for (std::size_t p = 0; p < n_pix; ++p) {
-      accumulate_discriminator_pulses(ws.pulses, static_cast<std::uint32_t>(p),
-                                      camera.discriminator_shape(), camera.discriminator_onset(),
-                                      t.amplitude, ws.pulses.grid_origin,
-                                      1.0 / m.electronics.sampling_rate, in.t0, in.dt, n_steps,
-                                      ws.trigger_signal.data() + p * n_steps);
+      accumulate_discriminator_pulses(ws.pulses, static_cast<std::uint32_t>(p), disc_shape,
+                                      camera.discriminator_onset(), t.amplitude,
+                                      ws.pulses.grid_origin, fadc_interval, in.t0, in.dt, n_steps,
+                                      ws.trigger_signal.data() + p * n_steps, &kernel);
     }
     // AC-coupled discriminators subtract the expected NSB baseline of each pixel: the trigger
     // amplitude x signal_spe_mean x gain_scale x rate x integral of the trigger pulse (see
@@ -340,8 +354,20 @@ inline void readout(const CompiledCamera &camera, const EventKey &key, double tr
   const std::size_t per_gain = m.pixels.size() * m.electronics.n_samples;
   samples.resize(per_gain * m.electronics.gains.size());
   std::vector<std::uint16_t> one;
+  const std::size_t n_samples = m.electronics.n_samples;
+  const std::uint64_t first = fadc_grid_index(m.electronics, ws.pulses.grid_origin, start);
   for (std::size_t g = 0; g < m.electronics.gains.size(); ++g) {
-    digitize(m, ws.pulses, g, start, key, one);
+    if (g == 0 && ws.trigger_samples_valid && first + n_samples <= ws.trigger_samples_per_pixel) {
+      // Same function of the same pulses and noise keys as the trigger path: a slice of it.
+      one.resize(per_gain);
+      for (std::size_t p = 0; p < m.pixels.size(); ++p) {
+        const std::uint16_t *row =
+            ws.trigger_samples.data() + p * ws.trigger_samples_per_pixel + first;
+        std::copy(row, row + n_samples, one.begin() + static_cast<std::ptrdiff_t>(p * n_samples));
+      }
+    } else {
+      digitize(m, ws.pulses, g, start, key, one);
+    }
     std::copy(one.begin(), one.end(), samples.begin() + static_cast<std::ptrdiff_t>(g * per_gain));
   }
 }

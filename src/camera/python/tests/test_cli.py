@@ -3,6 +3,8 @@
 import copy
 import json
 import math
+import os
+import subprocess
 from threading import Event
 from types import SimpleNamespace
 
@@ -10,7 +12,8 @@ import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
 from obdeect.camera import cli, eventio, simulate
-from obdeect.stream.cli import main
+from obdeect.camera.cli import run
+from obdeect.stream.cli import find_program
 
 
 def test_check(tmp_path, model, capsys):
@@ -78,9 +81,7 @@ def test_run_writes_npz(tmp_path, model, model_file):
     output = tmp_path / "out.npz"
     _write_stream(stream)
     assert (
-        main([
-            "camera",
-            "run",
+        run([
             str(model_file),
             str(stream),
             "--seed",
@@ -296,8 +297,8 @@ def _run_grid(tmp_path, model, *, run_number=7, options=()):
     stream = tmp_path / "grid.pst"
     output = tmp_path / "grid.npz"
     _grid_stream(stream, model, run_number=run_number)
-    args = ["camera", "run", str(model_path), str(stream), "--seed", "3", "--output", str(output)]
-    return main(args + list(options)), output
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    return run(args + list(options)), output
 
 
 def test_run_realizes_per_pixel_qe_spread(tmp_path, model):
@@ -1626,3 +1627,49 @@ def test_run_mixed_array_npz_output_is_refused(tmp_path, model_file, model, caps
     )
     assert "one camera model" in capsys.readouterr().err
     assert not output.exists()
+
+
+def _native_run():
+    """Path of the native `obdeect-camera-run`.
+
+    Missing: skipped, or failed with OBDEECT_REQUIRE_TOOLS=1.
+    """
+    exe = find_program("obdeect.camera", "obdeect-camera-run")
+    if exe is None:
+        message = "obdeect-camera-run not installed"
+        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    return exe
+
+
+@pytest.mark.parametrize("input_form", ["positional", "option"])
+def test_native_run_matches_python(tmp_path, model, input_form):
+    """The native program gives the same arrays as the Python reference `run`.
+
+    The positional form (MODEL INPUT) is the one `obdeect camera run` passes on.
+    """
+    grid = _grid_model(model, sigma=0.1)
+    model_path = tmp_path / "grid.json"
+    model_path.write_text(json.dumps(grid), encoding="utf-8")
+    stream = tmp_path / "grid.pst"
+    _grid_stream(stream, grid, run_number=7)
+    python_out, native_out = tmp_path / "python.npz", tmp_path / "native.npz"
+    assert run([str(model_path), str(stream), "--seed", "3", "--output", str(python_out)]) == 0
+    if input_form == "positional":
+        inputs = [str(model_path), str(stream)]
+    else:
+        inputs = [str(model_path), "-i", str(stream)]
+    native_cmd = [_native_run(), *inputs, "--seed", "3"]
+    done = subprocess.run(
+        [*native_cmd, "--output", str(native_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    with np.load(python_out) as expected, np.load(native_out) as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            assert expected[key].dtype == actual[key].dtype, key
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
