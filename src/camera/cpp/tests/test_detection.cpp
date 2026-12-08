@@ -638,10 +638,9 @@ int main() {
       PhotonChunk sim_chunk;
       PhotonChunk dual_chunk;
       sim_chunk.frame = dual_chunk.frame = Frame::camera;
-      const std::uint32_t mask = obdeect::stream::required_columns |
-                                 obdeect::stream::column_bit(Column::wavelength) |
-                                 obdeect::stream::column_bit(Column::cz) |
-                                 obdeect::stream::column_bit(Column::z);
+      const std::uint32_t mask =
+          obdeect::stream::required_columns | obdeect::stream::column_bit(Column::wavelength) |
+          obdeect::stream::column_bit(Column::cz) | obdeect::stream::column_bit(Column::z);
       sim_chunk.resize(n_photons, mask);
       dual_chunk.resize(n_photons, mask);
       for (std::size_t i = 0; i < n_photons; ++i) {

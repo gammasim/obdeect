@@ -191,8 +191,9 @@ inline void require_camera_direction(const PhotonChunk &chunk, const CameraTeles
     if (dual ? !(cz < 0.0F) : !(cz > 0.0F)) {
       throw std::invalid_argument(
           "camera-frame photon of mirror class " + std::to_string(camera.mirror_class) +
-          " must have cz " + (dual ? "< 0 (dual mirror: the natural direction in the camera frame)"
-                                   : "> 0 (single mirror)") +
+          " must have cz " +
+          (dual ? "< 0 (dual mirror: the natural direction in the camera frame)"
+                : "> 0 (single mirror)") +
           ", not cz = " + std::to_string(cz));
     }
   }
