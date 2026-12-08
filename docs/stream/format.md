@@ -175,7 +175,7 @@ Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
 - T: telescope frame, a 3D frame with its origin at the telescope reference point of the optical model (the dish
   vertex lies at z = −`mirror_offset`). z runs along the optical axis towards the sky.
 - C: camera frame, a focal-plane frame: x and y on the camera entrance, along the telescope axes;
-  the camera plane is z = 0 and the optics lie at z < 0. Conversion to sim_telarray conventions
+  the camera plane is z = 0 (T translated along z). Conversion to sim_telarray conventions
   happens only in `obdeect stream to-simtel`.
 
 Sphere rows are not plane rows: a consumer that reads G rows must check the run's
@@ -186,25 +186,30 @@ the others; `obdeect stream to-grisu` rejects sphere runs.
 (camera-frame-convention)=
 ### Camera frame (C) convention
 
-The camera frame is the telescope frame T at the focal surface: x and y are the telescope axes,
-z is the optical axis (up, towards the sky), and the camera plane is z = 0. The optics lie at
-z < 0; light enters the camera from there.
+The camera frame is the telescope frame T translated along z: x and y are the telescope axes,
+z is the optical axis (up, towards the sky), and the camera plane is z = 0 at the focal surface
+(z_C = z_T - vertex z, for both mirror classes). The optics of a single mirror lie at z < 0, and
+light enters the camera from there. For a dual mirror the light comes from z > 0 (the focal surface
+lies below the secondary).
 
 - Positions: x and y give the hit on the focal surface. A telescope record with
   `camera_focal_surface_group_index` identifies a curved dual-mirror surface. Its `z` column gives
   the hit height relative to the focal vertex in the C frame, in metres. The metadata value is
   the dimensionless group index used for flight time at the telescope. A plane hit has z = 0.
-  A source in front of the camera (dish flasher, LED) sits at z < 0.
-- Directions: camera-frame photons travel towards the camera plane, cz > 0 (a native camera
-  rejects cz <= 0). Reflected photons from `obdeect ray-tracing` have cz > 0 in this frame
-  ([](../ray-tracing/photon-stream.md#output-frame-c)). For a dual mirror the focal surface lies
-  above the optics (on the sky side). The camera frame of a dual mirror (mirror class 2) is therefore
-  the frame of a single mirror (the camera file rotated by its `Rotate` angle) rotated by 180 deg about the x axis: x is kept, y, z, cy and cz
-  change sign. The rule has one
+  A source in front of the camera sits at z < 0 for a single mirror (dish flasher, LED); the LED
+  of a dual mirror sits at z > 0.
+- Directions: camera-frame photons keep their direction from T. A single-mirror photon travels
+  towards the camera plane, cz > 0; a dual-mirror photon has cz < 0. Reflected photons from
+  `obdeect ray-tracing` have cz > 0 (single mirror) or cz < 0 (dual mirror) in this frame
+  ([](../ray-tracing/photon-stream.md#output-frame-c)). Photons with the other sign are rejected:
+  `obdeect stream to-simtel` checks cz against the mirror class of the camera map, and a camera
+  model checks it against its `pixel_frame` and `mirror_class`
+  ([](../camera/model.md#pixel-frame)). The rule has one
   implementation, `to_camera_frame` in `stream_trace.hpp`. trace-stream applies it to its output,
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
   through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.
-  `obdeect stream to-simtel` applies the inverse for mode 2. Single mirror: no rotation.
+  `obdeect stream to-simtel` converts to the sim_telarray convention: single mirror, y and cy change
+  sign; dual mirror in mode 2, the camera rotation only (see [](command-line.md)).
 - Consistency: a photon emitted at (x_s, y_s, z_s), z_s < 0, with direction (cx, cy, cz) reaches
   the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the path -z_s / cz. Sources
   that move photons to the plane (`to_plane_z0`) apply this rule.

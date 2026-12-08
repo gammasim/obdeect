@@ -46,6 +46,14 @@ inline PixelShape pixel_shape(const std::string &name, const std::string &where)
   bad(where, "unknown pixel shape '" + name + "'");
 }
 
+inline PixelFrame pixel_frame(const std::string &name, const std::string &where) {
+  if (name == "sim_telarray")
+    return PixelFrame::sim_telarray;
+  if (name == "T")
+    return PixelFrame::T;
+  bad(where, "unknown pixel frame '" + name + "' (expected sim_telarray or T)");
+}
+
 inline FilterAngle filter_angle(const std::string &name, const std::string &where) {
   if (name == "pixel_normal")
     return FilterAngle::pixel_normal;
@@ -78,6 +86,16 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
   m.pixel_shape = pixel_shape(top.text("pixel_shape"), top.where("pixel_shape"));
   m.pixel_size = top.real("pixel_size");
   m.pixel_rotation = top.real("pixel_rotation");
+  // Optional orientation of the pixel data (docs/camera/model.md); absent = sim_telarray, no
+  // mirror class. The combination rules are checked by CameraModel::validate.
+  if (top.has_value("pixel_frame"))
+    m.pixel_frame = pixel_frame(top.text("pixel_frame"), top.where("pixel_frame"));
+  if (top.has_value("mirror_class")) {
+    const std::int64_t mirror = top.integer("mirror_class");
+    if (mirror != 1 && mirror != 2)
+      bad(top.where("mirror_class"), "expected 1 or 2, not " + std::to_string(mirror));
+    m.mirror_class = static_cast<std::uint8_t>(mirror);
+  }
 
   const Section px = top.section("pixels");
   Pixels &p = m.pixels;

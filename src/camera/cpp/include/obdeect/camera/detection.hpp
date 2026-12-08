@@ -91,11 +91,18 @@ struct DetectionCounts {
   }
 };
 
-// Angle between a photon direction and the camera axis (rad): atan(sqrt(cx^2 + cy^2) / cz) for
-// cz > 0. This is the angle of the camera filter.
-// atan2 gives the same angle and stays exact at grazing incidence.
+// Angle between a photon direction and the camera axis (rad): atan2(sqrt(cx^2 + cy^2), |cz|).
+// This is the angle of the camera filter. |cz| makes it the same for the photons of a dual mirror
+// in the T frame (cz < 0) as for the photons with cz > 0 of the other cameras.
+// atan2 stays exact at grazing incidence.
 [[nodiscard]] inline double camera_filter_angle_axis(double cx, double cy, double cz) {
-  return std::atan2(std::sqrt(cx * cx + cy * cy), cz);
+  return std::atan2(std::sqrt(cx * cx + cy * cy), std::fabs(cz));
+}
+
+// True when the camera-frame photons of this camera travel towards -z (cz < 0): the T frame of a
+// dual mirror (pixel_frame "T", mirror_class 2). Otherwise they travel towards +z (cz > 0).
+[[nodiscard]] inline bool photons_have_negative_cz(const CameraModel &m) {
+  return m.pixel_frame == PixelFrame::T && m.mirror_class.value_or(0) == 2;
 }
 
 // Cover projection of a filter table: the maximum over the incidence angle of the transmission at
@@ -242,9 +249,10 @@ inline std::uint64_t poisson_inversion(double mu, double u) {
 } // namespace detail
 
 // Input checks of a photon chunk for detection (camera frame, required columns, valid values,
-// cz > 0, weights >= 0). Throws std::invalid_argument before any output is written. Used by detect
-// and, for events skipped by the skip cut, before the event is skipped.
-inline void check_photons(const obdeect::stream::PhotonChunk &chunk) {
+// the sign of cz (cz < 0 when negative_cz, else cz > 0), weights >= 0). Throws
+// std::invalid_argument before any output is written. Used by detect and, for events skipped by
+// the skip cut, before the event is skipped.
+inline void check_photons(const obdeect::stream::PhotonChunk &chunk, bool negative_cz = false) {
   using obdeect::stream::Column;
   const std::size_t n = chunk.rows();
   if (chunk.frame != obdeect::stream::Frame::camera) {
@@ -256,10 +264,13 @@ inline void check_photons(const obdeect::stream::PhotonChunk &chunk) {
         "obdeect::camera::detect: photon chunk lacks the wavelength column");
   }
   // Without a cz column the stream format means downward photons; camera-frame photons travel
-  // towards the camera (cz > 0), so the column is required.
+  // towards the camera (cz > 0, or cz < 0 for a dual mirror in the T frame), so the column is
+  // required.
   if (n > 0 && !chunk.has(Column::cz)) {
-    throw std::invalid_argument("obdeect::camera::detect: photon chunk lacks the cz column "
-                                "(camera-frame photons need cz > 0)");
+    throw std::invalid_argument(
+        std::string("obdeect::camera::detect: photon chunk lacks the cz column (camera-frame "
+                    "photons need cz ") +
+        (negative_cz ? "< 0: dual mirror, T frame)" : "> 0: single mirror)"));
   }
   chunk.validate();
   obdeect::stream::validate_photon_values(chunk, true);
@@ -267,16 +278,21 @@ inline void check_photons(const obdeect::stream::PhotonChunk &chunk) {
     if (!(chunk[Column::w][i] >= 0.0)) {
       throw std::invalid_argument("obdeect::camera::detect: photon weight must be >= 0");
     }
-    if (!(detail::photon_cz(chunk, i) > 0.0)) {
-      throw std::invalid_argument("obdeect::camera::detect: photon with cz <= 0 is not towards "
-                                  "the camera");
+    const double cz = detail::photon_cz(chunk, i);
+    if (negative_cz ? !(cz < 0.0) : !(cz > 0.0)) {
+      throw std::invalid_argument(
+          std::string("obdeect::camera::detect: photon with cz ") +
+          (negative_cz ? ">= 0 does not travel towards the camera (mirror class 2, T frame: cz < 0 "
+                         "is required)"
+                       : "<= 0 is not towards the camera (single mirror: cz > 0 is required)"));
     }
   }
 }
 
 // Photon chunk in the C frame -> primary photoelectrons appended to `out`; loss accounting added
 // to `counts`. Throws std::invalid_argument for a chunk outside the camera frame, a chunk without
-// the wavelength column (when rows > 0), a photon with cz <= 0, a negative weight, a detection
+// the wavelength column (when rows > 0), a photon with the wrong sign of cz (see check_photons), a
+// negative weight, a detection
 // probability below 0 or above 1, or a mean above max_photoelectron_mean. Input checks run before
 // any output is written, so `out` and `counts` change only for valid chunks.
 //
@@ -289,7 +305,7 @@ void detect(const CameraModel &m, const Curve &envelope, const Locate &locate,
             const obdeect::stream::PhotonChunk &chunk, const EventKey &key, PhotoElectrons &out,
             DetectionCounts &counts) {
   using obdeect::stream::Column;
-  check_photons(chunk);
+  check_photons(chunk, photons_have_negative_cz(m));
   const std::size_t n = chunk.rows();
   const std::size_t n_pixels = m.pixels.size();
   for (std::size_t i = 0; i < n; ++i) {

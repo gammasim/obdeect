@@ -12,10 +12,15 @@
 //     mode 3 uses the single-mirror convention and keeps the telescope heights).
 // A mode is required when the stream has camera-frame or telescope-frame photons, and is an error
 // when the stream has none. Each converted telescope is reported with its mode.
-// Camera-frame (C) photons are converted per telescope to the Bypass_Optics convention:
+// Camera-frame (C) photons are converted per telescope to the Bypass_Optics convention. C is the
+// telescope frame T translated along z, so a photon keeps its natural direction: cz < 0 for a dual
+// mirror (mirror class 2), cz > 0 for a single mirror. A chunk with a cz column is checked against
+// the mirror class (any other sign is an error). The conversion is:
 //   - single mirror (modes 1 and 3): (x, y) -> (x, -y), (cx, cy) -> (cx, -cy);
 //   - dual mirror (mode 2): the camera rotation by camera_rotation_deg,
-//     x' = x cos r + y sin r, y' = y cos r - x sin r (same for cx, cy).
+//     x' = x cos r + y sin r, y' = y cos r - x sin r (same for cx, cy);
+//   - dual mirror in mode 3: no sign change (the single-mirror negation would undo the T frame;
+//     the output is the same as before the T-aligned frame was introduced).
 //
 // Telescope-frame (T) photons are for dual-mirror telescopes only (camera map
 // mirror_class 2), e.g. flashers at the camera firing onto the secondary mirror. Each photon
@@ -36,9 +41,9 @@
 // at the crossing, the emission altitude and the direction unchanged; the z and path columns are
 // dropped. A downward photon starting inside the sphere cannot be represented and is rejected, as
 // an upward one. The run header written is that of a plane run.
-// Camera-frame (C) photons are already at the camera entrance: sim_telarray (Bypass_Optics=2)
-// uses only (cx, cy) there, and the sign of cz depends on the side the camera faces (+z after
-// a single mirror), so it is not checked.
+// Camera-frame (C) photons are already at the camera entrance. C is the telescope frame
+// translated along z, so cz < 0 for a dual mirror and cz > 0 for a single mirror; a cz column is
+// checked against the mirror class (require_camera_direction). sim_telarray stores no cz sign.
 //
 // Camera-frame (C) and telescope-frame (T) chunks without zem get zem = observation_level_m + z;
 // a zem column that the photons carry is kept (sim_telarray uses it as the emission altitude).
@@ -174,6 +179,25 @@ inline CameraMap read_camera_map(std::istream &in) {
   return map;
 }
 
+// Throws std::invalid_argument, naming the mirror class and the expected sign, if the chunk has a
+// cz column and a row does not have the sign of its mirror class (cz < 0 for a dual mirror, cz > 0
+// for a single mirror; NaN fails both). A chunk without cz is not checked.
+inline void require_camera_direction(const PhotonChunk &chunk, const CameraTelescope &camera) {
+  if (!chunk.has(Column::cz)) {
+    return;
+  }
+  const bool dual = camera.mirror_class == 2;
+  for (const float cz : chunk[Column::cz]) {
+    if (dual ? !(cz < 0.0F) : !(cz > 0.0F)) {
+      throw std::invalid_argument(
+          "camera-frame photon of mirror class " + std::to_string(camera.mirror_class) +
+          " must have cz " + (dual ? "< 0 (dual mirror: the natural direction in the camera frame)"
+                                   : "> 0 (single mirror)") +
+          ", not cz = " + std::to_string(cz));
+    }
+  }
+}
+
 // Converts camera-frame positions and directions in place to the sim_telarray
 // bypass convention (metres, as in the stream). The frame label is not changed.
 // Arithmetic in double, rounded to float once.
@@ -186,12 +210,18 @@ inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescop
   if (!std::isfinite(camera.rotation_deg)) {
     throw std::invalid_argument("camera rotation must be finite");
   }
+  require_camera_direction(chunk, camera);
   const int level = mode == 2 ? 2 : 1;
   std::vector<float> &x = chunk[Column::x];
   std::vector<float> &y = chunk[Column::y];
   std::vector<float> &cx = chunk[Column::cx];
   std::vector<float> &cy = chunk[Column::cy];
   if (level == 1) {
+    // Dual mirror in mode 3: the stored values already have the sim_telarray orientation of
+    // the old (180 deg rotated) camera frame, so the negation is not applied.
+    if (camera.mirror_class == 2) {
+      return;
+    }
     for (std::size_t i = 0; i < x.size(); ++i) {
       y[i] = -y[i];
       cy[i] = -cy[i];
@@ -201,14 +231,13 @@ inline void camera_to_bypass_convention(PhotonChunk &chunk, const CameraTelescop
   const double angle = camera.rotation_deg * std::numbers::pi / 180.0;
   const double c = std::cos(angle);
   const double s = std::sin(angle);
-  // Dual mirror: the C frame is the telescope frame rotated by 180 deg about x (y -> -y, see
-  // docs/stream/format.md). This is the inverse of the ray tracer's 180 deg rotation about x,
-  // applied before the camera rotation, as sim_telarray expects in mode 2.
+  // Dual mirror: the C frame is the telescope frame translated along z, so the input is used as it
+  // is; the rotation is the one sim_telarray expects in mode 2.
   for (std::size_t i = 0; i < x.size(); ++i) {
     const double xi = x[i];
-    const double yi = -y[i];
+    const double yi = y[i];
     const double cxi = cx[i];
-    const double cyi = -cy[i];
+    const double cyi = cy[i];
     x[i] = static_cast<float>(xi * c + yi * s);
     y[i] = static_cast<float>(yi * c - xi * s);
     cx[i] = static_cast<float>(cxi * c + cyi * s);
@@ -232,8 +261,8 @@ inline void camera_to_vertex_plane(PhotonChunk &chunk, double group_index) {
   const double inverse_speed = group_index / speed_of_light_m_per_ns;
   for (std::size_t i = 0; i < n; ++i) {
     const double cz = chunk[Column::cz][i];
-    if (!(cz > 0.0) || !std::isfinite(cz)) {
-      throw std::invalid_argument("curved camera photons must have cz > 0");
+    if (!(cz < 0.0) || !std::isfinite(cz)) {
+      throw std::invalid_argument("curved camera photons of a dual mirror must have cz < 0");
     }
     const double step = -static_cast<double>(chunk[Column::z][i]) / cz;
     auto &x = chunk[Column::x][i];

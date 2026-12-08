@@ -152,8 +152,9 @@ normal. The reflected direction does not depend on the side.
 The focal surface detects light on its receiving side: the side that the light of the sequence
 arrives from. For a single mirror the light leaves the primary upwards, so the receiving side is
 the lower one; for a dual mirror the light leaves the secondary downwards, and the focal surface
-lies below the secondary, so the receiving side is the upper one. The output of a dual mirror is
-written in the camera frame, rotated 180 deg about x (y, cy and cz change sign), so that cz > 0.
+lies below the secondary, so the receiving side is the upper one. The output is written in the
+camera frame, the telescope frame translated along z without rotation, so a dual mirror's photons
+have cz < 0 (they travel towards the camera plane).
 
 - On the leg after the last mirror (the final leg), a hit from either side is detected: the
   sequential path, unchanged.

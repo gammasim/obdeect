@@ -130,14 +130,13 @@ def camera_frame(
     position_m: FloatArray,
     direction: FloatArray,
     *,
-    dual: bool,
     vertex_z_m: float = 0.0,
 ) -> tuple[FloatArray, FloatArray]:
     """Camera frame (C) of telescope-frame photons, rows of (n, 3) arrays.
 
-    A dual mirror is rotated by 180 deg about x (y, cy and cz change sign); a single mirror is
-    unchanged. z is measured from vertex_z_m; the camera plane is z = 0. Returns
-    (position, direction).
+    C is T translated along z: directions are unchanged (a dual mirror has cz < 0, a single mirror
+    cz > 0). z is measured from vertex_z_m; the camera plane is z = 0. Returns (position,
+    direction).
     """
 
 def input_planes(model: str, zenith_deg: float, azimuth_deg: float) -> tuple[float, float]:

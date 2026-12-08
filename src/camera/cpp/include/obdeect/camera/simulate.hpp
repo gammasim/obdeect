@@ -326,7 +326,7 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
       const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
       const auto chunk =
           photon_chunk(cols, begin, rows, options.first_index + begin, options.telescope);
-      check_photons(chunk);
+      check_photons(chunk, photons_have_negative_cz(cam.model()));
       add_skipped_qe(cam, chunk, ws.counts);
     }
     ws.counts.rows = cols.rows;

@@ -7,6 +7,7 @@ is an external reference and is skipped when pyeventio is not importable, also u
 OBDEECT_REQUIRE_TOOLS=1.
 """
 
+import hashlib
 import json
 import math
 import struct
@@ -484,3 +485,136 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     assert camera["pixels_parallel"] == 0
     np.testing.assert_allclose(camera["pixel_z"], curved["pixels"]["z"], rtol=1e-6)
     np.testing.assert_allclose(camera["pixel_nx"], [0.1 / nz] * n, rtol=1e-6)
+
+
+# Golden baseline of the camera settings written for the two mirror classes, recorded from the
+# current writer. The mirror class itself (stream: 1 single mirror, 2 dual mirror, with the camera
+# rotation) is not part of the camera model; the camera block is written from the pixel positions,
+# the normals and pixel_rotation, so the inputs below are the camera-side inputs of each class.
+# Seven pixels at asymmetric positions, so that x, y and the sign of the rotation all matter.
+GOLDEN_X = [0.0, 0.11, -0.07, 0.23, 0.04, -0.19, 0.15]
+GOLDEN_Y = [0.0, 0.05, 0.13, -0.09, 0.21, -0.02, -0.12]
+GOLDEN_DUAL_ROTATION = 0.19011871541974232  # cam_rot of the dual-mirror camera (rad)
+GOLDEN_DUAL_NORMAL_X = [0.0, 0.10, 0.0, -0.15, 0.0, 0.05, 0.0]
+GOLDEN_DUAL_NORMAL_Y = [0.0, 0.0, -0.08, 0.0, 0.12, 0.0, 0.0]
+# Pixel heights (m) of the dual-mirror camera: non-zero, so that the heights are written.
+GOLDEN_DUAL_HEIGHT = [0.0, 0.021, -0.034, 0.047, 0.012, -0.008, 0.026]
+# sha256 of the whole EventIO file (run header and one telescope camera settings block).
+GOLDEN_DUAL_SHA256 = "6622009745b927cf4df9db5c4f944a86cef5c6fbbc77a87f3dc8bf0f2c886e6c"
+GOLDEN_SINGLE_SHA256 = "80c1e47162dd3a0a82165f54f0c8c6ea17d3247368a4a6d5c38f0ec96d478352"
+# Decoded values written for the dual-mirror camera (pixel_x, pixel_y in m) at pixels 1, 3 and 5.
+GOLDEN_DUAL_PIXEL_X = {1: 0.1174667701125145, 3: 0.2088480293750763, 5: -0.19035604596138}
+GOLDEN_DUAL_PIXEL_Y = {1: 0.02831178903579712, 3: -0.1318427175283432, 5: 0.01626570336520672}
+
+
+def _golden_camera(model, rotation, normal_x, normal_y, height=None):
+    camera = json.loads(json.dumps(model))
+    camera["pixel_rotation"] = rotation
+    camera["pixels"]["x"] = GOLDEN_X
+    camera["pixels"]["y"] = GOLDEN_Y
+    camera["pixels"]["z"] = list(height) if height is not None else [0.0] * N_PIXELS
+    camera["pixels"]["nx"] = normal_x
+    camera["pixels"]["ny"] = normal_y
+    camera["pixels"]["nz"] = [math.sqrt(1.0 - a * a - b * b) for a, b in zip(normal_x, normal_y)]
+    return camera
+
+
+def _write_golden(path, camera):
+    config = {
+        "telescopes": [{"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0}],
+        "groups": [{"telescopes": [1], "multiplicity": 1, "window": 20.0, "hard_stereo": False}],
+        "pointing_azimuth": 0.0,
+        "pointing_zenith": 0.0,
+    }
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "golden", "golden-observer", config)
+        writer.write_telescope(camera, 1, FOCAL_LENGTH)
+    finally:
+        writer.close()
+    return path
+
+
+def _assert_golden(path, camera_in, expected_sha256):
+    """Decoded values first (a moved pixel is named here), then the hash of the whole file."""
+    rotation = camera_in["pixel_rotation"]
+    camera = eventio.read(path)["telescopes"][1]["camera"]
+    x = np.asarray(camera_in["pixels"]["x"])
+    y = np.asarray(camera_in["pixels"]["y"])
+    c, s = np.cos(rotation), np.sin(rotation)
+    np.testing.assert_allclose(camera["pixel_x"], c * x + s * y, atol=1e-6)
+    np.testing.assert_allclose(camera["pixel_y"], -s * x + c * y, atol=1e-6)
+    assert camera["camera_rotation"] == pytest.approx(rotation, abs=1e-7)
+    assert camera["n_pixels"] == N_PIXELS
+    assert np.all(camera["pixel_shape"] == 3)
+    assert camera["n_mirrors"] == 0
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == expected_sha256
+
+
+def test_dual_mirror_camera_eventio_is_golden(tmp_path, model):
+    """Dual-mirror camera: cam_rot and rotated positions at asymmetric pixels, tilted normals."""
+    camera_in = _golden_camera(
+        model,
+        GOLDEN_DUAL_ROTATION,
+        GOLDEN_DUAL_NORMAL_X,
+        GOLDEN_DUAL_NORMAL_Y,
+        GOLDEN_DUAL_HEIGHT,
+    )
+    path = _write_golden(tmp_path / "dual_mirror.simtel", camera_in)
+    camera = eventio.read(path)["telescopes"][1]["camera"]
+    np.testing.assert_allclose(camera["pixel_z"], GOLDEN_DUAL_HEIGHT, atol=1e-6)
+    for pixel, value in GOLDEN_DUAL_PIXEL_X.items():
+        assert camera["pixel_x"][pixel] == pytest.approx(value, abs=1e-6), f"pixel_x[{pixel}]"
+    for pixel, value in GOLDEN_DUAL_PIXEL_Y.items():
+        assert camera["pixel_y"][pixel] == pytest.approx(value, abs=1e-6), f"pixel_y[{pixel}]"
+    assert camera["camera_rotation"] == pytest.approx(GOLDEN_DUAL_ROTATION, abs=1e-6)
+    _assert_golden(path, camera_in, GOLDEN_DUAL_SHA256)
+
+
+def _t_frame(camera, mirror_class):
+    """The model as the telescope-aligned (T) frame gives it: for mirror class 2, the 180 deg
+    rotation about x of the sim_telarray model (y, z, ny, nz and pixel_rotation negated; nx is
+    kept); mirror class 1 is the same in both frames."""
+    twin = json.loads(json.dumps(camera))
+    if mirror_class == 2:
+        twin["pixel_rotation"] = -camera["pixel_rotation"]
+        for column in ("y", "z", "ny", "nz"):
+            twin["pixels"][column] = [-v for v in camera["pixels"][column]]
+    twin["pixel_frame"] = "T"
+    twin["mirror_class"] = mirror_class
+    return twin
+
+
+def test_t_frame_twin_of_dual_mirror_camera_is_golden(tmp_path, model):
+    """The T-frame twin of the dual-mirror golden model writes the same bytes."""
+    camera_in = _golden_camera(
+        model,
+        GOLDEN_DUAL_ROTATION,
+        GOLDEN_DUAL_NORMAL_X,
+        GOLDEN_DUAL_NORMAL_Y,
+        GOLDEN_DUAL_HEIGHT,
+    )
+    twin = _t_frame(camera_in, 2)
+    assert twin["pixel_rotation"] == -GOLDEN_DUAL_ROTATION
+    assert twin["pixels"]["y"][1] == -GOLDEN_Y[1]
+    path = _write_golden(tmp_path / "dual_mirror_t.simtel", twin)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == GOLDEN_DUAL_SHA256
+
+
+def test_t_frame_single_mirror_camera_is_golden(tmp_path, model):
+    """Mirror class 1 in the T frame is already in the sim_telarray orientation: no change."""
+    camera_in = _golden_camera(model, 0.0, [0.0] * N_PIXELS, [0.0] * N_PIXELS)
+    path = _write_golden(tmp_path / "single_mirror_t.simtel", _t_frame(camera_in, 1))
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == GOLDEN_SINGLE_SHA256
+
+
+def test_single_mirror_camera_eventio_is_golden(tmp_path, model):
+    """Single-mirror camera: no rotation, parallel pixels, the same asymmetric positions."""
+    camera_in = _golden_camera(model, 0.0, [0.0] * N_PIXELS, [0.0] * N_PIXELS)
+    path = _write_golden(tmp_path / "single_mirror.simtel", camera_in)
+    camera = eventio.read(path)["telescopes"][1]["camera"]
+    assert camera["camera_rotation"] == 0.0
+    assert camera["pixels_parallel"] == 1
+    np.testing.assert_allclose(camera["pixel_x"], GOLDEN_X, atol=1e-6)
+    np.testing.assert_allclose(camera["pixel_y"], GOLDEN_Y, atol=1e-6)
+    _assert_golden(path, camera_in, GOLDEN_SINGLE_SHA256)
