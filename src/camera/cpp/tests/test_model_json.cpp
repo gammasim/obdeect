@@ -236,6 +236,32 @@ int main() {
       CHECK_NEAR(optical.optics->effective_focal_length, 17.0, 0.0);
     }
 
+    // Pixel frame and mirror class (optional): mirror_class is required with pixel_frame "T".
+    {
+      const CameraModel dual = load_camera_model_json(
+          edit(std::string(kValid), "\"provenance\"",
+               "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2,\n  \"provenance\""));
+      CHECK(dual.pixel_frame == PixelFrame::T);
+      CHECK(dual.mirror_class.has_value() && *dual.mirror_class == 2);
+      CHECK(loaded.pixel_frame == PixelFrame::sim_telarray);
+      CHECK(!loaded.mirror_class.has_value());
+      CHECK(rejects(
+          edit(std::string(kValid), "\"provenance\"", "\"pixel_frame\": \"T\",\n  \"provenance\""),
+          "pixel_frame \"T\" needs mirror_class"));
+      CHECK(rejects(
+          edit(std::string(kValid), "\"provenance\"", "\"mirror_class\": 2,\n  \"provenance\""),
+          "mirror_class is given with pixel_frame"));
+      CHECK(rejects(edit(std::string(kValid), "\"provenance\"",
+                         "\"pixel_frame\": \"t\",\n  \"mirror_class\": 2,\n  \"provenance\""),
+                    "unknown pixel frame 't'"));
+      CHECK(rejects(edit(std::string(kValid), "\"provenance\"",
+                         "\"pixel_frame\": \"T\",\n  \"mirror_class\": 3,\n  \"provenance\""),
+                    "model.mirror_class: expected 1 or 2, not 3"));
+      CHECK(rejects(edit(std::string(kValid), "\"provenance\"",
+                         "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2.0,\n  \"provenance\""),
+                    "model.mirror_class"));
+    }
+
     // Key errors, as the Python check reports them.
     CHECK(rejects(edit(std::string(kValid), "\"provenance\"", "\"extra\": 1, \"provenance\""),
                   "model: unknown extra"));

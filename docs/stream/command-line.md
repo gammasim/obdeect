@@ -58,7 +58,8 @@ none (ground-frame streams need no option). The mode must match the telescopes:
 | 2 | dual mirror, camera entrance | mirror class 2 | not allowed |
 | 3 | camera only (mode-3 sim_telarray) | mirror class 1 or 2 | not allowed |
 
-Mode 2 applies the camera rotation; modes 1 and 3 use the single-mirror convention. Each converted
+Mode 2 applies the camera rotation only. Modes 1 and 3 negate y and cy for a single mirror; for a
+dual mirror in mode 3 the photons are written without a sign change. Each converted
 telescope is reported with its mode, for example
 `obdeect stream to-simtel: telescope 1: camera frame, mirror class 1, Bypass_Optics=1, camera rotation 0 deg`.
 Use the same value as `Bypass_Optics` in the sim_telarray run.
@@ -101,7 +102,8 @@ Run(s) completed as expected after 3 events (3 showers).
 
 A telescope listed with `mirror_class` 2 may carry telescope-frame (T) photons instead of
 camera-frame photons, for example four flashers at the camera firing onto the secondary mirror.
-The T frame has its origin at the secondary centre and z along the optical axis towards the sky.
+The T frame has its origin at the telescope reference point (the dish vertex lies at z = -`mirror_offset`)
+and z along the optical axis towards the sky.
 Each photon is an emission point (`x`, `y`, `z`) with direction (`cx`, `cy`, `cz`) and emission
 time `t`. `obdeect stream to-simtel` writes one bunch per photon at the plane z = 0 of that frame,
 and needs `--bypass-optics 1`:
@@ -121,9 +123,10 @@ sim_telarray does not store the sign of `cz`, and the bunch format has no sign e
 or horizontal photon in these frames is an error, never written as a downward one. Camera-frame
 photons are already at the camera entrance. For a traced curved focal surface,
 `camera_focal_surface_group_index` marks the blocks with `z` relative to the focal vertex.
-`to-simtel` uses positive `cz` to move x, y and time back to the vertex plane for these blocks. For a dual-mirror telescope (camera
-map mirror class 2) `to-simtel` first undoes the 180 deg rotation about x of the ray-traced camera
-frame (y and cy change sign) to produce the sim_telarray input convention.
+`to-simtel` moves x, y and time of these blocks back to the vertex plane; they need a dual-mirror
+camera map entry (mirror class 2) and `cz` < 0 (the direction of a dual-mirror photon in the camera
+frame). Camera-frame photons of a dual-mirror telescope in mode 2 are converted with the camera
+rotation only: the camera frame is not rotated by 180 deg about x first.
 
 ```console
 $ cat cam.txt
@@ -137,7 +140,9 @@ obdeect stream to-simtel: telescope 1: telescope frame, mirror class 2, Bypass_O
 
 Errors: T photons for a telescope without map entry or with `mirror_class` 1; a photon with
 `cz` >= 0 (upward or horizontal) or a non-finite `cz` in the ground or telescope frame; camera-frame
-and T photons for the same telescope in one run. The efficiency status of such a telescope is
+and T photons for the same telescope in one run. A camera-frame chunk with a `cz` column must have
+cz > 0 for mirror class 1 and cz < 0 for mirror class 2; another sign is an error that names the
+mirror class. The efficiency status of such a telescope is
 checked as for camera frame.
 
 ## CORSIKA 3D photon bunches (1217)

@@ -237,11 +237,12 @@ inline bool camera_is_curved(const CameraModel &m) {
   return std::any_of(m.pixels.z.begin(), m.pixels.z.end(), [](double z) { return z != 0.0; });
 }
 
-inline bool camera_has_tilted_pixels(const CameraModel &m) {
-  for (std::size_t i = 0; i < m.pixels.size(); ++i) {
-    // Only exactly +z is parallel; other normals (including -z) are written as slopes, which
-    // reject nz <= 0 in the writer.
-    if (m.pixels.nx[i] != 0.0 || m.pixels.ny[i] != 0.0 || m.pixels.nz[i] != 1.0) {
+// Normals in the sim_telarray orientation (see make_camera_settings_block). Only exactly +z is
+// parallel; other normals (including -z) are written as slopes, which reject nz <= 0 in the writer.
+inline bool camera_has_tilted_pixels(const std::vector<double> &nx, const std::vector<double> &ny,
+                                     const std::vector<double> &nz) {
+  for (std::size_t i = 0; i < nx.size(); ++i) {
+    if (nx[i] != 0.0 || ny[i] != 0.0 || nz[i] != 1.0) {
       return true;
     }
   }
@@ -306,8 +307,28 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   if (!(focal.focal_m > 0.0) || !std::isfinite(focal.focal_m)) {
     fail("focal length must be a positive, finite length in m");
   }
-  const double c = std::cos(m.pixel_rotation);
-  const double s = std::sin(m.pixel_rotation);
+  // A dual-mirror model given in the T frame is first converted to the sim_telarray orientation
+  // by the 180 deg rotation about x: y, z, ny, nz and pixel_rotation are negated (exact in
+  // floating point; nx is unchanged). The arithmetic below then runs on the same values as for a
+  // model in the sim_telarray orientation, so the bytes match. A single-mirror model in the T
+  // frame is already in the sim_telarray orientation.
+  const bool to_sim_telarray = m.pixel_frame == PixelFrame::T && m.mirror_class.value_or(0) == 2;
+  const auto orient = [to_sim_telarray](double v) { return to_sim_telarray ? -v : v; };
+  const double rotation = orient(m.pixel_rotation);
+  const double c = std::cos(rotation);
+  const double s = std::sin(rotation);
+  std::vector<double> y(n);
+  std::vector<double> z(n);
+  std::vector<double> nx(n);
+  std::vector<double> ny(n);
+  std::vector<double> nz(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    y[i] = orient(m.pixels.y[i]);
+    z[i] = orient(m.pixels.z[i]);
+    nx[i] = m.pixels.nx[i];
+    ny[i] = orient(m.pixels.ny[i]);
+    nz[i] = orient(m.pixels.nz[i]);
+  }
   std::vector<std::uint8_t> body;
   ByteWriter w{body};
   w.i32(static_cast<std::int32_t>(n));
@@ -316,8 +337,8 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   std::vector<double> px(n);
   std::vector<double> py(n);
   for (std::size_t i = 0; i < n; ++i) {
-    px[i] = c * m.pixels.x[i] + s * m.pixels.y[i];
-    py[i] = -s * m.pixels.x[i] + c * m.pixels.y[i];
+    px[i] = c * m.pixels.x[i] + s * y[i];
+    py[i] = -s * m.pixels.x[i] + c * y[i];
   }
   for (std::size_t i = 0; i < n; ++i) {
     put_f32(w, px[i], "pixel x");
@@ -326,22 +347,22 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
     put_f32(w, py[i], "pixel y");
   }
   const bool curved = camera_is_curved(m);
-  const bool tilted = camera_has_tilted_pixels(m);
+  const bool tilted = camera_has_tilted_pixels(nx, ny, nz);
   put_svarint(w, curved ? 1 : 0);
   put_svarint(w, tilted ? 0 : 1); // pixels_parallel: 1 when all normals are along +z
   if (curved) {
     for (std::size_t i = 0; i < n; ++i) {
-      put_f32(w, m.pixels.z[i], "pixel height");
+      put_f32(w, z[i], "pixel height");
     }
   }
   if (tilted) {
     std::vector<double> sx(n), sy(n);
     for (std::size_t i = 0; i < n; ++i) {
-      if (!(m.pixels.nz[i] > 0.0)) {
+      if (!(nz[i] > 0.0)) {
         fail("camera '" + m.name + "': tilted pixel " + std::to_string(i) + " needs nz > 0");
       }
-      sx[i] = m.pixels.nx[i] / m.pixels.nz[i];
-      sy[i] = m.pixels.ny[i] / m.pixels.nz[i];
+      sx[i] = nx[i] / nz[i];
+      sy[i] = ny[i] / nz[i];
     }
     for (std::size_t i = 0; i < n; ++i) {
       put_f32(w, sx[i], "pixel normal slope x");
@@ -354,9 +375,9 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
   put_svarint(w, eventio_shape_code(m.pixel_shape));
   put_f32(w, pixel_area(m.pixel_shape, m.pixel_size), "pixel area");
   put_f32(w, m.pixel_size, "pixel size");
-  w.i32(0);                                       // n_mirrors (not modelled)
-  w.f32(0.0F);                                    // mirror_area (not modelled)
-  put_f32(w, m.pixel_rotation, "pixel rotation"); // cam_rot
+  w.i32(0);                               // n_mirrors (not modelled)
+  w.f32(0.0F);                            // mirror_area (not modelled)
+  put_f32(w, rotation, "pixel rotation"); // cam_rot
   return make_block(camera_settings_type, camera_settings_version, telescope, std::move(body));
 }
 

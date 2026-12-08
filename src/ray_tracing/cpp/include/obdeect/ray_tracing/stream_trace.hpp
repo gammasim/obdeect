@@ -189,16 +189,15 @@ struct CameraPhoton {
 };
 
 // The camera frame C of a telescope-frame (T) photon (docs/stream/format.md, camera frame
-// convention). A dual mirror's camera frame is T rotated by 180 deg about x (y, cy and cz change
-// sign), so that light enters the camera with cz > 0; a single mirror is unchanged. The z of the
-// position is measured from `vertex_z` (the focal-surface vertex in T; the camera plane is z = 0
-// in C). Every producer of camera-frame photons uses this function: trace-stream and
+// convention). C is T translated along z: the photon keeps its direction, so a dual-mirror photon
+// has cz < 0 and a single-mirror photon cz > 0 (the sign of cz follows the mirror class). The z of
+// the position is measured from `vertex_z` (the focal-surface vertex in T; the camera plane is
+// z = 0 in C). Every producer of camera-frame photons uses this function: trace-stream and
 // OpticalModel.trace_emitter_blocks(frame="camera").
 [[nodiscard]] inline CameraPhoton to_camera_frame(const Vec &position, const Vec &direction,
-                                                  bool dual, double vertex_z) {
-  const double flip = dual ? -1.0 : 1.0;
-  return {{position[0], flip * position[1], flip * (position[2] - vertex_z)},
-          {direction[0], flip * direction[1], flip * direction[2]}};
+                                                  double vertex_z) {
+  return {{position[0], position[1], position[2] - vertex_z},
+          {direction[0], direction[1], direction[2]}};
 }
 
 // Highest z [m] of one obscurer record.
@@ -1626,12 +1625,11 @@ private:
       out_.telescope_id = telescope.id;
       out_.frame = obdeect::stream::Frame::camera;
       out_.first_index = telescope.out_index;
-      const bool dual = static_cast<bool>(model.secondary);
       for (std::size_t k = 0; k < n; ++k) {
         const std::size_t i = start + k;
         const CameraPhoton photon = to_camera_frame(
             {position[3 * i], position[3 * i + 1], position[3 * i + 2]},
-            {direction[3 * i], direction[3 * i + 1], direction[3 * i + 2]}, dual, vertex_z);
+            {direction[3 * i], direction[3 * i + 1], direction[3 * i + 2]}, vertex_z);
         out_[Column::x][k] = static_cast<float>(photon.position[0]);
         out_[Column::y][k] = static_cast<float>(photon.position[1]);
         if (with_sag)

@@ -38,6 +38,8 @@ _TOP = {
     "pixel_shape",
     "pixel_size",
     "pixel_rotation",
+    "pixel_frame",
+    "mirror_class",
     "pixels",
     "detection",
     "spe",
@@ -47,7 +49,7 @@ _TOP = {
     "variations",
     "optics",
 }
-_TOP_OPTIONAL = frozenset({"variations", "optics"})
+_TOP_OPTIONAL = frozenset({"variations", "optics", "pixel_frame", "mirror_class"})
 _OPTICS = {"focal_length", "effective_focal_length"}
 _DETECTION = {
     "quantum_efficiency",
@@ -179,6 +181,8 @@ _VARIATIONS_LISTS = (
 _PROVENANCE = {"model_version", "telescope", "parameters", "ignored", "applied_upstream"}
 _PROVENANCE_OPTIONAL = {"ignored", "applied_upstream"}
 PIXEL_SHAPES = ("circle", "hexagon", "square")
+PIXEL_FRAMES = ("sim_telarray", "T")
+MIRROR_CLASSES = (1, 2)
 TRIGGER_KINDS = ("analog_sum", "majority", "digital_sum")
 
 
@@ -219,6 +223,28 @@ def _variations(value: Any):
     _keys(value["voltage"], "model.variations.voltage", _VOLTAGE)
 
 
+def _check_pixel_frame(model: dict):
+    """Optional pixel_frame (absent or null = sim_telarray) and mirror_class (1 or 2).
+
+    mirror_class is required if and only if pixel_frame is "T"; any other combination is an
+    error, as is any other value. Mirrors the rules of CameraModel::validate in the native core.
+    """
+    frame = model.get("pixel_frame")
+    if frame is not None and frame not in PIXEL_FRAMES:
+        raise ModelError(
+            f"model.pixel_frame: expected one of {', '.join(PIXEL_FRAMES)}, not {frame!r}"
+        )
+    mirror = model.get("mirror_class")
+    if frame == "T" and mirror is None:
+        raise ModelError('model.pixel_frame "T" needs mirror_class (1 or 2)')
+    if frame in (None, "sim_telarray") and mirror is not None:
+        raise ModelError('model.mirror_class is given with pixel_frame "sim_telarray" (only "T")')
+    if mirror is not None and (
+        not isinstance(mirror, int) or isinstance(mirror, bool) or mirror not in MIRROR_CLASSES
+    ):
+        raise ModelError(f"model.mirror_class: expected 1 or 2, not {mirror!r}")
+
+
 def check(model: dict) -> dict:
     """Check the structure of a model dictionary; return it unchanged. Raises ModelError."""
     _keys(model, "model", _TOP, _TOP_OPTIONAL)
@@ -229,6 +255,7 @@ def check(model: dict) -> dict:
         raise ModelError(f"model: unsupported schema_version {version} (reader {SCHEMA_VERSION})")
     if model["pixel_shape"] not in PIXEL_SHAPES:
         raise ModelError(f"model.pixel_shape: expected one of {', '.join(PIXEL_SHAPES)}")
+    _check_pixel_frame(model)
     _keys(model["pixels"], "model.pixels", _PIXEL_COLUMNS)
     detection = model["detection"]
     _keys(detection, "model.detection", _DETECTION, frozenset(_DETECTION_OPTIONAL))

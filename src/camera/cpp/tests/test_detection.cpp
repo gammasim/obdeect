@@ -557,5 +557,156 @@ int main() {
                counts);
       }));
     }
+
+    // Camera-axis filter angle: atan2(sqrt(cx^2 + cy^2), |cz|), the same for cz < 0 (dual mirror in
+    // the T frame).
+    CHECK_NEAR(camera_filter_angle_axis(std::sin(0.3), 0.0, -std::cos(0.3)), 0.3, 1e-12);
+    CHECK_NEAR(camera_filter_angle_axis(0.0, 0.0, -1.0), 0.0, 0.0);
+    CHECK_NEAR(camera_filter_angle_axis(0.6, 0.8, -0.0), std::numbers::pi / 2.0, 1e-12);
+
+    // Sign rule: a dual mirror in the T frame needs cz < 0, the sim_telarray orientation and the
+    // single mirror need cz > 0. The wrong sign is an error before any output is written.
+    {
+      CameraModel dual_t = camera_fixtures::hex7();
+      set_flat_qe(dual_t, 1.0);
+      dual_t.pixel_frame = PixelFrame::T;
+      dual_t.mirror_class = 2;
+      dual_t.validate();
+      const auto lookup = disc_lookup(dual_t, 0.024);
+      PhotoElectrons out;
+      DetectionCounts counts;
+      CHECK(throws_with<std::invalid_argument>([&] {
+        detect(dual_t, lookup, make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 400.0}}), key,
+               out, counts);
+      }));
+      CHECK(out.size() == 0);
+      CHECK(counts.rows == 0);
+      CHECK(throws_with<std::invalid_argument>([&] {
+        check_photons(make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 400.0}}), true);
+      }));
+      CHECK(!throws_with<std::invalid_argument>([&] {
+        check_photons(make_chunk(0, {{0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 2.0, 400.0}}), true);
+      }));
+      CHECK(throws_with<std::invalid_argument>([&] {
+        check_photons(make_chunk(0, {{0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 2.0, 400.0}}), false);
+      }));
+    }
+
+    // Dual mirror in the T frame with natural photons (cz < 0) detects the same photons as the
+    // sim_telarray orientation with the photons flipped (cz > 0): same pixels, photoelectrons,
+    // times and counts. The camera has a non-zero pixel rotation, tilted and raised pixels and a
+    // camera-axis filter (which uses |cz|).
+    {
+      CameraModel sim = camera_fixtures::hex7();
+      sim.pixel_rotation = 0.3;
+      for (std::size_t i = 0; i < sim.pixels.size(); ++i) {
+        const double a = 0.15 * std::sin(1.0 + 2.0 * static_cast<double>(i));
+        const double b = 0.1 * std::cos(0.5 + 3.0 * static_cast<double>(i));
+        sim.pixels.nx[i] = a;
+        sim.pixels.ny[i] = b;
+        sim.pixels.nz[i] = std::sqrt(1.0 - a * a - b * b);
+        sim.pixels.z[i] = 0.002 * static_cast<double>(i);
+      }
+      set_flat_qe(sim, 0.8);
+      sim.detection.filter_angle = FilterAngle::camera_axis;
+      sim.detection.filter =
+          Table2D{.u = {0.0, 1.6}, .v = {300.0, 600.0}, .values = {0.9, 0.7, 0.8, 0.6}};
+      sim.validate();
+
+      // The T-frame model: the 180 deg rotation about x of the sim_telarray model (y, z, ny, nz and
+      // the pixel rotation change sign; nx and the pixel x are kept).
+      CameraModel dual = sim;
+      dual.pixel_frame = PixelFrame::T;
+      dual.mirror_class = 2;
+      dual.pixel_rotation = -sim.pixel_rotation;
+      for (std::size_t i = 0; i < sim.pixels.size(); ++i) {
+        dual.pixels.y[i] = -sim.pixels.y[i];
+        dual.pixels.z[i] = -sim.pixels.z[i];
+        dual.pixels.ny[i] = -sim.pixels.ny[i];
+        dual.pixels.nz[i] = -sim.pixels.nz[i];
+      }
+      dual.validate();
+
+      // Photons: (x, y, z) start point and direction in the sim_telarray orientation, cz > 0. The
+      // T-frame photons are the same photons rotated by 180 deg about x.
+      std::uint64_t state = 987654321ULL;
+      const auto uniform = [&state]() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) * (1.0 / 9007199254740992.0);
+      };
+      const std::size_t n_photons = 600;
+      PhotonChunk sim_chunk;
+      PhotonChunk dual_chunk;
+      sim_chunk.frame = dual_chunk.frame = Frame::camera;
+      const std::uint32_t mask =
+          obdeect::stream::required_columns | obdeect::stream::column_bit(Column::wavelength) |
+          obdeect::stream::column_bit(Column::cz) | obdeect::stream::column_bit(Column::z);
+      sim_chunk.resize(n_photons, mask);
+      dual_chunk.resize(n_photons, mask);
+      for (std::size_t i = 0; i < n_photons; ++i) {
+        const double x = 0.12 * (uniform() - 0.5);
+        const double y = 0.12 * (uniform() - 0.5);
+        const double z = 0.03 * uniform();
+        const double cx = 0.5 * (uniform() - 0.5);
+        const double cy = 0.5 * (uniform() - 0.5);
+        const double cz = std::sqrt(1.0 - cx * cx - cy * cy);
+        const double t = 2.0 * uniform();
+        const double w = 0.5 + uniform();
+        const double wavelength = 300.0 + 300.0 * uniform();
+        sim_chunk[Column::x][i] = static_cast<float>(x);
+        sim_chunk[Column::y][i] = static_cast<float>(y);
+        sim_chunk[Column::z][i] = static_cast<float>(z);
+        sim_chunk[Column::cx][i] = static_cast<float>(cx);
+        sim_chunk[Column::cy][i] = static_cast<float>(cy);
+        sim_chunk[Column::cz][i] = static_cast<float>(cz);
+        sim_chunk[Column::t][i] = static_cast<float>(t);
+        sim_chunk[Column::w][i] = static_cast<float>(w);
+        sim_chunk[Column::wavelength][i] = static_cast<float>(wavelength);
+        dual_chunk[Column::x][i] = sim_chunk[Column::x][i];
+        dual_chunk[Column::y][i] = static_cast<float>(-y);
+        dual_chunk[Column::z][i] = static_cast<float>(-z);
+        dual_chunk[Column::cx][i] = sim_chunk[Column::cx][i];
+        dual_chunk[Column::cy][i] = static_cast<float>(-cy);
+        dual_chunk[Column::cz][i] = static_cast<float>(-cz);
+        dual_chunk[Column::t][i] = sim_chunk[Column::t][i];
+        dual_chunk[Column::w][i] = sim_chunk[Column::w][i];
+        dual_chunk[Column::wavelength][i] = sim_chunk[Column::wavelength][i];
+      }
+      sim_chunk.first_index = dual_chunk.first_index = 0;
+
+      const PixelIndex sim_index(sim);
+      const PixelIndex dual_index(dual);
+      PhotoElectrons sim_out;
+      PhotoElectrons dual_out;
+      DetectionCounts sim_counts;
+      DetectionCounts dual_counts;
+      detect(sim, camera_filter_envelope(sim), locate_with(sim_index), sim_chunk, key, sim_out,
+             sim_counts);
+      detect(dual, camera_filter_envelope(dual), locate_with(dual_index), dual_chunk, key, dual_out,
+             dual_counts);
+      CHECK(sim_out.size() > 0);
+      CHECK(sim_out.size() == dual_out.size());
+      if (sim_out.size() == dual_out.size()) {
+        for (std::size_t i = 0; i < sim_out.size(); ++i) {
+          CHECK(sim_out.pixel[i] == dual_out.pixel[i]);
+          CHECK(sim_out.photon[i] == dual_out.photon[i]);
+          CHECK(sim_out.time[i] == dual_out.time[i]);
+        }
+      }
+      CHECK(sim_counts.rows == dual_counts.rows);
+      CHECK(sim_counts.weight_in == dual_counts.weight_in);
+      CHECK(sim_counts.weight_gap == dual_counts.weight_gap);
+      CHECK(sim_counts.weight_back == dual_counts.weight_back);
+      CHECK(sim_counts.weight_qe == dual_counts.weight_qe);
+      CHECK(sim_counts.photoelectrons == dual_counts.photoelectrons);
+
+      // The same photons with the wrong sign for the T frame are rejected, not lost silently.
+      PhotoElectrons wrong_out;
+      DetectionCounts wrong_counts;
+      CHECK(throws_with<std::invalid_argument>([&] {
+        detect(dual, camera_filter_envelope(dual), locate_with(dual_index), sim_chunk, key,
+               wrong_out, wrong_counts);
+      }));
+    }
   });
 }

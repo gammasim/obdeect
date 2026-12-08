@@ -180,8 +180,9 @@ def test_on_axis_beam_focuses_at_the_centre(model, tmp_path, obdeect_stream):
 
 
 def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_stream):
-    # The camera frame of a dual mirror is the telescope frame rotated by 180 deg about x (the
-    # focal surface lies below the secondary); reflected photons still reach it with cz > 0.
+    # The camera frame is the telescope frame translated along z, so a dual mirror keeps the
+    # natural direction: reflected photons travel from the secondary towards the focal surface,
+    # i.e. cz < 0 in C. The camera-frame z is the telescope-frame height above the vertex.
     counts, columns, path = focus(
         dual_model,
         tmp_path,
@@ -190,7 +191,7 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
         pointing=(0.0, 0.0),
     )
     assert counts["photons_out"] > 0
-    assert np.all(columns["cz"] > 0.0)
+    assert np.all(columns["cz"] < 0.0)
     assert np.allclose(columns["cx"] ** 2 + columns["cy"] ** 2 + columns["cz"] ** 2, 1.0, atol=1e-5)
     tel = next(
         r["metadata"] for r in read_records(path, obdeect_stream) if r["type"] == "telescope"
@@ -201,8 +202,9 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
     sag = np.polynomial.polynomial.polyval(
         radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
     )
-    assert np.max(columns["z"]) > 0.0
-    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
+    # Previously (180 deg rotated frame) z was -sag, so its maximum was > 0; now z = +sag.
+    assert np.min(columns["z"]) < 0.0
+    np.testing.assert_allclose(columns["z"], sag, atol=1e-8, rtol=0)
 
 
 def test_translated_curved_focal_surface_height_is_relative_to_vertex(
@@ -222,7 +224,8 @@ def test_translated_curved_focal_surface_height_is_relative_to_vertex(
     sag = np.polynomial.polynomial.polyval(
         radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
     )
-    np.testing.assert_allclose(columns["z"], -sag, atol=1e-8, rtol=0)
+    # Camera frame = T translated by -vertex_z: z = +sag (height of the surface above the vertex).
+    np.testing.assert_allclose(columns["z"], sag, atol=1e-8, rtol=0)
 
 
 def test_off_axis_beam_shifts_by_f_tan_theta(model, tmp_path, obdeect_stream):
@@ -1434,7 +1437,6 @@ def test_stream_and_optical_model_camera_frames_agree_for_a_dual_mirror(
     expected_position, expected_direction = camera_frame(
         traced["position_m"][detected],
         traced["direction"][detected],
-        dual=True,
         vertex_z_m=dual_model.focal_surface_z_m,
     )
     stream_position = np.column_stack([columns["x"], columns["y"], columns["z"]]).astype(float)

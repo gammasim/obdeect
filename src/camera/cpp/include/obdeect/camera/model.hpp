@@ -61,7 +61,8 @@ struct Pixels {
 
 // Angle at which the detection filter table is evaluated. pixel_normal: the angle between the
 // photon and the pixel normal (cos = d . n). camera_axis: the angle between the photon and the
-// camera axis, atan(sqrt(cx^2 + cy^2) / cz) (camera_filter_angle_axis), for a camera filter that is
+// camera axis, atan2(sqrt(cx^2 + cy^2), |cz|) (camera_filter_angle_axis), for a camera filter that
+// is
 // a function of the angle to the camera axis. Light guides always use the pixel normal.
 enum class FilterAngle : std::uint8_t { pixel_normal = 0, camera_axis = 1 };
 
@@ -282,11 +283,22 @@ struct Optics {
   double effective_focal_length{};
 };
 
+// Orientation of the pixel positions, normals and pixel_rotation in the model file. sim_telarray
+// (the absent key): the orientation sim_telarray uses. T: the telescope-aligned orientation, in
+// which a dual-mirror camera differs from sim_telarray by y, z, nx and pixel_rotation negated.
+// The EventIO writer converts T with mirror class 2 back to sim_telarray before writing.
+enum class PixelFrame : std::uint8_t { sim_telarray = 0, T = 1 };
+
 struct CameraModel {
   std::string name;
   PixelShape pixel_shape{PixelShape::hexagon};
   double pixel_size{};
   double pixel_rotation{};
+  // Absent in the file = sim_telarray.
+  PixelFrame pixel_frame{PixelFrame::sim_telarray};
+  // Mirror class of the telescope (1 single, 2 dual mirror). Required if and only if pixel_frame
+  // is T; absent (nullopt) otherwise.
+  std::optional<std::uint8_t> mirror_class;
   Pixels pixels;
   Detection detection;
   SinglePe spe;
@@ -340,6 +352,15 @@ inline void CameraModel::validate() const {
   }
   if (!(pixel_size > 0.0) || !std::isfinite(pixel_rotation)) {
     fail("pixel_size must be > 0 and pixel_rotation finite");
+  }
+  if (pixel_frame == PixelFrame::T && !mirror_class) {
+    fail("pixel_frame \"T\" needs mirror_class (1 or 2)");
+  }
+  if (pixel_frame == PixelFrame::sim_telarray && mirror_class) {
+    fail("mirror_class is given with pixel_frame \"sim_telarray\" (it is only used with \"T\")");
+  }
+  if (mirror_class && *mirror_class != 1 && *mirror_class != 2) {
+    fail("mirror_class expected 1 or 2, not " + std::to_string(*mirror_class));
   }
   detection.quantum_efficiency.validate("detection.quantum_efficiency");
   if (!detection.filter.u.empty()) {
