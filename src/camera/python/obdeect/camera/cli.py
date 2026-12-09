@@ -39,6 +39,8 @@ REQUIRED_COLUMNS = simulate.REQUIRED_PHOTON_COLUMNS
 # 0, 1, ... (the npz ``event`` column); their random keys use this offset, so they never share a
 # key with a stream event of the same run.
 PEDESTAL_EVENT_OFFSET = 2**31
+# Telescope ids of the simulation metadata (EventIO small ids; no id reaches the global -1).
+MAX_HISTORY_TELESCOPE_ID = 32767
 
 RUN_EPILOG = """\
 Input: a photon stream (.pst, or - for stdin) with photons in the camera frame (C, frame 3) and
@@ -1175,8 +1177,8 @@ def _read_history(path) -> dict:
     are written as text (sim_telarray history); null values are left out.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"global", "telescopes"}:
-        raise ValueError("--metadata: expected an object with 'global' and 'telescopes' keys")
+    if not isinstance(data, dict) or set(data) != {"global", "telescopes"}:
+        raise ValueError("--metadata: expected exactly the keys 'global' and 'telescopes'")
 
     def values(section, name) -> dict:
         if not isinstance(section, dict):
@@ -1186,13 +1188,26 @@ def _read_history(path) -> dict:
                 raise ValueError(f"--metadata: value of '{key}' must be a scalar")
         return {str(k): str(v) for k, v in section.items() if v is not None}
 
-    telescopes = data.get("telescopes", {})
+    telescopes = data["telescopes"]
     if not isinstance(telescopes, dict):
         raise ValueError("--metadata: 'telescopes' must be an object")
     return {
-        "global": values(data.get("global", {}), "global"),
-        "telescopes": {int(tel): values(v, f"telescope {tel}") for tel, v in telescopes.items()},
+        "global": values(data["global"], "global"),
+        "telescopes": {
+            _history_telescope_id(tel): values(v, f"telescope {tel}")
+            for tel, v in telescopes.items()
+        },
     }
+
+
+def _history_telescope_id(text) -> int:
+    """Return a telescope id of the metadata: 0 to 32767 (the EventIO small-id range)."""
+    telescope = int(text)
+    if not 0 <= telescope <= MAX_HISTORY_TELESCOPE_ID:
+        raise ValueError(
+            f"--metadata: telescope id {text} is outside 0 to {MAX_HISTORY_TELESCOPE_ID}"
+        )
+    return telescope
 
 
 def _write_eventio(

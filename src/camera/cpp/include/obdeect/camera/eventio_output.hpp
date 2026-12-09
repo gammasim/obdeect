@@ -1264,8 +1264,10 @@ struct HistoryMetadata {
 inline void write_history(std::ostream &out, const HistoryMetadata &history) {
   obdeect::stream::write_block(out, make_history_block(history_global_identifier, history.global));
   for (const auto &[telescope, values] : history.telescopes) {
-    obdeect::stream::write_block(out,
-                                 make_history_block(static_cast<std::int32_t>(telescope), values));
+    // Telescope ids are 0 to 32767 (small ids): no id is the global identifier -1, none wraps.
+    const auto identifier =
+        static_cast<std::int32_t>(encoding::small_id(telescope, "telescope id"));
+    obdeect::stream::write_block(out, make_history_block(identifier, values));
   }
 }
 

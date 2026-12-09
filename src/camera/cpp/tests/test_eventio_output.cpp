@@ -160,6 +160,31 @@ int main() {
       CHECK((items[0] == history.global));
       CHECK((items[1] == history.telescopes[7]));
     }
+    // Telescope ids are small ids (0 to 32767): larger ids, including the unsigned value that
+    // narrows to the global identifier -1, are rejected instead of written.
+    for (const std::uint32_t telescope : {32768U, 4294967295U}) {
+      out::HistoryMetadata bad;
+      bad.telescopes[telescope] = {{"optics_config_variant", "LSTN-01"}};
+      std::stringstream stream;
+      bool rejected = false;
+      try {
+        out::write_history(stream, bad);
+      } catch (const std::invalid_argument &) {
+        rejected = true;
+      }
+      CHECK(rejected);
+    }
+    {
+      out::HistoryMetadata edge;
+      edge.telescopes[32767] = {{"a", "b"}};
+      std::stringstream stream;
+      out::write_history(stream, edge);
+      obdeect::stream::EventioReader reader(stream);
+      EventioBlock block;
+      CHECK(reader.next(block)); // global block first
+      CHECK(reader.next(block));
+      CHECK(block.ident == 32767U);
+    }
 
     // Variable-length integers: values at the length boundaries, unsigned and signed.
     {

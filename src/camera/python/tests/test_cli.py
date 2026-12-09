@@ -1639,17 +1639,47 @@ def test_run_eventio_writes_metadata_as_history(tmp_path, model_file):
     assert history[1][1] == {b"optics_config_variant": b"LSTN-01"}
 
 
-def test_read_history_rejects_malformed_metadata(tmp_path):
+@pytest.mark.parametrize(
+    "document",
+    [
+        {},
+        {"global": {}},
+        {"telescopes": {}},
+        {"global": {}, "telescopes": {}, "other": {}},
+        [],
+    ],
+)
+def test_read_history_requires_both_sections(tmp_path, document):
     path = tmp_path / "metadata.json"
-    path.write_text(json.dumps({"global": {}, "other": {}}), encoding="utf-8")
-    with pytest.raises(ValueError, match="'global' and 'telescopes'"):
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly the keys 'global' and 'telescopes'"):
         cli._read_history(path)
-    path.write_text(json.dumps({"global": {"a": [1, 2]}}), encoding="utf-8")
+
+
+def test_read_history_rejects_non_scalar_values(tmp_path):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps({"global": {"a": [1, 2]}, "telescopes": {}}), encoding="utf-8")
     with pytest.raises(ValueError, match="must be a scalar"):
         cli._read_history(path)
-    path.write_text(json.dumps({"global": {"a": 1}, "telescopes": {"x": {}}}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("telescope", ["-1", "32768", "4294967295", "x"])
+def test_read_history_rejects_telescope_ids_outside_small_ids(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {telescope: {"a": "1"}}}), encoding="utf-8"
+    )
     with pytest.raises(ValueError):
         cli._read_history(path)
+
+
+@pytest.mark.parametrize("telescope", [0, 1, 1000, 32767])
+def test_read_history_accepts_telescope_ids_in_range(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {str(telescope): {"a": "1"}}}), encoding="utf-8"
+    )
+    assert cli._read_history(path)["telescopes"] == {telescope: {"a": "1"}}
 
 
 def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file):
