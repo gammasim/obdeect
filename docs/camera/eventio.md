@@ -152,7 +152,9 @@ Shower and event fields (hessio units, `io_hess.h`; the sim_telarray counterpart
   altitude (rad); first interaction height (m, absolute value of EVTH word 7, `h1int` in
   `sim_conv2hess.c`). Depth, xmax, hmax, emax, cmax and the profiles are zero (not in the photon stream).
 - MC event 2021: core x (north) and y (west) in m = -TELOFF (`sim_skeleton.c:1003`); the stream
-  keeps TELOFF / 100 m as `core_x_m`, `core_y_m`, so the written sign is flipped. Weight 1.
+  keeps TELOFF / 100 m as `core_x_m`, `core_y_m`, so the written sign is flipped. Weight 1. Version 2
+  adds the weight (`aweight`, read as 1 when absent in version 1); the content is otherwise the same
+  as sim_telarray's version 1 block.
 - Event id: the MC event and the array event use sim_telarray's event number, 100 x shower number +
   array index (reuse, 0 to 99); an array index of 100 or more is an error.
 - Without the event record values of a stream event (except `array_rotation_rad`), it has no MC
@@ -184,13 +186,12 @@ event with N >= max(min_photoelectrons, store_photoelectrons) primary photo-elec
 background) and not skipped by `min_photons` (a photon-skipped event has no photo-electrons). Pixels are
 the camera pixels, ascending; the times of the photo-electrons of a pixel are sorted.
 
-Time frame (UNVERIFIED): the time of a photo-electron is its arrival time at the photosensor, including
-the pixel time offset, relative to the event's time origin t0, i.e. in the same ADC frame as the trigger
-times and the readout window (`EventResult::pe_time`, `TelescopeResult.photoelectrons`). sim_telarray's list
-holds arrival times with the bunch delay (`ct_bunch`) and the telescope delay (`tel_delay`) added
-(`sim_telarray.c:3262-3265`); the camera has no such delays in this list, so the times differ from
-sim_telarray by those offsets. Check before use: the median p.e. time per telescope type against a
-sim_telarray file of the same showers.
+Time frame: the time of a photo-electron is its absolute arrival time at the photosensor in the
+photon frame, including the pixel time offset (`EventResult::pe_time`), as sim_telarray's list holds
+its arrival times (`atime`). It is not relative to the event's time origin t0, which only sets the
+trigger and readout window. sim_telarray adds the bunch delay (`ct_bunch`) and the telescope delay
+(`tel_delay`) to its arrival times (`sim_telarray.c:3262-3265`); whether the photon frame of the
+stream carries the same delays is not yet checked against a sim_telarray file of the same showers.
 
 Memory: a stored list costs 8 bytes per photo-electron in the event result (pixel and time); lists are kept
 only for the telescope events that pass the rule above.
