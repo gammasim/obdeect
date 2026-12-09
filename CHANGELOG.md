@@ -4,6 +4,11 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.15.2] - 2026-12-09
+
+No significant changes.
+
+
 ## [v0.15.1] - 2026-12-09
 
 ### Added
