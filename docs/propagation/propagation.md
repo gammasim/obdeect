@@ -179,7 +179,8 @@ status records are passed through unchanged. The record format and the state tra
 - Scattered photons of telescope t are in its block, after the primaries. A telescope with
   scattered photons but no input block gets its own `telescope` and `telescope_end` records
   before `event_end`.
-- `telescope_end`: `photons` is the sum of w of the output.
+- `telescope_end`: `photons` is the sum of w of the output. An optional `photons_fiducial` of the
+  input is copied unchanged; a telescope with scattered photons but no input block has none.
 - Other records (event, blob, end records) are passed through. The output stream record comes
   from the writer; the input one is not copied.
 - With a telescope selection (`--telescopes`), the blocks of other telescopes are removed: their

@@ -30,6 +30,8 @@ from obdeect.stream.stream import FRAMES, Reader
 
 CAMERA_FRAME = FRAMES["camera"]
 FRAME_NAMES = {number: name for name, number in FRAMES.items()}
+# EventIO blocks of the CORSIKA input kept as blob records: InputCard, AtmosphericProfile.
+INPUT_BLOCK_TYPES = (1212, 1216)
 REQUIRED_COLUMNS = simulate.REQUIRED_PHOTON_COLUMNS
 
 # Event key of the pedestal events (``--pedestal-events``): the event numbers of these events are
@@ -96,13 +98,16 @@ Readout of untriggered telescopes:
                          telescopes do, also for a telescope without a block in the stream. These
                          rows are marked pedestal = True; their event is 0, 1, ... .
 
-EventIO (--eventio OUT.simtel): run header, camera and telescope
-descriptions of each telescope of the stream, and one array event per stream event with the
-read-out telescopes. Without --array-config the telescope positions (m, ground frame) come from
-the stream, and every triggered telescope is read out. With --array-config the positions, delays
-and groups come from the file. The pointing is the telescope pointing (see above); EventIO needs
-one for the whole run. The stream must have one array index (0) per event. Pedestal events are not
-written to EventIO. --readout-all cannot be combined with --array-config.
+EventIO (--eventio OUT.simtel): run header, MC run header, the input card (1212) and atmospheric
+profile (1216) of the CORSIKA input if the stream has them (verbatim), camera and telescope
+descriptions of each telescope of the stream, and, as sim_telarray, one array event (with its
+trigger information, photo-electron sum and read-out telescope events) per stream event with a
+triggered telescope; MC shower and MC event for every stream event with an MC truth. Tracking
+positions for all telescopes of the array. Without --array-config the telescope positions (m,
+ground frame) come from the stream, and every triggered telescope is read out. With --array-config
+the positions, delays and groups come from the file. The pointing is the telescope pointing (see
+above); EventIO needs one for the whole run. The stream must have one array index (0) per event.
+Pedestal events are not written to EventIO. --readout-all cannot be combined with --array-config.
 
 Output (.npz, compressed; N = telescope events, G = trigger groups of the model, M = read out,
 G and the pixel counts from the model):
@@ -134,6 +139,9 @@ G and the pixel counts from the model):
   weight_in, weight_gap,   float64 (N), photons: total, outside the pixels, in disabled pixels,
   weight_masked,           from behind the pixel surface
   weight_back
+  photons_fiducial         float64 (N), only when the stream gives photons_fiducial (telescope_end):
+                           photons at the fiducial sphere, the count of the skip cut; NaN for
+                           the events without it
   photoelectrons_primary   int64 (N), primary photoelectrons
   photoelectrons_nsb       int64 (N), night-sky background photoelectrons (with --nsb)
   pe_pixel                 uint32 (N, pixels), primary photoelectrons per pixel
@@ -361,6 +369,9 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                     info["run_status"].update(_status_entries(record["metadata"]))
                 elif block is not None:
                     block["telescope_status"].update(_status_entries(record["metadata"]))
+            elif kind == "blob":
+                if record["eventio_type"] in INPUT_BLOCK_TYPES:
+                    info.setdefault("input_blocks", []).append(record)
             elif kind == "event":
                 event_index += 1
                 event = int(record["metadata"].get("event_number", event_index))
@@ -380,6 +391,7 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                         "position": _position(metadata),
                         "telescope_status": {},
                         "photons": [],
+                        "photons_fiducial": None,
                     }
                 else:
                     block = None
@@ -396,8 +408,22 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                 block["photons"].append(record)
             elif kind == "telescope_end" and block is not None:
                 block["status"] = {**info["run_status"], **block.pop("telescope_status")}
+                if "photons_fiducial" in record["metadata"]:
+                    block["photons_fiducial"] = _photons_fiducial(
+                        record["metadata"]["photons_fiducial"], block["telescope"]
+                    )
                 yield block
                 block = None
+
+
+def _photons_fiducial(value, telescope: int) -> float:
+    """The photons_fiducial of a telescope_end record: a finite number >= 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"telescope {telescope}: photons_fiducial must be a number")
+    value = float(value)
+    if not (math.isfinite(value) and value >= 0.0):
+        raise ValueError(f"telescope {telescope}: photons_fiducial must be finite and >= 0")
+    return value
 
 
 def _photon_arrays(telescope: int, records: list) -> tuple[int, dict[str, np.ndarray]]:
@@ -466,6 +492,11 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         ),
         "rows": np.array([r.rows for r in results], dtype=np.int64),
         "weight_in": np.array([r.weight_in for r in results], dtype=np.float64),
+        **(
+            {"photons_fiducial": np.array([r.photons_fiducial for r in results], dtype=np.float64)}
+            if any(not math.isnan(r.photons_fiducial) for r in results)
+            else {}
+        ),
         "weight_gap": np.array([r.weight_gap for r in results], dtype=np.float64),
         "weight_masked": np.array([r.weight_masked for r in results], dtype=np.float64),
         "weight_back": np.array([r.weight_back for r in results], dtype=np.float64),
@@ -653,6 +684,7 @@ def _simulate_stream(args, model, explicit, info):
                 "telescope": telescope,
                 "reuse": block["reuse"],
                 "first_index": first_index,
+                "photons_fiducial": block["photons_fiducial"],
                 "include_nsb": bool(args.nsb),
                 "allow_weighted": bool(args.allow_weighted),
                 "forced_readout_time": (
@@ -969,6 +1001,7 @@ _EVENT_KEYS = (
     "energy_gev",
     "zenith_rad",
     "azimuth_rad",
+    "array_rotation_rad",
     "first_interaction_m",
     "core_x_m",
     "core_y_m",
@@ -981,6 +1014,14 @@ def _hessio_primary(corsika_id: int) -> int:
     return corsika_id if corsika_id >= 100 else 99
 
 
+def _hessio_azimuth(corsika_azimuth: float, array_rotation: float) -> float:
+    """Shower azimuth N->E (rad) in [0, 2 pi) as sim_skeleton.c:809: 180 deg - (azimuth - array
+    rotation). The CORSIKA azimuth (EVTH word 12) is in the array frame."""
+    two_pi = 2.0 * math.pi
+    azimuth = math.pi - (corsika_azimuth - array_rotation)
+    return azimuth - math.floor(azimuth / two_pi) * two_pi
+
+
 def _core_at_reuse(record, key, reuse, event) -> float:
     """Shower core coordinate (m) of one reuse: the stream has one value per array index."""
     values = record[key]
@@ -991,16 +1032,46 @@ def _core_at_reuse(record, key, reuse, event) -> float:
     return float(values[reuse])
 
 
+def _fiducial_photons(result) -> float:
+    """Photons at the telescope's fiducial sphere (photons_fiducial); zero when the stream gives
+    none (NaN), as for a pedestal event."""
+    value = getattr(result, "photons_fiducial", None)
+    return 0.0 if value is None or math.isnan(value) else float(value)
+
+
+def _photoelectron_lists(event_results) -> list[dict]:
+    """Photo-electron lists (1208) of the telescope events that kept one (store_photoelectrons):
+    per telescope, its pixels (ascending) with their counts, and the times (float32, ns, pixel
+    after pixel, sorted within each pixel) of the photo-electrons; n_pixels is the camera's pixel
+    count."""
+    lists = []
+    for r in event_results:
+        pe = getattr(r, "photoelectrons", None)
+        if pe is None:
+            continue
+        pixels, counts = np.unique(np.asarray(pe["pixel"], dtype=np.uint32), return_counts=True)
+        lists.append({
+            "telescope": int(r.telescope),
+            "n_pixels": int(len(r.pixel_photoelectrons)),
+            "pixels": [int(p) for p in pixels],
+            "counts": [int(c) for c in counts],
+            "times": np.asarray(pe["time"], dtype=np.float32),
+        })
+    return lists
+
+
 def _mc_truth(event, event_results, events) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
     None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
     missing or None value counts as absent, as in _write_mc_run_header. The
-    shower takes the record's values, its core at the array index of the reuse of the array event.
+    shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
+    m, core -TELOFF in m), its core at the array index of the reuse of the array event.
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
     without the night-sky background, as sim_telarray's MC truth (sim_conv2hess.c: num_pe =
-    photons_detected). Its photons are the photons reaching the camera, and its photons_atm_qe the
-    photons after the quantum efficiency (sum of w * QE(wavelength))."""
+    photons_detected). Its photons are the photons at the fiducial sphere (the stream's
+    photons_fiducial, zero when absent), and its photons_atm_qe the efficiency-weighted photon sum
+    (sum of w * QE(wavelength) and the other camera efficiency factors, see DetectionCounts)."""
     record = events.get(event)
     if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
         return None
@@ -1011,16 +1082,19 @@ def _mc_truth(event, event_results, events) -> dict | None:
             "shower": event,
             "primary_id": primary,
             "energy_gev": float(record["energy_gev"]),
-            "azimuth_rad": float(record["azimuth_rad"]),
+            "azimuth_rad": _hessio_azimuth(
+                float(record["azimuth_rad"]), float(record["array_rotation_rad"])
+            ),
             "altitude_rad": math.pi / 2.0 - float(record["zenith_rad"]),
-            "first_interaction_cm": 100.0 * float(record["first_interaction_m"]),
-            "core_x_cm": 100.0 * _core_at_reuse(record, "core_x_m", reuse, event),
-            "core_y_cm": 100.0 * _core_at_reuse(record, "core_y_m", reuse, event),
+            "first_interaction_m": abs(float(record["first_interaction_m"])),
+            "core_x_m": -_core_at_reuse(record, "core_x_m", reuse, event),
+            "core_y_m": -_core_at_reuse(record, "core_y_m", reuse, event),
         },
         "telescopes": [int(r.telescope) for r in event_results],
         "npe": [int(r.photoelectrons_primary) for r in event_results],
-        "photons": [float(r.weight_in) for r in event_results],
+        "photons": [_fiducial_photons(r) for r in event_results],
         "photons_atm_qe": [float(r.weight_qe) for r in event_results],
+        "photoelectrons": _photoelectron_lists(event_results),
     }
 
 
@@ -1038,18 +1112,35 @@ def _write_mc_run_header(writer, events) -> None:
 
 
 def _write_eventio(
-    path, args, model, stream_results, run, array, decisions, pointing, events=None
+    path,
+    args,
+    model,
+    stream_results,
+    run,
+    array,
+    decisions,
+    pointing,
+    events=None,
+    input_blocks=None,
 ) -> int:
-    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of events.
+    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of array events
+    written (those with a triggered telescope).
     ``pointing`` is the telescope pointing (zenith, azimuth in rad); ``events`` the event records
-    of the stream (event number -> metadata), for the MC truth."""
+    of the stream (event number -> metadata), for the MC truth; ``input_blocks`` the blob records
+    of the CORSIKA input (InputCard, AtmosphericProfile), written verbatim if given."""
     zenith, azimuth = pointing
     telescope_ids = [int(t["telescope"]) for t in array.decide["telescopes"]]
+    written = 0
     writer = _core.EventioWriter(str(path))
     try:
         header = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
         writer.write_run(1 if run is None else run, 0, "", "", header)
         _write_mc_run_header(writer, events)
+        # InputCard, then AtmosphericProfile, as in sim_telarray; each block as in the stream.
+        for eventio_type in INPUT_BLOCK_TYPES:
+            for block in input_blocks or []:
+                if block["eventio_type"] == eventio_type:
+                    writer.write_blob(eventio_type, block["eventio_id"], block["data"])
         for telescope in telescope_ids:
             writer.write_telescope(model[telescope], telescope, args.focal_length)
         local_count = {}
@@ -1085,19 +1176,29 @@ def _write_eventio(
                     "readout_time": float(r.readout_start + r.time_origin),
                     "relative_trigger_time": float(r.time - r.readout_start),
                     "samples": r.samples,
+                    # Trigger pixels (majority trigger) of a triggered telescope: pixel list 2027.
+                    "trigger_pixels": (
+                        [int(p) for p in np.flatnonzero(getattr(r, "pixel_fired", []))]
+                        if r.triggered
+                        else []
+                    ),
                 })
             event_config = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
+            summaries = _summaries(event_results, array.delays)
+            # The writer writes the array event only when a telescope triggered (as sim_telarray);
+            # its MC shower and MC event are written for every event with an MC truth.
             writer.write_event(
                 array_event,
                 event_config,
-                _summaries(event_results, array.delays),
+                summaries,
                 readouts,
                 _mc_truth(event, event_results, events or {}),
                 shower_block=shower_block,
             )
+            written += any(summary["triggered"] for summary in summaries)
     finally:
         writer.close()
-    return len(decisions)
+    return written
 
 
 def _run(args) -> int:
@@ -1153,6 +1254,7 @@ def _run(args) -> int:
             decisions,
             pointing,
             info.get("events"),
+            info.get("input_blocks"),
         )
         print(f"obdeect camera run: {events} array events written to {args.eventio}")
     return 0

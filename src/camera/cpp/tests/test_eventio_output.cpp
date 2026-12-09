@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <numbers>
 #include <optional>
 #include <sstream>
@@ -92,19 +93,6 @@ Simulated simulate(const CompiledCamera &camera, std::uint32_t telescope, std::u
                              local_count, std::move(samples));
   }
   return s;
-}
-
-// ADC sums of a readout computed from its samples: per gain and pixel, over all samples.
-std::vector<std::int64_t> sums_of(const TelescopeReadout &r) {
-  std::vector<std::int64_t> sums;
-  for (std::size_t array = 0; array < std::size_t{r.n_gains} * r.n_pixels; ++array) {
-    std::int64_t sum = 0;
-    for (std::size_t k = 0; k < r.n_samples; ++k) {
-      sum += r.samples[array * r.n_samples + k];
-    }
-    sums.push_back(sum);
-  }
-  return sums;
 }
 
 // True when the call throws std::invalid_argument.
@@ -326,7 +314,7 @@ int main() {
         const TelescopeEvent &t = e.telescopes[i];
         const TelescopeReadout &r = readouts1[i];
         CHECK(t.telescope == r.telescope);
-        CHECK(t.header.has_value() && t.adc_sums.has_value() && t.adc_samples.has_value());
+        CHECK(t.header.has_value() && !t.adc_sums.has_value() && t.adc_samples.has_value());
         if (t.header) {
           const TelescopeHeader &h = *t.header;
           CHECK(h.local_count == 1 && h.global_count == 1);
@@ -340,11 +328,8 @@ int main() {
           CHECK(a.n_gains == 2 && a.n_pixels == n_pixels && a.n_samples == n_samples);
           CHECK(a.samples == r.samples); // every sample, both gains, all pixels
         }
-        if (t.adc_sums) {
-          const AdcSums &s = *t.adc_sums;
-          CHECK(s.n_gains == 2 && s.n_pixels == n_pixels);
-          CHECK(s.sums == sums_of(r)); // pedestal included
-        }
+        // ADC sums are not written (no sum-mode camera), and the readout has no trigger pixels.
+        CHECK(!t.adc_sums.has_value());
       }
       // The pedestal of the fixture is 400 counts in every pixel but pixel 0 (the pulse).
       if (!e.telescopes.empty() && e.telescopes[0].adc_samples) {
@@ -362,7 +347,8 @@ int main() {
       }
     }
 
-    // Event 2: no trigger, so an empty central event and no telescope events or positions.
+    // Event 2: no trigger, so an empty central event and no telescope events; the tracking position
+    // of every telescope of the array is still written.
     {
       const ArrayEvent &e = file.events[1];
       CHECK(e.event_id == 2);
@@ -372,7 +358,7 @@ int main() {
         CHECK(e.central->triggered_telescopes.empty() && e.central->trigger_times.empty());
         CHECK(e.central->telescopes_with_data.empty() && e.central->teltrg_type_mask.empty());
       }
-      CHECK(e.telescopes.empty() && e.tracking.empty());
+      CHECK(e.telescopes.empty() && e.tracking.size() == 2);
     }
 
     // A masked pixel is listed as HV disabled (no trigger-only list is written).
@@ -880,11 +866,10 @@ int main() {
           const TelescopeEvent &t = c.event.telescopes[i];
           const TelescopeReadout &r = readouts1[i];
           CHECK(t.telescope == r.telescope);
-          CHECK(t.adc_samples.has_value() && t.adc_sums.has_value());
-          if (t.adc_samples && t.adc_sums) {
+          CHECK(t.adc_samples.has_value() && !t.adc_sums.has_value());
+          if (t.adc_samples) {
             CHECK(t.adc_samples->samples == r.samples);
             CHECK(t.adc_samples->n_gains == r.n_gains && t.adc_samples->n_pixels == r.n_pixels);
-            CHECK(t.adc_sums->sums == sums_of(r));
           }
         }
       }
@@ -944,6 +929,150 @@ int main() {
       const InstrumentFile skipped_file = read_instrument(skip_in, skip);
       CHECK(skipped_file.calibration_events.empty());
       CHECK(skipped_file.unsupported.at({2028U, 1U}) == 1);
+    }
+
+    // MC blocks of an event without a triggered telescope: the shower and the MC event are written,
+    // the photo-electron sum only with pe_sum (sim_telarray writes it with the array event).
+    {
+      TelescopeSummary untriggered;
+      untriggered.telescope = 1;
+      TelescopeSummary fired = untriggered;
+      fired.triggered = true;
+      CHECK(!any_triggered({untriggered}) && any_triggered({untriggered, fired}));
+
+      McShower shower;
+      shower.shower = 9;
+      shower.primary_id = 0;
+      shower.energy_gev = 2000.0;
+      shower.altitude_rad = 1.0;
+      const std::vector<McPeSum> sums = {McPeSum{3, 12.5, 4.0}, McPeSum{}};
+      for (const bool pe_sum : {false, true}) {
+        std::ostringstream mc_out;
+        write_mc_event(mc_out, 9, shower, sums, true, pe_sum);
+        std::istringstream mc_in(mc_out.str());
+        const InstrumentFile m = read_instrument(mc_in);
+        // The reader counts the shower (2020) and the MC event (2021) as skipped; the
+        // photo-electron sum (2026) is MC truth without an array event.
+        CHECK(m.unsupported.empty() && m.events.empty());
+        CHECK(m.skipped.count(2020) == 1 && m.skipped.count(2021) == 1);
+        CHECK(m.mc_without_event.count(9) == (pe_sum ? 1U : 0U));
+        if (m.mc_without_event.count(9) == 1) {
+          const McEvent &mc = m.mc_without_event.at(9);
+          CHECK(mc.pe_sum.has_value());
+          if (pe_sum && mc.pe_sum) {
+            CHECK(mc.pe_sum->num_pe == std::vector<std::int32_t>({3, 0}));
+            CHECK(mc.pe_sum->photons == std::vector<float>({12.5F, 0.0F}));
+            CHECK(mc.pe_sum->photons_atm == std::vector<float>({0.0F, 0.0F}));
+            CHECK(mc.pe_sum->photons_atm_qe == std::vector<float>({4.0F, 0.0F}));
+          }
+        }
+      }
+    }
+
+    // Pixel list (2027, code 0) of a triggered telescope, and photo-electron lists (1208 in 1204)
+    // of an MC event without an array event (the reader keeps its lists with the MC truth).
+    {
+      const EventioBlock pl = encoding::make_pixel_list_block(7, {3, 9, 300});
+      CHECK(pl.type == 2027 && pl.version == 0 && pl.ident == 7);
+      // 1 + 1 pixel count and ids as int16: count 3, then 3, 9, 300.
+      CHECK((pl.body == std::vector<std::uint8_t>{3, 0, 3, 0, 9, 0, 44, 1}));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(7, {9, 3}); }));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(7, {3, 3}); }));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(1000000, {3}); }));
+
+      TelescopeReadout r;
+      r.telescope = 7;
+      r.n_gains = 1;
+      r.n_pixels = 4;
+      r.n_samples = 2;
+      r.samples.assign(8, 400);
+      r.trigger_pixels = {1, 3};
+      std::vector<std::uint32_t> types;
+      for (const EventioBlock &child :
+           obdeect::stream::subblocks(encoding::make_telescope_event(5, r, true))) {
+        types.push_back(child.type);
+      }
+      CHECK((types == std::vector<std::uint32_t>{2011, 2013, 2027}));
+      types.clear();
+      for (const EventioBlock &child :
+           obdeect::stream::subblocks(encoding::make_telescope_event(5, r, false))) {
+        types.push_back(child.type);
+      }
+      CHECK((types == std::vector<std::uint32_t>{2011, 2013}));
+
+      // Photo-electron list of telescope index 1 (telescope 2 with the usual numbering): pixels 1
+      // and 299 with 2 and 1 photo-electrons.
+      PhotoelectronRecord pe;
+      pe.index = 1;
+      pe.n_pixels = 300;
+      pe.npe = 3;
+      pe.pixels = {1, 299};
+      pe.counts = {2, 1};
+      pe.times = {1.5F, 2.5F, 4.0F};
+      McShower shower;
+      shower.shower = 11;
+      shower.primary_id = 0;
+      shower.energy_gev = 500.0;
+      shower.altitude_rad = 1.0;
+      std::ostringstream pe_out;
+      write_mc_event(pe_out, 11, shower, {McPeSum{3, 0.0, 0.0}, McPeSum{}}, true, false, {pe});
+      std::istringstream pe_in(pe_out.str());
+      const InstrumentFile pm = read_instrument(pe_in);
+      CHECK(pm.mc_without_event.count(11) == 1);
+      if (pm.mc_without_event.count(11) == 1) {
+        const McEvent &mc = pm.mc_without_event.at(11);
+        CHECK(mc.photoelectrons.size() == 1);
+        if (mc.photoelectrons.size() == 1) {
+          const PhotoElectronList &a = mc.photoelectrons[0];
+          CHECK(a.array == 0 && a.telescope == 2 && a.npe == 3 && a.n_pixels == 300);
+          CHECK((a.pixels == std::vector<std::uint32_t>{1, 299}));
+          CHECK((a.counts == std::vector<std::uint32_t>{2, 1}));
+          CHECK((a.times == std::vector<float>{1.5F, 2.5F, 4.0F}));
+        }
+      }
+      // Without a list the MC event has no photo-electron lists.
+      std::ostringstream none_out;
+      write_mc_event(none_out, 12, shower, {McPeSum{}, McPeSum{}}, true, true, {});
+      std::istringstream none_in(none_out.str());
+      const InstrumentFile nm = read_instrument(none_in);
+      CHECK(nm.mc_without_event.count(12) == 1 &&
+            nm.mc_without_event.at(12).photoelectrons.empty());
+    }
+
+    // MC truth in hessio units (io_hess.h): azimuth N->E in rad, first interaction height (m,
+    // absolute value), core position (m). The bodies are read back as little-endian float32 values.
+    {
+      auto f32_at = [](const std::vector<std::uint8_t> &body, std::size_t offset) {
+        std::uint32_t u = 0;
+        for (std::size_t b = 0; b < 4; ++b) {
+          u |= static_cast<std::uint32_t>(body[offset + b]) << (8 * b);
+        }
+        float f = 0.0F;
+        std::memcpy(&f, &u, sizeof f);
+        return f;
+      };
+      // sim_skeleton.c:809 with the array rotation equal to the CORSIKA azimuth: 180 deg = pi.
+      CHECK(std::abs(hessio_azimuth(-0.0753F, -0.0753F) - std::numbers::pi) < 1e-6);
+      CHECK(std::abs(hessio_azimuth(1.2, 0.25) - (std::numbers::pi - 0.95)) < 1e-12);
+      CHECK(hessio_azimuth(0.0, 0.0) >= 0.0 && hessio_azimuth(0.0, 0.0) < 2.0 * std::numbers::pi);
+      CHECK(std::abs(hessio_azimuth(0.0, 0.0) - std::numbers::pi) < 1e-12);
+
+      McShower s;
+      s.shower = 3;
+      s.primary_id = 0;
+      s.energy_gev = 2000.0;
+      s.azimuth_rad = std::numbers::pi;
+      s.altitude_rad = 1.0;
+      s.first_interaction_m = 17836.63;
+      s.core_x_m = 17.26;
+      s.core_y_m = -124.05;
+      const auto shower_body = make_mc_shower_block(s).body;
+      CHECK(f32_at(shower_body, 4) == 2.0F);                                 // energy, TeV
+      CHECK(f32_at(shower_body, 8) == static_cast<float>(std::numbers::pi)); // azimuth, rad
+      CHECK(f32_at(shower_body, 20) == 17836.63F);                           // first interaction, m
+      const auto event_body = make_mc_event_block(7, s).body;
+      CHECK(f32_at(event_body, 4) == 17.26F);   // core x, m
+      CHECK(f32_at(event_body, 8) == -124.05F); // core y, m
     }
   });
 }

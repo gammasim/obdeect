@@ -23,7 +23,7 @@ Readers skip records of unknown type. A stream starts with one `stream` record a
 | 3 | `event` | metadata (event keys below) |
 | 4 | `telescope` | metadata: `telescope_id` (int), `frame` (int), optional `array_index` (int, CORSIKA array reuse; missing: array 0), `x_m`, `y_m`, `z_m`, `r_m` |
 | 5 | `photons` | photon chunk (below) |
-| 6 | `telescope_end` | metadata: `telescope_id` (int), `photons` (float, sum of weights; from CORSIKA: the photon sum of its block header) |
+| 6 | `telescope_end` | metadata: `telescope_id` (int), `photons` (float, sum of weights; from CORSIKA: the photon sum of its block header), optional `photons_fiducial` (float; from CORSIKA the same sum: the photons at the fiducial sphere before mirrors and QE, passed through unchanged by downstream stages and used by the camera for the min_photons skip cut) |
 | 7 | `event_end` | metadata (optional keys) |
 | 8 | `run_end` | metadata (optional keys): `misses_sphere` (int, sphere runs from CORSIKA 1217: bunches that miss the telescope sphere and are not written) |
 | 9 | `blob` | u32 `eventio_type`, u32 `eventio_id`, then the raw EventIO block (header + body) |
@@ -99,7 +99,9 @@ Event keys (from CORSIKA EVTH and TELOFF): `event_number`,
 `primary_id` (integer: the CORSIKA particle code of the primary, EVTH word 3, in the producer's
 CORSIKA numbering; 1 is the gamma ray), `energy_gev` (primary energy, GeV), `zenith_rad`
 (zenith angle of the shower direction, rad, EVTH word 11), `azimuth_rad` (azimuth of the shower
-direction, rad, EVTH word 12), `first_interaction_m` (height of the first interaction, m), `core_x_m`,
+direction, rad, EVTH word 12), `array_rotation_rad` (rotation of the array x-direction, rad, EVTH
+word 93; sim_telarray `evth[92]`; the N->E azimuth of the shower is `180 deg - (azimuth_rad -
+array_rotation_rad)`), `first_interaction_m` (height of the first interaction, m), `core_x_m`,
 `core_y_m` (shower core on the observation level, m, sky axes) and `time_offset_ns` (float arrays,
 one entry per array reuse). One `event` record per shower; telescope records carry the
 `array_index`.

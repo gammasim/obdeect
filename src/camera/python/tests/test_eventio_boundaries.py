@@ -39,9 +39,9 @@ SHOWER = {
     "energy_gev": 2.5,
     "azimuth_rad": 0.5,
     "altitude_rad": 1.2,
-    "first_interaction_cm": 9.0e5,
-    "core_x_cm": 100.0,
-    "core_y_cm": -50.0,
+    "first_interaction_m": 9000.0,
+    "core_x_m": 1.0,
+    "core_y_m": -0.5,
 }
 MC_TRUTH = {
     "shower": SHOWER,
@@ -110,6 +110,7 @@ def _record(**overrides):
         "energy_gev": 2.5,
         "zenith_rad": 0.3,
         "azimuth_rad": 0.5,
+        "array_rotation_rad": 0.0,
         "first_interaction_m": 9000.0,
         "core_x_m": [3.0, 5.0, -2.0],
         "core_y_m": [4.0, 6.0, 8.0],
@@ -208,13 +209,14 @@ def test_zero_or_non_unit_normal_is_rejected_by_the_model(tmp_path, model, nz):
 
 
 @pytest.mark.parametrize(
-    ("reuse", "core_x_cm", "core_y_cm"),
-    [(0, 300.0, 400.0), (1, 500.0, 600.0), (2, -200.0, 800.0)],
+    ("reuse", "core_x_m", "core_y_m"),
+    [(0, -3.0, -4.0), (1, -5.0, -6.0), (2, 2.0, -8.0)],
 )
-def test_each_reuse_index_takes_its_own_core(reuse, core_x_cm, core_y_cm):
+def test_each_reuse_index_takes_its_own_core(reuse, core_x_m, core_y_m):
+    """The hessio core is -TELOFF (m): the sign of the stream's core is flipped."""
     truth = cli._mc_truth(7, [_result(1, reuse)], {7: _record()})
-    assert truth["shower"]["core_x_cm"] == pytest.approx(core_x_cm)
-    assert truth["shower"]["core_y_cm"] == pytest.approx(core_y_cm)
+    assert truth["shower"]["core_x_m"] == pytest.approx(core_x_m)
+    assert truth["shower"]["core_y_m"] == pytest.approx(core_y_m)
 
 
 @pytest.mark.parametrize("reuse", [3, 4, -1])
@@ -229,13 +231,30 @@ def test_reuse_index_without_a_core_is_rejected(reuse):
 def test_core_arrays_of_different_length_are_checked_per_key():
     """The core of y has two indices; reuse 2 exists for x but not for y."""
     record = _record(core_y_m=[4.0, 6.0])
-    assert cli._mc_truth(7, [_result(1, 1)], {7: record})["shower"]["core_y_cm"] == pytest.approx(
-        600.0
+    assert cli._mc_truth(7, [_result(1, 1)], {7: record})["shower"]["core_y_m"] == pytest.approx(
+        -6.0
     )
     with pytest.raises(
         ValueError, match=r"event 7: array index 2 has no core_y_m \(the record has 2\)"
     ):
         cli._mc_truth(7, [_result(1, 2)], {7: record})
+
+
+@pytest.mark.parametrize(
+    ("azimuth", "rotation", "expected"),
+    [
+        (0.5, 0.0, math.pi - 0.5),  # 180 deg - azimuth (sim_skeleton.c:809)
+        (0.5, 0.5, math.pi),  # the array x-direction along the shower: 180 deg (N->E)
+        (-0.0753, -0.0753, math.pi),
+        (0.5, 1.0, math.pi + 0.5),
+        (-4.0, 0.0, math.pi + 4.0),  # above 2 pi: wrapped into [0, 2 pi)
+    ],
+)
+def test_mc_truth_azimuth_is_north_to_east(azimuth, rotation, expected):
+    record = _record(azimuth_rad=azimuth, array_rotation_rad=rotation)
+    truth = cli._mc_truth(7, [_result(1, 0)], {7: record})
+    assert truth["shower"]["azimuth_rad"] == pytest.approx(expected % (2 * math.pi), abs=1e-12)
+    assert 0.0 <= truth["shower"]["azimuth_rad"] < 2 * math.pi
 
 
 @pytest.mark.parametrize("reuse", [-1, 4096])
@@ -262,6 +281,7 @@ def test_largest_reuse_index_is_accepted_by_the_simulation(model):
         "energy_gev",
         "zenith_rad",
         "azimuth_rad",
+        "array_rotation_rad",
         "first_interaction_m",
         "core_x_m",
         "core_y_m",
@@ -344,14 +364,11 @@ def test_file_without_array_events_has_no_events(tmp_path):
     assert data["skipped"] == {}
 
 
-def test_event_without_telescope_results_is_read_back_empty(tmp_path):
+def test_event_without_telescope_results_is_not_written(tmp_path):
+    """An event without a triggered telescope has no array event (as sim_telarray)."""
     data = _write_events(tmp_path / "no_telescopes.simtel", [(1, [], [], None)])
-    event = data["events"][0]
-    assert event["event_id"] == 1
-    assert event["telescopes"] == {}
-    assert event["mc"] is None
-    assert event["central"]["trigger_pattern"] == 0
-    assert len(event["central"]["triggered_telescopes"]) == 0
+    assert data["events"] == []
+    assert data["mc_without_event"] == {}
     assert cli._summaries([], {}) == []
 
 
@@ -363,11 +380,49 @@ def test_zero_photon_mc_truth_round_trips(tmp_path):
     assert truth["photons"] == [0.0, 0.0]
     assert truth["photons_atm_qe"] == [0.0, 0.0]
 
-    data = _write_events(tmp_path / "zero_photons.simtel", [(1, DARK, [], truth)])
-    pe_sum = data["events"][0]["mc"]["pe_sum"]
+    # A triggered telescope (multiplicity 1) makes the array event, with its photo-electron sum.
+    config = {**CONFIG, "groups": [{**CONFIG["groups"][0], "multiplicity": 1}]}
+    lit = [
+        {
+            "telescope": 1,
+            "triggered": True,
+            "trigger_bits": 2,
+            "trigger_time": 10.0,
+            "time_origin": 0.0,
+            "delay": 0.0,
+        },
+        DARK[1],
+    ]
+    readouts = [
+        {
+            "telescope": 1,
+            "local_count": 0,
+            "start_bin": 0,
+            "readout_time": 0.0,
+            "relative_trigger_time": 10.0,
+            "samples": np.zeros((2, N_PIXELS, 4), np.uint16),
+        },
+    ]
+    path = tmp_path / "zero_photons.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "t", "o", config)
+        writer.write_event(1, config, lit, readouts, truth)
+    finally:
+        writer.close()
+    pe_sum = eventio.read(path)["events"][0]["mc"]["pe_sum"]
     np.testing.assert_array_equal(pe_sum["num_pe"], [0, 0])
     np.testing.assert_array_equal(pe_sum["photons"], [0.0, 0.0])
+    np.testing.assert_array_equal(pe_sum["photons_atm"], [0.0, 0.0])
     np.testing.assert_array_equal(pe_sum["photons_atm_qe"], [0.0, 0.0])
+
+
+def test_untriggered_mc_truth_writes_no_pe_sum(tmp_path):
+    """Without a triggered telescope the MC event has no array event and no photo-electron sum."""
+    truth = cli._mc_truth(7, [_result(1, 0), _result(2, 0)], {7: _record()})
+    data = _write_events(tmp_path / "untriggered.simtel", [(1, DARK, [], truth)])
+    assert data["events"] == []
+    assert data["mc_without_event"] == {}
 
 
 def test_mc_telescope_outside_the_array_is_rejected(tmp_path):

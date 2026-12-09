@@ -8,11 +8,18 @@
 // description blocks that the high-level eventio.SimTelFile reader requires. Per selected array
 // event: a container 2010 (array event, v0) holding the central event 2009 (trigger information,
 // v3) and, for each read-out telescope, a container 2200 + telescope id (v1) holding the telescope
-// event header 2011 (v4), ADC sums 2012 (v3) and ADC samples 2013 (v3, all gains, not
-// zero-suppressed), and a tracking position 2100 + telescope id (v0). The framing is the stream
-// component's EventIO code (obdeect/stream/eventio.hpp); only the payloads are encoded here.
+// event header 2011 (v4), ADC samples 2013 (v3, all gains, not zero-suppressed), the trigger pixel
+// list 2027 (v0, code 0; triggered telescopes with a majority trigger only) and a tracking position
+// 2100 + telescope id (v0). ADC sums 2012 are not written (no sum-mode camera). The framing is the
+// stream component's EventIO code (obdeect/stream/eventio.hpp); only the payloads are encoded here.
 // The MC run header 2001 (per file, when the shower energies are known) and the MC truth blocks
-// (shower, MC event and photo-electron sum, see below) are written per array event.
+// (shower 2020, MC event 2021, telescope data 1204 with the photo-electron lists 1208 and the
+// photo-electron sum 2026, see below) are written per array event.
+//
+// As sim_telarray (sim_conv2hess.c), an array event is written only when at least one telescope
+// of it triggered: its array event 2010 (with the trigger information 2009), its photo-electron sum
+// 2026 and its tracking positions. Its MC shower 2020 and MC event 2021 are written for every MC
+// event. Every written array event has one tracking position per telescope of the array.
 //
 // Everything is little-endian and a pure function of its inputs (no clock, no random numbers).
 // Units in the file (hessio io_hess.h, field comments): positions m, telescope positions in the
@@ -58,6 +65,9 @@ inline constexpr std::uint32_t calibration_event_type = 2028;
 inline constexpr std::uint32_t telescope_event_header_type = 2011;
 inline constexpr std::uint32_t adc_sums_type = 2012;
 inline constexpr std::uint32_t adc_samples_type = 2013;
+inline constexpr std::uint32_t pixel_list_block_type = 2027;
+inline constexpr std::uint32_t telescope_data_block_type = 1204;
+inline constexpr std::uint32_t photoelectron_block_type = 1208;
 inline constexpr std::uint32_t pixel_settings_type = 2004;
 inline constexpr std::uint32_t disabled_pixels_type = 2005;
 inline constexpr std::uint32_t camera_software_settings_type = 2006;
@@ -74,6 +84,9 @@ inline constexpr std::uint32_t telescope_event_version = 1;
 inline constexpr std::uint32_t telescope_event_header_version = 4;
 inline constexpr std::uint32_t adc_sums_version = 3;
 inline constexpr std::uint32_t adc_samples_version = 3;
+inline constexpr std::uint32_t pixel_list_block_version = 0;
+inline constexpr std::uint32_t telescope_data_block_version = 0;
+inline constexpr std::uint32_t photoelectron_block_version = 2;
 
 // Container type of the telescope event of one telescope: 2200 + id % 100 + 1000 * (id / 100).
 [[nodiscard]] inline std::uint32_t telescope_event_type(std::uint32_t telescope) {
@@ -129,6 +142,22 @@ struct TelescopeReadout {
   double readout_time{};              // ns, start of the readout window (event time origin)
   double relative_trigger_time{};     // ns, trigger time minus readout start
   std::vector<std::uint16_t> samples; // [gain][pixel][sample], as CompiledCamera readout()
+  // Trigger pixels (majority trigger): ascending ids of the pixels whose discriminator fired.
+  // Written as the pixel list (2027, code 0) of a triggered telescope; empty: no list.
+  std::vector<std::uint32_t> trigger_pixels;
+};
+
+// Photo-electrons of one telescope of an MC event (1208, v2, hessio sim_telarray
+// convert_mc_pe_list): the array index of the telescope, the camera pixel count, the total number
+// of photo-electrons and, per pixel with photo-electrons (ascending ids), the number and the
+// arrival times (ns, sorted) of its photo-electrons.
+struct PhotoelectronRecord {
+  std::uint32_t index{}; // position of the telescope in the array (0-based)
+  std::uint32_t n_pixels{};
+  std::int32_t npe{};
+  std::vector<std::uint32_t> pixels; // ascending, non-empty pixels only
+  std::vector<std::uint32_t> counts; // photo-electrons per listed pixel
+  std::vector<float> times;          // ns, pixel after pixel, sorted within each pixel
 };
 
 namespace encoding {
@@ -560,9 +589,40 @@ inline EventioBlock make_adc_sums_block(const TelescopeReadout &r) {
   return make_block(adc_sums_type, adc_sums_version, adc_flags(r.telescope), std::move(body));
 }
 
+// Pixel list (2027, v0, hessio io_hess.c `write_simtel_pixel_list`) of a telescope, code 0: the
+// trigger pixels. The identifier is telescope + 1000000 * code; the body is an int16 count and the
+// int16 pixel ids, ascending.
+inline EventioBlock make_pixel_list_block(std::uint32_t telescope,
+                                          const std::vector<std::uint32_t> &pixels) {
+  constexpr std::uint32_t code = 0;
+  if (telescope > 999999U) {
+    fail("telescope id exceeds the pixel list identifier");
+  }
+  if (pixels.size() > 32767U) {
+    fail("pixel list has more than 32767 pixels");
+  }
+  std::vector<std::uint8_t> body;
+  ByteWriter w{body};
+  w.i16(static_cast<std::int16_t>(pixels.size()));
+  std::uint32_t previous = 0;
+  for (std::size_t i = 0; i < pixels.size(); ++i) {
+    if (pixels[i] > 32767U || (i > 0 && pixels[i] <= previous)) {
+      fail("pixel list of telescope " + std::to_string(telescope) +
+           " must be ascending pixel ids below 32768");
+    }
+    previous = pixels[i];
+    w.i16(static_cast<std::int16_t>(pixels[i]));
+  }
+  return make_block(pixel_list_block_type, pixel_list_block_version, telescope + 1000000U * code,
+                    std::move(body));
+}
+
 // Telescope event: container 2200 + telescope (v1, hessio io_hess.c `write_simtel_televent`) with
-// the header, then the ADC sums and the ADC samples (hessio writes the sums first).
-inline EventioBlock make_telescope_event(std::uint32_t event_id, const TelescopeReadout &r) {
+// the header, the ADC samples and, for a triggered telescope with trigger pixels, the pixel list
+// (2027). ADC sums (2012) are not written: they are written for sum-mode cameras only (sim_telarray
+// readout mode 0 or 2 and up), and the camera models have no sum mode.
+inline EventioBlock make_telescope_event(std::uint32_t event_id, const TelescopeReadout &r,
+                                         bool triggered) {
   if (r.telescope > 65535U) {
     fail("telescope id exceeds 16 bits");
   }
@@ -574,9 +634,62 @@ inline EventioBlock make_telescope_event(std::uint32_t event_id, const Telescope
     fail("readout of telescope " + std::to_string(r.telescope) + " has " +
          std::to_string(r.samples.size()) + " samples, expected " + std::to_string(expected));
   }
-  const std::vector<EventioBlock> children = {make_telescope_header_block(event_id, r),
-                                              make_adc_sums_block(r), make_adc_samples_block(r)};
+  std::vector<EventioBlock> children = {make_telescope_header_block(event_id, r),
+                                        make_adc_samples_block(r)};
+  if (triggered && !r.trigger_pixels.empty()) {
+    children.push_back(make_pixel_list_block(r.telescope, r.trigger_pixels));
+  }
   return make_container(telescope_event_type(r.telescope), telescope_event_version, event_id,
+                        children);
+}
+
+// Telescope data (1204, v0, container of the MC event): one photo-electron list (1208, v2) per
+// telescope with photo-electrons kept. The identifier is the MC event id. Each list has the
+// identifier 1000 * array + telescope index; the array number is 0 (one array). No block (nullopt)
+// when no list is kept.
+inline std::optional<EventioBlock>
+make_telescope_data_block(std::uint32_t event_id, const std::vector<PhotoelectronRecord> &lists) {
+  std::vector<EventioBlock> children;
+  for (const PhotoelectronRecord &p : lists) {
+    if (p.pixels.size() != p.counts.size()) {
+      fail("photo-electron list: pixels and counts differ");
+    }
+    std::size_t total = 0;
+    for (const std::uint32_t c : p.counts) {
+      total += c;
+    }
+    if (total != p.times.size() || p.npe != static_cast<std::int32_t>(total)) {
+      fail("photo-electron list of telescope index " + std::to_string(p.index) +
+           ": npe, counts and times disagree");
+    }
+    if (p.index > 999U) {
+      fail("telescope index exceeds the photo-electron list identifier");
+    }
+    std::vector<std::uint8_t> body;
+    ByteWriter w{body};
+    w.i32(p.npe);
+    w.i32(static_cast<std::int32_t>(p.n_pixels));
+    w.i16(0); // flags: no amplitudes, no NSB photo-electrons, no photon counts
+    w.i32(static_cast<std::int32_t>(p.pixels.size()));
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < p.pixels.size(); ++i) {
+      if (p.pixels[i] > 32767U || p.pixels[i] >= p.n_pixels) {
+        fail("photo-electron pixel id outside the camera");
+      }
+      w.i16(static_cast<std::int16_t>(p.pixels[i]));
+      w.i32(static_cast<std::int32_t>(p.counts[i]));
+      for (std::uint32_t k = 0; k < p.counts[i]; ++k) {
+        put_f32(w, p.times[at++], "photo-electron time");
+      }
+    }
+    constexpr std::uint32_t array = 0;
+    children.push_back(make_block(photoelectron_block_type, photoelectron_block_version,
+                                  1000U * array + p.index, std::move(body)));
+  }
+  if (children.empty()) {
+    return std::nullopt;
+  }
+  return make_container(telescope_data_block_type, telescope_data_block_version, event_id,
                         children);
 }
 
@@ -689,11 +802,18 @@ make_telescope_description_blocks(std::uint32_t telescope, const CameraModel &m,
           encoding::make_pointing_correction_block(telescope)};
 }
 
+// True when at least one telescope of the array event triggered: only such an array event is
+// written (see the header comment).
+[[nodiscard]] inline bool any_triggered(const std::vector<TelescopeSummary> &summaries) {
+  return std::any_of(summaries.begin(), summaries.end(),
+                     [](const TelescopeSummary &s) { return s.triggered; });
+}
+
 // Array event (2010) of one event: the central event 2009, the telescope events of the read-out
-// telescopes (2200 + id) and their tracking positions (2100 + id). `summaries` holds the telescope
-// summaries the decision was made from; `readouts` holds one entry per telescope the decision reads
-// out (config order is used). Throws std::invalid_argument on any mismatch between config,
-// decision, summaries and readouts.
+// telescopes (2200 + id) and one tracking position (2100 + id) per telescope of the array.
+// `summaries` holds the telescope summaries the decision was made from; `readouts` holds one entry
+// per telescope the decision reads out (config order is used). Throws std::invalid_argument on any
+// mismatch between config, decision, summaries and readouts.
 [[nodiscard]] inline obdeect::stream::EventioBlock
 make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
                  const ArrayDecision &decision, const std::vector<TelescopeSummary> &summaries,
@@ -813,14 +933,14 @@ make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
       make_block(trigger_information_type, trigger_information_version, event_id, std::move(body)));
   for (std::size_t i = 0; i < n; ++i) {
     if (read[i] != nullptr) {
-      children.push_back(encoding::make_telescope_event(event_id, *read[i]));
+      const auto it = by_telescope.find(config.telescopes[i].telescope);
+      const bool triggered = it != by_telescope.end() && it->second->triggered;
+      children.push_back(encoding::make_telescope_event(event_id, *read[i], triggered));
     }
   }
   for (std::size_t i = 0; i < n; ++i) {
-    if (read[i] != nullptr) {
-      children.push_back(encoding::make_tracking_block(config.telescopes[i].telescope,
-                                                       config.pointing_azimuth, altitude));
-    }
+    children.push_back(encoding::make_tracking_block(config.telescopes[i].telescope,
+                                                     config.pointing_azimuth, altitude));
   }
   return make_container(array_event_type, 0, event_id, children);
 }
@@ -849,8 +969,9 @@ inline void write_telescope_description(std::ostream &out, std::uint32_t telesco
 // MC truth of an event (hessio layout, read by eventio's SimTelFile): the shower (2020, v1) and
 // the photo-electron sum (2026, v2). A file's event starts with its shower; an array event without
 // a shower is read as a calibration event. Energies are in TeV (the stream carries GeV; the block
-// is converted), angles in rad and heights in cm (hessio). Depth, maximum and profile fields are
-// zero: the photon stream does not carry them.
+// is converted), angles in rad (azimuth N->E, as sim_telarray), heights and core positions in m
+// (hessio io_hess.h). Depth, maximum and profile fields are zero: the photon stream does not carry
+// them.
 inline constexpr std::uint32_t mc_shower_type = 2020;
 inline constexpr std::uint32_t mc_shower_version = 1;
 inline constexpr std::uint32_t mc_pe_sum_type = 2026;
@@ -858,21 +979,32 @@ inline constexpr std::uint32_t mc_pe_sum_version = 2;
 inline constexpr std::uint32_t mc_event_type = 2021;
 inline constexpr std::uint32_t mc_event_version = 2;
 
+// Shower azimuth N->E (hessio frame, sim_skeleton.c:809): 180 deg - (azimuth - array rotation),
+// in [0, 2 pi). The CORSIKA azimuth (EVTH word 12) is in the array frame; the array rotation is
+// EVTH word 93.
+inline double hessio_azimuth(double corsika_azimuth, double array_rotation) {
+  const double two_pi = 2.0 * std::numbers::pi;
+  const double az = std::numbers::pi - (corsika_azimuth - array_rotation);
+  return az - std::floor(az / two_pi) * two_pi;
+}
+
 struct McShower {
   std::uint32_t shower{};    // shower number (the identifier of the block)
   std::int32_t primary_id{}; // hessio primary id (gamma 0, proton 1, ...)
   double energy_gev{};
-  double azimuth_rad{};
+  double azimuth_rad{}; // N->E (hessio), not the CORSIKA frame
   double altitude_rad{};
-  double first_interaction_cm{};
-  double core_x_cm{}; // shower core on the observation level (hessio cm)
-  double core_y_cm{};
+  // Height a.s.l. of the first interaction (absolute value), core x (N) and y (W), all in m.
+  double first_interaction_m{};
+  double core_x_m{}; // -0.01 * TELOFF xoff (cm), hessio frame
+  double core_y_m{}; // -0.01 * TELOFF yoff (cm), hessio frame
 };
 
 // Photo-electron sum of one telescope of the array: primary photo-electrons (npe, without the
-// night-sky background, as sim_telarray's MC truth), photons reaching the camera (photons), and
-// photons that gave a photo-electron (photons_atm_qe; one per photon at most). Photons before the
-// atmosphere are not separated.
+// night-sky background, as sim_telarray's MC truth), photons at the telescope's fiducial sphere
+// (photons, before the atmosphere, mirrors and QE: the photons_fiducial of the stream, zero when
+// the stream gives none), and the efficiency-weighted photon sum (photons_atm_qe; see
+// DetectionCounts::weight_qe). The other photon counts of the sum are zero (see below).
 struct McPeSum {
   std::int32_t npe{};
   double photons{};
@@ -935,7 +1067,7 @@ inline EventioBlock make_mc_shower_block(const McShower &s) {
   // hessio stores the primary energy in TeV (the stream carries GeV).
   encoding::require_finite(s.azimuth_rad, "MC shower azimuth");
   encoding::require_finite(s.altitude_rad, "MC shower altitude");
-  encoding::require_finite(s.first_interaction_cm, "MC shower first interaction height");
+  encoding::require_finite(s.first_interaction_m, "MC shower first interaction height");
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
   w.i32(s.primary_id);
@@ -943,7 +1075,7 @@ inline EventioBlock make_mc_shower_block(const McShower &s) {
   encoding::put_f32(w, s.azimuth_rad, "MC shower azimuth");
   encoding::put_f32(w, s.altitude_rad, "MC shower altitude");
   encoding::put_f32(w, 0.0, "MC shower depth");
-  encoding::put_f32(w, s.first_interaction_cm, "MC shower first interaction height");
+  encoding::put_f32(w, s.first_interaction_m, "MC shower first interaction height");
   encoding::put_f32(w, 0.0, "MC shower xmax");
   encoding::put_f32(w, 0.0, "MC shower hmax");
   encoding::put_f32(w, 0.0, "MC shower emax");
@@ -952,22 +1084,25 @@ inline EventioBlock make_mc_shower_block(const McShower &s) {
   return obdeect::stream::make_block(mc_shower_type, mc_shower_version, s.shower, body);
 }
 
-// MC event (2021, v2, hessio `write_simtel_mc_event`): the shower number, the core position (cm)
-// and the array weight (1: the event is one use of its shower). Identifier = event id. It starts
-// the event for eventio's reader, so it comes after the shower and before the other MC blocks.
+// MC event (2021, v2, hessio `write_simtel_mc_event`): the shower number, the core position (m,
+// hessio frame) and the array weight (1: the event is one use of its shower). Identifier = event
+// id. It starts the event for eventio's reader, so it comes after the shower and before the other
+// MC blocks.
 inline EventioBlock make_mc_event_block(std::uint32_t event_id, const McShower &s) {
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
   w.i32(static_cast<std::int32_t>(s.shower));
-  encoding::put_f32(w, s.core_x_cm, "MC event core x");
-  encoding::put_f32(w, s.core_y_cm, "MC event core y");
+  encoding::put_f32(w, s.core_x_m, "MC event core x");
+  encoding::put_f32(w, s.core_y_m, "MC event core y");
   encoding::put_f32(w, 1.0, "MC event array weight");
   return obdeect::stream::make_block(mc_event_type, mc_event_version, event_id, body);
 }
 
 // One entry per telescope of the array, in the order of the array's telescopes (the reader maps
-// the index to the telescope). Photons after the atmosphere are the photons reaching the camera:
-// the atmosphere is applied upstream. The 3-6 eV and 400 nm photon counts are not tracked: zero.
+// the index to the telescope). The photons after the atmosphere (photons_atm), the 300-600 nm and
+// the 400 nm photon counts are not derivable in the camera (the atmosphere is applied upstream and
+// the camera does not keep the wavelength sums): zero. Pixel-level photo-electrons are not
+// written (sim_telarray writes them on request only).
 inline EventioBlock make_mc_pe_sum_block(std::uint32_t shower, std::uint32_t event_id,
                                          const std::vector<McPeSum> &telescopes) {
   const std::size_t n = telescopes.size();
@@ -987,8 +1122,8 @@ inline EventioBlock make_mc_pe_sum_block(std::uint32_t shower, std::uint32_t eve
   for (const McPeSum &t : telescopes) {
     encoding::put_f32(w, t.photons, "photons");
   }
-  for (const McPeSum &t : telescopes) {
-    encoding::put_f32(w, t.photons, "photons (atmosphere applied upstream)");
+  for (std::size_t i = 0; i < n; ++i) {
+    encoding::put_f32(w, 0.0, "photons after the atmosphere (not derived)");
   }
   for (std::size_t i = 0; i < n; ++i) {
     encoding::put_f32(w, 0.0, "photons (3-6 eV)");
@@ -1003,14 +1138,23 @@ inline EventioBlock make_mc_pe_sum_block(std::uint32_t shower, std::uint32_t eve
 }
 
 // The MC shower block is written once per shower: a reused shower (its later array events)
-// carries only the MC event and the photo-electron sum, as in sim_telarray.
+// carries only the MC event and the photo-electron sum, as in sim_telarray. `pe_sum` is false for
+// an event without a triggered telescope: its photo-electron sum is not written (sim_telarray).
 inline void write_mc_event(std::ostream &out, std::uint32_t event_id, const McShower &shower,
-                           const std::vector<McPeSum> &telescopes, bool shower_block) {
+                           const std::vector<McPeSum> &telescopes, bool shower_block,
+                           bool pe_sum = true,
+                           const std::vector<PhotoelectronRecord> &pe_lists = {}) {
   if (shower_block) {
     obdeect::stream::write_block(out, make_mc_shower_block(shower));
   }
   obdeect::stream::write_block(out, make_mc_event_block(event_id, shower));
-  obdeect::stream::write_block(out, make_mc_pe_sum_block(shower.shower, event_id, telescopes));
+  // Telescope data (1204) between the MC event and the photo-electron sum (sim_telarray order).
+  if (const auto data = encoding::make_telescope_data_block(event_id, pe_lists); data) {
+    obdeect::stream::write_block(out, *data);
+  }
+  if (pe_sum) {
+    obdeect::stream::write_block(out, make_mc_pe_sum_block(shower.shower, event_id, telescopes));
+  }
 }
 
 inline void write_array_event(std::ostream &out, std::uint32_t event_id,

@@ -46,6 +46,8 @@ inline constexpr std::size_t evth_energy = 3;       // word 4 [GeV]
 inline constexpr std::size_t evth_first_height = 6; // word 7 [cm]
 inline constexpr std::size_t evth_zenith = 10;      // word 11 [rad]
 inline constexpr std::size_t evth_azimuth = 11;     // word 12 [rad, CORSIKA convention]
+// Word 93: rotation of the array x-direction (sim_telarray evth[92]) [rad].
+inline constexpr std::size_t evth_array_rotation = 92;
 inline constexpr std::size_t evth_flags = 76;       // word 77: integer flags (see below)
 // Word 79: CURVED flag (0 = standard, 1 = curved, 2 = curved with upgoing primaries).
 inline constexpr std::size_t evth_curved_flag = 78;
@@ -389,6 +391,8 @@ private:
         static_cast<double>(header_word(evth, corsika_word::evth_zenith, "EVTH"));
     metadata["azimuth_rad"] =
         static_cast<double>(header_word(evth, corsika_word::evth_azimuth, "EVTH"));
+    metadata["array_rotation_rad"] =
+        static_cast<double>(header_word(evth, corsika_word::evth_array_rotation, "EVTH"));
     metadata["first_interaction_m"] =
         static_cast<double>(header_word(evth, corsika_word::evth_first_height, "EVTH")) / 100.0;
     if (teloff) {
@@ -550,6 +554,9 @@ private:
     end_meta["telescope_id"] = telescope_id;
     // Photon sum from the block header (float, as CORSIKA wrote it).
     end_meta["photons"] = static_cast<double>(header_photons);
+    // Same number under the sim_telarray name: the photons at the fiducial sphere, before mirrors
+    // and QE. Downstream stages pass it on; the camera uses it for the min_photons skip cut.
+    end_meta["photons_fiducial"] = static_cast<double>(header_photons);
     emit(RecordType::telescope_end, std::move(end_meta));
   }
 

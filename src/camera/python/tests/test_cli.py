@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import os
+import struct
 import subprocess
 from threading import Event
 from types import SimpleNamespace
@@ -342,6 +343,7 @@ _EVTH = {
     "first_interaction_m": 9000.0,
     "core_x_m": np.array([3.0]),
     "core_y_m": np.array([-4.0]),
+    "array_rotation_rad": 0.0,
 }
 
 
@@ -1500,6 +1502,7 @@ def test_mc_truth_core_is_the_core_of_the_reuse():
         energy_gev=2.5,
         zenith_rad=0.3,
         azimuth_rad=0.5,
+        array_rotation_rad=0.0,
         first_interaction_m=9000.0,
         core_x_m=np.array([3.0, 5.0]),
         core_y_m=np.array([-4.0, 6.0]),
@@ -1509,8 +1512,9 @@ def test_mc_truth_core_is_the_core_of_the_reuse():
         telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=1
     )
     truth = cli._mc_truth(1, [reuse_1], events)
-    assert truth["shower"]["core_x_cm"] == pytest.approx(500.0)
-    assert truth["shower"]["core_y_cm"] == pytest.approx(600.0)
+    # hessio core: -TELOFF in m (the stream holds TELOFF / 100 m).
+    assert truth["shower"]["core_x_m"] == pytest.approx(-5.0)
+    assert truth["shower"]["core_y_m"] == pytest.approx(-6.0)
     reuse_2 = SimpleNamespace(
         telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=2
     )
@@ -1673,3 +1677,147 @@ def test_native_run_matches_python(tmp_path, model, input_form):
         for key in expected.files:
             assert expected[key].dtype == actual[key].dtype, key
             np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+def _write_fiducial_stream(path):
+    """One event, three telescopes of photons of weight 2 (weight sums 10, 10 and 20).
+
+    Telescope 1 has photons_fiducial 25 (kept at min_photons 20, though its weight sum is 10).
+    Telescope 2 has no key: its weight sum 10 decides (skipped). Telescope 3 has weight sum 20 and
+    photons_fiducial 10 (skipped although the weight sum reaches the minimum).
+    """
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+        writer.write_photons(1, "camera", 0, _columns(5, w=2.0))
+        writer.write(
+            "telescope_end", {"telescope_id": 1, "photons": 10.0, "photons_fiducial": 25.0}
+        )
+        writer.write("telescope", {"telescope_id": 2, "frame": "camera"})
+        writer.write_photons(2, "camera", 0, _columns(5, w=2.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 10.0})
+        writer.write("telescope", {"telescope_id": 3, "frame": "camera"})
+        writer.write_photons(3, "camera", 0, _columns(10, w=2.0))
+        writer.write(
+            "telescope_end", {"telescope_id": 3, "photons": 20.0, "photons_fiducial": 10.0}
+        )
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_photons_fiducial_sets_the_skip_cut(tmp_path, model, model_file, engine):
+    model["trigger"]["min_photons"] = 20.0
+    model_path = tmp_path / "fiducial.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "fiducial.pst"
+    _write_fiducial_stream(stream)
+    output = tmp_path / f"{engine}.npz"
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    if engine == "python":
+        assert run(args) == 0
+    else:
+        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+    with np.load(output) as npz:
+        np.testing.assert_array_equal(npz["telescope"], [1, 2, 3])
+        np.testing.assert_array_equal(npz["skipped"], [False, True, True])
+        np.testing.assert_allclose(npz["weight_in"], [10.0, 10.0, 20.0])
+        np.testing.assert_allclose(npz["photons_fiducial"][[0, 2]], [25.0, 10.0])
+        assert math.isnan(npz["photons_fiducial"][1])
+
+
+def test_run_without_photons_fiducial_writes_no_such_array(tmp_path, model_file):
+    stream = tmp_path / "plain.pst"
+    _write_stream(stream)
+    output = tmp_path / "plain.npz"
+    assert run([str(model_file), str(stream), "--seed", "9", "--output", str(output)]) == 0
+    with np.load(output) as npz:
+        assert "photons_fiducial" not in npz.files
+
+
+@pytest.mark.parametrize("value", [-5.0, "many"])
+def test_run_rejects_bad_photons_fiducial(tmp_path, model_file, capsys, value):
+    stream = tmp_path / "bad.pst"
+    with obdeect_stream.Writer(str(stream), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+        writer.write_photons(1, "camera", 0, _columns(2))
+        writer.write("telescope_end", {"telescope_id": 1, "photons_fiducial": value})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    output = tmp_path / "bad.npz"
+    assert run([str(model_file), str(stream), "--seed", "1", "--output", str(output)]) == 1
+    assert "photons_fiducial" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def _eventio_block(eventio_type, version, ident, body):
+    """A top-level EventIO block: sync tag, item header, body (a multiple of 4 bytes)."""
+    assert len(body) % 4 == 0
+    header = struct.pack("<III", eventio_type | (version << 20), ident, len(body))
+    return struct.pack("<I", 0xD41F8A37) + header + body
+
+
+def _top_level_blocks(data):
+    """(eventio_type, raw block) of the top-level blocks of an EventIO file (no extended length)."""
+    blocks = []
+    pos = 0
+    while pos < len(data):
+        assert data[pos : pos + 4] == struct.pack("<I", 0xD41F8A37)
+        type_version, _, length = struct.unpack_from("<III", data, pos + 4)
+        end = pos + 16 + length
+        blocks.append((type_version & 0xFFFF, data[pos:end]))
+        pos = end
+    return blocks
+
+
+def test_run_eventio_writes_input_blocks_verbatim(tmp_path, model_file):
+    """Blob records 1212 (InputCard) and 1216 (AtmosphericProfile) of the stream are written
+    verbatim after the run header, InputCard first; other blobs are not written."""
+    card = _eventio_block(1212, 0, 0, b"USER HOST: test run\x00")
+    profile = _eventio_block(1216, 1, 1, bytes(range(16)) * 2)
+    other = _eventio_block(1204, 0, 0, b"\x00" * 8)
+    stream = tmp_path / "in.pst"
+    with obdeect_stream.Writer(str(stream), "pytest") as writer:
+        writer.write(
+            "run",
+            {
+                "run_number": 1,
+                "telescope_pointing_zenith_rad": 0.1,
+                "telescope_pointing_azimuth_rad": 0.2,
+            },
+        )
+        writer.write_blob(1216, 1, profile)
+        writer.write_blob(1204, 0, other)
+        writer.write_blob(1212, 0, card)
+        writer.write("event", {"event_number": 1})
+        writer.write(
+            "telescope",
+            {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+        )
+        writer.write_photons(1, "camera", 0, _columns(2))
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 4000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--eventio", str(simtel)]
+    assert run([*args, "--focal-length", "28"]) == 0
+    data = simtel.read_bytes()
+    blocks = _top_level_blocks(data)
+    assert [eventio_type for eventio_type, _ in blocks[:3]] == [2000, 1212, 1216]
+    assert blocks[1][1] == card
+    assert blocks[2][1] == profile
+    assert other not in data
+
+
+def test_run_eventio_without_input_blocks_writes_none(tmp_path, model_file):
+    stream = tmp_path / "in.pst"
+    _write_array_stream(stream)
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--eventio", str(simtel)]
+    assert run([*args, "--focal-length", "28"]) == 0
+    types = [eventio_type for eventio_type, _ in _top_level_blocks(simtel.read_bytes())]
+    assert not set(types) & {1212, 1216}

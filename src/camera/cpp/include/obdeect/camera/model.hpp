@@ -206,6 +206,10 @@ struct Trigger {
   // min_photoelectrons, is skipped (see telescope.hpp, docs/camera/model.md).
   double min_photons{0.0};
   std::uint64_t min_photoelectrons{0};
+  // Photo-electron list output (sim_telarray store_photoelectrons): a telescope event with at least
+  // max(min_photoelectrons, store_photoelectrons) primary photo-electrons keeps its list (pixel and
+  // time) for the EventIO output. -1: no list (default).
+  std::int64_t store_photoelectrons{-1};
 
   // Optional parameters; the defaults (some active, see the defaults table in docs/camera/model.md)
   // apply when the key is absent.

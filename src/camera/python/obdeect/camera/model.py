@@ -95,7 +95,7 @@ _PIXEL_CURRENT = {"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"}
 _GAIN = {"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"}
 _TRIGGER_ANALOG_PATH = {"pulse_shape", "amplitude"}
 # Telescope skip cut (0 = off, docs/camera/model.md).
-_TRIGGER_SKIP = {"min_photons", "min_photoelectrons"}
+_TRIGGER_SKIP = {"min_photons", "min_photoelectrons", "store_photoelectrons"}
 # Optional parameters (defaults: docs/camera/model.md, defaults table).
 _TRIGGER_SIM = {
     "threshold_scale",

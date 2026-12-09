@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -279,6 +280,9 @@ struct EventOptions {
   bool calibration{false};
   std::uint32_t chunk_rows{obdeect::stream::max_chunk_rows};
   bool allow_weighted{false};
+  // Photons of the telescope at the fiducial sphere (telescope_end photons_fiducial, before mirrors
+  // and QE), used for the skip cut when given; absent: photons_before_thinning(cam, cols).
+  std::optional<double> photons_fiducial;
 };
 
 // The result of one telescope event. Times are in the ADC frame of the event: relative to
@@ -291,8 +295,16 @@ struct EventResult {
   double grid_origin{}; // relative to time_origin
   bool skipped{false};
   bool read{false};
-  double readout_start{std::numeric_limits<double>::quiet_NaN()}; // relative to time_origin
-  std::vector<std::uint16_t> samples;                             // [gain][pixel][sample] when read
+  double photons_fiducial{std::numeric_limits<double>::quiet_NaN()}; // the given value, or NaN
+  double readout_start{std::numeric_limits<double>::quiet_NaN()};    // relative to time_origin
+  std::vector<std::uint16_t> samples; // [gain][pixel][sample] when read
+  // Photo-electron list (sim_telarray store_photoelectrons), when pe_list is set: the primary
+  // photo-electrons of the event, sorted by pixel then time. pe_time is the arrival time (ns) at
+  // the photosensor relative to time_origin (the ADC frame). Only kept for an event with at least
+  // max(min_photoelectrons, store_photoelectrons) of them; photon-skipped events have none.
+  bool pe_list{false};
+  std::vector<std::uint32_t> pe_pixel;
+  std::vector<float> pe_time;
 };
 
 [[nodiscard]] inline EventResult
@@ -309,6 +321,10 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
   if (options.calibration && !options.forced_readout_time) {
     throw std::invalid_argument("calibration readout needs forced_readout_time");
   }
+  if (options.photons_fiducial &&
+      !(*options.photons_fiducial >= 0.0 && std::isfinite(*options.photons_fiducial))) {
+    throw std::invalid_argument("photons_fiducial must be finite and >= 0");
+  }
   const EventKey key{options.seed, options.event, options.telescope, options.reuse};
   const std::size_t chunk_rows = options.chunk_rows;
 
@@ -321,7 +337,13 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
   const Trigger &trig = cam.model().trigger;
   const bool cut = !options.calibration;
   const double photons_in = photon_weight_sum(cols);
-  if (cut && below_min_photons(trig, photons_before_thinning(cam, cols))) {
+  // The skip cut counts the photons at the fiducial sphere when the input gives them; otherwise the
+  // photons entering the camera (weight sum, corrected for efficiency bounds).
+  const bool fiducial = options.photons_fiducial.has_value();
+  const bool photon_skipped =
+      cut && below_min_photons(trig, fiducial ? *options.photons_fiducial
+                                              : photons_before_thinning(cam, cols));
+  if (photon_skipped) {
     for (std::size_t begin = 0; begin < cols.rows; begin += chunk_rows) {
       const std::size_t rows = std::min<std::size_t>(chunk_rows, cols.rows - begin);
       const auto chunk =
@@ -370,9 +392,39 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
     t -= out.time_origin;
   }
   out.counts = ws.counts;
+  if (fiducial) {
+    out.photons_fiducial = *options.photons_fiducial;
+  }
   out.grid_origin = ws.pulses.grid_origin - out.time_origin;
   if (out.read) {
     out.readout_start = start - out.time_origin;
+  }
+  // Photo-electron list (see EventResult): the primary photo-electrons, sorted by pixel then time.
+  const std::size_t n_pe = ws.photoelectrons.size();
+  if (!photon_skipped && trig.store_photoelectrons >= 0) {
+    const std::uint64_t store = static_cast<std::uint64_t>(trig.store_photoelectrons);
+    const std::uint64_t need = std::max(cut ? trig.min_photoelectrons : std::uint64_t{0}, store);
+    if (n_pe >= need) {
+      const PhotoElectrons &pe = ws.photoelectrons;
+      std::vector<std::size_t> order(n_pe);
+      std::iota(order.begin(), order.end(), std::size_t{0});
+      std::sort(order.begin(), order.end(), [&pe](std::size_t a, std::size_t b) {
+        if (pe.pixel[a] != pe.pixel[b]) {
+          return pe.pixel[a] < pe.pixel[b];
+        }
+        if (pe.time[a] != pe.time[b]) {
+          return pe.time[a] < pe.time[b];
+        }
+        return a < b;
+      });
+      out.pe_list = true;
+      out.pe_pixel.reserve(n_pe);
+      out.pe_time.reserve(n_pe);
+      for (const std::size_t i : order) {
+        out.pe_pixel.push_back(pe.pixel[i]);
+        out.pe_time.push_back(static_cast<float>(pe.time[i] - out.time_origin));
+      }
+    }
   }
   return out;
 }

@@ -98,6 +98,31 @@ def test_light_in_gap_no_trigger(camera):
     assert result.photoelectrons_primary == 0
 
 
+def test_photoelectron_list_and_trigger_pixels_are_returned(model):
+    # Majority trigger with the photo-electron list on: the fired pixels and the sorted list.
+    model["trigger"].update(kind="majority", threshold=5.0)
+    model["trigger"]["groups"] = [
+        {"pixels": list(range(7)), "required": [0] * 7, "multiplicity": 1}
+    ]
+    model["trigger"]["store_photoelectrons"] = 0
+    result = run(simulate.compile_camera(model), photons(4, w=2000.0))
+    assert result.triggered
+    assert result.pixel_fired.dtype == np.uint8 and result.pixel_fired[0] == 1
+    assert result.pixel_fired.max() == 1
+    pe = result.photoelectrons
+    assert pe is not None
+    assert pe["pixel"].dtype == np.uint32 and pe["time"].dtype == np.float32
+    assert len(pe["pixel"]) == result.photoelectrons_primary
+    pairs = list(zip(pe["pixel"].tolist(), pe["time"].tolist()))
+    assert pairs == sorted(pairs)
+
+
+def test_photoelectron_list_is_off_by_default_and_pixels_only_for_majority(camera):
+    result = run(camera, photons(4, w=2000.0))
+    assert result.photoelectrons is None
+    assert result.pixel_fired.size == 0
+
+
 def test_bright_pixel_triggers_and_reads_out(camera):
     result = run(camera, photons(4, w=2000.0))
     assert result.triggered
@@ -635,6 +660,54 @@ def test_skip_cut_on_photons_uses_weights(model):
     ph = photons(4, w=2.5)
     assert not run(_with_trigger(model, min_photons=10.0), ph).skipped
     assert run(_with_trigger(model, min_photons=10.5), ph).skipped
+
+
+def test_skip_cut_uses_photons_fiducial_when_given(model):
+    # Four photons of weight 2.5: the weight sum in the camera is 10.
+    ph = photons(4, w=2.5)
+    # Weight sum below the minimum, photons_fiducial above it: simulated.
+    kept = run(_with_trigger(model, min_photons=20.0), ph, photons_fiducial=25.0)
+    assert not kept.skipped
+    assert kept.rows == 4
+    assert kept.weight_in == pytest.approx(10.0)
+    assert kept.photons_fiducial == 25.0
+    # Weight sum above the minimum, photons_fiducial below it: skipped, weight_in is still the sum.
+    skipped = run(_with_trigger(model, min_photons=5.0), ph, photons_fiducial=4.0)
+    assert skipped.skipped
+    assert skipped.weight_in == pytest.approx(10.0)
+    assert skipped.photons_fiducial == 4.0
+    assert not skipped.triggered
+    # The minimum is strict.
+    assert run(_with_trigger(model, min_photons=5.0), ph, photons_fiducial=5.0).skipped is False
+    assert run(_with_trigger(model, min_photons=5.0), ph, photons_fiducial=4.999).skipped
+
+
+def test_skip_cut_without_photons_fiducial_uses_weight_sum(model):
+    ph = photons(4, w=2.5)
+    below = run(_with_trigger(model, min_photons=20.0), ph)
+    assert below.skipped
+    assert math.isnan(below.photons_fiducial)
+    kept = run(_with_trigger(model, min_photons=5.0), ph)
+    assert not kept.skipped
+    assert math.isnan(kept.photons_fiducial)
+
+
+def test_calibration_is_never_skipped_by_photons_fiducial(model):
+    ph = photons(4, w=2.5)
+    result = run(
+        _with_trigger(model, min_photons=20.0),
+        ph,
+        photons_fiducial=0.0,
+        calibration=True,
+        forced_readout_time=0.0,
+    )
+    assert not result.skipped
+
+
+@pytest.mark.parametrize("value", [-1.0, math.nan, math.inf])
+def test_photons_fiducial_must_be_finite_and_not_negative(model, value):
+    with pytest.raises(ValueError, match="photons_fiducial"):
+        run(_with_trigger(model, min_photons=5.0), photons(4, w=2.5), photons_fiducial=value)
 
 
 def test_skip_cut_on_photoelectrons_boundary(model):

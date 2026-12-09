@@ -574,6 +574,60 @@ void round_trip(bool with_profile) {
   }
 }
 
+// photons_fiducial passes through the converter unchanged; photons is the sum of w of the output.
+void telescope_end_fiducial() {
+  const std::string input = make_stream([](obdeect::stream::Writer &writer) {
+    writer.write_metadata(RecordType::run, run_keys(0));
+    obdeect::stream::Metadata event;
+    event["event_number"] = std::int64_t{7};
+    writer.write_metadata(RecordType::event, event);
+    for (const std::uint32_t id : {1U, 2U}) {
+      obdeect::stream::Metadata keys;
+      keys["telescope_id"] = static_cast<std::int64_t>(id);
+      keys["frame"] = static_cast<std::int64_t>(Frame::ground);
+      writer.write_metadata(RecordType::telescope, keys);
+      writer.write_chunk(make_chunk(Frame::ground, id, 0, 50, ground_row, true));
+      obdeect::stream::Metadata end;
+      end["telescope_id"] = static_cast<std::int64_t>(id);
+      end["photons"] = 99.0; // not the sum of the output
+      if (id == 1) {
+        end["photons_fiducial"] = 123.5;
+      }
+      writer.write_metadata(RecordType::telescope_end, end);
+    }
+    writer.write_metadata(RecordType::event_end, {});
+    writer.write_metadata(RecordType::run_end, {});
+  });
+  std::istringstream in(input);
+  std::ostringstream out;
+  ground_to_sky_stream(in, out, std::nullopt);
+  const auto records = records_of(out.str());
+  for (const std::uint32_t id : {1U, 2U}) {
+    const obdeect::stream::Metadata *end = nullptr;
+    for (const auto &record : records) {
+      if (record.type == RecordType::telescope_end &&
+          std::get<std::int64_t>(record.metadata.at("telescope_id")) == id) {
+        end = &record.metadata;
+      }
+    }
+    CHECK(end != nullptr);
+    if (end == nullptr) {
+      continue;
+    }
+    double sum_w = 0.0;
+    for (float w : photon_column(records, id, Column::w)) {
+      sum_w += static_cast<double>(w);
+    }
+    CHECK(sum_w > 0.0);
+    CHECK(std::abs(std::get<double>(end->at("photons")) - sum_w) < 1e-6 * sum_w);
+    if (id == 1) {
+      CHECK(std::get<double>(end->at("photons_fiducial")) == 123.5);
+    } else {
+      CHECK(end->count("photons_fiducial") == 0);
+    }
+  }
+}
+
 void telescope_end_validation() {
   // A telescope_end must close the open telescope: with none open the reader rejects it, with
   // telescope 1 open a telescope_end of telescope 2 is rejected by the converter.
@@ -618,6 +672,7 @@ int main() {
     chunk_size_independence();
     rejected_inputs();
     telescope_end_validation();
+    telescope_end_fiducial();
     round_trip(false);
     round_trip(true);
   });

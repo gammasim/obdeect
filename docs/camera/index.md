@@ -64,6 +64,7 @@ out (pixel order as in the model):
 | `triggered`, `trigger_time`, `first_group` | bool, float64 ns, int64 (N) | local trigger; NaN time if not triggered |
 | `group_fired`, `group_time` | bool, float64 ns (N, G) | per trigger group; NaN time where not fired |
 | `rows`, `weight_in`, `weight_gap`, `weight_masked`, `weight_back` | int64, float64 (N) | photon rows and weight by loss reason |
+| `photons_fiducial` | float64 (N), only if the stream gives it | `telescope_end` `photons_fiducial` (skip-cut count); NaN where absent |
 | `photoelectrons_primary`, `photoelectrons_nsb` | int64 (N) | photoelectron counts |
 | `pe_pixel`, `pe_nsb_pixel` | uint32 (N, pixels) | primary and NSB photoelectrons per pixel; row sums equal the counts above |
 | `pe_first_time` | float32 ns (N, pixels) | earliest primary photoelectron per pixel after jitter; NaN where none |
