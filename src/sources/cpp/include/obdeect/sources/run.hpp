@@ -516,11 +516,10 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
             write_block(block);
         else
           generate(write_block, drops_sink);
-        writer.write_metadata(
-            RecordType::telescope_end,
-            {{"telescope_id", static_cast<std::int64_t>(tel.id)},
-             {"photons", weight},
-             {"photons_fiducial", weight}});
+        writer.write_metadata(RecordType::telescope_end,
+                              {{"telescope_id", static_cast<std::int64_t>(tel.id)},
+                               {"photons", weight},
+                               {"photons_fiducial", weight}});
         summary.rows += written;
         summary.weight += weight;
       }
