@@ -285,7 +285,7 @@ inline const Keys kElectronicsOptional{"fadc_ac_coupled",     "disc_ac_coupled",
 inline const Keys kPixelCurrent{"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"};
 inline const Keys kGain{"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"};
 inline const Keys kTriggerAnalogPath{"pulse_shape", "amplitude"};
-inline const Keys kTriggerSkip{"min_photons", "min_photoelectrons"};
+inline const Keys kTriggerSkip{"min_photons", "min_photoelectrons", "store_photoelectrons"};
 inline const Keys kTriggerSim{"threshold_scale",  "time_over_threshold", "sigsum_over_threshold",
                               "gate_strict",      "output_amplitude",    "output_rise_time",
                               "output_fall_time", "multiplicity_offset", "min_time",

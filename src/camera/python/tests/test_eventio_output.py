@@ -93,7 +93,7 @@ def data(written):
 def test_no_objects_skipped_or_unsupported(data):
     assert data["skipped"] == {}
     assert data["unsupported"] == {}
-    assert [e["event_id"] for e in data["events"]] == [1, 2]
+    assert [e["event_id"] for e in data["events"]] == [1]  # event 2 has no triggered telescope
     assert sorted(data["telescopes"]) == [1, 2]
 
 
@@ -177,22 +177,61 @@ def test_central_event_and_telescope_events(data):
         assert samples.shape == (2, N_PIXELS, N_SAMPLES)
         assert samples.dtype == np.uint16
         np.testing.assert_array_equal(samples, _samples(telescope))
-        sums = tel["adc_sums"]["sums"]
-        assert sums.shape == (2, N_PIXELS)
-        np.testing.assert_array_equal(sums, samples.astype(np.int64).sum(axis=-1))
+        # ADC sums are not written (no sum-mode camera).
+        assert tel["adc_sums"] is None
 
         track = event["tracking"][telescope]
         assert track["azimuth"] == pytest.approx(0.0)
         assert track["altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
 
 
-def test_event_without_trigger(data):
-    event = data["events"][1]
-    assert event["central"]["trigger_pattern"] == 0
-    assert event["central"]["data_pattern"] == 0
-    assert len(event["central"]["triggered_telescopes"]) == 0
-    assert event["telescopes"] == {}
-    assert event["tracking"] == {}
+def test_event_without_trigger_is_not_written(data):
+    """Event 2 has no triggered telescope: no array event (sim_telarray writes none)."""
+    assert [e["event_id"] for e in data["events"]] == [1]
+    assert 2 not in data["mc_without_event"]
+
+
+def test_tracking_position_of_every_telescope(tmp_path, model):
+    """One tracking position per telescope of the array in a written array event, also for a
+    telescope without a telescope event (here telescope 2 does not trigger and is not read out)."""
+    config = _config()
+    config["groups"][0]["multiplicity"] = 1  # telescope 1 alone makes the array decision
+    lit = [
+        {
+            "telescope": 1,
+            "triggered": True,
+            "trigger_bits": 2,
+            "trigger_time": TRIGGER_TIMES[1],
+            "time_origin": 0.0,
+            "delay": 0.0,
+        },
+        {"telescope": 2, "triggered": False, "trigger_bits": 0, "time_origin": 0.0, "delay": 0.0},
+    ]
+    readout = [
+        {
+            "telescope": 1,
+            "local_count": 0,
+            "start_bin": START_BIN[1],
+            "readout_time": 5.0,
+            "relative_trigger_time": TRIGGER_TIMES[1] - 5.0,
+            "samples": _samples(1),
+        }
+    ]
+    path = tmp_path / "one_telescope.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_run(11, 1700000000, "t", "o", config)
+        writer.write_telescope(model, 1, FOCAL_LENGTH)
+        writer.write_telescope(model, 2, FOCAL_LENGTH)
+        writer.write_event(1, config, lit, readout)
+    finally:
+        writer.close()
+    event = eventio.read(path)["events"][0]
+    assert sorted(event["telescopes"]) == [1]
+    assert sorted(event["tracking"]) == [1, 2]
+    for telescope in (1, 2):
+        assert event["tracking"][telescope]["azimuth"] == pytest.approx(0.0)
+        assert event["tracking"][telescope]["altitude"] == pytest.approx(np.pi / 2, abs=1e-6)
 
 
 EVENTIO_SYNC = b"\x37\x8a\x1f\xd4"  # sync tag of a top-level block, little-endian 0xD41F8A37
@@ -242,10 +281,7 @@ def test_calibration_events_are_read_as_calibration_events(written, data, tmp_pa
     result = eventio.read(path)
     assert result["skipped"] == {}
     assert result["unsupported"] == {}
-    assert [e["event_id"] for e in result["events"]] == [
-        1,
-        2,
-    ]  # unchanged by the calibration events
+    assert [e["event_id"] for e in result["events"]] == [1]  # unchanged by the calibration events
     assert [c["calibration_type"] for c in result["calibration_events"]] == [1, 0]
     assert [c["calibration_name"] for c in result["calibration_events"]] == ["pedestal", "dark"]
 
@@ -262,9 +298,7 @@ def test_calibration_events_are_read_as_calibration_events(written, data, tmp_pa
             tel["adc_samples"]["samples"],
             reference["telescopes"][telescope]["adc_samples"]["samples"],
         )
-        np.testing.assert_array_equal(
-            tel["adc_sums"]["sums"], reference["telescopes"][telescope]["adc_sums"]["sums"]
-        )
+        assert tel["adc_sums"] is None
         assert tel["header"]["start_readout"] == START_BIN[telescope]
 
 
@@ -297,7 +331,7 @@ def test_pyeventio_cross_check(written, data):
     with eventio_ref.SimTelFile(str(written)) as sf:
         events = list(sf)
         cameras = {t: dict(d)["camera_settings"] for t, d in sf.telescope_descriptions.items()}
-    assert [event["event_id"] for event in events] == [1, 2]
+    assert [event["event_id"] for event in events] == [1]  # event 2 has no triggered telescope
     first = events[0]
     for telescope in (1, 2):
         np.testing.assert_allclose(
@@ -387,9 +421,9 @@ MC_SHOWER = {
     "energy_gev": 1.5,
     "azimuth_rad": 0.25,
     "altitude_rad": 1.2,
-    "first_interaction_cm": 2.5e6,
-    "core_x_cm": 1.0e4,
-    "core_y_cm": -2.0e4,
+    "first_interaction_m": 2.5e4,
+    "core_x_m": 100.0,
+    "core_y_m": -200.0,
 }
 MC_NPE = [30, 11]
 MC_PHOTONS = [1200.0, 450.0]
@@ -484,3 +518,53 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     assert camera["pixels_parallel"] == 0
     np.testing.assert_allclose(camera["pixel_z"], curved["pixels"]["z"], rtol=1e-6)
     np.testing.assert_allclose(camera["pixel_nx"], [0.1 / nz] * n, rtol=1e-6)
+
+
+def test_write_blob_writes_the_block_verbatim(tmp_path):
+    """write_blob writes a raw EventIO block unchanged; another type or id is rejected."""
+    block = struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212, 7, 8) + b"USER HOS"
+    path = tmp_path / "blob.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        writer.write_blob(1212, 7, block)
+        with pytest.raises(ValueError, match="not an EventIO block of that type"):
+            writer.write_blob(1216, 7, block)
+        with pytest.raises(ValueError, match="not an EventIO block of that type"):
+            writer.write_blob(1212, 8, block)
+    finally:
+        writer.close()
+    assert path.read_bytes() == block
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        # body shorter than the length word says
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212, 7, 8) + b"USER",
+            "does not match",
+        ),
+        # body longer than the length word says
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212, 7, 8) + b"USER HOS!!!!",
+            "does not match",
+        ),
+        # extended-length flag set in the length word, but the extension is missing
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212 | 0x20000, 7, 0x80000008),
+            "invalid EventIO block",
+        ),
+        # too short to hold a sync tag and a header
+        (struct.pack("<I", 0xD41F8A37), "invalid EventIO block"),
+    ],
+)
+def test_write_blob_rejects_a_block_whose_length_does_not_match(tmp_path, block, message):
+    """write_blob checks the declared length (also the extended form) against the data."""
+    path = tmp_path / "bad.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        with pytest.raises(ValueError, match=message):
+            writer.write_blob(1212, 7, block)
+    finally:
+        writer.close()
+    assert path.read_bytes() == b""

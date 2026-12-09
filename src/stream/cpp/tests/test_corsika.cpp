@@ -55,6 +55,7 @@ EventioBlock evth_block(float event, float curved_flag = 0.0F) {
   w[6] = 2500000.0F;   // first interaction at 25 km [cm]
   w[10] = 0.3F;        // zenith [rad]
   w[11] = 1.2F;        // azimuth [rad]
+  w[92] = 0.25F;       // word 93: array rotation [rad]
   w[76] = 5136.0F;     // atmosphere 5 (bits 11-20), refraction (bit 5)
   w[78] = curved_flag; // word 79: CURVED flag (0 = standard, 1 = curved, 2 = curved with upgoing)
   w[95] = 250.0F;      // Cherenkov wavelength range [nm]
@@ -235,6 +236,7 @@ void stream_a_records() {
   CHECK(meta<double>(event, "energy_gev") == 1000.0);
   CHECK(meta<double>(event, "zenith_rad") == static_cast<double>(0.3F));
   CHECK(meta<double>(event, "azimuth_rad") == static_cast<double>(1.2F));
+  CHECK(meta<double>(event, "array_rotation_rad") == static_cast<double>(0.25F));
   CHECK(meta<double>(event, "first_interaction_m") == 25000.0);
   CHECK(meta<std::vector<double>>(event, "core_x_m") == (std::vector<double>{0.0, 15.0}));
   CHECK(meta<std::vector<double>>(event, "core_y_m") == (std::vector<double>{-3.0, 0.0}));
@@ -262,6 +264,7 @@ void stream_a_records() {
   CHECK(!chunk.has(Column::z));
 
   CHECK(meta<double>(records[9].metadata, "photons") == 3.0);
+  CHECK(meta<double>(records[9].metadata, "photons_fiducial") == 3.0);
   CHECK(records[11].chunk[Column::x] == (std::vector<float>{-3.0F}));
   CHECK(records[11].chunk[Column::wavelength] == (std::vector<float>{350.0F}));
   CHECK(records[14].type == RecordType::event_end);
@@ -674,10 +677,12 @@ void photons3d_fixture_sphere_rows() {
   CHECK(meta<double>(records[6].metadata, "r_m") == 12.0);
   CHECK(meta<double>(records[6].metadata, "z_m") == 18.0);
   CHECK(meta<double>(records[8].metadata, "photons") == 37.5);
+  CHECK(meta<double>(records[8].metadata, "photons_fiducial") == 37.5);
   CHECK(meta<std::int64_t>(records[9].metadata, "telescope_id") == 2);
   CHECK(meta<double>(records[9].metadata, "r_m") == 8.0);
   CHECK(meta<double>(records[9].metadata, "z_m") == 20.0);
   CHECK(meta<double>(records[11].metadata, "photons") == 7.0);
+  CHECK(meta<double>(records[11].metadata, "photons_fiducial") == 7.0);
 
   const PhotonChunk &tel1 = records[7].chunk;
   const PhotonChunk &tel2 = records[10].chunk;
