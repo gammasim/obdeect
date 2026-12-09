@@ -1793,6 +1793,8 @@ def test_native_run_trigger_only_matches_python(tmp_path, model):
         ["--eventio", "x.simtel"],
         ["--array-config", "array.json"],
     ],
+)
+def test_native_run_trigger_only_conflicts(tmp_path, model, extra):
     model_path, stream = _trigger_only_inputs(tmp_path, model)
     done = subprocess.run(
         [_native_run(), str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra],
