@@ -249,6 +249,14 @@ inline void put_string(ByteWriter &w, const std::string &s) {
   }
 }
 
+// Variable-length integer length followed by the bytes, as pyeventio read_var_string reads it.
+inline void put_var_string(ByteWriter &w, const std::string &s) {
+  put_uvarint(w, s.size());
+  for (const char c : s) {
+    w.put(static_cast<std::uint8_t>(c), 1);
+  }
+}
+
 // Pixel shape codes: 0 circle, 1 hexagon, 2 square (the PixelShape values).
 // Pixel areas: circle pi d^2 / 4, square s^2, hexagon with
 // flat-to-flat width s: (s / 2)^2 * 6 / sqrt(3).
@@ -1217,6 +1225,48 @@ inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
 
 inline void write_mc_run_header(std::ostream &out, const McRunHeader &h) {
   obdeect::stream::write_block(out, make_mc_run_header_block(h));
+}
+
+// Simulation history (object 75, sim_telarray HistoryMeta, pyeventio HistoryMeta): key/value
+// metadata of the simulation. The global block has identifier -1, a telescope block the telescope
+// id. Payload: number of items (variable-length integer), then key and value as variable-length
+// strings. Values are text, as sim_telarray writes them (metaparam set).
+inline constexpr std::uint32_t history_meta_type = 75;
+inline constexpr std::uint32_t history_meta_version = 0;
+inline constexpr std::int32_t history_global_identifier = -1;
+
+using HistoryValues = std::map<std::string, std::string>;
+
+// Simulation metadata written to the file: global values and the values of each telescope.
+struct HistoryMetadata {
+  HistoryValues global;
+  std::map<std::uint32_t, HistoryValues> telescopes;
+};
+
+[[nodiscard]] inline EventioBlock make_history_block(std::int32_t identifier,
+                                                     const HistoryValues &values) {
+  std::vector<std::uint8_t> body;
+  obdeect::stream::ByteWriter w{body};
+  encoding::put_uvarint(w, values.size());
+  for (const auto &[key, value] : values) {
+    if (key.empty()) {
+      encoding::fail("history metadata key is empty");
+    }
+    encoding::put_var_string(w, key);
+    encoding::put_var_string(w, value);
+  }
+  return make_block(history_meta_type, history_meta_version,
+                    static_cast<std::uint32_t>(identifier), std::move(body));
+}
+
+// The history blocks: global first, then the telescopes in ascending id order. They are
+// written as consecutive objects, as sim_telarray does.
+inline void write_history(std::ostream &out, const HistoryMetadata &history) {
+  obdeect::stream::write_block(out, make_history_block(history_global_identifier, history.global));
+  for (const auto &[telescope, values] : history.telescopes) {
+    obdeect::stream::write_block(out, make_history_block(static_cast<std::int32_t>(telescope),
+                                                         values));
+  }
 }
 
 inline EventioBlock make_mc_shower_block(const McShower &s) {

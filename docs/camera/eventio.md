@@ -92,6 +92,7 @@ version and flags of each object follow that code.
 
 | Object | Type, version | Identifier | Content | Source |
 | --- | --- | --- | --- | --- |
+| History (metadata) | 75, v0 | -1 (global), telescope id | key and value strings of the simulation metadata (`--metadata`), written first, as sim_telarray's `HistoryMeta`; absent without `--metadata` | sim_telarray `HistoryMeta`, eventio `HistoryMeta` |
 | Run header | 2000, v2 | run number | run, time, MC run type (-1), tracking mode, reverse flag, direction (rad), zero fields, telescope ids and positions (m), target and observer strings | `io_hess.c`, `io_hess.h` |
 | Camera settings | 2002, v5 | telescope id | pixel count, focal length (m), effective focal length (m, equal to the focal length), pixel x and y (m, rotated by -rotation), curved and parallel flags, one common shape code (3 hexagon, 2 square, 0 circle) with area and size (m, m^2), mirrors (zero) and camera rotation (cam_rot, rad) | `io_hess.c` (v5 at 956, cam_rot at 1018), `io_hess.h` |
 | Camera organisation | 2003, v1 | telescope id | pixel count, drawers (module ids), gains, sectors (0), int16 card, chip, channel (zero), sector counts (zero) | `io_hess.c` |
@@ -478,3 +479,8 @@ lengths come from the model's `optics` section; without it `--focal-length M` is
 must agree with the section when both are given. Pedestal events and
 forced readouts are not written. The pixel positions and ADC samples of the file equal the npz
 output of the same run (test_cli, read with `obdeect.camera.eventio.read`).
+
+`--metadata FILE.json` (with `--eventio`) writes the simulation metadata as sim_telarray history
+(object 75): `{"global": {key: value}, "telescopes": {telescope id: {key: value}}}`. Values are
+written as text; null values are left out. The global values come first, with identifier -1, then
+one block per telescope in ascending id order.

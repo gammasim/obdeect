@@ -20,6 +20,7 @@ from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -1167,6 +1168,33 @@ def _sim_telarray_event_number(shower, reuse) -> int:
     return number
 
 
+def _read_history(path) -> dict:
+    """Read the simulation metadata of --metadata (JSON, ValueError).
+
+    The file holds ``{"global": {key: value}, "telescopes": {telescope id: {key: value}}}``. Values
+    are written as text (sim_telarray history); null values are left out.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) - {"global", "telescopes"}:
+        raise ValueError("--metadata: expected an object with 'global' and 'telescopes' keys")
+
+    def values(section, name) -> dict:
+        if not isinstance(section, dict):
+            raise ValueError(f"--metadata: '{name}' must be an object")
+        for key, value in section.items():
+            if isinstance(value, dict | list):
+                raise ValueError(f"--metadata: value of '{key}' must be a scalar")
+        return {str(k): str(v) for k, v in section.items() if v is not None}
+
+    telescopes = data.get("telescopes", {})
+    if not isinstance(telescopes, dict):
+        raise ValueError("--metadata: 'telescopes' must be an object")
+    return {
+        "global": values(data.get("global", {}), "global"),
+        "telescopes": {int(tel): values(v, f"telescope {tel}") for tel, v in telescopes.items()},
+    }
+
+
 def _write_eventio(
     path,
     args,
@@ -1178,17 +1206,21 @@ def _write_eventio(
     pointing,
     events=None,
     input_blocks=None,
+    history=None,
 ) -> int:
     """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of array events
     written (those with a triggered telescope).
     ``pointing`` is the telescope pointing (zenith, azimuth in rad); ``events`` the event records
     of the stream (event number -> metadata), for the MC truth; ``input_blocks`` the blob records
-    of the CORSIKA input (InputCard, AtmosphericProfile), written verbatim if given."""
+    of the CORSIKA input (InputCard, AtmosphericProfile), written verbatim if given; ``history``
+    the simulation metadata (see _read_history), written first as sim_telarray history."""
     zenith, azimuth = pointing
     telescope_ids = [int(t["telescope"]) for t in array.decide["telescopes"]]
     written = 0
     writer = _core.EventioWriter(str(path))
     try:
+        if history is not None:
+            writer.write_history(history["global"], history["telescopes"])
         header = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
         writer.write_run(1 if run is None else run, 0, "", "", header)
         _write_mc_run_header(writer, events)
@@ -1322,6 +1354,7 @@ def _run(args) -> int:
             pointing,
             info.get("events"),
             info.get("input_blocks"),
+            history=_read_history(args.metadata) if args.metadata else None,
         )
         print(f"obdeect camera run: {events} array events written to {args.eventio}")
     return 0
@@ -1331,6 +1364,8 @@ def _validate_options(args) -> None:
     """Check run options (ValueError)."""
     if args.workers < 1:
         raise ValueError("--workers must be at least 1")
+    if args.metadata and not args.eventio:
+        raise ValueError("--metadata needs --eventio: the metadata is written to the EventIO file")
     if args.nsb_scale is not None and args.zenith_deg is not None:
         raise ValueError("--nsb-scale and --zenith-deg conflict: give one of them")
     if args.zenith_deg is not None and not (0.0 <= args.zenith_deg <= 90.0):
@@ -1487,6 +1522,12 @@ def run(argv: list[str]) -> int:
         "--eventio",
         metavar="OUT.simtel",
         help="also write the read-out telescope events as EventIO in the hessio layout",
+    )
+    parser.add_argument(
+        "--metadata",
+        metavar="FILE.json",
+        help="simulation metadata written as sim_telarray history with --eventio: "
+        '{"global": {key: value}, "telescopes": {telescope id: {key: value}}}',
     )
     parser.add_argument(
         "--focal-length",

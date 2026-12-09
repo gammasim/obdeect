@@ -56,6 +56,9 @@ class EventioWriter:
     def write_run(
         self, run: int, time: int, target: str, observer: str, config: object
     ) -> None: ...
+    def write_history(
+        self, global_values: dict[str, str], telescope_values: dict[int, dict[str, str]]
+    ) -> None: ...
     def write_telescope(
         self, model: dict, telescope: int, focal_length: float | None = None
     ) -> None: ...

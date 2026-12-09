@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <sstream>
@@ -118,6 +119,48 @@ std::string bytes_of(const std::vector<EventioBlock> &blocks) {
 
 int main() {
   return run_checks([&] {
+    // Simulation history (object 75): global block (identifier -1) first, then one block per
+    // telescope; payload = item count, then key and value as variable-length strings.
+    {
+      out::HistoryMetadata history;
+      history.global = {{"array_config_name", "CTAO-North-Alpha"}, {"nsb_integrated_flux", "1.5"}};
+      history.telescopes[7] = {{"optics_config_variant", "LSTN-07"}};
+      std::stringstream stream;
+      out::write_history(stream, history);
+
+      obdeect::stream::EventioReader reader(stream);
+      std::vector<std::map<std::string, std::string>> items;
+      std::vector<std::uint32_t> identifiers;
+      EventioBlock block;
+      while (reader.next(block)) {
+        CHECK(block.type == out::history_meta_type);
+        CHECK(block.version == out::history_meta_version);
+        identifiers.push_back(block.ident);
+        obdeect::stream::ByteReader in{block.body};
+        const std::uint64_t n = eventio_input::detail::read_uvarint(in);
+        std::map<std::string, std::string> values;
+        const auto read_string = [&in]() {
+          const std::uint64_t length = eventio_input::detail::read_uvarint(in);
+          std::string s;
+          for (std::uint64_t i = 0; i < length; ++i) {
+            s.push_back(static_cast<char>(in.take(1)));
+          }
+          return s;
+        };
+        for (std::uint64_t i = 0; i < n; ++i) {
+          const std::string key = read_string();
+          values[key] = read_string();
+        }
+        items.push_back(values);
+      }
+      CHECK(identifiers.size() == 2);
+      CHECK(identifiers[0] == static_cast<std::uint32_t>(out::history_global_identifier));
+      CHECK(identifiers[1] == 7U);
+      CHECK(items.size() == 2);
+      CHECK((items[0] == history.global));
+      CHECK((items[1] == history.telescopes[7]));
+    }
+
     // Variable-length integers: values at the length boundaries, unsigned and signed.
     {
       const std::uint64_t values[] = {0,          1,          63,        64,       127,
