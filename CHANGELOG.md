@@ -4,6 +4,27 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.15.0] - 2026-12-09
+
+### Added
+
+- `obdeect camera run` is a native C++ program (`obdeect-camera-run`) that reads the camera model JSON itself; the command starts it. It writes the same results (EventIO bit-identical, npz arrays equal) in about a third of the time, with the npz file uncompressed. (#116)
+- Camera EventIO output follows the sim_telarray file content: `ArrayEvent`, `TriggerInformation` and `MCPhotoelectronSum` are written only for events in which a telescope triggered, `TrackingPosition` for every telescope of the array, `MCPhotoelectronSum` carries the photon and photo-electron counts, and the photo-electron list is stored for events selected by `store_photoelectrons`. (#119)
+
+### Fixed
+
+- Build the Python extension modules without nanobind's size optimization (`-Os`): the camera simulation, whose loops run inside the extension, is about 2 times faster. Results are unchanged. (#116)
+- Camera: the `min_photons` cut uses the photon sum in the fiducial sphere (`photons_fiducial`, written by `from-corsika` before propagation), as sim_telarray does, instead of the weight sum after thinning and mirror reflection. (#119)
+
+### Maintenance
+
+- Camera: the trigger discriminator input evaluates the pulse shape only where it is non-zero, and the pulse-shape curves find their interval by walking forward over increasing times instead of bisecting. Results are bit-identical. (#116)
+- The JSON reader of the optical models is shared by the components as `obdeect/stream/json.hpp`; `obdeect/ray_tracing/json.hpp` keeps the old name. (#116)
+- Camera: the pulse shapes are tabulated once per event on the grids that pulse times are snapped to, the analog-sum trigger shapes each pixel once per event, the pixel lookup stops after the first ring, the single-photoelectron sampler uses a bucket index, and the readout reuses the trigger-path samples of a digital-sum camera. Results are unchanged (the tabulated shapes differ from direct evaluation by rounding, below 1e-12 relative). (#116)
+- Ray tracing: the per-wavelength efficiency bound of a mirror collects its distinct reflectivity tables once, the figure-error bound of a facet is computed once in `prepare()`, and propagation looks up the envelope table through a bucket index. Results are bit-identical. (#116)
+- Add tests that obdeect output can be read from ctapipe. (#117)
+
+
 ## [v0.14.0] - 2026-12-07
 
 ### Added
