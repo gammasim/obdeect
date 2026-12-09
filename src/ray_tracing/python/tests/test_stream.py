@@ -1450,3 +1450,35 @@ def test_stream_and_optical_model_camera_frames_agree_for_a_dual_mirror(
     np.testing.assert_allclose(stream_position, expected_position[matched], rtol=0, atol=1e-6)
     stream_direction = np.column_stack([columns["cx"], columns["cy"], columns["cz"]]).astype(float)
     np.testing.assert_allclose(stream_direction, expected_direction[matched], rtol=0, atol=1e-6)
+
+
+def test_telescope_end_passes_photons_fiducial_through(model, tmp_path, obdeect_stream):
+    """photons_fiducial is copied from the input; photons is the sum of w of the output."""
+    photons = beam(500, (0.0, 0.0))
+    outputs = {}
+    for with_key in (True, False):
+        source = tmp_path / f"fid_{with_key}.in"
+        end = {"telescope_id": 1, "photons": 99.0}
+        if with_key:
+            end["photons_fiducial"] = 123.5
+        with obdeect_stream.Writer(str(source), "pytest") as writer:
+            writer.write("run", RUN)
+            writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0})
+            writer.write("telescope", {"telescope_id": 1, "frame": 1})
+            writer.write_photons(1, 1, 0, photons)
+            writer.write("telescope_end", end)
+            writer.write("event_end", {})
+            writer.write("run_end", {})
+        output = tmp_path / f"fid_{with_key}.out"
+        trace_stream(model, source, output, seed=SEED, pointing=(0.0, 0.0))
+        (telescope_end,) = [
+            r for r in read_records(output, obdeect_stream) if r["type"] == "telescope_end"
+        ]
+        metadata = telescope_end["metadata"]
+        assert metadata["photons"] == pytest.approx(
+            float(camera_photons(output, obdeect_stream)["w"].sum()), rel=1e-6
+        )
+        assert metadata["photons"] != pytest.approx(99.0)
+        outputs[with_key] = metadata
+    assert outputs[True]["photons_fiducial"] == 123.5
+    assert "photons_fiducial" not in outputs[False]

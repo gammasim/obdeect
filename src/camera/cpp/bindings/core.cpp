@@ -307,7 +307,8 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
                             std::uint32_t event, std::uint32_t telescope, std::uint32_t reuse,
                             std::uint64_t first_index, bool include_nsb, bool with_readout,
                             std::optional<double> forced_readout_time, bool calibration,
-                            std::uint32_t chunk_rows, bool allow_weighted) {
+                            std::uint32_t chunk_rows, bool allow_weighted,
+                            std::optional<double> photons_fiducial) {
   const PyPhotonColumns py_cols = photon_columns(photons);
   const obdeect::camera::PhotonColumns cols = column_view(py_cols);
   const CompiledCamera &cam = camera.camera();
@@ -323,6 +324,7 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   options.calibration = calibration;
   options.chunk_rows = chunk_rows;
   options.allow_weighted = allow_weighted;
+  options.photons_fiducial = photons_fiducial;
   EventResult result;
   {
     nb::gil_scoped_release release;
@@ -338,6 +340,10 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
       std::vector<std::uint8_t>(local.trigger.group_fired.begin(), local.trigger.group_fired.end()),
       {n_groups});
   trigger["group_time"] = numpy_array(std::move(local.trigger.group_time), {n_groups});
+  // Majority trigger only: per pixel, 1 if its discriminator fired (empty for the other kinds).
+  trigger["pixel_fired"] = numpy_array(
+      std::vector<std::uint8_t>(local.trigger.pixel_fired.begin(), local.trigger.pixel_fired.end()),
+      {local.trigger.pixel_fired.size()});
 
   nb::dict counts;
   counts["rows"] = nb::int_(result.counts.rows);
@@ -353,6 +359,7 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   const std::size_t n_pix = cam.model().pixels.size();
   out["trigger"] = trigger;
   out["counts"] = counts;
+  out["photons_fiducial"] = nb::float_(result.photons_fiducial);
   out["pixel_photoelectrons"] = numpy_array(std::move(result.truth.primary), {n_pix});
   out["pixel_nsb_photoelectrons"] = numpy_array(std::move(result.truth.nsb), {n_pix});
   out["pixel_first_time"] = numpy_array(std::move(result.truth.first_time), {n_pix});
@@ -361,6 +368,17 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   out["time_origin"] = nb::float_(result.time_origin);
   out["skipped"] = nb::bool_(result.skipped);
   out["grid_origin"] = nb::float_(result.grid_origin);
+  // Photo-electron list (store_photoelectrons): None, or the primary photo-electrons sorted by
+  // pixel then time; time (ns) relative to time_origin, float32.
+  if (result.pe_list) {
+    nb::dict pe;
+    const std::size_t n_pe = result.pe_pixel.size();
+    pe["pixel"] = numpy_array(std::move(result.pe_pixel), {n_pe});
+    pe["time"] = numpy_array(std::move(result.pe_time), {n_pe});
+    out["photoelectrons"] = pe;
+  } else {
+    out["photoelectrons"] = nb::none();
+  }
   if (result.read) {
     const Electronics &e = cam.model().electronics;
     out["readout_start"] = nb::float_(result.readout_start);
@@ -496,13 +514,15 @@ std::vector<eventio_output::TelescopeReadout> readouts_of(nb::handle h) {
     const Section r(item, path);
     only_keys(item, path,
               {"telescope", "local_count", "start_bin", "readout_time", "relative_trigger_time",
-               "samples"});
+               "samples", "trigger_pixels"});
     eventio_output::TelescopeReadout x;
     x.telescope = uint32_of(r, "telescope");
     x.local_count = uint32_of(r, "local_count");
     x.start_bin = uint32_of(r, "start_bin");
     x.readout_time = r.real("readout_time");
     x.relative_trigger_time = r.real("relative_trigger_time");
+    if (r.has_value("trigger_pixels"))
+      x.trigger_pixels = r.integers<std::uint32_t>("trigger_pixels");
     Samples samples;
     if (!nb::try_cast(r.get("samples"), samples, false)) {
       bad(r.where("samples"), "expected a 3-D C-contiguous uint16 array (gains, pixels, samples)");
@@ -513,6 +533,56 @@ std::vector<eventio_output::TelescopeReadout> readouts_of(nb::handle h) {
     const std::size_t total = samples.shape(0) * samples.shape(1) * samples.shape(2);
     x.samples.assign(samples.data(), samples.data() + total);
     out.push_back(std::move(x));
+  }
+  return out;
+}
+
+// Photo-electron lists of the MC truth (1208, see eventio_output.hpp): a list of dicts {telescope,
+// n_pixels, pixels (ascending ids), counts (per pixel), times (float32 array, pixel after pixel)};
+// the array index is the telescope's position in the array config. Absent: none.
+std::vector<eventio_output::PhotoelectronRecord> photoelectrons_of(const Section &top,
+                                                                   const ArrayTriggerConfig &c) {
+  std::vector<eventio_output::PhotoelectronRecord> out;
+  if (!top.has_value("photoelectrons"))
+    return out;
+  using Times = nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+  const nb::object v = top.get("photoelectrons");
+  if (!nb::isinstance<nb::list>(v))
+    bad("mc.photoelectrons", "expected a list");
+  std::size_t i = 0;
+  for (nb::handle item : nb::borrow<nb::list>(v)) {
+    const std::string path = "mc.photoelectrons[" + std::to_string(i++) + "]";
+    const Section p(item, path);
+    only_keys(item, path, {"telescope", "n_pixels", "pixels", "counts", "times"});
+    const std::uint32_t telescope = uint32_of(p, "telescope");
+    std::uint32_t index = 0;
+    bool found = false;
+    for (std::size_t k = 0; k < c.telescopes.size(); ++k) {
+      if (c.telescopes[k].telescope == telescope) {
+        index = static_cast<std::uint32_t>(k);
+        found = true;
+      }
+    }
+    if (!found)
+      throw nb::value_error(("mc: photo-electron list of telescope " + std::to_string(telescope) +
+                             " which is not in the array config")
+                                .c_str());
+    eventio_output::PhotoelectronRecord r;
+    r.index = index;
+    r.n_pixels = uint32_of(p, "n_pixels");
+    r.pixels = p.integers<std::uint32_t>("pixels");
+    r.counts = p.integers<std::uint32_t>("counts");
+    std::int64_t total = 0;
+    for (const std::uint32_t n : r.counts)
+      total += n;
+    if (total > std::numeric_limits<std::int32_t>::max())
+      bad(p.where("counts"), "too many photo-electrons");
+    r.npe = static_cast<std::int32_t>(total);
+    Times times;
+    if (!nb::try_cast(p.get("times"), times, false))
+      bad(p.where("times"), "expected a 1-D C-contiguous float32 array");
+    r.times.assign(times.data(), times.data() + times.shape(0));
+    out.push_back(std::move(r));
   }
   return out;
 }
@@ -550,15 +620,17 @@ public:
   }
 
   // MC truth of the event before its array event (see eventio_output.hpp): ``mc`` is None, or a
-  // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad, altitude_rad,
-  // first_interaction_cm, core_x_cm, core_y_cm}, "telescopes": telescope ids, "npe", "photons",
-  // "photons_atm_qe"} with one value per listed telescope. The photo-electron sum has one entry
-  // per telescope of the array (config order); a telescope of the array that is not listed gets
-  // zeros. A listed telescope that is not in the array is rejected, not dropped.
+  // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad (N->E), altitude_rad,
+  // first_interaction_m, core_x_m, core_y_m (hessio frame)}, "telescopes": telescope ids, "npe",
+  // "photons" (fiducial-sphere photons), "photons_atm_qe"} with one value per listed telescope. The
+  // photo-electron sum (written when pe_sum) has one entry per telescope of the array (config
+  // order); a telescope of the array that is not listed gets zeros. A listed telescope that is not
+  // in the array is rejected, not dropped.
   void write_mc(std::uint32_t event_id, nb::handle mc, const ArrayTriggerConfig &c,
-                bool shower_block) {
+                bool shower_block, bool pe_sum) {
     const Section top(mc, "mc");
-    only_keys(mc, "mc", {"shower", "telescopes", "npe", "photons", "photons_atm_qe"});
+    only_keys(mc, "mc",
+              {"shower", "telescopes", "npe", "photons", "photons_atm_qe", "photoelectrons"});
     const Section sh = top.section("shower");
     eventio_output::McShower shower;
     shower.shower = uint32_of(sh, "shower");
@@ -566,9 +638,9 @@ public:
     shower.energy_gev = sh.real("energy_gev");
     shower.azimuth_rad = sh.real("azimuth_rad");
     shower.altitude_rad = sh.real("altitude_rad");
-    shower.first_interaction_cm = sh.real("first_interaction_cm");
-    shower.core_x_cm = sh.real("core_x_cm");
-    shower.core_y_cm = sh.real("core_y_cm");
+    shower.first_interaction_m = sh.real("first_interaction_m");
+    shower.core_x_m = sh.real("core_x_m");
+    shower.core_y_m = sh.real("core_y_m");
     const std::vector<std::uint32_t> ids = top.integers<std::uint32_t>("telescopes");
     const std::vector<std::int32_t> npe = top.integers<std::int32_t>("npe");
     const std::vector<double> photons = top.reals("photons");
@@ -597,24 +669,63 @@ public:
         }
       }
     }
-    eventio_output::write_mc_event(out_, event_id, shower, sums, shower_block);
+    eventio_output::write_mc_event(out_, event_id, shower, sums, shower_block, pe_sum,
+                                   photoelectrons_of(top, c));
   }
 
+  // One array event: its MC truth (when given) and, only when a telescope triggered, its array
+  // event (as sim_telarray). The photo-electron sum is written with the array event.
   void write_event(std::uint32_t event_id, nb::handle config, nb::handle summaries,
                    nb::handle readouts, nb::handle mc, bool shower_block) {
     const ArrayTriggerConfig c = array_trigger_config(config);
     const std::vector<TelescopeSummary> s = summaries_of(summaries);
+    const bool triggered = eventio_output::any_triggered(s);
     const ArrayDecision decision = decide(c, s);
     const std::vector<eventio_output::TelescopeReadout> r = readouts_of(readouts);
     if (!mc.is_none()) {
-      write_mc(event_id, mc, c, shower_block);
+      write_mc(event_id, mc, c, shower_block, triggered);
     }
-    eventio_output::write_array_event(out_, event_id, c, decision, s, r);
+    if (triggered) {
+      eventio_output::write_array_event(out_, event_id, c, decision, s, r);
+    }
   }
 
   // MC run header (after write_run): the number of simulated showers and their energy range (TeV).
   void write_mc_run_header(std::int32_t n_showers, double e_min_tev, double e_max_tev) {
     eventio_output::write_mc_run_header(out_, {n_showers, e_min_tev, e_max_tev});
+  }
+
+  // A raw top-level EventIO block (sync tag, header, body), written verbatim. Its type and ident
+  // must be the given ones: this is how the blob records of the stream are written.
+  void write_blob(std::uint32_t type, std::uint32_t ident, const nb::bytes &data) {
+    const auto *p = reinterpret_cast<const std::uint8_t *>(data.c_str());
+    const std::string what = "blob of type " + std::to_string(type) + " and id " +
+                             std::to_string(ident) + " is not an EventIO block of that type";
+    if (data.size() < 4 ||
+        obdeect::stream::ByteReader{p, 4}.u32() != obdeect::stream::eventio_sync) {
+      throw nb::value_error(what.c_str());
+    }
+    // The item header (type, ident, extended length) and the body length must match the data
+    // exactly: a truncated or longer block would make the file corrupt.
+    obdeect::stream::detail::ItemHeader h;
+    try {
+      h = obdeect::stream::detail::parse_item_header(p + 4, data.size() - 4);
+    } catch (const std::runtime_error &e) {
+      throw nb::value_error((std::string("invalid EventIO block: ") + e.what()).c_str());
+    }
+    if (h.type != type || h.ident != ident) {
+      throw nb::value_error(what.c_str());
+    }
+    if (4 + h.size + h.length != data.size()) {
+      throw nb::value_error(("EventIO block length " + std::to_string(h.length) +
+                             " does not match the " + std::to_string(data.size() - 4 - h.size) +
+                             " body bytes given")
+                                .c_str());
+    }
+    out_.write(reinterpret_cast<const char *>(p), static_cast<std::streamsize>(data.size()));
+    if (!out_) {
+      throw nb::value_error("EventIO write failed");
+    }
   }
 
   void close() { out_.close(); }
@@ -1148,11 +1259,12 @@ NB_MODULE(_core, mod) {
           nb::arg("first_index") = 0, nb::arg("include_nsb") = false, nb::arg("readout") = true,
           nb::arg("forced_readout_time") = nb::none(), nb::arg("calibration") = false,
           nb::arg("chunk_rows") = obdeect::stream::max_chunk_rows,
-          nb::arg("allow_weighted") = false,
+          nb::arg("allow_weighted") = false, nb::arg("photons_fiducial") = nb::none(),
           "Simulate one telescope event: detection, electronics, local trigger and (optionally) "
           "readout. Photons are camera-frame columns; the call splits them into chunks of "
-          "chunk_rows rows with contiguous photon identities. The GIL is released while the "
-          "native code runs.");
+          "chunk_rows rows with contiguous photon identities. photons_fiducial (finite, >= 0; "
+          "None: the photons entering the camera) is the count the skip cut uses. The GIL is "
+          "released while the native code runs.");
   mod.def("decide_array", &decide_array_py, nb::arg("config"), nb::arg("summaries"),
           "Array trigger decision from the compact per-telescope summaries.");
 
@@ -1170,12 +1282,15 @@ NB_MODULE(_core, mod) {
       .def("write_event", &PyEventioWriter::write_event, nb::arg("event_id"), nb::arg("config"),
            nb::arg("summaries"), nb::arg("readouts"), nb::arg("mc") = nb::none(),
            nb::arg("shower_block") = true,
-           "One array event: the MC truth (mc, or None) of the event, then the decision of "
-           "decide_array, the central event and the telescope events of the read-out telescopes. "
-           "shower_block: write the MC shower block (once per shower).")
+           "One array event: the MC truth (mc, or None) of the event, then, when a telescope "
+           "triggered, the decision of decide_array, the central event and the telescope events "
+           "of the read-out telescopes. shower_block: write the MC shower block (once per shower).")
       .def("write_mc_run_header", &PyEventioWriter::write_mc_run_header, nb::arg("n_showers"),
            nb::arg("e_min_tev"), nb::arg("e_max_tev"),
            "MC run header: the number of simulated showers and their energy range (TeV).")
+      .def("write_blob", &PyEventioWriter::write_blob, nb::arg("eventio_type"),
+           nb::arg("eventio_id"), nb::arg("data"),
+           "A raw EventIO block (sync tag, header and body) of the given type and id, verbatim.")
       .def("close", &PyEventioWriter::close);
   mod.def("read_eventio", &eventio_read::read_file, nb::arg("path"),
           nb::arg("skip_unsupported") = false,

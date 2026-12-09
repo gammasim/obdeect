@@ -60,6 +60,7 @@ class EventioWriter:
         self, model: dict, telescope: int, focal_length: float | None = None
     ) -> None: ...
     def write_mc_run_header(self, n_showers: int, e_min_tev: float, e_max_tev: float) -> None: ...
+    def write_blob(self, eventio_type: int, eventio_id: int, data: bytes) -> None: ...
     def write_event(
         self,
         event_id: int,
@@ -85,5 +86,6 @@ def simulate_telescope(
     calibration: bool = False,
     chunk_rows: int = 65536,
     allow_weighted: bool = False,
+    photons_fiducial: float | None = None,
 ) -> dict:
     """Simulate one telescope event: detection, electronics and readout."""
