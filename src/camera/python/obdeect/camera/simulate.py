@@ -84,7 +84,8 @@ class TelescopeResult:
     # Majority trigger: per pixel (uint8), 1 if its discriminator fired; empty for the other kinds.
     pixel_fired: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.uint8))
     # Photo-electron list (store_photoelectrons): None, or {"pixel": uint32, "time": float32 (ns,
-    # ADC frame)} of the primary photo-electrons sorted by pixel then time.
+    # absolute arrival time at the photosensor in the photon frame, not relative to time_origin)}
+    # of the primary photo-electrons sorted by pixel then time.
     photoelectrons: dict | None = None
 
 

@@ -364,7 +364,7 @@ inline void write_mc_run_header(std::ostream &out,
 
 // Photo-electron lists (1208) of the records of one MC event that kept them (EventResult pe_list),
 // in array index order. The records are grouped by pixel: per pixel with photo-electrons, the count
-// and its sorted times (ns, ADC frame).
+// and its sorted times (ns, absolute photon-frame arrival times).
 inline std::vector<eventio_output::PhotoelectronRecord>
 photoelectron_records(const ArrayTriggerConfig &config, const std::vector<EventRecord> &records,
                       const std::vector<std::size_t> &indices, const Models &models) {

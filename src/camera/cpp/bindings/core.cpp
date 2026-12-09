@@ -369,7 +369,8 @@ nb::dict simulate_telescope(const PyCompiledCamera &camera, nb::dict photons, st
   out["skipped"] = nb::bool_(result.skipped);
   out["grid_origin"] = nb::float_(result.grid_origin);
   // Photo-electron list (store_photoelectrons): None, or the primary photo-electrons sorted by
-  // pixel then time; time (ns) relative to time_origin, float32.
+  // pixel then time; time (ns, float32) is the absolute arrival time at the photosensor in the
+  // photon frame, not relative to time_origin.
   if (result.pe_list) {
     nb::dict pe;
     const std::size_t n_pe = result.pe_pixel.size();

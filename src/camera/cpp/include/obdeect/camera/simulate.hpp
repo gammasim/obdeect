@@ -299,9 +299,10 @@ struct EventResult {
   double readout_start{std::numeric_limits<double>::quiet_NaN()};    // relative to time_origin
   std::vector<std::uint16_t> samples; // [gain][pixel][sample] when read
   // Photo-electron list (sim_telarray store_photoelectrons), when pe_list is set: the primary
-  // photo-electrons of the event, sorted by pixel then time. pe_time is the arrival time (ns) at
-  // the photosensor relative to time_origin (the ADC frame). Only kept for an event with at least
-  // max(min_photoelectrons, store_photoelectrons) of them; photon-skipped events have none.
+  // photo-electrons of the event, sorted by pixel then time. pe_time is the absolute arrival time
+  // (ns) at the photosensor, as sim_telarray writes it (not relative to time_origin). Only kept
+  // for an event with at least max(min_photoelectrons, store_photoelectrons) of them;
+  // photon-skipped events have none.
   bool pe_list{false};
   std::vector<std::uint32_t> pe_pixel;
   std::vector<float> pe_time;
@@ -422,7 +423,7 @@ simulate_event(const CompiledCamera &cam, const PhotonColumns &cols, const Event
       out.pe_time.reserve(n_pe);
       for (const std::size_t i : order) {
         out.pe_pixel.push_back(pe.pixel[i]);
-        out.pe_time.push_back(static_cast<float>(pe.time[i] - out.time_origin));
+        out.pe_time.push_back(static_cast<float>(pe.time[i]));
       }
     }
   }

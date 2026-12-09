@@ -673,9 +673,9 @@ int main() {
     // max(min_photoelectrons, store_photoelectrons) primary photo-electrons, sorted by pixel then
     // time; photon-skipped events have none; no list when store_photoelectrons is -1 (default).
     {
-      const auto run = [](const CompiledCamera &cam, std::size_t n,
-                          std::optional<double> fiducial) {
-        const PhotonChunk c = photons(n, 0.0, 0.0, 10.0, 0);
+      const auto run = [](const CompiledCamera &cam, std::size_t n, std::optional<double> fiducial,
+                          double t) {
+        const PhotonChunk c = photons(n, 0.0, 0.0, t, 0);
         PhotonColumns cols;
         cols.rows = n;
         for (const Column column : {Column::x, Column::y, Column::cx, Column::cy, Column::cz,
@@ -691,12 +691,12 @@ int main() {
       };
       CameraModel off = camera_fixtures::hex7();
       const CompiledCamera off_cam(off);
-      CHECK(!run(off_cam, 50, std::nullopt).pe_list);
+      CHECK(!run(off_cam, 50, std::nullopt, 10.0).pe_list);
 
       CameraModel store = camera_fixtures::hex7();
       store.trigger.store_photoelectrons = 0;
       const CompiledCamera store_cam(store);
-      const EventResult kept = run(store_cam, 50, std::nullopt);
+      const EventResult kept = run(store_cam, 50, std::nullopt, 10.0);
       CHECK(kept.pe_list);
       CHECK(kept.pe_pixel.size() == kept.local.primary_photoelectrons);
       CHECK(kept.pe_pixel.size() == kept.pe_time.size());
@@ -708,17 +708,25 @@ int main() {
              (kept.pe_pixel[i - 1] == kept.pe_pixel[i] && kept.pe_time[i - 1] <= kept.pe_time[i]));
       }
       CHECK(sorted);
+      // Times are absolute arrival times (as sim_telarray's): photons at 1000 ns give list times
+      // of at least 1000 ns, not times relative to the event's time origin.
+      const EventResult late = run(store_cam, 50, std::nullopt, 1000.0);
+      CHECK(late.pe_list);
+      CHECK(!late.pe_time.empty());
+      for (const float t : late.pe_time) {
+        CHECK(t >= 1000.0F);
+      }
 
       // A minimum above the primary photo-electrons: no list.
       CameraModel high = camera_fixtures::hex7();
       high.trigger.store_photoelectrons = 1000;
-      CHECK(!run(CompiledCamera(high), 50, std::nullopt).pe_list);
+      CHECK(!run(CompiledCamera(high), 50, std::nullopt, 10.0).pe_list);
 
       // A photon-skipped event (below min_photons) has no photo-electrons, hence no list.
       CameraModel skip = camera_fixtures::hex7();
       skip.trigger.store_photoelectrons = 0;
       skip.trigger.min_photons = 100.0;
-      CHECK(!run(CompiledCamera(skip), 50, 50.0).pe_list);
+      CHECK(!run(CompiledCamera(skip), 50, 50.0, 10.0).pe_list);
     }
   });
 }
