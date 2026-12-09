@@ -3,7 +3,7 @@
 Uses the two-telescope fixture data of test_eventio_output.py. ctapipe is an external
 reader that is not a dependency of any package. The test is not collected unless
 OBDEECT_REQUIRE_CTAPIPE=1 (see conftest.py); CI installs ctapipe and sets it in a separate step.
-Locally: pip install ctapipe && OBDEECT_REQUIRE_CTAPIPE=1 pytest <this file>.
+Locally: pip install 'ctapipe[eventio]' && OBDEECT_REQUIRE_CTAPIPE=1 pytest <this file>.
 """
 
 import numpy as np
@@ -26,8 +26,9 @@ from test_eventio_output import (
 
 @pytest.fixture
 def written_for_ctapipe(tmp_path, model):
-    """One triggered array event of two telescopes with the MC run header and MC truth that
-    ctapipe's simulation reader requires (the CLI writes both for a simulated stream)."""
+    """A triggered array event of two telescopes, then an untriggered one, with the MC run
+    header and MC truth that ctapipe's simulation reader requires (the CLI writes both for a
+    simulated stream)."""
     config = _config()
     lit = [
         {
@@ -51,6 +52,10 @@ def written_for_ctapipe(tmp_path, model):
         }
         for t in (1, 2)
     ]
+    dark = [
+        {"telescope": t, "triggered": False, "trigger_bits": 0, "time_origin": 0.0, "delay": 0.0}
+        for t in (1, 2)
+    ]
     mc = {
         "shower": MC_SHOWER,
         "telescopes": [1, 2],
@@ -66,6 +71,7 @@ def written_for_ctapipe(tmp_path, model):
         for telescope in (1, 2):
             writer.write_telescope(model, telescope, FOCAL_LENGTH)
         writer.write_event(1, config, lit, readouts, mc)
+        writer.write_event(2, config, dark, [], mc)
     finally:
         writer.close()
     return path
@@ -80,7 +86,9 @@ def test_ctapipe_reads_the_event(written_for_ctapipe, model):
             assert source.subarray.tel[tel_id].camera.geometry.n_pixels == N_PIXELS
         events = list(source)
 
-    assert len(events) == 1
+    # The file holds a second, untriggered event (2). ctapipe yields array events only when a
+    # telescope triggered, so exactly event 1 is expected; any other id or count is a failure.
+    assert [e.index.event_id for e in events] == [1]
     event = events[0]
     assert sorted(event.tel) == [1, 2]
 
