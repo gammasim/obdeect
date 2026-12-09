@@ -1158,9 +1158,10 @@ struct McShower {
 
 // Photo-electron sum of one telescope of the array: primary photo-electrons (npe, without the
 // night-sky background, as sim_telarray's MC truth), photons at the telescope's fiducial sphere
-// (photons, before the atmosphere, mirrors and QE: the photons_fiducial of the stream, zero when
-// the stream gives none), and the efficiency-weighted photon sum (photons_atm_qe; see
-// DetectionCounts::weight_qe). The other photon counts of the sum are zero (see below).
+// (photons, before the atmosphere, mirrors and QE: the photons_fiducial of the stream; the weight
+// sum of the photons entering the camera when the stream gives none), and the efficiency-weighted
+// photon sum (photons_atm_qe; see DetectionCounts::weight_qe). The other photon counts of the sum
+// are zero (see below).
 struct McPeSum {
   std::int32_t npe{};
   double photons{};

@@ -1071,10 +1071,13 @@ def _core_at_reuse(record, key, reuse, event) -> float:
 
 
 def _fiducial_photons(result) -> float:
-    """Photons at the telescope's fiducial sphere (photons_fiducial); zero when the stream gives
-    none (NaN), as for a pedestal event."""
+    """Photons of the MC truth: at the telescope's fiducial sphere (photons_fiducial); without it
+    (NaN, as for the runs of artificial light sources) the weight sum of the photons entering the
+    camera, which is zero for a pedestal event."""
     value = getattr(result, "photons_fiducial", None)
-    return 0.0 if value is None or math.isnan(value) else float(value)
+    if value is None or math.isnan(value):
+        return float(result.weight_in)
+    return float(value)
 
 
 def _photoelectron_lists(event_results) -> list[dict]:
@@ -1109,8 +1112,9 @@ def _mc_truth(event, event_results, events) -> dict | None:
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
     without the night-sky background, as sim_telarray's MC truth (sim_conv2hess.c: num_pe =
     photons_detected). Its photons are the photons at the fiducial sphere (the stream's
-    photons_fiducial, zero when absent), and its photons_atm_qe the efficiency-weighted photon sum
-    (sum of w * QE(wavelength) and the other camera efficiency factors, see DetectionCounts)."""
+    photons_fiducial; the weight sum of its photons when absent), and its photons_atm_qe the
+    efficiency-weighted photon sum (sum of w * QE(wavelength) and the other camera efficiency
+    factors, see DetectionCounts)."""
     record = events.get(event)
     if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
         return None

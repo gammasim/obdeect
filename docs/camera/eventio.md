@@ -170,7 +170,7 @@ an invented value):
 | --- | --- | --- | --- |
 | `num_pe` | primary photo-electrons of the telescope (no night-sky background) | `photoelectrons_primary` of the telescope event | exact (`photons_detected` in sim_telarray) |
 | `num_pixels` | 0 | not written (per-pixel photo-electrons only on request in sim_telarray, `sum_pix_pe`) | zero |
-| `photons` | photons at the fiducial sphere, before the atmosphere, mirrors and QE: the `photons_fiducial` of the stream (`telescope_end`); 0 when the stream has none (pedestal events) | `EventResult::photons_fiducial` | exact definition (`photons_all`); the value depends on the stream |
+| `photons` | photons at the fiducial sphere, before the atmosphere, mirrors and QE: the `photons_fiducial` of the stream (`telescope_end`); the weight sum of the photons entering the camera when the stream has none (light-source runs; 0 for pedestal events) | `EventResult::photons_fiducial` | exact definition (`photons_all`); the value depends on the stream |
 | `photons_atm` | 0 | not derivable: the atmosphere is applied upstream and the camera does not keep the photon sum after it | zero |
 | `photons_atm_3_6` | 0 | not derivable: no 300-600 nm sum in the camera; the camera photons are after the mirrors | zero |
 | `photons_atm_400` | 0 | not derivable: no 350-450 nm sum in the camera | zero |

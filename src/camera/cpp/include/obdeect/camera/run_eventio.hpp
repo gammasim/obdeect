@@ -293,10 +293,11 @@ struct McTruth {
   std::vector<double> photons_atm_qe;
 };
 
-// Photons at the telescope's fiducial sphere (the photons_fiducial of the stream); zero when the
-// stream gives none (a pedestal event has no photons).
+// Photons of the MC truth: at the telescope's fiducial sphere (the photons_fiducial of the stream);
+// without it (as for the telescope runs of artificial light sources) the weight sum of the photons
+// entering the camera, which is zero for a pedestal event.
 inline double fiducial_photons(const EventResult &e) {
-  return std::isnan(e.photons_fiducial) ? 0.0 : e.photons_fiducial;
+  return std::isnan(e.photons_fiducial) ? e.counts.weight_in : e.photons_fiducial;
 }
 
 inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<EventRecord> &records,
