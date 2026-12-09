@@ -284,6 +284,20 @@ int main() {
       CHECK(std::fabs(p.ref_shape[20] - 1.0F) < 1e-3F);
       CHECK(std::fabs(p.ref_shape[0] - 0.1353F) < 1e-3F);
 
+      // Monitoring: pedestal sums of 400 counts over the 40 samples, zero noise; laser calibration
+      // with one factor per gain and pixel and the neutral time calibration and flat-fielding.
+      const CameraMonitoring &mon = *d.monitoring;
+      CHECK(mon.n_pixels == 7 && mon.n_gains == 2);
+      CHECK(mon.n_ped_slices == static_cast<std::int32_t>(n_samples));
+      CHECK(mon.pedestal.size() == 14 && mon.noise.size() == 14);
+      CHECK(mon.pedestal.front() == 400.0F * static_cast<float>(n_samples));
+      CHECK(mon.noise.back() == 0.0F);
+      const LaserCalibration &cal = *d.laser_calibration;
+      CHECK(cal.n_pixels == 7 && cal.n_gains == 2 && cal.calib.size() == 14);
+      CHECK(cal.tm_calib.size() == 14 && cal.flat_fielding.size() == 14);
+      CHECK(cal.max_int_frac.size() == 2 && cal.max_pixtm_frac.size() == 2);
+      CHECK(cal.calib.front() > 0.0F && cal.flat_fielding.front() == 1.0F);
+
       CHECK(d.disabled_pixels->trigger_disabled.empty() && d.disabled_pixels->hv_disabled.empty());
       CHECK(d.software_settings == SoftwareSettings{});
       CHECK(d.pointing_correction->function_type == 0 && d.pointing_correction->n_parameters == 0);

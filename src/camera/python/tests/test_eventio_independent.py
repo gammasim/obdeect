@@ -505,9 +505,10 @@ def test_photoelectrons_follow_the_accepted_photons(run_output, sim_telarray_fil
 # the int32 sum offset (395 bytes, padded to a multiple of 4).
 # Run header 2000 (id = run 7); MC run header 2001; per telescope (id = telescope) the camera
 # settings 2002 v5, organisation 2003, pixel settings 2004 v3, disabled pixels 2005, software
-# settings 2006, drive settings 2008 and pointing correction 2007. Per shower: 2020 (id = shower),
-# then for each array event the MC event 2021 and photo-electron sum 2026 (id = array event) and
-# the array event 2010 (id = array event). The array event holds the central event 2009, the
+# settings 2006, drive settings 2008, pointing correction 2007, camera monitoring 2022 (id = part
+# mask 0x04 in bits 8-23 and the telescope) and laser calibration 2023. Per shower: 2020 (id =
+# shower), then for each array event the MC event 2021 and photo-electron sum 2026 (id = array
+# event) and the array event 2010 (id = array event). The array event holds the central event 2009, the
 # telescope container 2200 + telescope (id = array event) with its header 2011 (id = telescope),
 # ADC sums 2012 (id = 4096 * telescope) and ADC samples 2013, and the tracking position 2100 +
 # telescope (id = 256 + telescope). The reuse of shower 1 is array event 2 without a 2020 block.
@@ -521,6 +522,8 @@ GOLDEN_LAYOUT = [
     (2006, 0, 1, 60),
     (2008, 0, 1, 52),
     (2007, 0, 1, 8),
+    (2022, 0, 1025, 148),
+    (2023, 3, 1, 192),
     (2002, 5, 2, 148),
     (2003, 1, 2, 128),
     (2004, 3, 2, 396),
@@ -528,6 +531,8 @@ GOLDEN_LAYOUT = [
     (2006, 0, 2, 60),
     (2008, 0, 2, 52),
     (2007, 0, 2, 8),
+    (2022, 0, 1026, 148),
+    (2023, 3, 2, 192),
     (2020, 1, 1, 44),
     (2021, 2, 1, 16),
     (2026, 2, 1, 64),

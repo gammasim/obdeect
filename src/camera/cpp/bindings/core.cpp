@@ -738,6 +738,29 @@ nb::dict disabled_dict(ei::DisabledPixels x) {
   return d;
 }
 
+nb::dict monitoring_dict(ei::CameraMonitoring m) {
+  nb::dict d;
+  d["n_ped_slices"] = nb::cast(m.n_ped_slices);
+  d["pedestal"] = matrix_array(std::move(m.pedestal), static_cast<std::size_t>(m.n_gains),
+                               static_cast<std::size_t>(m.n_pixels));
+  d["noise"] = matrix_array(std::move(m.noise), static_cast<std::size_t>(m.n_gains),
+                            static_cast<std::size_t>(m.n_pixels));
+  return d;
+}
+
+nb::dict laser_calibration_dict(ei::LaserCalibration c) {
+  nb::dict d;
+  const auto gains = static_cast<std::size_t>(c.n_gains);
+  const auto pixels = static_cast<std::size_t>(c.n_pixels);
+  d["lascal_id"] = nb::cast(c.lascal_id);
+  d["calib"] = matrix_array(std::move(c.calib), gains, pixels);
+  d["max_int_frac"] = vector_array(std::move(c.max_int_frac));
+  d["max_pixtm_frac"] = vector_array(std::move(c.max_pixtm_frac));
+  d["tm_calib"] = matrix_array(std::move(c.tm_calib), gains, pixels);
+  d["flat_fielding"] = matrix_array(std::move(c.flat_fielding), gains, pixels);
+  return d;
+}
+
 nb::dict software_dict(const ei::SoftwareSettings &s) {
   nb::dict d;
   d["dynamic_trigger_mode"] = nb::cast(s.dynamic_trigger_mode);
@@ -982,6 +1005,12 @@ nb::dict file_dict(ei::InstrumentFile f) {
         t.drive_settings ? nb::object(drive_dict(*t.drive_settings)) : nb::none();
     td["pointing_correction"] =
         t.pointing_correction ? nb::object(pointing_dict(*t.pointing_correction)) : nb::none();
+    td["monitoring"] =
+        t.monitoring ? nb::object(monitoring_dict(std::move(*t.monitoring))) : nb::none();
+    td["laser_calibration"] =
+        t.laser_calibration
+            ? nb::object(laser_calibration_dict(std::move(*t.laser_calibration)))
+            : nb::none();
     telescopes[nb::cast(id)] = td;
   }
   out["telescopes"] = telescopes;

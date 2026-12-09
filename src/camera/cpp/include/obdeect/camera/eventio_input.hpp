@@ -1,9 +1,9 @@
 #pragma once
 
 // Reader of the EventIO instrument objects in the hessio layout (docs/camera/eventio.md):
-// run header, telescope descriptions (2002-2008), array events (2010) with the central event
-// (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples (2013),
-// calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping one array
+// run header, telescope descriptions (2002-2008, 2022, 2023), array events (2010) with the central
+// event (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples
+// (2013), calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping one array
 // event), tracking positions (2100 + id), and the MC truth of an event: telescope data (1204) with
 // the photo-electron lists (1208) and the photo-electron sum (2026). Framing comes from the stream
 // component (EventioReader, parse_item_header, ByteReader, require_payload_end in
@@ -332,7 +332,31 @@ struct CalibrationEvent {
   ArrayEvent event; // no MC truth: calibration photo-electron lists (2034) are skipped
 };
 
-// Description blocks of one telescope (2002-2008).
+// Camera monitoring (2022 v0): only the pedestal and noise part (part mask 0x04) is read.
+// pedestal is the sum over n_ped_slices samples, [gain][pixel]; noise is in counts.
+struct CameraMonitoring {
+  std::int32_t n_pixels{};
+  std::int32_t n_gains{};
+  std::int32_t n_ped_slices{};
+  std::vector<float> pedestal;
+  std::vector<float> noise;
+};
+
+// Laser calibration (2023 v3): per gain and pixel the factor from the sum of the
+// pedestal-subtracted samples to photoelectrons, the time calibration (ns) and the flat-fielding;
+// per gain the maximum integration and pulse-time fractions.
+struct LaserCalibration {
+  std::int32_t n_pixels{};
+  std::int32_t n_gains{};
+  std::int32_t lascal_id{};
+  std::vector<float> calib;
+  std::vector<float> max_int_frac;
+  std::vector<float> max_pixtm_frac;
+  std::vector<float> tm_calib;
+  std::vector<float> flat_fielding;
+};
+
+// Description blocks of one telescope (2002-2008, 2022, 2023).
 struct TelescopeDescription {
   std::uint32_t telescope{};
   std::optional<CameraSettings> camera;
@@ -342,6 +366,8 @@ struct TelescopeDescription {
   std::optional<SoftwareSettings> software_settings;
   std::optional<DriveSettings> drive_settings;
   std::optional<PointingCorrection> pointing_correction;
+  std::optional<CameraMonitoring> monitoring;
+  std::optional<LaserCalibration> laser_calibration;
 };
 
 struct InstrumentFile {
@@ -737,6 +763,66 @@ DisabledPixels decode_disabled_pixels(const Object &o) {
   }
   require_end(in, "disabled pixels");
   return d;
+}
+
+// Telescope id of a camera monitoring object: bits 0-7 and bits 24-29 (shifted down by 16); the
+// part mask is in bits 8-23 (eventio CameraMonitoring).
+std::uint32_t monitoring_telescope(const Object &o) {
+  const auto id = static_cast<std::uint32_t>(o.ident);
+  return (id & 0xFFU) | ((id & 0x3F000000U) >> 16U);
+}
+
+CameraMonitoring decode_camera_monitoring(const Object &o) {
+  const std::uint32_t parts = (static_cast<std::uint32_t>(o.ident) >> 8U) & 0xFFFFU;
+  if (parts != 0x04U) {
+    unsupported_layout("camera monitoring parts other than pedestal and noise");
+  }
+  ByteReader in{o.body, o.size};
+  CameraMonitoring m;
+  static_cast<void>(in.i16()); // known parts
+  static_cast<void>(in.i16()); // new parts
+  static_cast<void>(in.i32()); // monitor id
+  static_cast<void>(in.i32()); // time: seconds
+  static_cast<void>(in.i32()); // time: nanoseconds
+  static_cast<void>(in.i16()); // n_sectors
+  m.n_pixels = in.i16();
+  static_cast<void>(in.i16()); // n_drawers
+  m.n_gains = in.i16();
+  static_cast<void>(in.i32()); // pedestal time: seconds
+  static_cast<void>(in.i32()); // nanoseconds
+  m.n_ped_slices = in.i16();
+  const std::size_t n = checked_count(static_cast<std::int64_t>(m.n_pixels) * m.n_gains,
+                                      in.remaining(), 8, "pedestal value");
+  for (std::size_t i = 0; i < n; ++i) {
+    m.pedestal.push_back(in.f32());
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    m.noise.push_back(in.f32());
+  }
+  require_end(in, "camera monitoring");
+  return m;
+}
+
+LaserCalibration decode_laser_calibration(const Object &o) {
+  ByteReader in{o.body, o.size};
+  LaserCalibration c;
+  c.n_pixels = static_cast<std::uint16_t>(in.i16());
+  c.n_gains = in.i16();
+  c.lascal_id = in.i32();
+  const std::size_t n = checked_count(static_cast<std::int64_t>(c.n_pixels) * c.n_gains,
+                                      in.remaining(), 12, "laser calibration value");
+  const auto read = [&](std::vector<float> &v, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+      v.push_back(in.f32());
+    }
+  };
+  read(c.calib, n);
+  read(c.max_int_frac, static_cast<std::size_t>(c.n_gains));
+  read(c.max_pixtm_frac, static_cast<std::size_t>(c.n_gains));
+  read(c.tm_calib, n);
+  read(c.flat_fielding, n);
+  require_end(in, "laser calibration");
+  return c;
 }
 
 SoftwareSettings decode_software_settings(const Object &o) {
@@ -1217,7 +1303,7 @@ void set_description(std::optional<T> &slot, T value, std::uint32_t telescope, c
   slot = std::move(value);
 }
 
-// Description block (2002-2008) of one telescope; other types are skipped.
+// Description block (2002-2008, 2022, 2023) of one telescope; other types are skipped.
 void add_description(const Object &o, const ReadOptions &options, InstrumentFile &file) {
   using namespace eventio_output;
   bool known = true;
@@ -1243,6 +1329,12 @@ void add_description(const Object &o, const ReadOptions &options, InstrumentFile
   case pointing_correction_type:
     known = version_ok(o, pointing_correction_version, options, file);
     break;
+  case camera_monitoring_type:
+    known = version_ok(o, camera_monitoring_version, options, file);
+    break;
+  case laser_calibration_type:
+    known = version_ok(o, laser_calibration_version, options, file);
+    break;
   default:
     skip(o, file);
     return;
@@ -1250,7 +1342,8 @@ void add_description(const Object &o, const ReadOptions &options, InstrumentFile
   if (!known) {
     return;
   }
-  const std::uint32_t telescope = o.ident;
+  const std::uint32_t telescope =
+      o.type == camera_monitoring_type ? monitoring_telescope(o) : o.ident;
   TelescopeDescription &d = file.telescopes[telescope];
   d.telescope = telescope;
   decode_or_count(o, options, file, [&] {
@@ -1279,12 +1372,20 @@ void add_description(const Object &o, const ReadOptions &options, InstrumentFile
       set_description(d.pointing_correction, decode_pointing_correction(o), telescope,
                       "pointing correction");
       break;
+    case camera_monitoring_type:
+      set_description(d.monitoring, decode_camera_monitoring(o), telescope, "camera monitoring");
+      break;
+    case laser_calibration_type:
+      set_description(d.laser_calibration, decode_laser_calibration(o), telescope,
+                      "laser calibration");
+      break;
     default:
       break;
     }
   });
   if (!d.camera && !d.organisation && !d.pixel_settings && !d.disabled_pixels &&
-      !d.software_settings && !d.drive_settings && !d.pointing_correction) {
+      !d.software_settings && !d.drive_settings && !d.pointing_correction && !d.monitoring &&
+      !d.laser_calibration) {
     file.telescopes.erase(telescope);
   }
 }
@@ -1312,8 +1413,9 @@ inline InstrumentFile read_instrument(std::istream &in, const ReadOptions &optio
         fail("more than one run header (files with several runs are not read)");
       }
       decode_or_count(o, options, file, [&] { file.run = decode_run_header(o); });
-    } else if (o.type >= camera_settings_type && o.type <= tracking_setup_type) {
-      add_description(o, options, file); // 2002-2008
+    } else if ((o.type >= camera_settings_type && o.type <= tracking_setup_type) ||
+               o.type == camera_monitoring_type || o.type == laser_calibration_type) {
+      add_description(o, options, file); // 2002-2008, 2022, 2023
     } else if (o.type == array_event_type) {
       if (!version_ok(o, array_event_version, options, file)) {
         continue;

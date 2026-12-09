@@ -71,7 +71,7 @@ def written_for_ctapipe(tmp_path, model):
     return path
 
 
-def test_ctapipe_reads_the_event(written_for_ctapipe):
+def test_ctapipe_reads_the_event(written_for_ctapipe, model):
     from ctapipe.io import SimTelEventSource
 
     with SimTelEventSource(input_url=written_for_ctapipe) as source:
@@ -82,9 +82,21 @@ def test_ctapipe_reads_the_event(written_for_ctapipe):
 
     assert len(events) == 1
     event = events[0]
-    assert sorted(event.r1.tel) == [1, 2]
+    assert sorted(event.tel) == [1, 2]
+
+    # One photoelectron gives `amplitude` counts at the peak; summed over the samples it gives
+    # amplitude x pulse area x sampling rate counts, which the laser calibration converts to 1 pe.
+    pulse = model["electronics"]["gains"][0]["pulse_shape"]
+    counts_per_pe = model["electronics"]["gains"][0]["amplitude"] * np.trapezoid(
+        pulse["y"], pulse["x"]
+    )
     for tel_id in (1, 2):
-        waveform = event.r1.tel[tel_id].waveform
-        assert waveform.shape[-2:] == (N_PIXELS, N_SAMPLES)
-        # Pixel 0 holds the pulse written in the fixture (calibration-independent check).
-        assert np.argmax(waveform[0].max(axis=-1)) == 0
+        tel = event.tel[tel_id]
+        # R0: the ADC samples of both gains as written.
+        np.testing.assert_array_equal(tel.r0.waveform, _samples(tel_id))
+        # R1: pedestal subtracted and in photoelectrons (gain-selected: one channel).
+        waveform = tel.r1.waveform
+        assert waveform.shape == (1, N_PIXELS, N_SAMPLES)
+        np.testing.assert_allclose(waveform[0, 1:], 0.0, atol=1e-5)
+        np.testing.assert_allclose(waveform[0, 0, :5], 0.0, atol=1e-5)
+        np.testing.assert_allclose(waveform[0, 0, 5:10], (80 + tel_id) / counts_per_pe, rtol=1e-4)
