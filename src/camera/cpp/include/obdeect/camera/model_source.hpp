@@ -218,6 +218,12 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
       bad(tr.where("min_photoelectrons"), "expected an integer >= 0");
     t.min_photoelectrons = static_cast<std::uint64_t>(n);
   }
+  if (tr.has_value("store_photoelectrons")) {
+    const std::int64_t n = tr.integer("store_photoelectrons");
+    if (n < -1)
+      bad(tr.where("store_photoelectrons"), "expected an integer >= -1");
+    t.store_photoelectrons = n;
+  }
   if (tr.has_value("pulse_shape"))
     t.pulse_shape = tr.curve("pulse_shape");
   if (tr.has_value("amplitude"))

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -46,7 +46,8 @@ class TelescopeResult:
     ``skipped`` is True for a telescope event below the skip cut (``trigger.min_photons`` or
     ``trigger.min_photoelectrons``): it has no electronics, NSB, trigger or readout. Its counts
     hold the photons (``rows``, ``weight_in``) and, when the photoelectrons were detected before the
-    cut, ``photoelectrons_primary``. Calibration events are never skipped.
+    cut, ``photoelectrons_primary``. Calibration events are never skipped. ``photons_fiducial`` is
+    the count given to the call (NaN if none), see :func:`simulate_telescope`.
 
     ``pixel_photoelectrons`` and ``pixel_nsb_photoelectrons`` (uint32, pixels) count the primary
     and NSB photoelectrons per pixel; their sums equal ``photoelectrons_primary`` and
@@ -79,6 +80,12 @@ class TelescopeResult:
     grid_origin: float
     time_origin: float
     skipped: bool = False
+    photons_fiducial: float = math.nan
+    # Majority trigger: per pixel (uint8), 1 if its discriminator fired; empty for the other kinds.
+    pixel_fired: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.uint8))
+    # Photo-electron list (store_photoelectrons): None, or {"pixel": uint32, "time": float32 (ns,
+    # ADC frame)} of the primary photo-electrons sorted by pixel then time.
+    photoelectrons: dict | None = None
 
 
 def spe_mean(amplitude, response):
@@ -254,6 +261,7 @@ def simulate_telescope(
     calibration: bool = False,
     chunk_rows: int = MAX_CHUNK_ROWS,
     allow_weighted: bool = False,
+    photons_fiducial: float | None = None,
 ) -> TelescopeResult:
     """Simulate one telescope event from its camera-frame photons.
 
@@ -286,12 +294,22 @@ def simulate_telescope(
     allow_weighted
         Accept fractional (efficiency-corrected) photon weights. Their photoelectron
         fluctuations are larger than those of unthinned light, so they are rejected by default.
+    photons_fiducial
+        Photons of the telescope at the fiducial sphere (sum of the CORSIKA bunch sizes, before
+        mirrors and QE; the stream's telescope_end ``photons_fiducial``), finite and >= 0. The skip
+        cut compares it with ``trigger.min_photons`` when given; None (default) compares the
+        photons entering the camera instead. ``TelescopeResult.photons_fiducial`` echoes it (NaN
+        when None).
 
     Returns
     -------
     TelescopeResult
     """
     arrays = _photon_arrays(photons)
+    if photons_fiducial is not None:
+        photons_fiducial = float(photons_fiducial)
+        if not (math.isfinite(photons_fiducial) and photons_fiducial >= 0.0):
+            raise ValueError("photons_fiducial must be finite and >= 0")
     if forced_readout_time is not None:
         forced_readout_time = float(forced_readout_time)
         if not math.isfinite(forced_readout_time):
@@ -310,6 +328,7 @@ def simulate_telescope(
         calibration=bool(calibration),
         chunk_rows=_integer(chunk_rows, "chunk_rows", 1, MAX_CHUNK_ROWS),
         allow_weighted=bool(allow_weighted),
+        photons_fiducial=photons_fiducial,
     )
     trigger = raw["trigger"]
     counts = raw["counts"]
@@ -339,6 +358,9 @@ def simulate_telescope(
         grid_origin=float(raw["grid_origin"]),
         time_origin=float(raw["time_origin"]),
         skipped=bool(raw["skipped"]),
+        pixel_fired=trigger["pixel_fired"],
+        photoelectrons=raw["photoelectrons"],
+        photons_fiducial=float(raw["photons_fiducial"]),
     )
 
 

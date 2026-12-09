@@ -166,6 +166,7 @@ public:
       eo.first_index = block.first_index;
       eo.include_nsb = options_.nsb;
       eo.allow_weighted = options_.allow_weighted;
+      eo.photons_fiducial = block.photons_fiducial;
       if (options_.readout_all) {
         eo.forced_readout_time = forced_readout_time(models_.at(block.telescope));
       }

@@ -80,8 +80,14 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
   Flags pedestal(n), triggered(n), skipped(n), forced(n), group_fired(n * groups);
   std::vector<double> group_time(n * groups);
   const std::size_t pixel_events = trigger_only ? 0 : n;
-  std::vector<std::uint32_t> pe_pixel(pixel_events * n_pixels), pe_nsb_pixel(pixel_events * n_pixels);
+  std::vector<std::uint32_t> pe_pixel(pixel_events * n_pixels),
+      pe_nsb_pixel(pixel_events * n_pixels);
   std::vector<float> pe_first_time(pixel_events * n_pixels);
+  // The photons_fiducial array is written only when the stream gives it (NaN for the others).
+  const bool has_photons_fiducial =
+      std::any_of(records.begin(), records.end(),
+                  [](const EventRecord &r) { return !std::isnan(r.result.photons_fiducial); });
+  std::vector<double> photons_fiducial(has_photons_fiducial ? n : 0);
   for (std::size_t i = 0; i < n; ++i) {
     const EventRecord &r = records[i];
     const EventResult &e = r.result;
@@ -101,6 +107,9 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
     }
     rows[i] = static_cast<std::int64_t>(e.counts.rows);
     weight_in[i] = e.counts.weight_in;
+    if (has_photons_fiducial) {
+      photons_fiducial[i] = e.photons_fiducial;
+    }
     weight_gap[i] = e.counts.weight_gap;
     weight_masked[i] = e.counts.weight_masked;
     weight_back[i] = e.counts.weight_back;
@@ -136,6 +145,9 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
   w.add("group_time", std::span<const double>(group_time), {n, groups});
   w.add("rows", std::span<const std::int64_t>(rows), {n});
   w.add("weight_in", std::span<const double>(weight_in), {n});
+  if (has_photons_fiducial) {
+    w.add("photons_fiducial", std::span<const double>(photons_fiducial), {n});
+  }
   w.add("weight_gap", std::span<const double>(weight_gap), {n});
   w.add("weight_masked", std::span<const double>(weight_masked), {n});
   w.add("weight_back", std::span<const double>(weight_back), {n});
