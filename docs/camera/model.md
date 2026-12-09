@@ -159,6 +159,10 @@ trigger
                   (sum of the photon weights before detection, see "Telescope skip cut")
   min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
                   photoelectrons (after detection, before the electronics)
+  store_photoelectrons  optional integer, default -1 = off: keep the primary photoelectron list
+                  (pixel, time) of a telescope event with at least max(min_photoelectrons,
+                  store_photoelectrons) photoelectrons for the EventIO output (see eventio.md);
+                  values below -1 are rejected
   optional parameters (absent keys take the default listed in [](#defaults)):
   threshold_scale         1; majority: discriminator threshold = threshold x threshold_scale
   time_over_threshold     0 ns; majority: a discriminator must stay over threshold this long
@@ -281,6 +285,15 @@ photoelectron skip, the detected photoelectrons. The comparison is strict: an ev
 the minimum is kept. A minimum of 0 is off. Calibration (pedestal) events are never skipped,
 since they have no photons. The array decision reads a skipped telescope as `skipped`: it is
 neither missing nor in coincidence (`docs/camera/architecture.md`).
+
+The photon count of `min_photons` is the `photons_fiducial` of the event's `telescope_end` record
+when the stream gives it: the sum of the CORSIKA bunch sizes at the telescope's fiducial sphere,
+before mirrors and quantum efficiency, as sim_telarray applies its `min_photons`. Without that key
+the count is the photons entering the camera: the sum of the photon weights, each divided by its
+efficiency bound when the efficiency status gives one (so thinned photons count as the unthinned
+photons they stand for). The count is taken before detection, so an event below `min_photons` is
+skipped without detection, whatever its photoelectrons would be. `weight_in` is the plain weight sum
+in both cases; `photons_fiducial` (npz, when given) holds the key's value.
 
 ### Digital sum
 
@@ -476,6 +489,7 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `optics` | absent | the caller gives the focal length |
 | `trigger.min_photons` | 0 | inactive (no telescope skip cut) |
 | `trigger.min_photoelectrons` | 0 | inactive (no telescope skip cut) |
+| `trigger.store_photoelectrons` | -1 | inactive (no photoelectron list in the EventIO output) |
 | `trigger.threshold_scale` | 1 | identity |
 | `trigger.time_over_threshold` | 0 ns | inactive |
 | `trigger.sigsum_over_threshold` | 0 mV ns | inactive |

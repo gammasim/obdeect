@@ -5,6 +5,7 @@
 // _telescope_blocks, _envelopes and _photon_arrays of python/obdeect/camera/cli.py.
 
 #include "obdeect/camera/simulate.hpp"
+#include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/stream.hpp"
 
 #include <algorithm>
@@ -58,6 +59,7 @@ struct Block {
   std::uint32_t reuse{};
   std::optional<std::array<double, 3>> position; // m, ground frame
   Status status;                                 // run status overridden by the telescope status
+  std::optional<double> photons_fiducial;        // telescope_end photons_fiducial (skip cut)
   std::uint64_t first_index{};
   PhotonColumns photons; // views into `storage`
   std::array<std::vector<float>, obdeect::stream::n_columns> storage;
@@ -69,6 +71,11 @@ struct RunInfo {
   std::optional<std::array<double, 2>> run_pointing; // zenith, azimuth [rad]
   Status run_status;
   std::map<std::uint32_t, Metadata> events;
+  // Input EventIO blocks of the CORSIKA/IACT file (blob records of types 1212 and 1216), kept
+  // verbatim (sync tag, header and body) in stream order. The camera writes them after the MC run
+  // header.
+  std::vector<std::vector<std::uint8_t>> input_cards;          // InputCard (1212)
+  std::vector<std::vector<std::uint8_t>> atmospheric_profiles; // AtmosphericProfile (1216)
 };
 
 [[nodiscard]] inline std::vector<double> doubles_of(const obdeect::stream::Value &v) {
@@ -418,12 +425,29 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
           done.photons.arrays.push_back({c, nullptr});
         }
       }
+      if (const auto it = record.metadata.find("photons_fiducial"); it != record.metadata.end()) {
+        const double value = number_of(it->second, "telescope " + std::to_string(done.telescope) +
+                                                       ": photons_fiducial");
+        if (!(value >= 0.0 && std::isfinite(value))) {
+          throw std::invalid_argument("telescope " + std::to_string(done.telescope) +
+                                      ": photons_fiducial must be finite and >= 0");
+        }
+        done.photons_fiducial = value;
+      }
       done.status = info.run_status;
       for (auto &item : telescope_status) {
         done.status[item.first] = std::move(item.second);
       }
       telescope_status.clear();
       handle(std::move(done));
+      break;
+    }
+    case RecordType::blob: {
+      if (record.blob_eventio_type == obdeect::stream::iact::inputcfg) {
+        info.input_cards.push_back(record.blob);
+      } else if (record.blob_eventio_type == obdeect::stream::iact::atmprof) {
+        info.atmospheric_profiles.push_back(record.blob);
+      }
       break;
     }
     default:

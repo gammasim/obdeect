@@ -2023,6 +2023,99 @@ void test_row_pool() {
   CHECK(total == rows);
 }
 
+// telescope_end photons_fiducial passes through unchanged (123.5 for an input with photons 99.0);
+// photons keeps its meaning (sum of w of the output). Without the key the output has none, also
+// for a telescope with scattered photons but no input block.
+void test_telescope_end_fiducial() {
+  const std::size_t n = 300;
+  // Vertical photons at the centre of telescope 1 (x = 100 m).
+  const auto write_block = [&](obdeect::stream::Writer &writer, bool with_key) {
+    writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
+    writer.write_chunk(make_chunk(Frame::sky, 1, 0, n, [](std::size_t) {
+      return Row{.x = 100.0,
+                 .y = 0.0,
+                 .z = 10000.0,
+                 .cx = 0.0,
+                 .cy = 0.0,
+                 .cz = -1.0,
+                 .t = 5.0,
+                 .zem = 0.0,
+                 .w = 1.0};
+    }));
+    obdeect::stream::Metadata end;
+    end["telescope_id"] = i64(1);
+    end["photons"] = 99.0; // not the sum of the output
+    if (with_key) {
+      end["photons_fiducial"] = 123.5;
+    }
+    writer.write_metadata(RecordType::telescope_end, end);
+  };
+  for (const bool with_key : {true, false}) {
+    const auto input = make_stream([&](obdeect::stream::Writer &writer) {
+      writer.write_metadata(RecordType::run, run_keys(0));
+      writer.write_metadata(RecordType::event, event_keys());
+      write_block(writer, with_key);
+      writer.write_metadata(RecordType::event_end, {});
+      writer.write_metadata(RecordType::run_end, {});
+    });
+    const auto records = records_of(propagate(input, config_for(zero_table())).bytes);
+    const obdeect::stream::Metadata *end = nullptr;
+    for (const auto &record : records) {
+      if (record.type == RecordType::telescope_end) {
+        end = &record.metadata;
+      }
+    }
+    CHECK(end != nullptr);
+    if (end == nullptr) {
+      continue;
+    }
+    double sum_w = 0.0;
+    for (float w : photon_column(records, 1, Column::w)) {
+      sum_w += static_cast<double>(w);
+    }
+    CHECK(sum_w > 0.0);
+    CHECK(std::abs(std::get<double>(end->at("photons")) - sum_w) < 1e-6 * sum_w);
+    CHECK(sum_w != 99.0);
+    if (with_key) {
+      CHECK(std::get<double>(end->at("photons_fiducial")) == 123.5);
+    } else {
+      CHECK(end->count("photons_fiducial") == 0);
+    }
+  }
+
+  // Scattered photons of telescopes 2 and 3 (no input block): their telescope_end has no key.
+  // Telescope 1 keeps its photons_fiducial.
+  const auto scattered = make_stream([&](obdeect::stream::Writer &writer) {
+    writer.write_metadata(RecordType::run, scatter3_run_keys());
+    writer.write_metadata(RecordType::event, event_keys());
+    writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
+    writer.write_chunk(beam_chunk(1, 0, n, 0.0));
+    obdeect::stream::Metadata end = telescope_end_keys(1);
+    end["photons_fiducial"] = 123.5;
+    writer.write_metadata(RecordType::telescope_end, end);
+    writer.write_metadata(RecordType::event_end, {});
+    writer.write_metadata(RecordType::run_end, {});
+  });
+  auto config = scattering_config(real_table(), true);
+  config.scattering_primaries = std::vector<std::uint32_t>{1};
+  const auto records = records_of(propagate(scattered, config).bytes);
+  std::size_t ends = 0;
+  for (const auto &record : records) {
+    if (record.type != RecordType::telescope_end) {
+      continue;
+    }
+    ++ends;
+    const auto id = std::get<std::int64_t>(record.metadata.at("telescope_id"));
+    if (id == 1) {
+      CHECK(std::get<double>(record.metadata.at("photons_fiducial")) == 123.5);
+    } else {
+      CHECK(record.metadata.count("photons_fiducial") == 0);
+      CHECK(photon_rows(records, static_cast<std::uint32_t>(id)) > 0);
+    }
+  }
+  CHECK(ends == 3);
+}
+
 int main() {
   return run_checks([] {
     test_output_index_continues_across_array_reuses();
@@ -2063,5 +2156,6 @@ int main() {
     test_propagator_not_copyable();
     test_thinned_summary_closes();
     test_row_pool();
+    test_telescope_end_fiducial();
   });
 }

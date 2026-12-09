@@ -18,9 +18,10 @@ standard library.
 ## Telescope task
 
 0. Skip cut (`trigger.min_photons`, `trigger.min_photoelectrons`; `docs/camera/model.md`, "Telescope
-   skip cut"): the photon weights of the event are summed before detection and compared with
-   `min_photons`; below it the photons are checked but not detected. Otherwise the primary
-   photoelectrons are compared with `min_photoelectrons` after detection. A skipped event runs no
+   skip cut"): the photon count of the event (`photons_fiducial` of the stream when given, else the
+   photon weights summed before detection) is compared with `min_photons`; below it the photons are
+   checked but not detected. Otherwise the primary photoelectrons are compared with
+   `min_photoelectrons` after detection. A skipped event runs no
    electronics, NSB, trigger or readout (also not a forced readout), and reports `skipped`.
 1. `add_photons`: for each chunk, locate the pixel the photon reaches (`PixelIndex::locate`,
    `docs/camera/model.md`, "Pixel assignment"), compute the incidence angle on the pixel normal,
