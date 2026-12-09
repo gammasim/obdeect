@@ -1255,8 +1255,8 @@ struct HistoryMetadata {
     encoding::put_var_string(w, key);
     encoding::put_var_string(w, value);
   }
-  return make_block(history_meta_type, history_meta_version,
-                    static_cast<std::uint32_t>(identifier), std::move(body));
+  return make_block(history_meta_type, history_meta_version, static_cast<std::uint32_t>(identifier),
+                    std::move(body));
 }
 
 // The history blocks: global first, then the telescopes in ascending id order. They are
@@ -1264,8 +1264,8 @@ struct HistoryMetadata {
 inline void write_history(std::ostream &out, const HistoryMetadata &history) {
   obdeect::stream::write_block(out, make_history_block(history_global_identifier, history.global));
   for (const auto &[telescope, values] : history.telescopes) {
-    obdeect::stream::write_block(out, make_history_block(static_cast<std::int32_t>(telescope),
-                                                         values));
+    obdeect::stream::write_block(out,
+                                 make_history_block(static_cast<std::int32_t>(telescope), values));
   }
 }
 
