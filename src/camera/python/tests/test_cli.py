@@ -1787,9 +1787,12 @@ def test_native_run_trigger_only_matches_python(tmp_path, model):
 
 @pytest.mark.parametrize(
     "extra",
-    [["--readout-all"], ["--pedestal-events", "2", "--telescope", "1"], ["--eventio", "x.simtel"]],
-)
-def test_native_run_trigger_only_conflicts(tmp_path, model, extra):
+    [
+        ["--readout-all"],
+        ["--pedestal-events", "2", "--telescope", "1"],
+        ["--eventio", "x.simtel"],
+        ["--array-config", "array.json"],
+    ],
     model_path, stream = _trigger_only_inputs(tmp_path, model)
     done = subprocess.run(
         [_native_run(), str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra],
