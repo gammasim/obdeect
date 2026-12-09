@@ -37,7 +37,7 @@ void usage() {
       "                          [--workers N] [--telescope ID]... [--nsb] [--nsb-scale X]\n"
       "                          [--zenith-deg DEG] [--pointing-zenith-deg DEG\n"
       "                          --pointing-azimuth-deg DEG] [--nominal] [--allow-weighted]\n"
-      "                          [--readout-all] [--forced-readout-time NS]\n"
+      "                          [--readout-all] [--forced-readout-time NS] [--trigger-only]\n"
       "                          [--pedestal-events N] [--focal-length M]\n"
       "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
       "                          [--output OUT.npz]\n");
@@ -108,6 +108,8 @@ int main(int argc, char **argv) {
               options.allow_weighted = true;
             } else if (arg == "--readout-all") {
               options.readout_all = true;
+            } else if (arg == "--trigger-only") {
+              options.trigger_only = true;
             } else if (arg == "--forced-readout-time") {
               options.forced_readout_time = number("--forced-readout-time");
             } else if (arg == "--pedestal-events") {
@@ -176,6 +178,16 @@ int main(int argc, char **argv) {
         }
         if (options.forced_readout_time && !(options.readout_all || options.pedestal_events > 0)) {
           throw UsageError("--forced-readout-time needs --readout-all or --pedestal-events");
+        }
+        if (options.trigger_only) {
+          if (options.readout_all || options.pedestal_events > 0) {
+            throw UsageError("--trigger-only conflicts with --readout-all and --pedestal-events: "
+                             "they need the samples");
+          }
+          if (array_config || eventio_path) {
+            throw UsageError("--trigger-only conflicts with --array-config and --eventio: "
+                             "the readout needs the samples");
+          }
         }
         if (focal_length && !(*focal_length > 0.0)) {
           throw UsageError("--focal-length must be positive");
@@ -278,7 +290,7 @@ int main(int argc, char **argv) {
         }
         if (output_path) {
           cam::run::write_npz(*output_path, records, models_ref.single(), *seed, run.realized(),
-                              run.info().run, fields ? &*fields : nullptr);
+                              run.info().run, fields ? &*fields : nullptr, options.trigger_only);
         }
         std::printf("obdeect camera run: %zu telescope events, %zu triggered, %zu skipped, %zu "
                     "read out, written to %s\n",

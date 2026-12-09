@@ -1694,6 +1694,118 @@ def test_native_run_matches_python(tmp_path, model, input_form):
             np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
 
 
+def _trigger_only_inputs(tmp_path, model):
+    grid = _grid_model(model, sigma=0.1)
+    model_path = tmp_path / "grid.json"
+    model_path.write_text(json.dumps(grid), encoding="utf-8")
+    stream = tmp_path / "grid.pst"
+    _grid_stream(stream, grid, run_number=7)
+    return model_path, stream
+
+
+def _assert_trigger_only(full, reduced):
+    """The trigger-only npz has the trigger results of the full npz, without the readout data."""
+    assert not {"pe_pixel", "pe_nsb_pixel", "pe_first_time"} & set(reduced.files)
+    assert set(reduced.files) | {"pe_pixel", "pe_nsb_pixel", "pe_first_time"} == set(full.files)
+    for key in reduced.files:
+        if key in ("samples", "readout_index", "readout_start", "readout_forced"):
+            continue
+        np.testing.assert_array_equal(full[key], reduced[key], err_msg=key)
+    assert reduced["samples"].shape[0] == 0
+    assert reduced["samples"].shape[1:] == full["samples"].shape[1:]
+    assert np.all(reduced["readout_index"] == -1)
+    assert np.all(np.isnan(reduced["readout_start"]))
+    assert not reduced["readout_forced"].any()
+
+
+def test_run_trigger_only_keeps_the_trigger_results(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    full_out, reduced_out = tmp_path / "full.npz", tmp_path / "trigger_only.npz"
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb"]
+    assert run([*base, "--output", str(full_out)]) == 0
+    assert run([*base, "--trigger-only", "--output", str(reduced_out)]) == 0
+    with np.load(full_out) as full, np.load(reduced_out) as reduced:
+        assert full["triggered"].any(), "the test needs triggered events"
+        assert full["samples"].shape[0] > 0
+        _assert_trigger_only(full, reduced)
+
+
+def test_run_trigger_only_with_workers_is_the_same(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    one, many = tmp_path / "one.npz", tmp_path / "many.npz"
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb", "--trigger-only"]
+    assert run([*base, "--output", str(one)]) == 0
+    assert run([*base, "--workers", "3", "--output", str(many)]) == 0
+    with np.load(one) as expected, np.load(many) as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        (["--readout-all"], "--readout-all"),
+        (["--pedestal-events", "2", "--telescope", "1"], "--pedestal-events"),
+        (["--eventio", "out.simtel"], "--eventio"),
+        (["--array-config", "array.json"], "--array-config"),
+    ],
+)
+def test_run_trigger_only_conflicts(tmp_path, model, capsys, extra, message):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    argv = [str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra]
+    assert run(argv) == 1
+    error = capsys.readouterr().err
+    assert "--trigger-only conflicts" in error and message in error
+
+
+def test_native_run_trigger_only_matches_python(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    python_out, native_out, full_out = (tmp_path / f"{n}.npz" for n in ("py", "native", "full"))
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb"]
+    assert run([*base, "--trigger-only", "--output", str(python_out)]) == 0
+    done = subprocess.run(
+        [_native_run(), *base, "--trigger-only", "--output", str(native_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "0 read out" in done.stdout
+    assert run([*base, "--output", str(full_out)]) == 0
+    with (
+        np.load(python_out) as expected,
+        np.load(native_out) as actual,
+        np.load(full_out) as full,
+    ):
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            assert expected[key].dtype == actual[key].dtype, key
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+        _assert_trigger_only(full, actual)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--readout-all"],
+        ["--pedestal-events", "2", "--telescope", "1"],
+        ["--eventio", "x.simtel"],
+        ["--array-config", "array.json"],
+    ],
+)
+def test_native_run_trigger_only_conflicts(tmp_path, model, extra):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    done = subprocess.run(
+        [_native_run(), str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "--trigger-only conflicts" in done.stderr
+
+
 def _write_fiducial_stream(path):
     """One event, three telescopes of photons of weight 2 (weight sums 10, 10 and 20).
 
