@@ -205,6 +205,19 @@ def test_zero_or_non_unit_normal_is_rejected_by_the_model(tmp_path, model, nz):
         _written_camera(tmp_path / "non_unit.simtel", _uniform(model, 0.0, 0.0, nz))
 
 
+def test_mc_truth_photons_use_the_weight_sum_without_photons_fiducial():
+    """Without photons_fiducial (light-source runs) the photons are the weight sum; the stream's
+    photons_fiducial takes precedence."""
+    truth = cli._mc_truth(7, [_result(1, 0, photons=12.5)], {7: _record()})
+    assert truth["photons"] == [12.5]
+    with_fiducial = _result(1, 0, photons=12.5)
+    with_fiducial.photons_fiducial = 30.0
+    assert cli._mc_truth(7, [with_fiducial], {7: _record()})["photons"] == [30.0]
+    nan_fiducial = _result(1, 0, photons=12.5)
+    nan_fiducial.photons_fiducial = float("nan")
+    assert cli._mc_truth(7, [nan_fiducial], {7: _record()})["photons"] == [12.5]
+
+
 # Reuse index and one shower core per reuse index.
 
 
