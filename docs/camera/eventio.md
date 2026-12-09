@@ -146,15 +146,16 @@ without a telescope event has zeros.
 Shower and event fields (hessio units, `io_hess.h`; the sim_telarray counterpart is `sim_conv2hess.c`):
 
 - MC shower 2020: energy (TeV); azimuth N->E (rad) = 180 deg - (CORSIKA azimuth - array rotation)
-  (`sim_skeleton.c:809`), the array rotation being EVTH word 93 (stream key `array_rotation_rad`);
+  (`sim_skeleton.c:809`), the array rotation being EVTH word 93 (stream key `array_rotation_rad`, optional, 0 when absent);
   altitude (rad); first interaction height (m, absolute value of EVTH word 7, `h1int` in
   `sim_conv2hess.c`). Depth, xmax, hmax, emax, cmax and the profiles are zero (not in the photon stream).
 - MC event 2021: core x (north) and y (west) in m = -TELOFF (`sim_skeleton.c:1003`); the stream
   keeps TELOFF / 100 m as `core_x_m`, `core_y_m`, so the written sign is flipped. Weight 1.
 - Event id: the MC event and the array event use sim_telarray's event number, 100 x shower number +
   array index (reuse, 0 to 99); an array index of 100 or more is an error.
-- Without the event record values (including `array_rotation_rad`) of a stream event, it has no MC
-  blocks (no 2020, 2021 or 2026).
+- Without the event record values of a stream event (except `array_rotation_rad`), it has no MC
+  blocks (no 2020, 2021 or 2026). A stream without `array_rotation_rad` (older producers) uses a
+  rotation of 0, so its azimuth is 180 deg - CORSIKA azimuth.
 
 Photo-electron sum fields (`write_simtel_mc_pe_sum`; the sim_telarray counterpart is
 `convert_mc_pe_sum`, `sim_conv2hess.c`). "Exact" means the same quantity as sim_telarray; "approximate"

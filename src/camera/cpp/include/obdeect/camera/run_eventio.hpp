@@ -236,10 +236,11 @@ inline std::int64_t hessio_primary(std::int64_t corsika_id) {
   }
 }
 
-// The event-record fields of the MC truth (Python _EVENT_KEYS).
-inline constexpr std::array<const char *, 8> mc_event_keys{
-    "primary_id",         "energy_gev",          "zenith_rad", "azimuth_rad",
-    "array_rotation_rad", "first_interaction_m", "core_x_m",   "core_y_m"};
+// The event-record fields of the MC truth that must be present (Python _EVENT_KEYS). The array
+// rotation is optional: streams without it (older producers) use a rotation of 0.
+inline constexpr std::array<const char *, 7> mc_event_keys{
+    "primary_id",          "energy_gev", "zenith_rad", "azimuth_rad",
+    "first_interaction_m", "core_x_m",   "core_y_m"};
 
 inline const obdeect::stream::Value &metadata_value(const Metadata &record, const char *key,
                                                     std::uint32_t event) {
@@ -318,9 +319,11 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
   truth.shower.primary_id =
       static_cast<std::int32_t>(hessio_primary(static_cast<std::int64_t>(primary)));
   truth.shower.energy_gev = metadata_number(record, "energy_gev", event);
+  const double array_rotation = record.count("array_rotation_rad") == 0
+                                    ? 0.0
+                                    : metadata_number(record, "array_rotation_rad", event);
   truth.shower.azimuth_rad =
-      eventio_output::hessio_azimuth(metadata_number(record, "azimuth_rad", event),
-                                     metadata_number(record, "array_rotation_rad", event));
+      eventio_output::hessio_azimuth(metadata_number(record, "azimuth_rad", event), array_rotation);
   truth.shower.altitude_rad = std::numbers::pi / 2.0 - metadata_number(record, "zenith_rad", event);
   // hessio: the height is the absolute value of EVTH word 7 (sim_conv2hess.c: h1int).
   truth.shower.first_interaction_m =

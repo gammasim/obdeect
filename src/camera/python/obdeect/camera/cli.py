@@ -996,12 +996,12 @@ def _apply_readout_mask(results, n_stream: int, fields: dict) -> list:
 # CORSIKA particle codes of the stream (EVTH) and their hessio primary ids (sim_conv2hess.c);
 # unknown particles are 99 as in sim_telarray; nuclei are 100 A + Z.
 _HESSIO_PRIMARY = {1: 0, 2: -1, 3: 1, 5: -2, 6: 2, 13: 100, 14: 101, 15: -101}
+# The array rotation is optional: streams without it (older producers) use a rotation of 0.
 _EVENT_KEYS = (
     "primary_id",
     "energy_gev",
     "zenith_rad",
     "azimuth_rad",
-    "array_rotation_rad",
     "first_interaction_m",
     "core_x_m",
     "core_y_m",
@@ -1020,6 +1020,12 @@ def _hessio_azimuth(corsika_azimuth: float, array_rotation: float) -> float:
     two_pi = 2.0 * math.pi
     azimuth = math.pi - (corsika_azimuth - array_rotation)
     return azimuth - math.floor(azimuth / two_pi) * two_pi
+
+
+def _array_rotation(record) -> float:
+    """Array rotation (rad) of the record; 0 when the stream has no such value."""
+    value = record.get("array_rotation_rad")
+    return 0.0 if value is None else float(value)
 
 
 def _core_at_reuse(record, key, reuse, event) -> float:
@@ -1064,7 +1070,8 @@ def _mc_truth(event, event_results, events) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
     None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
-    missing or None value counts as absent, as in _write_mc_run_header. The
+    missing or None value counts as absent, as in _write_mc_run_header. A missing array rotation
+    is 0 (older streams). The
     shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
     m, core -TELOFF in m), its core at the array index of the reuse of the array event.
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
@@ -1082,9 +1089,7 @@ def _mc_truth(event, event_results, events) -> dict | None:
             "shower": event,
             "primary_id": primary,
             "energy_gev": float(record["energy_gev"]),
-            "azimuth_rad": _hessio_azimuth(
-                float(record["azimuth_rad"]), float(record["array_rotation_rad"])
-            ),
+            "azimuth_rad": _hessio_azimuth(float(record["azimuth_rad"]), _array_rotation(record)),
             "altitude_rad": math.pi / 2.0 - float(record["zenith_rad"]),
             "first_interaction_m": abs(float(record["first_interaction_m"])),
             "core_x_m": -_core_at_reuse(record, "core_x_m", reuse, event),

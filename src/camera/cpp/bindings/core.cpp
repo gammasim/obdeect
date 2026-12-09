@@ -699,14 +699,27 @@ public:
   // must be the given ones: this is how the blob records of the stream are written.
   void write_blob(std::uint32_t type, std::uint32_t ident, const nb::bytes &data) {
     const auto *p = reinterpret_cast<const std::uint8_t *>(data.c_str());
-    const auto word = [p](std::size_t at) {
-      return std::uint32_t{p[at]} | (std::uint32_t{p[at + 1]} << 8) |
-             (std::uint32_t{p[at + 2]} << 16) | (std::uint32_t{p[at + 3]} << 24);
-    };
-    if (data.size() < 16 || word(0) != obdeect::stream::eventio_sync ||
-        (word(4) & 0xFFFFU) != type || word(8) != ident) {
-      throw nb::value_error(("blob of type " + std::to_string(type) + " and id " +
-                             std::to_string(ident) + " is not an EventIO block of that type")
+    const std::string what = "blob of type " + std::to_string(type) + " and id " +
+                             std::to_string(ident) + " is not an EventIO block of that type";
+    if (data.size() < 4 ||
+        obdeect::stream::ByteReader{p, 4}.u32() != obdeect::stream::eventio_sync) {
+      throw nb::value_error(what.c_str());
+    }
+    // The item header (type, ident, extended length) and the body length must match the data
+    // exactly: a truncated or longer block would make the file corrupt.
+    obdeect::stream::detail::ItemHeader h;
+    try {
+      h = obdeect::stream::detail::parse_item_header(p + 4, data.size() - 4);
+    } catch (const std::runtime_error &e) {
+      throw nb::value_error((std::string("invalid EventIO block: ") + e.what()).c_str());
+    }
+    if (h.type != type || h.ident != ident) {
+      throw nb::value_error(what.c_str());
+    }
+    if (4 + h.size + h.length != data.size()) {
+      throw nb::value_error(("EventIO block length " + std::to_string(h.length) +
+                             " does not match the " + std::to_string(data.size() - 4 - h.size) +
+                             " body bytes given")
                                 .c_str());
     }
     out_.write(reinterpret_cast<const char *>(p), static_cast<std::streamsize>(data.size()));

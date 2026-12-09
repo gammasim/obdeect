@@ -534,3 +534,37 @@ def test_write_blob_writes_the_block_verbatim(tmp_path):
     finally:
         writer.close()
     assert path.read_bytes() == block
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        # body shorter than the length word says
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212, 7, 8) + b"USER",
+            "does not match",
+        ),
+        # body longer than the length word says
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212, 7, 8) + b"USER HOS!!!!",
+            "does not match",
+        ),
+        # extended-length flag set in the length word, but the extension is missing
+        (
+            struct.pack("<I", 0xD41F8A37) + struct.pack("<III", 1212 | 0x20000, 7, 0x80000008),
+            "invalid EventIO block",
+        ),
+        # too short to hold a sync tag and a header
+        (struct.pack("<I", 0xD41F8A37), "invalid EventIO block"),
+    ],
+)
+def test_write_blob_rejects_a_block_whose_length_does_not_match(tmp_path, block, message):
+    """write_blob checks the declared length (also the extended form) against the data."""
+    path = tmp_path / "bad.simtel"
+    writer = _core.EventioWriter(str(path))
+    try:
+        with pytest.raises(ValueError, match=message):
+            writer.write_blob(1212, 7, block)
+    finally:
+        writer.close()
+    assert path.read_bytes() == b""
