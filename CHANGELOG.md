@@ -4,6 +4,17 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.15.1] - 2026-12-09
+
+### Added
+
+- `obdeect camera run --trigger-only` keeps only the trigger results of each event: the samples and the per-pixel photoelectron arrays are dropped as soon as the event is simulated, so memory stays small for runs where most events trigger (trigger-rate and bias-curve scans). It conflicts with `--readout-all`, `--pedestal-events`, `--array-config` and `--eventio`. (#122)
+
+### API Changes
+
+- Photo-electron list times (`pe_time`, `TelescopeResult.photoelectrons`) are absolute arrival times at the photosensor in the photon frame, as in sim_telarray, instead of times relative to the event time origin. (#123)
+
+
 ## [v0.15.0] - 2026-12-09
 
 ### Added
