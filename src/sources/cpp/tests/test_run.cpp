@@ -289,6 +289,7 @@ void test_record_order_and_metadata() {
     const double total = weight_sum(tb.chunks[0]) + weight_sum(tb.chunks[1]);
     CHECK_NEAR(total, 1500.0, 1e-9);
     CHECK_NEAR(field<double>(tb.end, "photons"), total, 1e-9);
+    CHECK_NEAR(field<double>(tb.end, "photons_fiducial"), total, 1e-9);
   }
   CHECK(summary.events == 1);
   CHECK(summary.rows == 3000);
