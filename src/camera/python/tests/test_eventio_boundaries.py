@@ -281,7 +281,6 @@ def test_largest_reuse_index_is_accepted_by_the_simulation(model):
         "energy_gev",
         "zenith_rad",
         "azimuth_rad",
-        "array_rotation_rad",
         "first_interaction_m",
         "core_x_m",
         "core_y_m",
@@ -291,6 +290,19 @@ def test_record_missing_a_shower_value_has_no_mc_truth(key):
     record = _record()
     del record[key]
     assert cli._mc_truth(7, [_result(1, 0)], {7: record}) is None
+
+
+def test_record_without_array_rotation_uses_zero_rotation():
+    """Streams without array_rotation_rad (older producers) keep their MC truth, with the
+    azimuth taken as in the array frame (rotation 0)."""
+    record = _record(azimuth_rad=0.5)
+    del record["array_rotation_rad"]
+    truth = cli._mc_truth(7, [_result(1, 0)], {7: record})
+    assert truth is not None
+    assert truth["shower"]["azimuth_rad"] == pytest.approx(math.pi - 0.5)
+    assert truth == cli._mc_truth(
+        7, [_result(1, 0)], {7: _record(azimuth_rad=0.5, array_rotation_rad=0.0)}
+    )
 
 
 def test_event_without_a_record_has_no_mc_truth():

@@ -74,6 +74,15 @@ jobs:
             pytest "src/${component}/python/tests" || status=1
           done
           exit "${status}"
+      # ctapipe is an external reader of the camera EventIO output; it is installed only here,
+      # after the main test run, and only for this test (it is not a package dependency).
+      - name: Check that ctapipe reads the camera EventIO output
+        if: matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14'
+        env:
+          OBDEECT_REQUIRE_CTAPIPE: "1"
+        run: >-
+          python -m pip install 'ctapipe[eventio]'
+          && pytest src/camera/python/tests/test_eventio_ctapipe.py
       # The type stubs (.pyi) must match the compiled bindings.
       - name: Check type stubs against the bindings
         run: pytest tests/test_stubs.py

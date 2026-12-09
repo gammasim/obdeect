@@ -20,7 +20,10 @@ pyeventio. :func:`read` returns the objects of the file as nested dictionaries:
     v3; v3 adds ``threshold_dac``, ``adc_start``, ``adc_count`` per drawer, ``ref_shape`` (shapes x
     samples, float), ``ref_step``, ``sum_offset``); ``disabled_pixels``, ``software_settings``,
     ``drive_settings``, ``pointing_correction``: the fields of objects 2005 to 2008 (names as in
-    the native reader, ``eventio_input.hpp``).
+    the native reader, ``eventio_input.hpp``); ``monitoring`` (camera monitoring 2022 v0, the
+    pedestal and noise part: ``n_ped_slices``, ``pedestal`` and ``noise`` as gains x pixels) and
+    ``laser_calibration`` (2023 v3: ``calib``, ``tm_calib``, ``flat_fielding`` as gains x pixels,
+    ``max_int_frac``, ``max_pixtm_frac`` per gain, ``lascal_id``).
 
 - ``events``: one dictionary per array event (2010): ``event_id``, ``central`` (central event 2009:
   ``trigger_pattern``, ``data_pattern``, ``triggered_telescopes``, ``trigger_times`` (ns),

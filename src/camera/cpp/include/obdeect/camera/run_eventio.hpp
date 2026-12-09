@@ -236,10 +236,11 @@ inline std::int64_t hessio_primary(std::int64_t corsika_id) {
   }
 }
 
-// The event-record fields of the MC truth (Python _EVENT_KEYS).
-inline constexpr std::array<const char *, 8> mc_event_keys{
-    "primary_id",         "energy_gev",          "zenith_rad", "azimuth_rad",
-    "array_rotation_rad", "first_interaction_m", "core_x_m",   "core_y_m"};
+// The event-record fields of the MC truth that must be present (Python _EVENT_KEYS). The array
+// rotation is optional: streams without it (older producers) use a rotation of 0.
+inline constexpr std::array<const char *, 7> mc_event_keys{
+    "primary_id",          "energy_gev", "zenith_rad", "azimuth_rad",
+    "first_interaction_m", "core_x_m",   "core_y_m"};
 
 inline const obdeect::stream::Value &metadata_value(const Metadata &record, const char *key,
                                                     std::uint32_t event) {
@@ -318,9 +319,11 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
   truth.shower.primary_id =
       static_cast<std::int32_t>(hessio_primary(static_cast<std::int64_t>(primary)));
   truth.shower.energy_gev = metadata_number(record, "energy_gev", event);
+  const double array_rotation = record.count("array_rotation_rad") == 0
+                                    ? 0.0
+                                    : metadata_number(record, "array_rotation_rad", event);
   truth.shower.azimuth_rad =
-      eventio_output::hessio_azimuth(metadata_number(record, "azimuth_rad", event),
-                                     metadata_number(record, "array_rotation_rad", event));
+      eventio_output::hessio_azimuth(metadata_number(record, "azimuth_rad", event), array_rotation);
   truth.shower.altitude_rad = std::numbers::pi / 2.0 - metadata_number(record, "zenith_rad", event);
   // hessio: the height is the absolute value of EVTH word 7 (sim_conv2hess.c: h1int).
   truth.shower.first_interaction_m =
@@ -407,6 +410,23 @@ photoelectron_records(const ArrayTriggerConfig &config, const std::vector<EventR
   return out;
 }
 
+// Event number of an array event as sim_telarray writes it (sim_skeleton.c: shower * 100 + array
+// index): the shower number (stream event) and the array index (reuse) of the array event. Python
+// _sim_telarray_event_number.
+inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32_t reuse) {
+  constexpr std::uint32_t max_number = 2147483647U; // identifiers are written as signed 32-bit
+  if (reuse >= 100) {
+    throw std::invalid_argument("array index " + std::to_string(reuse) + " of shower " +
+                                std::to_string(shower) +
+                                " is not below 100 (event number = 100 * shower + array index)");
+  }
+  if (shower > (max_number - reuse) / 100) {
+    throw std::invalid_argument("event number of shower " + std::to_string(shower) +
+                                " exceeds 2^31 - 1");
+  }
+  return 100U * shower + reuse;
+}
+
 // Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
@@ -451,10 +471,9 @@ inline std::size_t write_eventio(const std::filesystem::path &path,
 
   std::map<std::uint32_t, std::uint32_t> local_count;
   std::set<std::uint32_t> shower_written;
-  std::uint32_t array_event = 0;
   std::size_t written = 0;
   for (const ArrayEvent &event : events) {
-    ++array_event; // array events are numbered from 1, as in sim_telarray
+    const std::uint32_t array_event = sim_telarray_event_number(event.event, event.reuse);
     // The MC shower block is written with the first array event of its shower.
     const bool shower_block = shower_written.insert(event.event).second;
     std::set<std::uint32_t> read_out;

@@ -699,14 +699,27 @@ public:
   // must be the given ones: this is how the blob records of the stream are written.
   void write_blob(std::uint32_t type, std::uint32_t ident, const nb::bytes &data) {
     const auto *p = reinterpret_cast<const std::uint8_t *>(data.c_str());
-    const auto word = [p](std::size_t at) {
-      return std::uint32_t{p[at]} | (std::uint32_t{p[at + 1]} << 8) |
-             (std::uint32_t{p[at + 2]} << 16) | (std::uint32_t{p[at + 3]} << 24);
-    };
-    if (data.size() < 16 || word(0) != obdeect::stream::eventio_sync ||
-        (word(4) & 0xFFFFU) != type || word(8) != ident) {
-      throw nb::value_error(("blob of type " + std::to_string(type) + " and id " +
-                             std::to_string(ident) + " is not an EventIO block of that type")
+    const std::string what = "blob of type " + std::to_string(type) + " and id " +
+                             std::to_string(ident) + " is not an EventIO block of that type";
+    if (data.size() < 4 ||
+        obdeect::stream::ByteReader{p, 4}.u32() != obdeect::stream::eventio_sync) {
+      throw nb::value_error(what.c_str());
+    }
+    // The item header (type, ident, extended length) and the body length must match the data
+    // exactly: a truncated or longer block would make the file corrupt.
+    obdeect::stream::detail::ItemHeader h;
+    try {
+      h = obdeect::stream::detail::parse_item_header(p + 4, data.size() - 4);
+    } catch (const std::runtime_error &e) {
+      throw nb::value_error((std::string("invalid EventIO block: ") + e.what()).c_str());
+    }
+    if (h.type != type || h.ident != ident) {
+      throw nb::value_error(what.c_str());
+    }
+    if (4 + h.size + h.length != data.size()) {
+      throw nb::value_error(("EventIO block length " + std::to_string(h.length) +
+                             " does not match the " + std::to_string(data.size() - 4 - h.size) +
+                             " body bytes given")
                                 .c_str());
     }
     out_.write(reinterpret_cast<const char *>(p), static_cast<std::streamsize>(data.size()));
@@ -833,6 +846,29 @@ nb::dict disabled_dict(ei::DisabledPixels x) {
   nb::dict d;
   d["trigger_disabled"] = vector_array(std::move(x.trigger_disabled));
   d["hv_disabled"] = vector_array(std::move(x.hv_disabled));
+  return d;
+}
+
+nb::dict monitoring_dict(ei::CameraMonitoring m) {
+  nb::dict d;
+  d["n_ped_slices"] = nb::cast(m.n_ped_slices);
+  d["pedestal"] = matrix_array(std::move(m.pedestal), static_cast<std::size_t>(m.n_gains),
+                               static_cast<std::size_t>(m.n_pixels));
+  d["noise"] = matrix_array(std::move(m.noise), static_cast<std::size_t>(m.n_gains),
+                            static_cast<std::size_t>(m.n_pixels));
+  return d;
+}
+
+nb::dict laser_calibration_dict(ei::LaserCalibration c) {
+  nb::dict d;
+  const auto gains = static_cast<std::size_t>(c.n_gains);
+  const auto pixels = static_cast<std::size_t>(c.n_pixels);
+  d["lascal_id"] = nb::cast(c.lascal_id);
+  d["calib"] = matrix_array(std::move(c.calib), gains, pixels);
+  d["max_int_frac"] = vector_array(std::move(c.max_int_frac));
+  d["max_pixtm_frac"] = vector_array(std::move(c.max_pixtm_frac));
+  d["tm_calib"] = matrix_array(std::move(c.tm_calib), gains, pixels);
+  d["flat_fielding"] = matrix_array(std::move(c.flat_fielding), gains, pixels);
   return d;
 }
 
@@ -1080,6 +1116,11 @@ nb::dict file_dict(ei::InstrumentFile f) {
         t.drive_settings ? nb::object(drive_dict(*t.drive_settings)) : nb::none();
     td["pointing_correction"] =
         t.pointing_correction ? nb::object(pointing_dict(*t.pointing_correction)) : nb::none();
+    td["monitoring"] =
+        t.monitoring ? nb::object(monitoring_dict(std::move(*t.monitoring))) : nb::none();
+    td["laser_calibration"] =
+        t.laser_calibration ? nb::object(laser_calibration_dict(std::move(*t.laser_calibration)))
+                            : nb::none();
     telescopes[nb::cast(id)] = td;
   }
   out["telescopes"] = telescopes;

@@ -95,7 +95,9 @@ version and flags of each object follow that code.
 | Run header | 2000, v2 | run number | run, time, MC run type (-1), tracking mode, reverse flag, direction (rad), zero fields, telescope ids and positions (m), target and observer strings | `io_hess.c`, `io_hess.h` |
 | Camera settings | 2002, v5 | telescope id | pixel count, focal length (m), effective focal length (m, equal to the focal length), pixel x and y (m, rotated by -rotation), curved and parallel flags, one common shape code (3 hexagon, 2 square, 0 circle) with area and size (m, m^2), mirrors (zero) and camera rotation (cam_rot, rad) | `io_hess.c` (v5 at 956, cam_rot at 1018), `io_hess.h` |
 | Camera organisation | 2003, v1 | telescope id | pixel count, drawers (module ids), gains, sectors (0), int16 card, chip, channel (zero), sector counts (zero) | `io_hess.c` |
-| Pixel settings | 2004, v1 | telescope id | pixel count, zero HV DAC values, no drawer entries, time slice (ns), sum bins | `io_hess.c`, `io_hess.h` |
+| Camera monitoring | 2022, v0 | part mask (bits 8-23) and telescope id | pedestal sum over the readout samples and noise per gain and pixel (part 0x04 only) | `io_hess.c`, eventio `CameraMonitoring` |
+| Laser calibration | 2023, v3 | telescope id | photoelectrons per summed count, time calibration, flat-fielding per gain and pixel | `io_hess.c`, eventio `LaserCalibration` |
+| Pixel settings | 2004, v3 | telescope id | pixel count, zero HV DAC values, no drawer entries, time slice (ns), sum bins, reference pulse shape per gain, sum offset | `io_hess.c`, `io_hess.h` |
 | Disabled pixels | 2005, v0 | telescope id | no trigger-disabled pixels, HV-disabled pixels (masked pixels of the model) | `io_hess.c`, `io_hess.h` |
 | Camera software settings | 2006, v0 | telescope id | 15 int32 fields, all zero | `io_hess.c`, `io_hess.h` |
 | Tracking setup | 2008, v0 | telescope id | int16 drive types, 12 float32 values (rad) | `io_hess.c`, `io_hess.h` |
@@ -146,16 +148,16 @@ without a telescope event has zeros.
 Shower and event fields (hessio units, `io_hess.h`; the sim_telarray counterpart is `sim_conv2hess.c`):
 
 - MC shower 2020: energy (TeV); azimuth N->E (rad) = 180 deg - (CORSIKA azimuth - array rotation)
-  (`sim_skeleton.c:809`), the array rotation being EVTH word 93 (stream key `array_rotation_rad`);
+  (`sim_skeleton.c:809`), the array rotation being EVTH word 93 (stream key `array_rotation_rad`, optional, 0 when absent);
   altitude (rad); first interaction height (m, absolute value of EVTH word 7, `h1int` in
   `sim_conv2hess.c`). Depth, xmax, hmax, emax, cmax and the profiles are zero (not in the photon stream).
 - MC event 2021: core x (north) and y (west) in m = -TELOFF (`sim_skeleton.c:1003`); the stream
   keeps TELOFF / 100 m as `core_x_m`, `core_y_m`, so the written sign is flipped. Weight 1.
-- Event id: the MC event and the array event use a counter over the stream events (1, 2, ...), not
-  sim_telarray's 100 x shower number + reuse index. The shower and reuse are the identifiers to match
-  against sim_telarray.
-- Without the event record values (including `array_rotation_rad`) of a stream event, it has no MC
-  blocks (no 2020, 2021 or 2026).
+- Event id: the MC event and the array event use sim_telarray's event number, 100 x shower number +
+  array index (reuse, 0 to 99); an array index of 100 or more is an error.
+- Without the event record values of a stream event (except `array_rotation_rad`), it has no MC
+  blocks (no 2020, 2021 or 2026). A stream without `array_rotation_rad` (older producers) uses a
+  rotation of 0, so its azimuth is 180 deg - CORSIKA azimuth.
 
 Photo-electron sum fields (`write_simtel_mc_pe_sum`; the sim_telarray counterpart is
 `convert_mc_pe_sum`, `sim_conv2hess.c`). "Exact" means the same quantity as sim_telarray; "approximate"
@@ -220,9 +222,22 @@ the previous element (the first to 0), as `put_adcsum_differential` (`io_hess.c`
 - Camera organisation v1: int32 n pixels, drawers, gains, sectors (0); int16 module[n]; int16 card,
   chip, channel [n][gains] (zero); int16 sector count per pixel (0). Version 1 uses int16 (the
   varint form starts at version 2, for 32768 or more pixels or sectors; `io_hess.c`).
-- Pixel settings v1: int32 setup id (0), trigger mode (0), minimum pixel multiplicity (0), n pixels;
+- Pixel settings v3: int32 setup id (0), trigger mode (0), minimum pixel multiplicity (0), n pixels;
   int32 pixel HV DAC[n] (0); int32 n drawers (0), int32 n drawers (0) (no threshold and ADC entries
-  follow); float32 time slice (ns); int32 sum bins.
+  follow); float32 time slice (ns); int32 sum bins; varint number of reference shapes (one per gain),
+  varint samples per shape, float32 step (0.1 ns), half-precision samples of every gain (the model
+  pulse shape from the earliest first to the latest last x, zero outside a curve, peak 1);
+  int32 sum offset (0). Readers such as ctapipe build the camera readout from the reference shapes.
+- Camera monitoring v0, pedestal and noise part (part mask 0x04, in the identifier): int16 known and
+  new parts (4), int32 monitor id (0), time (0); int16 n sectors (0), n pixels, n drawers, n gains;
+  pedestal and noise time (0), int16 n pedestal slices (the readout samples), float32 pedestal
+  [gain][pixel] (the model pedestal summed over the slices), float32 noise [gain][pixel]. Readers
+  such as ctapipe divide the pedestal by the slices and subtract it.
+- Laser calibration v3: int16 n pixels, n gains; int32 id (0); float32 factor [gain][pixel] =
+  1 / (amplitude x gain_scale x pulse area (ns) x sampling rate (GHz)), the photoelectrons of the
+  sum of the pedestal-subtracted samples; float32 maximum integration and pulse-time fractions per
+  gain (1); float32 time calibration (0) and flat-fielding (1) [gain][pixel]. The blocks follow the
+  pointing correction of each telescope, before the first event.
 - Disabled pixels v0: int32 n trigger disabled (0); int32 n HV disabled, int32 HV disabled[n] (pixel
   indices of the masked pixels).
 - Camera software settings v0: 15 int32, all zero: dynamic trigger mode, dynamic trigger threshold,
@@ -450,8 +465,8 @@ At least one of the two is required. The file holds the run header, the camera a
 descriptions of each telescope and one array event per stream event with a triggered telescope (as
 sim_telarray; a stream event without one writes its MC blocks only). A reuse of a shower (array index
 > 0) is its own array event with its own event number, as in sim_telarray; the MC shower block (2020)
-is written once per shower, with its first event. Event numbers count all stream events, so the
-written array events have gaps where no telescope triggered. Positions come from
+is written once per shower, with its first event. Event numbers are 100 x shower number + array index,
+so the written array events have gaps where no telescope triggered or no event was written. Positions come from
 the telescope records of the stream (`x_m`, `y_m`, `z_m`, ground frame) and the pointing is the telescope pointing (`--pointing-zenith-deg`/`--pointing-azimuth-deg`, the
 array configuration or the run keys `telescope_pointing_*`; one pointing for all events). The shower
 direction of the event records is not used.

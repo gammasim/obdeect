@@ -575,7 +575,8 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
     data = eventio.read(simtel)
     assert data["skipped"] == {}
     assert data["unsupported"] == {}
-    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    # Event numbers 100 * shower + array index: shower 1 (index 0) and shower 2 (index 0).
+    assert [event["event_id"] for event in data["events"]] == [100, 200]
     with np.load(output) as npz:
         samples = npz["samples"]
         readout = npz["readout_index"]
@@ -1427,8 +1428,9 @@ def test_run_eventio_writes_mc_truth_from_event_records(
     data = eventio.read(simtel)
     with np.load(output) as npz:
         primary = dict(zip(zip(npz["event"], npz["telescope"]), npz["photoelectrons_primary"]))
-    for event_id in (1, 2):
-        mc = data["events"][event_id - 1]["mc"]
+    # Stream event numbers 1 and 2 are the array events 100 and 200 (100 * shower + index).
+    for event_id, event in zip((1, 2), data["events"], strict=True):
+        mc = event["mc"]
         assert mc is not None
         for index, telescope in enumerate((1, 2)):
             # a telescope without a read-out event has no primary photo-electrons
@@ -1522,6 +1524,18 @@ def test_mc_truth_core_is_the_core_of_the_reuse():
         cli._mc_truth(1, [reuse_2], events)
 
 
+def test_sim_telarray_event_number_is_100_shower_plus_index():
+    """Array event numbers as sim_telarray writes them: 100 * shower + array index."""
+    assert cli._sim_telarray_event_number(3, 2) == 302
+    assert cli._sim_telarray_event_number(1, 0) == 100
+    assert cli._sim_telarray_event_number(0, 99) == 99
+    assert cli._sim_telarray_event_number(21474836, 47) == 2**31 - 1
+    with pytest.raises(ValueError, match="not below 100"):
+        cli._sim_telarray_event_number(3, 100)
+    with pytest.raises(ValueError, match="exceeds 2"):
+        cli._sim_telarray_event_number(21474836, 48)
+
+
 def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file):
     """A reuse of a shower is its own array event with its own event number (as in sim_telarray),
     and the shower carries the MC truth of both array events."""
@@ -1542,7 +1556,8 @@ def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file)
         == 0
     )
     data = eventio.read(simtel)
-    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    # Shower 1 with array index 0 is event 100 and its reuse (index 1) is event 101.
+    assert [event["event_id"] for event in data["events"]] == [100, 101]
     for event in data["events"]:
         assert event["mc"] is not None
 
