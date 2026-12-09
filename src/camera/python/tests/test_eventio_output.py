@@ -124,7 +124,7 @@ def test_camera_settings_equal_the_model(data, model):
         )
 
 
-def test_description_blocks(data):
+def test_description_blocks(data, model):
     for telescope in (1, 2):
         desc = data["telescopes"][telescope]
         org = desc["organisation"]
@@ -134,6 +134,31 @@ def test_description_blocks(data):
         assert pixel["time_slice"] == pytest.approx(1.0)  # ns, 1 GHz
         assert pixel["sum_bins"] == N_SAMPLES
         assert np.all(pixel["hv_dac"] == 0)  # not modelled
+        # Reference pulse shape per gain: the model pulse at 0.1 ns, peak-normalised (half).
+        assert pixel["ref_shapes"] == 2
+        assert pixel["ref_step"] == pytest.approx(0.1)
+        assert pixel["ref_shape_length"] == 81
+        assert pixel["sum_offset"] == 0
+        times = 0.1 * np.arange(81)
+        pulse = model["electronics"]["gains"][0]["pulse_shape"]
+        expected = np.interp(times, pulse["x"], pulse["y"])
+        np.testing.assert_allclose(pixel["ref_shape"], np.tile(expected, (2, 1)), atol=1e-3)
+        # Pedestal sums over the readout samples (400 counts x 40) and the noise of the model.
+        monitoring = desc["monitoring"]
+        assert monitoring["n_ped_slices"] == N_SAMPLES
+        np.testing.assert_allclose(monitoring["pedestal"], 400.0 * N_SAMPLES)
+        np.testing.assert_allclose(monitoring["noise"], 0.0)
+        # Laser calibration: photoelectrons per summed count, 1 / (amplitude x pulse area).
+        area = np.trapezoid(pulse["y"], pulse["x"])
+        calibration = desc["laser_calibration"]
+        gains = model["electronics"]["gains"]
+        for gain in range(2):
+            np.testing.assert_allclose(
+                calibration["calib"][gain], 1.0 / (gains[gain]["amplitude"] * area), rtol=1e-6
+            )
+        np.testing.assert_allclose(calibration["tm_calib"], 0.0)
+        np.testing.assert_allclose(calibration["flat_fielding"], 1.0)
+        np.testing.assert_allclose(calibration["max_int_frac"], 1.0)
         assert desc["disabled_pixels"]["hv_disabled"].size == 0  # fixture pixels are enabled
         software = desc["software_settings"]
         assert software["data_red_mode"] == 0

@@ -266,6 +266,25 @@ int main() {
       CHECK(p.setup_id == 0 && p.trigger_mode == 0 && p.min_pixel_multiplicity == 0);
       CHECK(p.hv_dac.size() == n_pixels && p.time_slice == 1.0F);
       CHECK(p.sum_bins == static_cast<std::int32_t>(n_samples));
+      // Reference pulse shapes: one per gain, 0 to 8 ns at 0.1 ns, peak 1 at 2 ns, sum offset 0.
+      CHECK(p.ref_shapes == 2 && p.ref_shape_length == 81 && p.ref_step == 0.1F);
+      CHECK(p.ref_shape.size() == 2 * 81 && p.sum_offset == 0);
+      CHECK(std::fabs(p.ref_shape[20] - 1.0F) < 1e-3F);
+      CHECK(std::fabs(p.ref_shape[0] - 0.1353F) < 1e-3F);
+
+      // Monitoring: pedestal sums of 400 counts over the 40 samples, zero noise; laser calibration
+      // with one factor per gain and pixel and the neutral time calibration and flat-fielding.
+      const CameraMonitoring &mon = *d.monitoring;
+      CHECK(mon.n_pixels == 7 && mon.n_gains == 2);
+      CHECK(mon.n_ped_slices == static_cast<std::int32_t>(n_samples));
+      CHECK(mon.pedestal.size() == 14 && mon.noise.size() == 14);
+      CHECK(mon.pedestal.front() == 400.0F * static_cast<float>(n_samples));
+      CHECK(mon.noise.back() == 0.0F);
+      const LaserCalibration &cal = *d.laser_calibration;
+      CHECK(cal.n_pixels == 7 && cal.n_gains == 2 && cal.calib.size() == 14);
+      CHECK(cal.tm_calib.size() == 14 && cal.flat_fielding.size() == 14);
+      CHECK(cal.max_int_frac.size() == 2 && cal.max_pixtm_frac.size() == 2);
+      CHECK(cal.calib.front() > 0.0F && cal.flat_fielding.front() == 1.0F);
 
       CHECK(d.disabled_pixels->trigger_disabled.empty() && d.disabled_pixels->hv_disabled.empty());
       CHECK(d.software_settings == SoftwareSettings{});

@@ -521,33 +521,41 @@ def test_photoelectrons_follow_the_accepted_photons(run_output, sim_telarray_fil
 
 # Golden layout of the file of run_output: depth-first (type, version, id, payload bytes) of every
 # top-level block and of the sub-items of the array-event containers.
+# The pixel settings payload is the 60 bytes of v1 plus the reference pulse shapes: counts (1 and 2
+# bytes), float32 step, 2 gains of 81 half-precision samples (the 0 to 8 ns pulse at 0.1 ns) and
+# the int32 sum offset (395 bytes, padded to a multiple of 4).
 # Run header 2000 (id = run 7); MC run header 2001; per telescope (id = telescope) the camera
-# settings 2002 v5, organisation 2003, pixel settings 2004 v1, disabled pixels 2005, software
-# settings 2006, drive settings 2008 and pointing correction 2007. Per shower: 2020 (id = shower),
-# then for each array event the MC event 2021 and photo-electron sum 2026 (id = array event number,
-# 100 * shower + reuse index: 100, 101 and 200 here) and the array event 2010 (same id). The array
-# event holds the central event 2009, the telescope container 2200 + telescope (id = array event)
-# with its header 2011 (id = telescope), ADC samples 2013 (ADC sums 2012 are not written), and one
-# tracking position 2100 + telescope per telescope of the array (id = 256 + telescope). The reuse
-# of shower 1 is array event 101 without a 2020 block. An event without a triggered telescope has
-# no array event (not in the layout).
+# settings 2002 v5, organisation 2003, pixel settings 2004 v3, disabled pixels 2005, software
+# settings 2006, drive settings 2008, pointing correction 2007, camera monitoring 2022 (id = part
+# mask 0x04 in bits 8-23 and the telescope) and laser calibration 2023. Per shower: 2020 (id =
+# shower), then for each array event the MC event 2021 and photo-electron sum 2026 (id = array
+# event number, 100 * shower + reuse index: 100, 101 and 200 here) and the array event 2010 (same
+# id). The array event holds the central event 2009, the telescope container 2200 + telescope
+# (id = array event) with its header 2011 (id = telescope), ADC samples 2013 (ADC sums 2012 are
+# not written), and one tracking position 2100 + telescope per telescope of the array (id = 256 +
+# telescope). The reuse of shower 1 is array event 101 without a 2020 block. An event without a
+# triggered telescope has no array event (not in the layout).
 GOLDEN_LAYOUT = [
     (2000, 2, 7, 92),
     (2001, 4, 0, 140),
     (2002, 5, 1, 148),
     (2003, 1, 1, 128),
-    (2004, 1, 1, 60),
+    (2004, 3, 1, 396),
     (2005, 0, 1, 12),
     (2006, 0, 1, 60),
     (2008, 0, 1, 52),
     (2007, 0, 1, 8),
+    (2022, 0, 1025, 148),
+    (2023, 3, 1, 192),
     (2002, 5, 2, 148),
     (2003, 1, 2, 128),
-    (2004, 1, 2, 60),
+    (2004, 3, 2, 396),
     (2005, 0, 2, 12),
     (2006, 0, 2, 60),
     (2008, 0, 2, 52),
     (2007, 0, 2, 8),
+    (2022, 0, 1026, 148),
+    (2023, 3, 2, 192),
     (2020, 1, 1, 44),
     (2021, 2, 100, 16),
     (2026, 2, 100, 64),

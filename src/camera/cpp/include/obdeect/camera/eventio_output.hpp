@@ -31,6 +31,7 @@
 // than one type bit per telescope), and reserved trigger bits.
 
 #include "obdeect/camera/array_trigger.hpp"
+#include "obdeect/camera/electronics.hpp"
 #include "obdeect/camera/model.hpp"
 #include "obdeect/camera/telescope.hpp"
 
@@ -73,12 +74,16 @@ inline constexpr std::uint32_t disabled_pixels_type = 2005;
 inline constexpr std::uint32_t camera_software_settings_type = 2006;
 inline constexpr std::uint32_t pointing_correction_type = 2007;
 inline constexpr std::uint32_t tracking_setup_type = 2008;
+inline constexpr std::uint32_t camera_monitoring_type = 2022;
+inline constexpr std::uint32_t laser_calibration_type = 2023;
 
 // Versions written (the highest the pyeventio reader decodes for each type).
 inline constexpr std::uint32_t run_header_version = 2;
 inline constexpr std::uint32_t camera_settings_version = 5;
 inline constexpr std::uint32_t camera_organisation_version = 1;
-inline constexpr std::uint32_t pixel_settings_version = 1;
+inline constexpr std::uint32_t pixel_settings_version = 3;
+inline constexpr std::uint32_t camera_monitoring_version = 0;
+inline constexpr std::uint32_t laser_calibration_version = 3;
 inline constexpr std::uint32_t trigger_information_version = 3;
 inline constexpr std::uint32_t telescope_event_version = 1;
 inline constexpr std::uint32_t telescope_event_header_version = 4;
@@ -424,12 +429,44 @@ inline EventioBlock make_camera_organisation_block(std::uint32_t telescope, cons
                     std::move(body));
 }
 
-// Pixel settings (2004, v1). The file has no per-drawer settings: n_drawers is 0 (hessio: zero
+// IEEE 754 half precision (hessio sfloat), rounded to nearest even; the inverse of float_of_half.
+// Values beyond the half range are rejected rather than written as infinity.
+inline std::uint16_t half_of_float(float value) {
+  if (!std::isfinite(value) || std::fabs(value) > 65504.0F) {
+    fail("reference pulse shape value is not representable in half precision");
+  }
+  const std::uint16_t sign = std::signbit(value) ? 0x8000U : 0U;
+  const float a = std::fabs(value);
+  if (a < std::ldexp(1.0F, -14)) { // subnormal half: multiples of 2^-24
+    const auto steps = static_cast<std::uint32_t>(std::nearbyint(std::ldexp(a, 24)));
+    return static_cast<std::uint16_t>(sign | steps);
+  }
+  int exponent = 0;
+  const float fraction = std::frexp(a, &exponent); // a = fraction 2^exponent, fraction in [0.5, 1)
+  // Mantissa with the implicit bit: 1024 to 2048.
+  auto mantissa = static_cast<std::uint32_t>(std::nearbyint(std::ldexp(fraction, 11)));
+  std::uint32_t biased = static_cast<std::uint32_t>(exponent - 1 + 15);
+  if (mantissa == 2048U) { // rounded up to the next power of two
+    mantissa = 1024U;
+    ++biased;
+  }
+  return static_cast<std::uint16_t>(sign | (biased << 10U) | (mantissa - 1024U));
+}
+
+// Reference pulse shape step (ns) of the pixel settings: fine against the 1 ns sample of
+// typical cameras, and one common step for all gains.
+inline constexpr double reference_pulse_step = 0.1;
+
+// Pixel settings (2004, v3). The file has no per-drawer settings: n_drawers is 0 (hessio: zero
 // means the per-drawer values were not filled, io_hess.h `num_drawers`), so no threshold DAC or
 // ADC start/count entries follow. Pixel HV DAC values are hardware settings the model does not
 // have, so they are zero (not filled). setup_id and trigger_mode are always zero in hessio
 // (io_hess.h). min_pixel_mult is not modelled (0). time_slice is one sample of the model (ns), and
 // sum_bins is the number of samples, because the ADC sums of this file integrate every sample.
+// Version 3 adds the reference pulse shape of every gain: the model pulse shape sampled at
+// reference_pulse_step from the first x of the earliest curve to the last x of the latest curve
+// (zero outside a curve), normalised to a peak of 1 and stored as half precision. The sum offset
+// is 0: the sums start at the first sample.
 inline EventioBlock make_pixel_settings_block(std::uint32_t telescope, const CameraModel &m) {
   std::vector<std::uint8_t> body;
   ByteWriter w{body};
@@ -444,6 +481,35 @@ inline EventioBlock make_pixel_settings_block(std::uint32_t telescope, const Cam
   w.i32(0); // number of drawers, repeated before the ADC start and count entries (none)
   put_f32(w, 1.0 / m.electronics.sampling_rate, "time slice");
   w.i32(static_cast<std::int32_t>(m.electronics.n_samples));
+
+  const auto &gains = m.electronics.gains;
+  double first = gains.front().pulse_shape.x.front();
+  double last = gains.front().pulse_shape.x.back();
+  for (const auto &gain : gains) {
+    first = std::min(first, gain.pulse_shape.x.front());
+    last = std::max(last, gain.pulse_shape.x.back());
+  }
+  // The tolerance keeps (last - first) / step from rounding just below an integer.
+  const auto length =
+      static_cast<std::size_t>(std::floor((last - first) / reference_pulse_step + 1e-9)) + 1;
+  put_svarint(w, static_cast<std::int64_t>(gains.size()));
+  put_svarint(w, static_cast<std::int64_t>(length));
+  put_f32(w, reference_pulse_step, "reference pulse step");
+  for (const auto &gain : gains) {
+    std::vector<double> shape(length);
+    double peak = 0.0;
+    for (std::size_t i = 0; i < length; ++i) {
+      shape[i] = gain.pulse_shape.at(first + static_cast<double>(i) * reference_pulse_step);
+      peak = std::max(peak, std::fabs(shape[i]));
+    }
+    if (!(peak > 0.0)) {
+      fail("camera '" + m.name + "': a gain pulse shape is zero");
+    }
+    for (const double v : shape) {
+      w.put(half_of_float(static_cast<float>(v / peak)), 2);
+    }
+  }
+  w.i32(0); // sum offset
   return make_block(pixel_settings_type, pixel_settings_version, telescope, std::move(body));
 }
 
@@ -785,8 +851,96 @@ make_camera_blocks(std::uint32_t telescope, const CameraModel &m,
           encoding::make_camera_organisation_block(telescope, m)};
 }
 
+namespace encoding {
+
+// Camera monitoring (2022, v0) with the pedestal and noise part only (what = 0x04). The identifier
+// is the telescope id (low byte, and bits 8 to 13 in bits 24 to 29) with the part mask in bits 8 to
+// 23 (eventio CameraMonitoring). The pedestal of a pixel and gain is the model pedestal (counts per
+// sample) summed over n_ped_slices = the samples of the readout window, which is what readers such
+// as ctapipe divide by; the noise is the model noise (counts). Monitoring times are 0 (not
+// modelled).
+inline EventioBlock make_camera_monitoring_block(std::uint32_t telescope, const CameraModel &m) {
+  constexpr std::uint32_t pedestal_part = 0x04;
+  if (telescope > 0x3FFFU) {
+    fail("telescope id exceeds 14 bits");
+  }
+  const std::size_t n = m.pixels.size();
+  const auto &gains = m.electronics.gains;
+  std::uint32_t n_drawers = 0;
+  for (const std::uint32_t module : m.pixels.module) {
+    n_drawers = std::max(n_drawers, module + 1U);
+  }
+  const std::int16_t n_slices = small_id(m.electronics.n_samples, "number of samples");
+  std::vector<std::uint8_t> body;
+  ByteWriter w{body};
+  w.i16(pedestal_part); // known parts
+  w.i16(pedestal_part); // new parts
+  w.i32(0);             // monitor id
+  w.i32(0);             // monitoring time: seconds, nanoseconds
+  w.i32(0);
+  w.i16(0); // n_sectors
+  w.i16(small_id(static_cast<std::uint32_t>(n), "pixel count"));
+  w.i16(small_id(n_drawers, "drawer count"));
+  w.i16(small_id(static_cast<std::uint32_t>(gains.size()), "gain count"));
+  w.i32(0); // pedestal and noise time
+  w.i32(0);
+  w.i16(n_slices);
+  for (const auto &gain : gains) {
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, gain.pedestal * static_cast<double>(n_slices), "pedestal");
+    }
+  }
+  for (const auto &gain : gains) {
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, gain.noise, "noise");
+    }
+  }
+  const std::uint32_t ident =
+      (telescope & 0xFFU) | ((telescope & 0x3F00U) << 16U) | (pedestal_part << 8U);
+  return make_block(camera_monitoring_type, camera_monitoring_version, ident, std::move(body));
+}
+
+// Laser calibration (2023, v3): the factor of a pixel and gain that converts the sum of the
+// pedestal-subtracted samples to photoelectrons, 1 / (counts of one mean photoelectron summed over
+// the samples) = 1 / (amplitude x gain_scale x pulse area (ns) x sampling rate (GHz)). Maximum
+// integration and pulse-time fractions are 1 (the whole pulse is in the window), the time
+// calibration is 0 ns and the flat-fielding 1 (the factor already includes gain_scale).
+inline EventioBlock make_laser_calibration_block(std::uint32_t telescope, const CameraModel &m) {
+  const std::size_t n = m.pixels.size();
+  const auto &gains = m.electronics.gains;
+  std::vector<std::uint8_t> body;
+  ByteWriter w{body};
+  w.i16(small_id(static_cast<std::uint32_t>(n), "pixel count"));
+  w.i16(small_id(static_cast<std::uint32_t>(gains.size()), "gain count"));
+  w.i32(0); // laser calibration id
+  for (const auto &gain : gains) {
+    const double sample_sum =
+        gain.amplitude * pulse_area(gain.pulse_shape) * m.electronics.sampling_rate;
+    if (!(sample_sum > 0.0)) {
+      fail("camera '" + m.name + "': a gain pulse shape has no area");
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      put_f32(w, 1.0 / (sample_sum * m.pixels.gain_scale[i]), "laser calibration factor");
+    }
+  }
+  for (std::size_t i = 0; i < 2 * gains.size(); ++i) {
+    w.f32(1.0F); // max integration fraction, max pulse time fraction (per gain)
+  }
+  for (std::size_t i = 0; i < gains.size() * n; ++i) {
+    w.f32(0.0F); // time calibration
+  }
+  for (std::size_t i = 0; i < gains.size() * n; ++i) {
+    w.f32(1.0F); // flat fielding
+  }
+  return make_block(laser_calibration_type, laser_calibration_version, telescope, std::move(body));
+}
+
+} // namespace encoding
+
 // Description blocks 2004, 2005, 2006, 2008 and 2007 of one telescope, in the order of the
-// SimTelFile docstring. Together with make_camera_blocks() they are the per-telescope header that
+// SimTelFile docstring, followed by the camera monitoring 2022 and laser calibration 2023, which
+// readers of simulated events (ctapipe) need for the pedestal and the photoelectron factor.
+// Together with make_camera_blocks() they are the per-telescope header that
 // eventio.SimTelFile requires. The model's masked pixels become the disabled-pixel list.
 [[nodiscard]] inline std::vector<obdeect::stream::EventioBlock>
 make_telescope_description_blocks(std::uint32_t telescope, const CameraModel &m,
@@ -799,7 +953,9 @@ make_telescope_description_blocks(std::uint32_t telescope, const CameraModel &m,
           encoding::make_disabled_pixels_block(telescope, m),
           encoding::make_camera_software_settings_block(telescope),
           encoding::make_tracking_setup_block(telescope, tracking),
-          encoding::make_pointing_correction_block(telescope)};
+          encoding::make_pointing_correction_block(telescope),
+          encoding::make_camera_monitoring_block(telescope, m),
+          encoding::make_laser_calibration_block(telescope, m)};
 }
 
 // True when at least one telescope of the array event triggered: only such an array event is
