@@ -301,8 +301,8 @@ struct EventResult {
   // Photo-electron list (sim_telarray store_photoelectrons), when pe_list is set: the primary
   // photo-electrons of the event, sorted by pixel then time. pe_time is the absolute arrival time
   // (ns) at the photosensor, as sim_telarray writes it (not relative to time_origin). Only kept
-  // for an event with at least
-  // max(min_photoelectrons, store_photoelectrons) of them; photon-skipped events have none.
+  // for an event with at least max(min_photoelectrons, store_photoelectrons) of them;
+  // photon-skipped events have none.
   bool pe_list{false};
   std::vector<std::uint32_t> pe_pixel;
   std::vector<float> pe_time;

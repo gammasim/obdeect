@@ -673,8 +673,8 @@ int main() {
     // max(min_photoelectrons, store_photoelectrons) primary photo-electrons, sorted by pixel then
     // time; photon-skipped events have none; no list when store_photoelectrons is -1 (default).
     {
-      const auto run = [](const CompiledCamera &cam, std::size_t n,
-                          std::optional<double> fiducial, double t) {
+      const auto run = [](const CompiledCamera &cam, std::size_t n, std::optional<double> fiducial,
+                          double t) {
         const PhotonChunk c = photons(n, 0.0, 0.0, t, 0);
         PhotonColumns cols;
         cols.rows = n;
