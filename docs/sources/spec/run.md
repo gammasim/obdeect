@@ -55,7 +55,10 @@ The Python layer also stores the normalized run description as `run_description`
 `telescope` record: `telescope_id`, `frame` (i64; sky 0, ground 1, telescope 2, camera 3), `x_m`, `y_m`,
 `z_m`, `r_m` (f64).
 
-`telescope_end` record: `telescope_id` (i64), `photons` (f64, sum of the weights written).
+`telescope_end` record: `telescope_id` (i64), `photons` (f64, sum of the weights written). No
+`photons_fiducial`: the weight sum is not a count at the telescope fiducial sphere (sky, telescope
+and camera runs and ground runs alike), so consumers such as the camera skip cut use their own
+fallback.
 
 `run_end` record: `not_on_plane` (i64), the photons dropped by `to_plane_z0` in the run (see
 [bunch, time and plane moves](#bunch-time-and-plane-moves)); `misses_sphere` (i64), the photons
