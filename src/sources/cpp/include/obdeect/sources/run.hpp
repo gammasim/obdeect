@@ -516,6 +516,8 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
             write_block(block);
         else
           generate(write_block, drops_sink);
+        // No photons_fiducial: the weight sum is not a count at the fiducial sphere of the
+        // telescope (any frame, any target), so the camera uses its weight-sum fallback.
         writer.write_metadata(
             RecordType::telescope_end,
             {{"telescope_id", static_cast<std::int64_t>(tel.id)}, {"photons", weight}});
