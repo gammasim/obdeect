@@ -331,7 +331,7 @@ def test_pyeventio_cross_check(written, data):
     with eventio_ref.SimTelFile(str(written)) as sf:
         events = list(sf)
         cameras = {t: dict(d)["camera_settings"] for t, d in sf.telescope_descriptions.items()}
-    assert [event["event_id"] for event in events] == [1, 2]
+    assert [event["event_id"] for event in events] == [1]  # event 2 has no triggered telescope
     first = events[0]
     for telescope in (1, 2):
         np.testing.assert_allclose(

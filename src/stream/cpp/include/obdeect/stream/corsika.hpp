@@ -48,7 +48,7 @@ inline constexpr std::size_t evth_zenith = 10;      // word 11 [rad]
 inline constexpr std::size_t evth_azimuth = 11;     // word 12 [rad, CORSIKA convention]
 // Word 93: rotation of the array x-direction (sim_telarray evth[92]) [rad].
 inline constexpr std::size_t evth_array_rotation = 92;
-inline constexpr std::size_t evth_flags = 76;       // word 77: integer flags (see below)
+inline constexpr std::size_t evth_flags = 76; // word 77: integer flags (see below)
 // Word 79: CURVED flag (0 = standard, 1 = curved, 2 = curved with upgoing primaries).
 inline constexpr std::size_t evth_curved_flag = 78;
 inline constexpr std::size_t evth_wavelength_min = 95; // word 96 [nm]
