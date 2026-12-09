@@ -40,10 +40,13 @@ private:
 
 // Writes the results to `path`. `realized`: every camera of the run was realized; `run`: the run
 // number of the stream (-1 when it has none). One camera model for all telescopes. `array`: the
-// array fields of --array-config (array_* arrays), or null.
+// array fields of --array-config (array_* arrays), or null. `trigger_only`: the records come from
+// --trigger-only; the per-pixel arrays (pe_pixel, pe_nsb_pixel, pe_first_time) are not written
+// and samples is empty.
 inline void write_npz(const std::filesystem::path &path, const std::vector<EventRecord> &records,
                       const CameraModel &model, std::uint64_t seed, bool realized,
-                      std::optional<std::uint32_t> run, const ArrayFields *array = nullptr) {
+                      std::optional<std::uint32_t> run, const ArrayFields *array = nullptr,
+                      bool trigger_only = false) {
   using output_detail::Flags;
   const std::size_t n = records.size();
   const std::size_t groups = model.trigger.groups.size();
@@ -76,8 +79,10 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
       pe_primary(n), pe_nsb(n);
   Flags pedestal(n), triggered(n), skipped(n), forced(n), group_fired(n * groups);
   std::vector<double> group_time(n * groups);
-  std::vector<std::uint32_t> pe_pixel(n * n_pixels), pe_nsb_pixel(n * n_pixels);
-  std::vector<float> pe_first_time(n * n_pixels);
+  const std::size_t pixel_events = trigger_only ? 0 : n;
+  std::vector<std::uint32_t> pe_pixel(pixel_events * n_pixels),
+      pe_nsb_pixel(pixel_events * n_pixels);
+  std::vector<float> pe_first_time(pixel_events * n_pixels);
   // The photons_fiducial array is written only when the stream gives it (NaN for the others).
   const bool has_photons_fiducial =
       std::any_of(records.begin(), records.end(),
@@ -110,7 +115,7 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
     weight_back[i] = e.counts.weight_back;
     pe_primary[i] = static_cast<std::int64_t>(e.local.primary_photoelectrons);
     pe_nsb[i] = static_cast<std::int64_t>(e.local.nsb_photoelectrons);
-    for (std::size_t p = 0; p < n_pixels; ++p) {
+    for (std::size_t p = 0; p < n_pixels && !trigger_only; ++p) {
       pe_pixel[i * n_pixels + p] = e.truth.primary.at(p);
       pe_nsb_pixel[i * n_pixels + p] = e.truth.nsb.at(p);
       pe_first_time[i * n_pixels + p] = static_cast<float>(e.truth.first_time.at(p));
@@ -148,9 +153,11 @@ inline void write_npz(const std::filesystem::path &path, const std::vector<Event
   w.add("weight_back", std::span<const double>(weight_back), {n});
   w.add("photoelectrons_primary", std::span<const std::int64_t>(pe_primary), {n});
   w.add("photoelectrons_nsb", std::span<const std::int64_t>(pe_nsb), {n});
-  w.add("pe_pixel", std::span<const std::uint32_t>(pe_pixel), {n, n_pixels});
-  w.add("pe_nsb_pixel", std::span<const std::uint32_t>(pe_nsb_pixel), {n, n_pixels});
-  w.add("pe_first_time", std::span<const float>(pe_first_time), {n, n_pixels});
+  if (!trigger_only) {
+    w.add("pe_pixel", std::span<const std::uint32_t>(pe_pixel), {n, n_pixels});
+    w.add("pe_nsb_pixel", std::span<const std::uint32_t>(pe_nsb_pixel), {n, n_pixels});
+    w.add("pe_first_time", std::span<const float>(pe_first_time), {n, n_pixels});
+  }
   w.add("readout_start", std::span<const double>(readout_start), {n});
   w.add("readout_forced", forced.span(), {n});
   w.add("readout_index", std::span<const std::int64_t>(readout_index), {n});
