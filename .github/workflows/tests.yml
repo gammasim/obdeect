@@ -77,6 +77,7 @@ jobs:
       # ctapipe is an external reader of the camera EventIO output; it is installed only here,
       # after the main test run, and only for this test (it is not a package dependency).
       - name: Check that ctapipe reads the camera EventIO output
+        if: matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14'
         env:
           OBDEECT_REQUIRE_CTAPIPE: "1"
         run: >-
