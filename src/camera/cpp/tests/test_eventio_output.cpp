@@ -278,6 +278,11 @@ int main() {
       CHECK(p.setup_id == 0 && p.trigger_mode == 0 && p.min_pixel_multiplicity == 0);
       CHECK(p.hv_dac.size() == n_pixels && p.time_slice == 1.0F);
       CHECK(p.sum_bins == static_cast<std::int32_t>(n_samples));
+      // Reference pulse shapes: one per gain, 0 to 8 ns at 0.1 ns, peak 1 at 2 ns, sum offset 0.
+      CHECK(p.ref_shapes == 2 && p.ref_shape_length == 81 && p.ref_step == 0.1F);
+      CHECK(p.ref_shape.size() == 2 * 81 && p.sum_offset == 0);
+      CHECK(std::fabs(p.ref_shape[20] - 1.0F) < 1e-3F);
+      CHECK(std::fabs(p.ref_shape[0] - 0.1353F) < 1e-3F);
 
       CHECK(d.disabled_pixels->trigger_disabled.empty() && d.disabled_pixels->hv_disabled.empty());
       CHECK(d.software_settings == SoftwareSettings{});

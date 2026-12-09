@@ -68,7 +68,7 @@ inline constexpr std::uint32_t tracking_setup_type = 2008;
 inline constexpr std::uint32_t run_header_version = 2;
 inline constexpr std::uint32_t camera_settings_version = 5;
 inline constexpr std::uint32_t camera_organisation_version = 1;
-inline constexpr std::uint32_t pixel_settings_version = 1;
+inline constexpr std::uint32_t pixel_settings_version = 3;
 inline constexpr std::uint32_t trigger_information_version = 3;
 inline constexpr std::uint32_t telescope_event_version = 1;
 inline constexpr std::uint32_t telescope_event_header_version = 4;
@@ -395,12 +395,44 @@ inline EventioBlock make_camera_organisation_block(std::uint32_t telescope, cons
                     std::move(body));
 }
 
-// Pixel settings (2004, v1). The file has no per-drawer settings: n_drawers is 0 (hessio: zero
+// IEEE 754 half precision (hessio sfloat), rounded to nearest even; the inverse of float_of_half.
+// Values beyond the half range are rejected rather than written as infinity.
+inline std::uint16_t half_of_float(float value) {
+  if (!std::isfinite(value) || std::fabs(value) > 65504.0F) {
+    fail("reference pulse shape value is not representable in half precision");
+  }
+  const std::uint16_t sign = std::signbit(value) ? 0x8000U : 0U;
+  const float a = std::fabs(value);
+  if (a < std::ldexp(1.0F, -14)) { // subnormal half: multiples of 2^-24
+    const auto steps = static_cast<std::uint32_t>(std::nearbyint(std::ldexp(a, 24)));
+    return static_cast<std::uint16_t>(sign | steps);
+  }
+  int exponent = 0;
+  const float fraction = std::frexp(a, &exponent); // a = fraction 2^exponent, fraction in [0.5, 1)
+  // Mantissa with the implicit bit: 1024 to 2048.
+  auto mantissa = static_cast<std::uint32_t>(std::nearbyint(std::ldexp(fraction, 11)));
+  std::uint32_t biased = static_cast<std::uint32_t>(exponent - 1 + 15);
+  if (mantissa == 2048U) { // rounded up to the next power of two
+    mantissa = 1024U;
+    ++biased;
+  }
+  return static_cast<std::uint16_t>(sign | (biased << 10U) | (mantissa - 1024U));
+}
+
+// Reference pulse shape step (ns) of the pixel settings: fine against the 1 ns sample of
+// typical cameras, and one common step for all gains.
+inline constexpr double reference_pulse_step = 0.1;
+
+// Pixel settings (2004, v3). The file has no per-drawer settings: n_drawers is 0 (hessio: zero
 // means the per-drawer values were not filled, io_hess.h `num_drawers`), so no threshold DAC or
 // ADC start/count entries follow. Pixel HV DAC values are hardware settings the model does not
 // have, so they are zero (not filled). setup_id and trigger_mode are always zero in hessio
 // (io_hess.h). min_pixel_mult is not modelled (0). time_slice is one sample of the model (ns), and
 // sum_bins is the number of samples, because the ADC sums of this file integrate every sample.
+// Version 3 adds the reference pulse shape of every gain: the model pulse shape sampled at
+// reference_pulse_step from the first x of the earliest curve to the last x of the latest curve
+// (zero outside a curve), normalised to a peak of 1 and stored as half precision. The sum offset
+// is 0: the sums start at the first sample.
 inline EventioBlock make_pixel_settings_block(std::uint32_t telescope, const CameraModel &m) {
   std::vector<std::uint8_t> body;
   ByteWriter w{body};
@@ -415,6 +447,35 @@ inline EventioBlock make_pixel_settings_block(std::uint32_t telescope, const Cam
   w.i32(0); // number of drawers, repeated before the ADC start and count entries (none)
   put_f32(w, 1.0 / m.electronics.sampling_rate, "time slice");
   w.i32(static_cast<std::int32_t>(m.electronics.n_samples));
+
+  const auto &gains = m.electronics.gains;
+  double first = gains.front().pulse_shape.x.front();
+  double last = gains.front().pulse_shape.x.back();
+  for (const auto &gain : gains) {
+    first = std::min(first, gain.pulse_shape.x.front());
+    last = std::max(last, gain.pulse_shape.x.back());
+  }
+  // The tolerance keeps (last - first) / step from rounding just below an integer.
+  const auto length =
+      static_cast<std::size_t>(std::floor((last - first) / reference_pulse_step + 1e-9)) + 1;
+  put_svarint(w, static_cast<std::int64_t>(gains.size()));
+  put_svarint(w, static_cast<std::int64_t>(length));
+  put_f32(w, reference_pulse_step, "reference pulse step");
+  for (const auto &gain : gains) {
+    std::vector<double> shape(length);
+    double peak = 0.0;
+    for (std::size_t i = 0; i < length; ++i) {
+      shape[i] = gain.pulse_shape.at(first + static_cast<double>(i) * reference_pulse_step);
+      peak = std::max(peak, std::fabs(shape[i]));
+    }
+    if (!(peak > 0.0)) {
+      fail("camera '" + m.name + "': a gain pulse shape is zero");
+    }
+    for (const double v : shape) {
+      w.put(half_of_float(static_cast<float>(v / peak)), 2);
+    }
+  }
+  w.i32(0); // sum offset
   return make_block(pixel_settings_type, pixel_settings_version, telescope, std::move(body));
 }
 

@@ -95,7 +95,7 @@ version and flags of each object follow that code.
 | Run header | 2000, v2 | run number | run, time, MC run type (-1), tracking mode, reverse flag, direction (rad), zero fields, telescope ids and positions (m), target and observer strings | `io_hess.c`, `io_hess.h` |
 | Camera settings | 2002, v5 | telescope id | pixel count, focal length (m), effective focal length (m, equal to the focal length), pixel x and y (m, rotated by -rotation), curved and parallel flags, one common shape code (3 hexagon, 2 square, 0 circle) with area and size (m, m^2), mirrors (zero) and camera rotation (cam_rot, rad) | `io_hess.c` (v5 at 956, cam_rot at 1018), `io_hess.h` |
 | Camera organisation | 2003, v1 | telescope id | pixel count, drawers (module ids), gains, sectors (0), int16 card, chip, channel (zero), sector counts (zero) | `io_hess.c` |
-| Pixel settings | 2004, v1 | telescope id | pixel count, zero HV DAC values, no drawer entries, time slice (ns), sum bins | `io_hess.c`, `io_hess.h` |
+| Pixel settings | 2004, v3 | telescope id | pixel count, zero HV DAC values, no drawer entries, time slice (ns), sum bins, reference pulse shape per gain, sum offset | `io_hess.c`, `io_hess.h` |
 | Disabled pixels | 2005, v0 | telescope id | no trigger-disabled pixels, HV-disabled pixels (masked pixels of the model) | `io_hess.c`, `io_hess.h` |
 | Camera software settings | 2006, v0 | telescope id | 15 int32 fields, all zero | `io_hess.c`, `io_hess.h` |
 | Tracking setup | 2008, v0 | telescope id | int16 drive types, 12 float32 values (rad) | `io_hess.c`, `io_hess.h` |
@@ -139,9 +139,12 @@ the previous element (the first to 0), as `put_adcsum_differential` (`io_hess.c`
 - Camera organisation v1: int32 n pixels, drawers, gains, sectors (0); int16 module[n]; int16 card,
   chip, channel [n][gains] (zero); int16 sector count per pixel (0). Version 1 uses int16 (the
   varint form starts at version 2, for 32768 or more pixels or sectors; `io_hess.c`).
-- Pixel settings v1: int32 setup id (0), trigger mode (0), minimum pixel multiplicity (0), n pixels;
+- Pixel settings v3: int32 setup id (0), trigger mode (0), minimum pixel multiplicity (0), n pixels;
   int32 pixel HV DAC[n] (0); int32 n drawers (0), int32 n drawers (0) (no threshold and ADC entries
-  follow); float32 time slice (ns); int32 sum bins.
+  follow); float32 time slice (ns); int32 sum bins; varint number of reference shapes (one per gain),
+  varint samples per shape, float32 step (0.1 ns), half-precision samples of every gain (the model
+  pulse shape from the earliest first to the latest last x, zero outside a curve, peak 1);
+  int32 sum offset (0). Readers such as ctapipe build the camera readout from the reference shapes.
 - Disabled pixels v0: int32 n trigger disabled (0); int32 n HV disabled, int32 HV disabled[n] (pixel
   indices of the masked pixels).
 - Camera software settings v0: 15 int32, all zero: dynamic trigger mode, dynamic trigger threshold,
