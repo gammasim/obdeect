@@ -4,6 +4,13 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.15.2] - 2026-12-09
+
+### Fixed
+
+- Write the weight sum of the photons entering the camera as `photons` of the sim_telarray EventIO MC truth when the stream has no `photons_fiducial` (as for artificial light sources), instead of zero. (#127)
+
+
 ## [v0.15.1] - 2026-12-09
 
 ### Added
