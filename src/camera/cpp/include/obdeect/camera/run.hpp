@@ -14,6 +14,7 @@
 #include <deque>
 #include <future>
 #include <istream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -44,6 +45,10 @@ struct Options {
   bool readout_all{false};
   std::optional<double> forced_readout_time;
   std::uint32_t pedestal_events{0};
+  // Keep only the trigger results of every event: the samples and the per-pixel photoelectron
+  // arrays are dropped as soon as the event is simulated, so memory does not grow with the
+  // number of triggered events (--trigger-only).
+  bool trigger_only{false};
 };
 
 // The camera model of each telescope: --telescope-model ID=FILE, else the default. Each model
@@ -96,6 +101,15 @@ private:
 };
 
 // A compiled camera with what the output needs to know of its compilation.
+// Removes what --trigger-only does not keep: the readout (samples, readout start) and the
+// per-pixel photoelectron arrays. The trigger decision and the counts stay.
+inline void drop_readout_data(EventResult &e) {
+  e.read = false;
+  e.readout_start = std::numeric_limits<double>::quiet_NaN();
+  std::vector<std::uint16_t>().swap(e.samples);
+  e.truth = PixelTruth{};
+}
+
 struct Camera {
   std::shared_ptr<const CompiledCamera> compiled;
   double nsb_scale{1.0};
@@ -155,13 +169,17 @@ public:
       if (options_.readout_all) {
         eo.forced_readout_time = forced_readout_time(models_.at(block.telescope));
       }
-      auto task = [camera, eo, block = std::make_shared<Block>(std::move(block))]() {
+      auto task = [camera, eo, trigger_only = options_.trigger_only,
+                   block = std::make_shared<Block>(std::move(block))]() {
         EventRecord record;
         record.event = eo.event;
         record.telescope = eo.telescope;
         record.reuse = eo.reuse;
         record.nsb_scale = camera.nsb_scale;
         record.result = simulate_event(*camera.compiled, block->photons, eo);
+        if (trigger_only) {
+          drop_readout_data(record.result);
+        }
         return record;
       };
       if (options_.workers > 1) {

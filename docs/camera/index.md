@@ -37,6 +37,15 @@ calibration-like events for the selected telescopes. `--eventio OUT.simtel` addi
 the read-out stream events in EventIO format, subject to the pointing, geometry and other
 constraints described in [EventIO](eventio.md). Run `obdeect camera run --help` for all options.
 
+`--trigger-only` keeps only the trigger results. The samples and the per-pixel photoelectron arrays
+of each event are dropped as soon as the event is simulated, so memory does not grow with the number
+of triggered events (about gains x pixels x samples x 2 bytes per read-out event otherwise, 1 to 2 MB
+for the large cameras). The trigger decisions are the same as without the option. The npz file has no
+`pe_pixel`, `pe_nsb_pixel` or `pe_first_time`; `samples` is empty and no event is read out
+(`readout_index` is -1). The option is for trigger rates and bias curves from many events; it
+conflicts with `--readout-all`, `--pedestal-events`, `--array-config` and `--eventio`, which need the
+samples.
+
 `obdeect camera run` starts the native program `obdeect-camera-run` (installed in the package's `bin`
 folder), which reads the camera model JSON itself and needs no Python. It can be called directly
 (`obdeect-camera-run MODEL.json -i INPUT.pst ...`) with the same options. Its npz file is written

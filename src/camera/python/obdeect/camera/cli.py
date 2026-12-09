@@ -147,6 +147,10 @@ G and the pixel counts from the model):
   readout_index            int64 (N), row of samples for this event, -1 if not read out
   samples                  uint16 (M, gains, pixels, samples), high gain first
 
+With --trigger-only the per-pixel arrays pe_pixel, pe_nsb_pixel and pe_first_time are not written,
+no event is read out (readout_index is -1, readout_start NaN) and samples is empty (M = 0); all
+other arrays are as without the option.
+
 With --array-config the npz has the array decision of each telescope event (stream events; the
 pedestal events have False and NaN):
   array_accepted           bool (N), the array decision of the telescope's array event accepted
@@ -427,7 +431,9 @@ def _photon_arrays(telescope: int, records: list) -> tuple[int, dict[str, np.nda
     return first, arrays
 
 
-def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields=None) -> None:
+def _write_npz(
+    path, results, model, seed, realized, run, pedestal, array_fields=None, trigger_only=False
+) -> None:
     """Write the results of ``obdeect camera run`` (layout in RUN_EPILOG)."""
     n = len(results)
     groups = len(model["trigger"]["groups"])
@@ -473,15 +479,6 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
             [r.photoelectrons_primary for r in results], dtype=np.int64
         ),
         "photoelectrons_nsb": np.array([r.photoelectrons_nsb for r in results], dtype=np.int64),
-        "pe_pixel": np.array([r.pixel_photoelectrons for r in results], dtype=np.uint32).reshape(
-            n, n_pixels
-        ),
-        "pe_nsb_pixel": np.array(
-            [r.pixel_nsb_photoelectrons for r in results], dtype=np.uint32
-        ).reshape(n, n_pixels),
-        "pe_first_time": np.array([r.pixel_first_time for r in results], dtype=np.float32).reshape(
-            n, n_pixels
-        ),
         "readout_start": np.array(
             [
                 np.nan if r.readout_start is None else r.readout_start + r.time_origin
@@ -493,6 +490,16 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         "readout_index": readout_index,
         "samples": samples,
     }
+    if not trigger_only:
+        arrays["pe_pixel"] = np.array(
+            [r.pixel_photoelectrons for r in results], dtype=np.uint32
+        ).reshape(n, n_pixels)
+        arrays["pe_nsb_pixel"] = np.array(
+            [r.pixel_nsb_photoelectrons for r in results], dtype=np.uint32
+        ).reshape(n, n_pixels)
+        arrays["pe_first_time"] = np.array(
+            [r.pixel_first_time for r in results], dtype=np.float32
+        ).reshape(n, n_pixels)
     if array_fields is not None:
         arrays.update(array_fields)
     with open(path, "wb") as file:
@@ -608,6 +615,27 @@ def _pointing(explicit, info):
     return explicit if explicit is not None else info["run_pointing"]
 
 
+def _kept(result, trigger_only):
+    """The result, reduced to the trigger results with --trigger-only (no samples, no per-pixel
+    arrays), so that memory does not grow with the number of triggered events."""
+    if not trigger_only:
+        return result
+    empty = np.zeros(0)
+    return dataclasses.replace(
+        result,
+        samples=None,
+        readout_start=None,
+        pixel_photoelectrons=empty,
+        pixel_nsb_photoelectrons=empty,
+        pixel_first_time=empty,
+    )
+
+
+def _simulate_kept(camera, arrays, options, trigger_only):
+    """simulate_telescope, reduced as in ``_kept`` (run in the worker thread)."""
+    return _kept(simulate.simulate_telescope(camera, arrays, **options), trigger_only)
+
+
 def _simulate_stream(args, model, explicit, info):
     """Simulate the telescope blocks of the stream: (results, cameras, positions, pointing,
     selected). ``explicit`` is the telescope pointing given by the command line or the array
@@ -660,9 +688,13 @@ def _simulate_stream(args, model, explicit, info):
                 ),
             }
             if pool is None:
-                results.append(simulate.simulate_telescope(camera, arrays, **options))
+                results.append(
+                    _kept(simulate.simulate_telescope(camera, arrays, **options), args.trigger_only)
+                )
             else:
-                pending.append(pool.submit(simulate.simulate_telescope, camera, arrays, **options))
+                pending.append(
+                    pool.submit(_simulate_kept, camera, arrays, options, args.trigger_only)
+                )
                 if len(pending) == args.workers:
                     results.append(pending.popleft().result())
         # Consume results in stream order, regardless of worker completion order.
@@ -1134,7 +1166,17 @@ def _run(args) -> int:
         fields = _array_fields(results, decisions)
         results = _apply_readout_mask(results, len(stream_results), fields)
     if args.output:
-        _write_npz(args.output, results, model.single(), args.seed, realized, run, pedestal, fields)
+        _write_npz(
+            args.output,
+            results,
+            model.single(),
+            args.seed,
+            realized,
+            run,
+            pedestal,
+            fields,
+            args.trigger_only,
+        )
     triggered = sum(result.triggered for result in results)
     skipped = sum(result.skipped for result in results)
     read_out = sum(result.samples is not None for result in results)
@@ -1180,6 +1222,17 @@ def _validate_options(args) -> None:
         raise ValueError("--forced-readout-time needs --readout-all or --pedestal-events")
     if args.focal_length is not None and not (args.focal_length > 0):
         raise ValueError("--focal-length must be positive")
+    if args.trigger_only:
+        if args.readout_all or args.pedestal_events:
+            raise ValueError(
+                "--trigger-only conflicts with --readout-all and --pedestal-events: "
+                "they need the samples"
+            )
+        if args.array_config or args.eventio:
+            raise ValueError(
+                "--trigger-only conflicts with --array-config and --eventio: "
+                "the readout needs the samples"
+            )
     if args.array_config and args.readout_all:
         raise ValueError(
             "--array-config conflicts with --readout-all: the array decision reads out triggered "
@@ -1279,6 +1332,14 @@ def run(argv: list[str]) -> int:
         "--readout-all",
         action="store_true",
         help="read out every telescope event: untriggered telescopes at --forced-readout-time",
+    )
+    parser.add_argument(
+        "--trigger-only",
+        action="store_true",
+        help="keep only the trigger results: no samples and no per-pixel photoelectron arrays "
+        "(pe_pixel, pe_nsb_pixel, pe_first_time are not written), so memory does not grow with "
+        "the number of triggered events; conflicts with --readout-all, --pedestal-events, "
+        "--array-config and --eventio",
     )
     parser.add_argument(
         "--forced-readout-time",
