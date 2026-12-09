@@ -1008,9 +1008,8 @@ nb::dict file_dict(ei::InstrumentFile f) {
     td["monitoring"] =
         t.monitoring ? nb::object(monitoring_dict(std::move(*t.monitoring))) : nb::none();
     td["laser_calibration"] =
-        t.laser_calibration
-            ? nb::object(laser_calibration_dict(std::move(*t.laser_calibration)))
-            : nb::none();
+        t.laser_calibration ? nb::object(laser_calibration_dict(std::move(*t.laser_calibration)))
+                            : nb::none();
     telescopes[nb::cast(id)] = td;
   }
   out["telescopes"] = telescopes;

@@ -3,10 +3,10 @@
 // Reader of the EventIO instrument objects in the hessio layout (docs/camera/eventio.md):
 // run header, telescope descriptions (2002-2008, 2022, 2023), array events (2010) with the central
 // event (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples
-// (2013), calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping one array
-// event), tracking positions (2100 + id), and the MC truth of an event: telescope data (1204) with
-// the photo-electron lists (1208) and the photo-electron sum (2026). Framing comes from the stream
-// component (EventioReader, parse_item_header, ByteReader, require_payload_end in
+// (2013), calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping
+// one array event), tracking positions (2100 + id), and the MC truth of an event: telescope data
+// (1204) with the photo-electron lists (1208) and the photo-electron sum (2026). Framing comes from
+// the stream component (EventioReader, parse_item_header, ByteReader, require_payload_end in
 // obdeect/stream/eventio.hpp); the payload decoders and the EventIO varint are here.
 // Little-endian data, standard library only.
 //

@@ -782,8 +782,8 @@ inline EventioBlock make_camera_monitoring_block(std::uint32_t telescope, const 
       put_f32(w, gain.noise, "noise");
     }
   }
-  const std::uint32_t ident = (telescope & 0xFFU) | ((telescope & 0x3F00U) << 16U) |
-                              (pedestal_part << 8U);
+  const std::uint32_t ident =
+      (telescope & 0xFFU) | ((telescope & 0x3F00U) << 16U) | (pedestal_part << 8U);
   return make_block(camera_monitoring_type, camera_monitoring_version, ident, std::move(body));
 }
 
@@ -801,8 +801,8 @@ inline EventioBlock make_laser_calibration_block(std::uint32_t telescope, const 
   w.i16(small_id(static_cast<std::uint32_t>(gains.size()), "gain count"));
   w.i32(0); // laser calibration id
   for (const auto &gain : gains) {
-    const double sample_sum = gain.amplitude * pulse_area(gain.pulse_shape) *
-                              m.electronics.sampling_rate;
+    const double sample_sum =
+        gain.amplitude * pulse_area(gain.pulse_shape) * m.electronics.sampling_rate;
     if (!(sample_sum > 0.0)) {
       fail("camera '" + m.name + "': a gain pulse shape has no area");
     }
