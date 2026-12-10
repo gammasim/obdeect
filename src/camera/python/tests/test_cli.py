@@ -2561,52 +2561,156 @@ def test_run_eventio_without_input_blocks_writes_none(tmp_path, model_file):
     assert not set(types) & {1212, 1216}
 
 
-def _write_thinned_stream(path, status):
-    """One event, two telescopes of unit-class photons at 400 nm: weight sums 15 and 10.
+QE_HALF = ("envelope", [300.0, 600.0], [0.5, 0.5])
+FILTER_BOUND = ("envelope", [300.0, 600.0], [0.5, 0.5])
 
-    ``status`` is the efficiency status of the run: with the QE bound 0.6 every kept photon stands
-    for 1 / 0.6 photons of the unthinned stream, 25 and 16.67 (against min_photons 20).
+
+def _write_thinned_stream(path, status, telescopes=((3.0, 5), (2.0, 5)), wavelength=400.0):
+    """One event; per telescope (weight, rows) of photons at ``wavelength`` nm.
+
+    ``status`` is the efficiency status of the run (None: unthinned stream).
     """
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", {"run_number": 7})
         if status is not None:
             writer.write("efficiency_status", status)
         writer.write("event", {"event_number": 1})
-        for telescope, weight in ((1, 3.0), (2, 2.0)):
+        for telescope, (weight, rows) in enumerate(telescopes, start=1):
             writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
-            writer.write_photons(telescope, "camera", 0, _columns(5, w=weight))
+            writer.write_photons(
+                telescope, "camera", 0, _columns(rows, w=weight, wavelength=wavelength)
+            )
             writer.write("telescope_end", {"telescope_id": telescope})
         writer.write("event_end", {})
         writer.write("run_end", {})
 
 
-@pytest.mark.parametrize("engine", ["python", "native"])
-@pytest.mark.parametrize(
-    ("status", "skipped"),
-    [
-        (None, [True, True]),  # unthinned: the weight sums 15 and 10 are below 20
-        # thinned: 15 / 0.6 = 25 is kept, 10 / 0.6 = 16.7 is not
-        (_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND), [False, True]),
-    ],
-)
-def test_run_skip_cut_counts_photons_before_thinning(tmp_path, model, engine, status, skipped):
-    model["trigger"]["min_photons"] = 20.0
+def _skip_cut_model(tmp_path, model, min_photons=20.0, camera_filter=None):
+    model = copy.deepcopy(model)
+    model["trigger"]["min_photons"] = min_photons
+    if camera_filter is not None:
+        model["detection"]["filter"] = camera_filter
     model_path = tmp_path / "thinned.json"
     model_path.write_text(json.dumps(model), encoding="utf-8")
-    stream = tmp_path / "thinned.pst"
-    _write_thinned_stream(stream, status)
-    output = tmp_path / "out.npz"
-    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    return model_path
+
+
+def _run_engine(engine, args):
+    """Run ``obdeect camera run`` with the Python or the native engine; returns (ok, stderr)."""
     if engine == "python":
-        assert run(args) == 0
-    else:
-        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
-        assert done.returncode == 0, done.stderr
+        return run(args) == 0, ""
+    done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+    return done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+@pytest.mark.parametrize(
+    ("status", "with_filter", "telescopes", "skipped"),
+    [
+        # unthinned: the weight sums 15 and 10 are below 20
+        (None, False, ((3.0, 5), (2.0, 5)), [True, True]),
+        # QE bound 0.6: 15 / 0.6 = 25 is kept, 10 / 0.6 = 16.7 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+            False,
+            ((3.0, 5), (2.0, 5)),
+            [False, True],
+        ),
+        # strict minimum at the boundary, QE bound 0.5: 10 / 0.5 = 20 is kept, 9 / 0.5 = 18 is not
+        (_status(atmosphere=ATMOSPHERE[1], qe=QE_HALF), False, ((2.0, 5), (1.8, 5)), [False, True]),
+        # filter bound alone, 0.5: 15 / 0.5 = 30 is kept, 9 / 0.5 = 18 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], camera_filter=FILTER_BOUND),
+            True,
+            ((3.0, 5), (1.8, 5)),
+            [False, True],
+        ),
+        # QE 0.6 x filter 0.5 = 0.3: 7 / 0.3 = 23.3 is kept, 5 / 0.3 = 16.7 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND, camera_filter=FILTER_BOUND),
+            True,
+            ((1.4, 5), (1.0, 5)),
+            [False, True],
+        ),
+    ],
+)
+def test_run_skip_cut_counts_photons_before_thinning(
+    tmp_path, model, camera_filter, engine, status, with_filter, telescopes, skipped
+):
+    model_path = _skip_cut_model(
+        tmp_path, model, camera_filter=camera_filter if with_filter else None
+    )
+    stream = tmp_path / "thinned.pst"
+    _write_thinned_stream(stream, status, telescopes)
+    output = tmp_path / "out.npz"
+    # Efficiency-corrected (fractional) weights need --allow-weighted.
+    args = [
+        str(model_path),
+        str(stream),
+        "--seed",
+        "3",
+        "--allow-weighted",
+        "--output",
+        str(output),
+    ]
+    ok, err = _run_engine(engine, args)
+    assert ok, err
     with np.load(output) as npz:
         np.testing.assert_array_equal(npz["telescope"], [1, 2])
         np.testing.assert_array_equal(npz["skipped"], skipped)
         # The weight sum of the rows is reported as it is, not the corrected photon count.
-        np.testing.assert_allclose(npz["weight_in"], [15.0, 10.0])
+        np.testing.assert_allclose(
+            npz["weight_in"], [weight * rows for weight, rows in telescopes], rtol=1e-6
+        )
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_skip_cut_never_skips_calibration_events(tmp_path, model, engine):
+    """Pedestal (calibration) events are read out whatever their count; the telescope events
+    below the cut are skipped."""
+    model_path = _skip_cut_model(tmp_path, model, min_photons=1e9)
+    stream = tmp_path / "unthinned.pst"
+    _write_thinned_stream(stream, None)
+    output = tmp_path / "out.npz"
+    args = [
+        str(model_path),
+        str(stream),
+        "--seed",
+        "3",
+        "--telescope",
+        "1",
+        "--pedestal-events",
+        "2",
+        "--output",
+        str(output),
+    ]
+    ok, err = _run_engine(engine, args)
+    assert ok, err
+    with np.load(output) as npz:
+        pedestal = npz["pedestal"]
+        assert pedestal.sum() == 2
+        assert npz["skipped"][~pedestal].all()
+        assert not npz["skipped"][pedestal].any()
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_skip_cut_rejects_photons_outside_efficiency_bound(tmp_path, model, capsys, engine):
+    """Photons at 400 nm outside the wavelength range of the QE bound (300 to 350 nm) are an
+    error, not a silent count."""
+    narrow = ("envelope", [300.0, 350.0], [0.5, 0.5])
+    model_path = _skip_cut_model(tmp_path, model)
+    stream = tmp_path / "narrow.pst"
+    _write_thinned_stream(stream, _status(atmosphere=ATMOSPHERE[1], qe=narrow))
+    output = tmp_path / "out.npz"
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    if engine == "python":
+        assert run(args) == 1
+        err = capsys.readouterr().err
+    else:
+        ok, err = _run_engine(engine, args)
+        assert not ok
+    assert "outside the envelope of qe" in err
+    assert not output.exists()
 
 
 MANY_TELESCOPES = 34  # more than the 32 bits of the trigger and data patterns
