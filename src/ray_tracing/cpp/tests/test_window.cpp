@@ -82,6 +82,18 @@ void flat_plate_shift_and_weight() {
   CHECK_NEAR(normal.weight, t0 * t0 * tau, 1e-12);
   CHECK_NEAR(normal.time_ns - 2.0 / kSpeedOfLightMPerNs,
              (n - 1.0) * thickness / kSpeedOfLightMPerNs, 1e-12);
+
+  const auto diagnostic =
+      trace_photon(with_window, ray, 400, 0, 1, 0, 1, {.apply_responses = false, .direct = true});
+  const auto geometry_only =
+      trace_photon(with_window, ray, 400, 0, 1, 0, 1,
+                   {.apply_responses = false, .direct = true, .window_transmission = false});
+  CHECK(geometry_only.status == Status::detected);
+  CHECK_NEAR(diagnostic.window_transmission, actual.weight, 1e-12);
+  CHECK_NEAR(geometry_only.weight, 1.0, 1e-12);
+  CHECK_NEAR(geometry_only.position.x, actual.position.x, 1e-12);
+  CHECK_NEAR(geometry_only.time_ns, actual.time_ns, 1e-12);
+  CHECK(std::isnan(geometry_only.window_transmission));
 }
 
 void fresnel_at_sixty_degrees_and_total_reflection() {

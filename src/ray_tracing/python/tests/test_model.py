@@ -262,6 +262,11 @@ def test_optional_window_diagnostics_report_rim_losses_and_preserve_defaults():
     assert np.all(np.isfinite(blocked["window_incident_weight"][rim_hits]))
     assert np.all(passed["window_transmission"][rim_hits] > 0.0)
 
+    diagnostic = opaque.trace(photons, seed=6, apply_responses=False, outputs=columns)
+    geometry = opaque.trace(photons, seed=6, apply_responses=False, outputs=["status"])
+    assert np.array_equal(geometry["status"], diagnostic["status"])
+    np.testing.assert_array_equal(diagnostic["window_transmission"], blocked["window_transmission"])
+
     detected = opaque.trace(photons, seed=6, outputs=columns + ["index"], detected_only=True)
     mask = default["status"] == DETECTED
     assert np.array_equal(detected["index"], np.flatnonzero(mask))

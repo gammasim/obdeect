@@ -415,12 +415,13 @@ inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double 
 // Per-photon switches of trace_photon (see the comment there). `sub_photon` numbers the photons
 // that share one photon_id; `from_below` traces a photon that moves up from below the optics.
 struct TraceOptions {
-  bool apply_responses{true};  // Reflectivities, degradation and telescope transmission.
-  bool direct{false};          // Start inside the telescope on the leg to the focal surface.
-  bool incidence_angles{true}; // Compute the incidence angles (NaN otherwise).
-  bool classify_losses{true};  // Report a photon that misses the primary as missed_primary.
-  std::uint32_t sub_photon{0}; // Photon number within a bunch (its random numbers).
-  bool from_below{false};      // Traces up from below the optics.
+  bool apply_responses{true};     // Reflectivities, degradation and telescope transmission.
+  bool direct{false};             // Start inside the telescope on the leg to the focal surface.
+  bool incidence_angles{true};    // Compute the incidence angles (NaN otherwise).
+  bool classify_losses{true};     // Report a photon that misses the primary as missed_primary.
+  std::uint32_t sub_photon{0};    // Photon number within a bunch (its random numbers).
+  bool from_below{false};         // Traces up from below the optics.
+  bool window_transmission{true}; // Report window-only throughput in the result.
 };
 
 // Trace one photon through the optical model: one loop for every photon.
@@ -473,6 +474,7 @@ struct TraceOptions {
   using namespace detail;
   const bool apply_responses = options.apply_responses, direct = options.direct;
   const bool incidence_angles = options.incidence_angles;
+  const bool needs_window_response = apply_responses || options.window_transmission;
   const bool classify_losses = options.classify_losses, from_below = options.from_below;
   const std::uint32_t sub_photon = options.sub_photon;
   TraceResult out;
@@ -501,6 +503,8 @@ struct TraceOptions {
         time_ns + (path * model.propagation_group_index + time_path_extra) / kSpeedOfLightMPerNs;
     if (status != Status::detected)
       out.weight = 0.0;
+    if (!options.window_transmission)
+      out.window_transmission = TraceResult::nan();
     return out;
   };
   bool failed = false;
@@ -590,11 +594,13 @@ struct TraceOptions {
       out.window_transmission = 0.0;
       return finish(Status::blocked_camera_window, inner->point, window.id);
     }
-    const double material_transmission =
-        std::pow(window.internal_transmittance.at(wavelength_nm, 0.0), inner->t / window.thickness);
-    out.window_transmission *= material_transmission;
-    if (apply_responses)
-      out.weight *= material_transmission;
+    if (needs_window_response) {
+      const double material_transmission = std::pow(
+          window.internal_transmittance.at(wavelength_nm, 0.0), inner->t / window.thickness);
+      out.window_transmission *= material_transmission;
+      if (apply_responses)
+        out.weight *= material_transmission;
+    }
     Vec3 emerged;
     if (!refract(ray.direction, inner->normal, n, 1.0, emerged, transmission)) {
       out.window_transmission = 0.0;
@@ -1086,7 +1092,8 @@ private:
                          .direct = direct_,
                          .incidence_angles = wants_angles_,
                          .classify_losses = classify_losses_,
-                         .from_below = ray.direction.z > 0.0});
+                         .from_below = ray.direction.z > 0.0,
+                         .window_transmission = out_.window_transmission != nullptr});
   }
 
   void write_row(std::size_t row, std::size_t input, const TraceResult &r) const {

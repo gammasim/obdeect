@@ -59,11 +59,19 @@ def test_camera_window_compilation_and_surface_id():
     assert len(surface_ids) == len(set(surface_ids))
 
 
-def test_camera_window_single_row_refractive_index_is_constant():
+@pytest.mark.parametrize(
+    ("contents", "filename_options"),
+    [
+        ("# %ECSV 1.0\n# ---\nwavelength refractive_index\n589.3 1.49\n", ""),
+        ("589.3 1.49\n", ""),
+        ("#@RPOL@ 1 scheme=3\n589.3 1.49\n", "#rpol:clip=1"),
+    ],
+)
+def test_camera_window_single_row_refractive_index_is_constant(contents, filename_options):
     records, files = window_records()
-    files["camera_window_refractive_index"] = (
-        "# %ECSV 1.0\n# ---\nwavelength refractive_index\n589.3 1.49\n"
-    )
+    name = "camera_window_refractive_index"
+    records[name]["value"] += filename_options
+    files[name] = contents
     index = build((records, files), camera_window="sphere")["optics"]["camera_window"][
         "refractive_index"
     ]

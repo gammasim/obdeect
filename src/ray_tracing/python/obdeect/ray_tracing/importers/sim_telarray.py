@@ -25,12 +25,14 @@ def parse_rpol_table(
     filename_options: str = "",
     api_options: str = "",
     default_boundary: str = "clamp",
+    allow_constant: bool = False,
 ) -> dict[str, Any]:
     """Read all three table formats; retain declared interpolation and boundary rules.
 
     API options override the header, and filename options override both.
     The reference scales logarithms after taking them.
     Column-count and allocation hints have no effect on the compiled kernel.
+    With ``allow_constant``, a single 1-D sample is constant at all coordinates.
     """
     lines = contents.splitlines()
     header = next((line.strip() for line in lines if line.strip()), "")
@@ -126,10 +128,14 @@ def parse_rpol_table(
             ]
             axis = [x for x, _ in samples]
             values = [v for _, v in samples]
-            if len(axis) < 2 or any(a >= b for a, b in zip(axis, axis[1:])):
+            if len(axis) < (1 if allow_constant else 2) or any(
+                a >= b for a, b in zip(axis, axis[1:])
+            ):
                 raise TableImportError("RPOL axis must increase strictly")
             if options["x_log"] and min(axis) <= 0 or options["value_log"] and min(values) <= 0:
                 raise TableImportError("logarithmic RPOL values must be positive")
+            if len(axis) == 1:
+                options["boundary"] = "clamp"
             x = [math.log(v) for v in axis] if options["x_log"] else axis
             y = [math.log(v) for v in values] if options["value_log"] else values
             options["coefficients"] = interval_coefficients(x, y, options["scheme"])
@@ -475,7 +481,10 @@ def read_response(
     if contents.lstrip().startswith("#@RPOL@") or numeric_first:
         try:
             table = parse_rpol_table(
-                contents, api_options="clip=0,yscale=deg2rad", filename_options=filename_options
+                contents,
+                api_options="clip=0,yscale=deg2rad",
+                filename_options=filename_options,
+                allow_constant=allow_constant,
             )
         except TableImportError as error:
             raise ModelError(f"{name}: {error}") from error
