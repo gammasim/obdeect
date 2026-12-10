@@ -44,7 +44,9 @@ A traced window cannot be combined with a nonidentity mirror, segment or focal-s
 
 Configure the window with `camera_window_parameters`,
 `camera_window_refractive_index` and `camera_window_transmittance`. A model with
-these records must state how the window is treated; there is no default. Choose with
+these records must state how the window is treated; there is no default. The refractive-index
+table may have a single row, which means a constant index at all wavelengths; the
+transmittance table needs at least two. Choose with
 `obdeect ray-tracing compile --camera-window` (`camera_window` in `optical_model_from_records`
 and `optical_model_from_simulation_models`):
 

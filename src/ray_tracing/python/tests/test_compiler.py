@@ -59,6 +59,30 @@ def test_camera_window_compilation_and_surface_id():
     assert len(surface_ids) == len(set(surface_ids))
 
 
+def test_camera_window_single_row_refractive_index_is_constant():
+    records, files = window_records()
+    files["camera_window_refractive_index"] = (
+        "# %ECSV 1.0\n# ---\nwavelength refractive_index\n589.3 1.49\n"
+    )
+    index = build((records, files), camera_window="sphere")["optics"]["camera_window"][
+        "refractive_index"
+    ]
+    assert len(index["values"]) >= 2
+    assert all(row == [pytest.approx(1.49)] for row in index["values"])
+    first = index["wavelength_min_nm"]
+    last = first + index["wavelength_step_nm"] * (len(index["values"]) - 1)
+    assert first <= 589.3 <= last
+
+
+def test_camera_window_single_row_transmittance_is_rejected():
+    records, files = window_records()
+    files["camera_window_transmittance"] = (
+        "# %ECSV 1.0\n# ---\nwavelength transmittance\n589.3 0.95\n"
+    )
+    with pytest.raises(ModelError, match="two wavelengths"):
+        build((records, files), camera_window="sphere")
+
+
 def test_camera_window_compiles_transparent_rim():
     records, files = window_records()
     records["camera_window_parameters"]["value"]["opaque_rim"] = False

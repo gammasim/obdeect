@@ -182,6 +182,8 @@ def evaluate(
         if interpolation["boundary"] == "zero":
             return 0.0
         x = min(max(x, axis[0]), axis[-1])
+    if len(axis) == 1:
+        return values[0]
     transform = math.log if interpolation.get("x_log") else (lambda v: v)
     low = min(max(bisect.bisect_right(axis, x) - 1, 0), len(axis) - 2)
     t = (transform(x) - transform(axis[low])) / (transform(axis[low + 1]) - transform(axis[low]))
@@ -452,10 +454,13 @@ def read_response(
     *,
     filename_options: str = "",
     value_range: tuple[float, float] = (0.0, 1.0),
+    allow_constant: bool = False,
 ) -> dict[str, Any]:
     """Read a response versus wavelength, optionally versus incidence angle.
 
-    Values must lie in ``value_range`` (fractions by default). Returns
+    Values must lie in ``value_range`` (fractions by default). With ``allow_constant`` a
+    wavelength-only table with a single row is accepted and means a constant response, equal to
+    that value at every wavelength. Otherwise at least two wavelengths are required. Returns
     ``{"x": wavelengths_nm, "y": incidence_deg (empty for 1-D),
     "values": [x][y] row-major, "interpolation": RPOL options}``.
     """
@@ -516,8 +521,12 @@ def read_response(
             },
         }
     low, high = value_range
-    if len(result["x"]) < 2 or any(not low <= v <= high for v in result["values"]):
-        raise ModelError(f"{name} needs at least two wavelengths and values in [{low:g}, {high:g}]")
+    minimum_rows = 1 if allow_constant and not result["y"] else 2
+    if len(result["x"]) < minimum_rows or any(not low <= v <= high for v in result["values"]):
+        raise ModelError(
+            f"{name} needs at least {'one wavelength' if minimum_rows == 1 else 'two wavelengths'} "
+            f"and values in [{low:g}, {high:g}]"
+        )
     return result
 
 

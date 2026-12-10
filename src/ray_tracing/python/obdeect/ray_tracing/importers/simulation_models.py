@@ -520,6 +520,7 @@ def _camera_window_tables(p: _Parameters) -> tuple[dict[str, Any], dict[str, Any
         "refractive_index",
         filename_options=refractive_options,
         value_range=REFRACTIVE_INDEX_RANGE,
+        allow_constant=True,
     )
     transmittance_contents, transmittance_options = p.file(transmittance_name)
     transmittance_table = read_response(
@@ -827,6 +828,8 @@ def response_grid(
     """
     x, y, values = table["x"], table["y"], table["values"]
     start, stop = math.floor(x[0]), math.ceil(x[-1])
+    # A one-row table is a constant; two grid nodes keep the grid valid for the tracer.
+    stop = max(stop, start + 1)
     grid = [float(w) for w in range(start, stop + 1)]
     if not y:
         rows = [[factor * evaluate(x, values, table["interpolation"], w)] for w in grid]
