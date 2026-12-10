@@ -377,15 +377,24 @@ inline void write_mc_run_header(std::ostream &out,
     tev.push_back(metadata_number(record, "energy_gev", event) / 1000.0);
   }
   const auto [low, high] = std::minmax_element(tev.begin(), tev.end());
-  // The reuse factor: the array reuses of a shower (core positions of its event record), at
-  // least 1.
-  std::uint32_t n_use = 1;
+  // The reuse factor: the array reuses of a shower (core positions of its event record, at least
+  // 1). The header has one value, so all showers must have the same number.
+  std::optional<std::uint32_t> n_use;
   for (const auto &[event, record] : events) {
     (void)event;
-    n_use = std::max(n_use, reuse_count(record));
+    if (record.count("core_x_m") == 0) {
+      continue;
+    }
+    const std::uint32_t count = reuse_count(record);
+    if (n_use && *n_use != count) {
+      throw std::invalid_argument("event records have different numbers of core positions (array "
+                                  "reuses): the MC run header has one reuse factor");
+    }
+    n_use = count;
   }
-  eventio_output::write_mc_run_header(out, {static_cast<std::int32_t>(events.size()), *low, *high,
-                                            static_cast<std::int32_t>(n_use)});
+  eventio_output::write_mc_run_header(
+      out, {static_cast<std::int32_t>(events.size()), *low, *high,
+            static_cast<std::int32_t>(std::max<std::uint32_t>(1U, n_use.value_or(1U)))});
 }
 
 // Photo-electron lists (1208) of the records of one MC event that kept them (EventResult pe_list),

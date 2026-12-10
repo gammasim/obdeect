@@ -1190,6 +1190,9 @@ inline constexpr std::uint32_t mc_run_header_type = 2001;
 inline constexpr std::uint32_t mc_run_header_version = 4;
 
 inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
+  if (h.n_use < 1) {
+    encoding::fail("MC run header n_use must be at least 1");
+  }
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
   w.i32(0); // shower_prog_id

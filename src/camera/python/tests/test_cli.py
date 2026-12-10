@@ -393,7 +393,7 @@ def _write_array_stream(path, with_evth=False):
     return written
 
 
-def _write_reuse_stream(path):
+def _write_reuse_stream(path, event_2_reuses=3):
     """Shower 1 with three reuses (array index 0 to 2): telescope 1 sees light in reuse 0 and 2.
     Shower 2 has three reuses and no telescope event at all (no photons reach a telescope)."""
     evth = {
@@ -426,7 +426,15 @@ def _write_reuse_stream(path):
             writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
             writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
         writer.write("event_end", {})
-        writer.write("event", {"event_number": 2, **evth})
+        writer.write(
+            "event",
+            {
+                "event_number": 2,
+                **evth,
+                "core_x_m": evth["core_x_m"][:event_2_reuses],
+                "core_y_m": evth["core_y_m"][:event_2_reuses],
+            },
+        )
         writer.write("event_end", {})
         writer.write("run_end", {})
 
@@ -1722,6 +1730,24 @@ def test_run_eventio_writes_an_mc_event_for_every_reuse(tmp_path, model_file):
     )
     assert done.returncode == 0, done.stderr
     assert native.read_bytes() == simtel.read_bytes()
+
+
+def test_run_eventio_rejects_showers_with_different_numbers_of_reuses(tmp_path, model_file):
+    """The MC run header has one reuse factor n_use: showers with different numbers of core
+    positions cannot be written consistently (Python and native)."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream, event_2_reuses=2)
+    args = [str(model_file), str(stream), "--seed", "5", "--focal-length", "28"]
+    message = "different numbers of core positions"
+    assert cli.run([*args, "--eventio", str(tmp_path / "python.simtel")]) == 1
+    done = subprocess.run(
+        [_native_run(), *args, "--eventio", str(tmp_path / "native.simtel")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert message in done.stderr
 
 
 def test_native_run_has_the_options_of_the_python_run(capsys, monkeypatch):

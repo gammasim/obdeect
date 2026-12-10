@@ -145,7 +145,9 @@ truth, the MC shower 2020 v1 (once per shower, with its first event) and the MC 
 written. As in sim_telarray, every reuse of every shower has an MC event, also a reuse (or a whole
 shower) without a telescope event: its MC shower and MC event come from the event record (one core
 position per array index, `core_x_m`), and the reuses of a shower follow its MC shower. Readers of
-the file, such as the reduced event lists of simtools, rely on one MC event per reuse. The
+the file, such as the reduced event lists of simtools, rely on one MC event per reuse. The header
+has one `n_use`, so all event records must have the same number of core positions; otherwise the
+writer raises an error. `n_use` must be at least 1. The
 photo-electron sum 2026 v2 is written with the array event, so only for events with a
 triggered telescope. Its entries are one per telescope of the array (configuration order); a telescope
 without a telescope event has zeros.

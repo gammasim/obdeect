@@ -148,7 +148,7 @@ ARRAY_EVENTS = [
     (2, 0, 1, EVENT_2_TELESCOPE_1),
 ]
 SHOWER_ENERGY_GEV = {1: 2.5, 2: 10.0}
-SHOWER_CORES_M = {1: ([3.0, 5.0], [-4.0, 6.0]), 2: ([1.0], [2.0])}  # one value per reuse
+SHOWER_CORES_M = {1: ([3.0, 5.0], [-4.0, 6.0]), 2: ([1.0, 7.0], [2.0, -3.0])}  # one per reuse
 
 
 def total_weight(points):
@@ -384,11 +384,12 @@ def test_sim_telarray_run_header_has_showers_and_tev_range(sim_telarray_file):
 
 def test_shower_energies_are_in_tev_and_each_shower_has_one_block(run_output, sim_telarray_file):
     energies = [event["mc_shower"]["energy"] for event in sim_telarray_file.events]
-    # Array events 1 and 2 share shower 1 (2.5 GeV), array event 3 is shower 2 (10 GeV).
-    np.testing.assert_allclose(energies, [0.0025, 0.0025, 0.01], rtol=1e-6)
+    # Array events 1 and 2 share shower 1 (2.5 GeV), array event 3 is shower 2 (10 GeV); reuse 1
+    # of shower 2 has no telescope event, only its MC blocks (event 201).
+    np.testing.assert_allclose(energies, [0.0025, 0.0025, 0.01, 0.01], rtol=1e-6)
     blocks = _top_level_blocks(run_output.simtel.read_bytes())
     assert _count(blocks, MC_SHOWER_TYPE) == 2
-    assert _count(blocks, MC_EVENT_TYPE) == 3
+    assert _count(blocks, MC_EVENT_TYPE) == 4
     assert _count(blocks, MC_PE_SUM_TYPE) == 3
     assert _count(blocks, MC_RUN_HEADER_TYPE) == 1
     assert _count(blocks, ARRAY_EVENT_TYPE) == 3
@@ -397,14 +398,15 @@ def test_shower_energies_are_in_tev_and_each_shower_has_one_block(run_output, si
 def test_reused_shower_is_its_own_array_event(sim_telarray_file):
     events = sim_telarray_file.events
     # Event numbers as sim_telarray writes them: 100 * shower + reuse index.
-    assert [event["event_id"] for event in events] == [100, 101, 200]
+    assert [event["event_id"] for event in events] == [100, 101, 200, 201]
     mc = [event["mc_event"] for event in events]
-    assert [m["event_id"] for m in mc] == [100, 101, 200]
-    assert [m["shower_num"] for m in mc] == [1, 1, 2]
+    assert [m["event_id"] for m in mc] == [100, 101, 200, 201]
+    assert [m["shower_num"] for m in mc] == [1, 1, 2, 2]
     # Shower core in m, hessio frame (-TELOFF): the reuse index selects the core (index 0 and 1 of
-    # shower 1, stream cores (3, -4) and (5, 6) m).
-    np.testing.assert_allclose([m["xcore"] for m in mc], [-3.0, -5.0, -1.0], rtol=1e-6)
-    np.testing.assert_allclose([m["ycore"] for m in mc], [4.0, -6.0, -2.0], rtol=1e-6)
+    # shower 1, stream cores (3, -4) and (5, 6) m; of shower 2 (1, 2) and (7, -3) m, the latter
+    # with no telescope event).
+    np.testing.assert_allclose([m["xcore"] for m in mc], [-3.0, -5.0, -1.0, -7.0], rtol=1e-6)
+    np.testing.assert_allclose([m["ycore"] for m in mc], [4.0, -6.0, -2.0, 3.0], rtol=1e-6)
 
 
 def test_camera_settings_read_by_sim_telarray(sim_telarray_file, oracle_model):
@@ -427,8 +429,9 @@ def test_photons_atm_qe_is_the_sum_of_weight_times_qe(sim_telarray_file, oracle_
     the telescope, computed from the stream; photons is the stream's photons_fiducial (2 x the
     weights in this stream) and photons_atm is zero. The oracle camera has no filter, so the cover
     is 1."""
+    # The first three events are the array events; reuse 1 of shower 2 has only MC blocks.
     for event, (_, _, telescope, points) in zip(
-        sim_telarray_file.events, ARRAY_EVENTS, strict=True
+        sim_telarray_file.events[:3], ARRAY_EVENTS, strict=True
     ):
         sums = event["photoelectron_sums"]
         index = [1, 2].index(telescope)
@@ -452,7 +455,7 @@ def test_photons_atm_qe_applies_the_filter_cover(filtered_run_output):
     with _pyeventio().SimTelFile(str(filtered_run_output.simtel), skip_non_triggered=False) as sf:
         events = list(sf)
     all_wavelengths = []
-    for event, (_, _, telescope, points) in zip(events, ARRAY_EVENTS, strict=True):
+    for event, (_, _, telescope, points) in zip(events[:3], ARRAY_EVENTS, strict=True):
         sums = event["photoelectron_sums"]
         index = [1, 2].index(telescope)
         weights = np.array([p[2] for p in points])
@@ -498,7 +501,7 @@ def test_photoelectrons_follow_the_accepted_photons(run_output, sim_telarray_fil
     the accepted weight and lies within 5 sigma of sum(w * QE) over the accepted photons."""
     rows = run_output.npz
     for event, (stream_event, reuse, telescope, points) in zip(
-        sim_telarray_file.events, ARRAY_EVENTS, strict=True
+        sim_telarray_file.events[:3], ARRAY_EVENTS, strict=True
     ):
         index = [1, 2].index(telescope)
         npe = int(event["photoelectron_sums"]["n_pe"][index])
@@ -585,6 +588,7 @@ GOLDEN_LAYOUT = [
     (2013, 3, 4096, 592),
     (2101, 0, 257, 8),
     (2102, 0, 258, 8),
+    (2021, 2, 201, 16),
 ]
 
 

@@ -379,6 +379,17 @@ def test_mc_run_header_rejects_a_non_finite_energy_range(tmp_path):
         writer.close()
 
 
+@pytest.mark.parametrize("n_use", [0, -1])
+def test_mc_run_header_rejects_a_reuse_factor_below_one(tmp_path, n_use):
+    writer = _core.EventioWriter(str(tmp_path / "n_use_header.simtel"))
+    try:
+        writer.write_run(11, 1700000000, "t", "o", CONFIG)
+        with pytest.raises(ValueError, match="MC run header n_use must be at least 1"):
+            writer.write_mc_run_header(2, 1.0, 2.0, n_use)
+    finally:
+        writer.close()
+
+
 # Empty events and zero photons.
 
 

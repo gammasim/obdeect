@@ -1155,9 +1155,15 @@ def _write_mc_run_header(writer, events) -> None:
     if any(energy is None for energy in energies):
         return
     tev = [float(energy) / 1000.0 for energy in energies]
-    # The reuse factor: the array reuses of a shower (core positions of its record), at least 1.
-    n_use = max([1, *(_reuse_count(meta) for meta in events.values())])
-    writer.write_mc_run_header(len(events), min(tev), max(tev), n_use)
+    # The reuse factor: the array reuses of a shower (core positions of its record, at least 1).
+    # The header has one value, so all showers must have the same number.
+    counts = {_reuse_count(meta) for meta in events.values() if "core_x_m" in meta}
+    if len(counts) > 1:
+        raise ValueError(
+            "event records have different numbers of core positions (array reuses): "
+            "the MC run header has one reuse factor"
+        )
+    writer.write_mc_run_header(len(events), min(tev), max(tev), max([1, *counts]))
 
 
 def _sim_telarray_event_number(shower, reuse) -> int:
