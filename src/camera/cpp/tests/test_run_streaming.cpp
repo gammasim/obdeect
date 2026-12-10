@@ -295,12 +295,15 @@ void test_temp_dir() {
       [&] { TempDir bad(scratch.path / "no" / "such" / "directory"); },
       "cannot create a temporary directory"));
   // An exception unwinds through the destructor.
+  bool unwound = false;
   try {
     TempDir temp(scratch.path);
     inner = temp.path();
     throw std::runtime_error("boom");
   } catch (const std::runtime_error &) {
+    unwound = true;
   }
+  CHECK(unwound);
   CHECK(!fs::exists(inner));
 }
 
