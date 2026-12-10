@@ -4,6 +4,22 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.17.0] - 2026-12-10
+
+### Added
+
+- The native `obdeect camera run` with `--array-config` decides and writes each shower as soon as it is complete (EventIO events and npz columns go to temporary files, the output is written at the end), so the memory of the telescope events no longer grows with the number of showers (a few MB of per-shower bookkeeping still do); the EventIO and npz files are unchanged. New options: `--keep-all-events` (keep every measurement of every telescope event; `--output` does too), `--buffered` (hold all telescope events and write after the run; needed for streams whose telescope events of a shower are not contiguous or that repeat an event record with other metadata, and used without `--array-config`) and `--tmpdir DIR` (temporary files, default `$TMPDIR`, else the directory of the output). Without them the native run also frees the per-pixel truth and the per-group trigger arrays of every telescope event and the samples of events that are not triggered. (#136)
+
+### API Changes
+
+- Configure camera-window bulk attenuation with `camera_window_transmittance`, the
+  material transmittance through the nominal window thickness. A single
+  refractive-index sample specifies a constant index across wavelengths.
+  Traces can report the incident weight and window-only throughput. C++ callers
+  of `trace_photon` can request throughput with `TraceOptions::window_transmission`. Set
+  `opaque_rim` to false in the window parameters to trace through the rim. (#135)
+
+
 ## [v0.16.2] - 2026-12-10
 
 ### Fixed
