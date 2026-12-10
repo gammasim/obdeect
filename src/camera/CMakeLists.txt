@@ -53,7 +53,7 @@ endif()
 
 if(OBDEECT_CAMERA_BUILD_TESTING)
   enable_testing()
-  set(OBDEECT_CAMERA_TESTS model model_json run_stream array_trigger trigger geometry electronics detection telescope statistics curved_geometry variations eventio_output curve npz array_config run_eventio)
+  set(OBDEECT_CAMERA_TESTS model model_json run_stream array_trigger trigger geometry electronics detection telescope statistics curved_geometry variations eventio_output curve npz array_config run_eventio run_streaming)
   foreach(test_name ${OBDEECT_CAMERA_TESTS})
     add_executable(obdeect_camera_test_${test_name} cpp/tests/test_${test_name}.cpp)
     target_link_libraries(obdeect_camera_test_${test_name} PRIVATE obdeect_camera_core)

@@ -1450,6 +1450,11 @@ def _validate_options(args) -> None:
         raise ValueError("--forced-readout-time needs --readout-all or --pedestal-events")
     if args.focal_length is not None and not (args.focal_length > 0):
         raise ValueError("--focal-length must be positive")
+    if args.keep_all_events and args.trigger_only:
+        raise ValueError(
+            "--keep-all-events conflicts with --trigger-only: the samples and the per-pixel "
+            "arrays are not kept"
+        )
     if args.trigger_only:
         if args.readout_all or args.pedestal_events:
             raise ValueError(
@@ -1568,6 +1573,30 @@ def run(argv: list[str]) -> int:
         "(pe_pixel, pe_nsb_pixel, pe_first_time are not written), so memory does not grow with "
         "the number of triggered events; conflicts with --readout-all, --pedestal-events, "
         "--array-config and --eventio",
+    )
+    parser.add_argument(
+        "--keep-all-events",
+        action="store_true",
+        help="keep every measurement of every telescope event, also of the events that no output "
+        "needs. The Python run always does; the native run frees what the EventIO output does "
+        "not read while it runs, unless --output is given or this option; conflicts with "
+        "--trigger-only",
+    )
+    parser.add_argument(
+        "--buffered",
+        action="store_true",
+        help="hold all telescope events in memory and write the output after the run. The Python "
+        "run always does; the native run with --array-config decides and writes each shower as "
+        "it is complete (the memory of the telescope events does not grow with the number of "
+        "showers) unless this option is given; needed for streams whose telescope events of a "
+        "shower do not follow each other",
+    )
+    parser.add_argument(
+        "--tmpdir",
+        default=None,
+        metavar="DIR",
+        help="directory of the temporary files of the native streaming output (default: $TMPDIR, "
+        "else the directory of the output file); the Python run writes none",
     )
     parser.add_argument(
         "--forced-readout-time",

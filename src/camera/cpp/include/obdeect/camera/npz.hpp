@@ -41,6 +41,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -291,6 +292,41 @@ public:
   void add(const std::string &name, std::span<const double> data,
            const std::vector<std::size_t> &shape) {
     add_array(name, data, shape);
+  }
+
+  // An array whose elements are in `file`: the little-endian bytes of the elements of type T in C
+  // order, as an add() of the same data writes them (the spool of a streaming writer). The file
+  // size must be the number of elements of `shape` times sizeof(T). The file is read twice (CRC
+  // and output) in blocks, so the array is never held in memory.
+  template <class T>
+  void add_file(const std::string &name, const std::filesystem::path &file,
+                const std::vector<std::size_t> &shape) {
+    check_name(name);
+    std::error_code error;
+    const std::uint64_t bytes = std::filesystem::file_size(file, error);
+    if (error) {
+      throw std::runtime_error("npz: cannot read " + file.string());
+    }
+    const std::uint64_t count = element_count(shape, bytes / sizeof(detail::bits_t<T>));
+    if (bytes != count * sizeof(detail::bits_t<T>)) {
+      throw std::invalid_argument("npz: file size does not match the shape of " + name);
+    }
+    const std::string header =
+        detail::npy_header(detail::NpyDtype<T>::descr, detail::shape_repr(shape));
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+      throw std::runtime_error("npz: cannot read " + file.string());
+    }
+    put_member(name, header, count, sizeof(detail::bits_t<T>),
+               [&in, &file](std::uint64_t first, std::uint64_t n, unsigned char *out) {
+                 const auto size = static_cast<std::streamsize>(n * sizeof(detail::bits_t<T>));
+                 in.clear();
+                 in.seekg(static_cast<std::streamoff>(first * sizeof(detail::bits_t<T>)));
+                 in.read(reinterpret_cast<char *>(out), size);
+                 if (in.gcount() != size) {
+                   throw std::runtime_error("npz: cannot read " + file.string());
+                 }
+               });
   }
 
   // Writes the central directory and the end records. Call once, after the last add().

@@ -46,6 +46,36 @@ for the large cameras). The trigger decisions are the same as without the option
 conflicts with `--readout-all`, `--pedestal-events`, `--array-config` and `--eventio`, which need the
 samples.
 
+Memory of the native run. With `--array-config` the native program decides and writes each shower
+as soon as it is complete (the array decision, the readout mask, the EventIO events and the npz
+rows of the shower), then frees it, so the memory of the telescope events (the large part) does not
+depend on the number of showers: it is the camera models and buffers plus the telescope events in
+flight (`--workers`) and those of one shower. Small bookkeeping still grows with the run: the
+metadata of each shower, the keys of the telescope events and the shower numbers, measured as a few
+MB over 250 showers (13 telescopes: 70.3 MB at 25 showers, 70.9 MB at 250; LSTN-01: 38.7 to 41.5 MB). The files are those of the buffered path, byte for byte. The streaming output is written
+in two steps: the events (EventIO) and the columns (npz) go to temporary files, and the output file
+is written at the end, because its head (the MC run header with the number of showers and the
+energy range, the CORSIKA input cards, which may follow the first event) and the number of npz rows
+are known only then. The output is therefore written sequentially, once (a named pipe works), and
+the temporary files need disk space of the size of the output. They are in `--tmpdir DIR`, else
+`$TMPDIR`, else the directory of the output file, in a directory of their own that is removed at
+the end and after an error.
+
+Every shower and every reuse of it has an MC shower and an MC event in the EventIO file, also
+without a telescope event. `--output OUT.npz` and `--keep-all-events` keep every measurement of
+every telescope event, also of events that are not triggered, as the Python reference does; they do
+not hold them in memory with `--array-config`. Without them the native program also drops, while a
+shower is simulated, what the EventIO file does not read: the per-pixel truth and the per-group
+trigger arrays, the samples of events that are not triggered; it conflicts with `--trigger-only`.
+
+Without `--array-config` the array of the stream (all its telescopes and positions) is known only
+at the end, and with `--buffered` the native program holds all telescope events and writes after the
+run, as the Python reference does. Use `--buffered` also for a stream whose telescope events of one
+shower do not follow each other (the streaming output stops with an error that says so). The
+memory of the buffered run grows with the number of telescope events (about gains x pixels x samples
+x 2 bytes per read-out event). The Python reference accepts `--keep-all-events`, `--buffered` and
+`--tmpdir` and always holds everything.
+
 `obdeect camera run` starts the native program `obdeect-camera-run` (installed in the package's `bin`
 folder), which reads the camera model JSON itself and needs no Python. It can be called directly
 (`obdeect-camera-run MODEL.json -i INPUT.pst ...`) with the same options. Its npz file is written

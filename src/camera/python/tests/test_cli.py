@@ -1750,6 +1750,290 @@ def test_run_eventio_rejects_showers_with_different_numbers_of_reuses(tmp_path, 
     assert message in done.stderr
 
 
+def _array_config_stream(tmp_path, model_file, multiplicity):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    config = _write_config(tmp_path, _array_config(multiplicity=multiplicity))
+    return stream, config
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2])
+def test_native_run_frees_unwritten_data_without_changing_the_output(
+    tmp_path, model_file, multiplicity
+):
+    """Without --output the native run frees what the EventIO output does not read while it runs
+    (telescopes that the array decision does not read out: multiplicity 2 leaves the lone
+    telescope events unread). The EventIO file and the report are those of --keep-all-events and
+    of the Python reference; --output (the npz) keeps all measurements as before."""
+    stream, config = _array_config_stream(tmp_path, model_file, multiplicity)
+    args = ["--seed", "5", "--focal-length", "28", "--array-config", str(config)]
+    python_simtel = tmp_path / "python.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+
+    def native(name, *extra):
+        out = tmp_path / name
+        done = subprocess.run(
+            [_native_run(), str(model_file), str(stream), *args, "--eventio", str(out), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        return out.read_bytes(), done.stdout.replace(str(out), "OUT")
+
+    freed, freed_text = native("freed.simtel")
+    kept, kept_text = native("kept.simtel", "--keep-all-events")
+    assert freed == kept == python_simtel.read_bytes()
+    assert freed_text == kept_text
+    # With --output every measurement stays: the npz is that of the Python run.
+    npz = tmp_path / "native.npz"
+    both, _ = native("both.simtel", "--output", str(npz))
+    assert both == freed
+    python_npz = tmp_path / "python.npz"
+    assert cli.run([str(model_file), str(stream), *args, "--output", str(python_npz)]) == 0
+    with np.load(python_npz) as expected, np.load(npz) as actual:
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+def _write_returning_stream(path):
+    """Shower 1, shower 2, then shower 1 again (another telescope)."""
+    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    run_record = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run_record)
+        for event, telescope in ((1, 1), (2, 1), (1, 2)):
+            writer.write("event", {"event_number": event, **zenith})
+            writer.write(
+                "telescope",
+                {"telescope_id": telescope, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+            )
+            writer.write_photons(telescope, "camera", 0, _columns(4, w=2000.0))
+            writer.write("telescope_end", {"telescope_id": telescope, "photons": 8000.0})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _write_updated_shower_stream(path):
+    """Showers 1 and 2 with telescope events, then another event record of shower 1."""
+    run_record = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run_record)
+        for event, azimuth, with_telescope in ((1, 0.5, True), (2, 0.5, True), (1, 0.6, False)):
+            writer.write(
+                "event",
+                {"event_number": event, "zenith_rad": math.radians(20.0), "azimuth_rad": azimuth},
+            )
+            if with_telescope:
+                writer.write(
+                    "telescope",
+                    {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+                )
+                writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+                writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def test_native_run_needs_buffered_for_an_updated_shower(tmp_path, model_file):
+    """A second event record of a shower with other metadata, after the shower was written, is
+    an error in the streaming run (its MC blocks would carry the old metadata, the run header the
+    new one); --buffered takes the last record for both, as the Python run does."""
+    stream = tmp_path / "updated.pst"
+    _write_updated_shower_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    failed = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "failed.simtel")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode != 0
+    assert "a second event record with other metadata; run with --buffered" in failed.stderr
+    assert not (tmp_path / "failed.simtel").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    buffered = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "buffered.simtel"), "--buffered"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert buffered.returncode == 0, buffered.stderr
+    assert cli.run([*args[1:], "--eventio", str(tmp_path / "python.simtel")]) == 0
+    assert (tmp_path / "buffered.simtel").read_bytes() == (tmp_path / "python.simtel").read_bytes()
+
+
+def test_native_run_needs_buffered_for_a_shower_that_returns(tmp_path, model_file):
+    """The native run with --array-config decides each shower when the next one starts: telescope
+    events of one shower must follow each other. --buffered (the path that holds all telescope
+    events, as the Python run does) takes a stream where a shower comes back."""
+    stream = tmp_path / "returns.pst"
+    _write_returning_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    for extra in ([], ["--keep-all-events"]):
+        failed = subprocess.run(
+            [*args, "--eventio", str(tmp_path / "failed.simtel"), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert failed.returncode != 0
+        assert "not contiguous in the stream; run with --buffered" in failed.stderr
+    assert not (tmp_path / "failed.simtel").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    buffered = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "buffered.simtel"), "--buffered"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert buffered.returncode == 0, buffered.stderr
+    assert (
+        cli.run(
+            [*args[1:], "--eventio", str(tmp_path / "python.simtel")],
+        )
+        == 0
+    )
+    assert (tmp_path / "buffered.simtel").read_bytes() == (tmp_path / "python.simtel").read_bytes()
+
+
+def _native_files(tmp_path, model_file, stream, args, name, *extra):
+    simtel, npz = tmp_path / f"{name}.simtel", tmp_path / f"{name}.npz"
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, *extra],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TMPDIR": str(tmp_path / "scratch")},
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.replace(str(simtel), "SIMTEL").replace(str(npz), "NPZ")
+
+
+def test_native_streaming_output_is_the_buffered_output(tmp_path, model_file):
+    """With --array-config the native run writes each shower as it is complete and spools the npz
+    columns; the files are those of --buffered and of the Python run. The stream has showers
+    without telescope events (an MC shower and an MC event for every reuse remain), a reuse
+    without a telescope event, and pedestal events (npz rows without array fields)."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    (tmp_path / "scratch").mkdir()
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    base = ["--seed", "5", "--focal-length", "28", "--array-config", str(config)]
+    base += ["--pedestal-events", "2", "--telescope", "1"]
+    outs = {}
+    for name, extra in (
+        ("stream", []),
+        ("buffered", ["--buffered"]),
+        ("keep", ["--keep-all-events"]),
+    ):
+        simtel, npz = tmp_path / f"{name}.simtel", tmp_path / f"{name}.npz"
+        text = _native_files(
+            tmp_path,
+            model_file,
+            stream,
+            base,
+            name,
+            "--eventio",
+            str(simtel),
+            "--output",
+            str(npz),
+            *extra,
+        )
+        outs[name] = (simtel.read_bytes(), npz.read_bytes(), text.replace(name, "X"))
+    assert outs["stream"] == outs["buffered"] == outs["keep"]
+    python_simtel, python_npz = tmp_path / "python.simtel", tmp_path / "python.npz"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            *base,
+            "--eventio",
+            str(python_simtel),
+            "--output",
+            str(python_npz),
+        ])
+        == 0
+    )
+    assert outs["stream"][0] == python_simtel.read_bytes()
+    with np.load(python_npz) as expected, np.load(tmp_path / "stream.npz") as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+    # No temporary files are left, and --tmpdir is where they are made.
+    assert list((tmp_path / "scratch").iterdir()) == []
+    pytest.importorskip("eventio")
+    blocks = _mc_blocks(tmp_path / "stream.simtel")
+    assert sorted(b[1] for b in blocks if b[0] == 2021) == [100, 101, 102, 200, 201, 202]
+
+
+def test_native_streaming_writes_to_a_pipe_and_removes_temporary_files(tmp_path, model_file):
+    """The output is written in one sequential pass at the end, so a named pipe works. A bad
+    --tmpdir is an error; the failed run leaves no file."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    expected = tmp_path / "expected.simtel"
+    assert (
+        subprocess.run(
+            [*args, "--eventio", str(expected)], check=False, capture_output=True
+        ).returncode
+        == 0
+    )
+    fifo = tmp_path / "pipe.simtel"
+    os.mkfifo(fifo)
+    with subprocess.Popen([*args, "--eventio", str(fifo)], stdout=subprocess.DEVNULL) as writer:
+        data = fifo.read_bytes()
+    assert writer.returncode == 0
+    assert data == expected.read_bytes()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    bad = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "x.simtel"), "--tmpdir", str(tmp_path / "missing")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "cannot create a temporary directory" in bad.stderr
+    assert not (tmp_path / "x.simtel").exists()
+
+
+def test_native_run_keep_all_events_conflicts_with_trigger_only(tmp_path, model_file):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    args = [str(model_file), str(stream), "--seed", "5", "--trigger-only", "--keep-all-events"]
+    assert cli.run(args) == 1
+    done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+    assert done.returncode != 0
+    assert "--keep-all-events conflicts with --trigger-only" in done.stderr
+
+
 def test_native_run_has_the_options_of_the_python_run(capsys, monkeypatch):
     """`obdeect camera run` starts the native program, so every option of the Python reference
     `run` must exist there and the other way round (an option only in Python is rejected by the
