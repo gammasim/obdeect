@@ -642,11 +642,11 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     if (shape == "sphere")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "radius_of_curvature_m",
                       "thickness_m", "aperture_radius_m", "outer_radius_m", "refractive_index",
-                      "internal_transmittance"});
+                      "internal_transmittance", "opaque_rim"});
     else if (shape == "flat")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "thickness_m",
                       "aperture_radius_m", "outer_radius_m", "refractive_index",
-                      "internal_transmittance"});
+                      "internal_transmittance", "opaque_rim"});
     else
       w["shape"].fail("expected 'flat' or 'sphere'");
     Window window;
@@ -661,6 +661,8 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
         w["axis_direction"].fail("expected 'positive_z' or 'negative_z'");
     }
     window.thickness = w["thickness_m"].positive();
+    if (w.has("opaque_rim"))
+      window.opaque_rim = w["opaque_rim"].boolean();
     window.aperture_radius = w["aperture_radius_m"].positive();
     window.outer_radius = w["outer_radius_m"].positive();
     if (window.outer_radius < window.aperture_radius)

@@ -127,6 +127,8 @@ public:
                                              "secondary_incidence_deg",
                                              "focal_incidence_deg",
                                              "reflections"};
+  static constexpr const char *kOptionalColumns[] = {"window_incident_weight",
+                                                     "window_transmission"};
 
   // The output columns of one trace: the Python arrays and the block that
   // points into them. Only the requested columns are allocated.
@@ -139,6 +141,7 @@ public:
   static Columns allocate(std::size_t n, const std::optional<std::vector<std::string>> &outputs,
                           bool detected_only) {
     std::vector<std::string> valid(std::begin(kColumns), std::end(kColumns));
+    valid.insert(valid.end(), std::begin(kOptionalColumns), std::end(kOptionalColumns));
     valid.emplace_back("index");
     Columns columns;
     if (outputs) {
@@ -181,6 +184,8 @@ public:
     const auto path = make("path_length_m", f64);
     const auto time = make("time_ns", f64);
     const auto w = make("weight", f64);
+    const auto window_incident_weight = make("window_incident_weight", f64);
+    const auto window_transmission = make("window_transmission", f64);
     const auto m1 = make("primary_point_m", f64, 3);
     const auto m1_id = make("primary_surface", u32);
     const auto m1_angle = make("primary_incidence_deg", f64);
@@ -190,8 +195,24 @@ public:
     const auto focal_angle = make("focal_incidence_deg", f64);
     const auto index = make("index", u64);
     const auto reflections = make("reflections", u8);
-    columns.block = {status, surface, m1_id, m2_id,    pos,      dir,         path,  time,
-                     w,      m1,      m2,    m1_angle, m2_angle, focal_angle, index, reflections};
+    columns.block = {status,
+                     surface,
+                     m1_id,
+                     m2_id,
+                     pos,
+                     dir,
+                     path,
+                     time,
+                     w,
+                     m1,
+                     m2,
+                     m1_angle,
+                     m2_angle,
+                     focal_angle,
+                     index,
+                     reflections,
+                     window_incident_weight,
+                     window_transmission};
     return columns;
   }
 

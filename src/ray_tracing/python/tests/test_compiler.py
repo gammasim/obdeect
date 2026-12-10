@@ -45,17 +45,67 @@ def test_camera_window_compilation_and_surface_id():
     sag = 3.5 - math.sqrt(3.5**2 - 1.2517**2)
     assert window["outer_apex_z_m"] == pytest.approx(focal_z - 0.02 - sag)
     assert window["id"] == optics["focal_surface"]["id"] + 1
+    assert window["opaque_rim"] is True
     assert window["thickness_m"] == pytest.approx(0.005)
     assert window["aperture_radius_m"] == pytest.approx(1.17575)
     assert window["outer_radius_m"] == pytest.approx(1.2517)
     assert window["radius_of_curvature_m"] == pytest.approx(3.5)
     assert window["refractive_index"]["values"][0] == [pytest.approx(1.5)]
     assert window["internal_transmittance"]["values"][0] == [pytest.approx(0.91)]
-    assert "camera_window_internal_transmittance" in model["provenance"]["files_sha256"]
+    assert "camera_window_transmittance" in model["provenance"]["files_sha256"]
     assert "camera_window_parameters" in model["provenance"]["parameters"]
     surface_ids = [f["id"] for f in optics["primary"]["facets"]]
     surface_ids += [optics["focal_surface"]["id"], window["id"]]
     assert len(surface_ids) == len(set(surface_ids))
+
+
+@pytest.mark.parametrize(
+    ("contents", "filename_options"),
+    [
+        ("# %ECSV 1.0\n# ---\nwavelength refractive_index\n589.3 1.49\n", ""),
+        ("589.3 1.49\n", ""),
+        ("#@RPOL@ 1 scheme=3\n589.3 1.49\n", "#rpol:clip=1"),
+    ],
+)
+def test_camera_window_single_row_refractive_index_is_constant(contents, filename_options):
+    records, files = window_records()
+    name = "camera_window_refractive_index"
+    records[name]["value"] += filename_options
+    files[name] = contents
+    index = build((records, files), camera_window="sphere")["optics"]["camera_window"][
+        "refractive_index"
+    ]
+    assert len(index["values"]) >= 2
+    assert all(row == [pytest.approx(1.49)] for row in index["values"])
+    first = index["wavelength_min_nm"]
+    last = first + index["wavelength_step_nm"] * (len(index["values"]) - 1)
+    assert first <= 589.3 <= last
+
+
+def test_camera_window_single_row_transmittance_is_rejected():
+    records, files = window_records()
+    files["camera_window_transmittance"] = (
+        "# %ECSV 1.0\n# ---\nwavelength transmittance\n589.3 0.95\n"
+    )
+    with pytest.raises(ModelError, match="two wavelengths"):
+        build((records, files), camera_window="sphere")
+
+
+def test_camera_window_compiles_transparent_rim():
+    records, files = window_records()
+    records["camera_window_parameters"]["value"]["opaque_rim"] = False
+    assert (
+        build((records, files), camera_window="sphere")["optics"]["camera_window"]["opaque_rim"]
+        is False
+    )
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_camera_window_rejects_nonboolean_opaque_rim(value):
+    records, files = window_records()
+    records["camera_window_parameters"]["value"]["opaque_rim"] = value
+    with pytest.raises(ModelError, match="opaque_rim must be a boolean"):
+        build((records, files), camera_window="sphere")
 
 
 def test_camera_window_compiles_for_dual_mirror_focus_and_axis():
@@ -64,7 +114,7 @@ def test_camera_window_compiles_for_dual_mirror_focus_and_axis():
     for name in (
         "camera_window_parameters",
         "camera_window_refractive_index",
-        "camera_window_internal_transmittance",
+        "camera_window_transmittance",
     ):
         records[name] = window[name]
         files.update(window_files)
@@ -159,7 +209,7 @@ def test_spherical_window_inner_edge_must_stay_in_front_of_focal_surface(flange_
     ("table", "column", "value"),
     [
         ("camera_window_refractive_index", "refractive_index", "1.5"),
-        ("camera_window_internal_transmittance", "transmittance", "0.91"),
+        ("camera_window_transmittance", "transmittance", "0.91"),
     ],
 )
 def test_camera_window_tables_must_not_vary_with_incidence_angle(table, column, value):
@@ -174,7 +224,7 @@ def test_camera_window_tables_must_not_vary_with_incidence_angle(table, column, 
 
 @pytest.mark.parametrize(
     "missing",
-    ["camera_window_refractive_index", "camera_window_internal_transmittance"],
+    ["camera_window_refractive_index", "camera_window_transmittance"],
 )
 def test_camera_window_requires_response_tables(missing):
     records, files = window_records()
@@ -229,9 +279,7 @@ def test_flat_window_approximation_does_not_trace_the_window():
     assert model["optics"] == bare["optics"]
 
 
-@pytest.mark.parametrize(
-    "name", ["camera_window_refractive_index", "camera_window_internal_transmittance"]
-)
+@pytest.mark.parametrize("name", ["camera_window_refractive_index", "camera_window_transmittance"])
 def test_flat_window_validates_and_records_tables(name):
     records, files = window_records()
     model = build((records, files), camera_window="flat")
