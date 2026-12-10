@@ -7,6 +7,7 @@
 #include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/photons.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1160,6 +1161,88 @@ int main() {
       const auto event_body = make_mc_event_block(7, s).body;
       CHECK(f32_at(event_body, 4) == 17.26F);   // core x, m
       CHECK(f32_at(event_body, 8) == -124.05F); // core y, m
+    }
+
+    // An array of more than 32 telescopes: the trigger and data patterns of the central event have
+    // 32 bits (bit i is the i-th telescope of the configuration; later telescopes appear in the
+    // lists only), and the lists and the telescope events are complete.
+    {
+      const CompiledCamera many(camera_fixtures::hex7());
+      constexpr std::size_t n_array = 40;
+      constexpr std::uint32_t first_id = 100;
+      const std::vector<std::size_t> dark = {5, 35}; // no light: neither trigger nor readout
+      ArrayTriggerConfig big;
+      std::vector<std::uint32_t> ids;
+      for (std::size_t i = 0; i < n_array; ++i) {
+        const auto id = first_id + static_cast<std::uint32_t>(i);
+        ids.push_back(id);
+        big.telescopes.push_back(ArrayTelescope{
+            .telescope = id, .x = 10.0 * static_cast<double>(i), .y = 0.0, .z = 0.0});
+      }
+      big.groups = {CoincidenceGroup{
+          .telescopes = ids, .multiplicity = 2, .window = 50.0, .hard_stereo = false}};
+      big.pointing_azimuth = 0.0;
+      big.pointing_zenith = 0.0;
+
+      const std::vector<PhotonChunk> light = {photons(200, 0.0, 0.0, 10.0)};
+      std::vector<TelescopeSummary> summaries;
+      std::vector<TelescopeReadout> readouts;
+      std::vector<std::uint32_t> lit_ids;
+      std::uint32_t pattern = 0;
+      for (std::size_t i = 0; i < n_array; ++i) {
+        const bool is_dark = std::find(dark.begin(), dark.end(), i) != dark.end();
+        const Simulated s =
+            simulate(many, ids[i], 1, is_dark ? std::vector<PhotonChunk>{} : light, 1);
+        CHECK(s.triggered == !is_dark);
+        summaries.push_back(s.summary);
+        if (s.triggered) {
+          readouts.push_back(s.readout);
+          lit_ids.push_back(ids[i]);
+          if (i < 32) {
+            pattern |= 1U << i;
+          }
+        }
+      }
+      CHECK(lit_ids.size() == n_array - dark.size());
+      CHECK(pattern == 0xFFFFFFDFU); // all of the first 32 telescopes but the dark telescope 5
+
+      const ArrayDecision decision = decide(big, summaries);
+      CHECK(decision.accepted);
+      std::size_t read_out = 0;
+      for (const auto flag : decision.readout) {
+        read_out += flag != 0 ? 1 : 0;
+      }
+      CHECK(read_out == lit_ids.size());
+
+      std::ostringstream out_stream;
+      write_array_event(out_stream, 9, big, decision, summaries, readouts);
+      std::istringstream in(out_stream.str());
+      const InstrumentFile file = read_instrument(in);
+      CHECK(file.skipped.empty() && file.unsupported.empty());
+      CHECK(file.events.size() == 1);
+      if (file.events.size() == 1) {
+        const ArrayEvent &e = file.events[0];
+        CHECK(e.central.has_value());
+        if (e.central) {
+          const CentralEvent &c = *e.central;
+          CHECK(c.trigger_pattern == pattern && c.data_pattern == pattern);
+          CHECK(c.triggered_telescopes == lit_ids);
+          CHECK(c.telescopes_with_data == lit_ids);
+          CHECK(c.trigger_times.size() == lit_ids.size());
+          CHECK(c.teltrg_type_mask.size() == lit_ids.size());
+        }
+        // Telescope events of the telescopes from 32 on are written like the others.
+        CHECK(e.telescopes.size() == lit_ids.size());
+        std::vector<std::uint32_t> written;
+        for (const TelescopeEvent &t : e.telescopes) {
+          written.push_back(t.telescope);
+        }
+        CHECK(written == lit_ids);
+      }
+
+      // The writer rejects an array without telescopes, not one with more than 32.
+      CHECK(rejected(
+          [&] { (void)make_array_event(1, ArrayTriggerConfig{}, ArrayDecision{}, {}, {}); }));
     }
   });
 }
