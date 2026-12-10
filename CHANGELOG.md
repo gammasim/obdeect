@@ -4,6 +4,13 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.16.0] - 2026-12-10
+
+### Added
+
+- `obdeect camera run --metadata FILE.json` writes the simulation metadata (global values and values per telescope) into the EventIO file as sim_telarray history (object 75, `HistoryMeta`), so that readers of sim_telarray files find the configuration of the simulation in obdeect output too. The Python `EventioWriter.write_history` writes the same blocks. (#129)
+
+
 ## [v0.15.2] - 2026-12-09
 
 ### Fixed
