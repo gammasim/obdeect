@@ -174,9 +174,10 @@ public:
 
   // Simulates the stream and passes each telescope event to `sink`, in stream order, without
   // keeping it. `stream_done` (optional) is called after the last stream event, before the
-  // pedestal events.
+  // pedestal events. `strict_events`: see RunInfo.
   void simulate_to(std::istream &in, const RecordSink &sink,
-                   const std::function<void()> &stream_done = {}) {
+                   const std::function<void()> &stream_done = {}, bool strict_events = false) {
+    info_.strict_events = strict_events;
     std::size_t emitted = 0;
     const auto append = [&](EventRecord &&record) {
       ++emitted;

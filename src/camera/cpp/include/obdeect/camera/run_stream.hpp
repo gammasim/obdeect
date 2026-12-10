@@ -71,6 +71,9 @@ struct RunInfo {
   std::optional<std::array<double, 2>> run_pointing; // zenith, azimuth [rad]
   Status run_status;
   std::map<std::uint32_t, Metadata> events;
+  // Set by the streaming run: a second event record of a shower with other metadata is an error
+  // (the shower may be written already; `--buffered` takes the last record).
+  bool strict_events{false};
   // Input EventIO blocks of the CORSIKA/IACT file (blob records of types 1212 and 1216), kept
   // verbatim (sync tag, header and body) in stream order. The camera writes them after the MC run
   // header.
@@ -336,6 +339,12 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
       const auto it = record.metadata.find("event_number");
       event = it != record.metadata.end() ? uint32_of(it->second, "event_number")
                                           : static_cast<std::uint32_t>(event_index);
+      if (const auto known = info.events.find(*event);
+          info.strict_events && known != info.events.end() && known->second != record.metadata) {
+        throw std::invalid_argument("event " + std::to_string(*event) +
+                                    ": a second event record with other metadata; run with "
+                                    "--buffered");
+      }
       info.events[*event] = record.metadata;
       break;
     }

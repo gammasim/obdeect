@@ -1818,6 +1818,65 @@ def _write_returning_stream(path):
         writer.write("run_end", {})
 
 
+def _write_updated_shower_stream(path):
+    """Showers 1 and 2 with telescope events, then another event record of shower 1."""
+    run_record = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run_record)
+        for event, azimuth, with_telescope in ((1, 0.5, True), (2, 0.5, True), (1, 0.6, False)):
+            writer.write(
+                "event",
+                {"event_number": event, "zenith_rad": math.radians(20.0), "azimuth_rad": azimuth},
+            )
+            if with_telescope:
+                writer.write(
+                    "telescope",
+                    {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+                )
+                writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+                writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def test_native_run_needs_buffered_for_an_updated_shower(tmp_path, model_file):
+    """A second event record of a shower with other metadata, after the shower was written, is
+    an error in the streaming run (its MC blocks would carry the old metadata, the run header the
+    new one); --buffered takes the last record for both, as the Python run does."""
+    stream = tmp_path / "updated.pst"
+    _write_updated_shower_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    failed = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "failed.simtel")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode != 0
+    assert "a second event record with other metadata; run with --buffered" in failed.stderr
+    assert not (tmp_path / "failed.simtel").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    buffered = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "buffered.simtel"), "--buffered"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert buffered.returncode == 0, buffered.stderr
+    assert cli.run([*args[1:], "--eventio", str(tmp_path / "python.simtel")]) == 0
+    assert (tmp_path / "buffered.simtel").read_bytes() == (tmp_path / "python.simtel").read_bytes()
+
+
 def test_native_run_needs_buffered_for_a_shower_that_returns(tmp_path, model_file):
     """The native run with --array-config decides each shower when the next one starts: telescope
     events of one shower must follow each other. --buffered (the path that holds all telescope

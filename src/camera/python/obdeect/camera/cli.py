@@ -1587,8 +1587,9 @@ def run(argv: list[str]) -> int:
         action="store_true",
         help="hold all telescope events in memory and write the output after the run. The Python "
         "run always does; the native run with --array-config decides and writes each shower as "
-        "it is complete (memory independent of the number of showers) unless this option is "
-        "given; needed for streams whose telescope events of a shower do not follow each other",
+        "it is complete (the memory of the telescope events does not grow with the number of "
+        "showers) unless this option is given; needed for streams whose telescope events of a "
+        "shower do not follow each other",
     )
     parser.add_argument(
         "--tmpdir",

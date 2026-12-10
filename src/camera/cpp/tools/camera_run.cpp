@@ -47,7 +47,8 @@ void usage() {
 }
 
 // The run with --array-config: each shower is decided and written as soon as it is complete, so the
-// memory does not grow with the number of showers (run_streaming.hpp). The files written are those
+// the memory of the telescope events does not grow with the number of showers (run_streaming.hpp;
+// small per-shower bookkeeping does). The files written are those
 // of the buffered path.
 int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options &options,
                   const cam::run::Models &models, const cam::ArrayConfig &array,
@@ -74,7 +75,7 @@ int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options 
       npz ? &*npz : nullptr);
   run.simulate_to(
       in, [&pipeline](cam::run::EventRecord &&record) { pipeline(std::move(record)); },
-      [&pipeline] { pipeline.close_shower(); });
+      [&pipeline] { pipeline.close_shower(); }, true);
   if (!options.telescopes.empty() && options.pedestal_events == 0) {
     for (const std::uint32_t t : options.telescopes) {
       if (run.stream_telescopes().count(t) == 0) {

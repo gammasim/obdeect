@@ -48,9 +48,11 @@ samples.
 
 Memory of the native run. With `--array-config` the native program decides and writes each shower
 as soon as it is complete (the array decision, the readout mask, the EventIO events and the npz
-rows of the shower), then frees it, so the peak memory does not depend on the number of showers; it
-is the camera models and buffers plus the telescope events in flight (`--workers`) and those of one
-shower. The files are those of the buffered path, byte for byte. The streaming output is written
+rows of the shower), then frees it, so the memory of the telescope events (the large part) does not
+depend on the number of showers: it is the camera models and buffers plus the telescope events in
+flight (`--workers`) and those of one shower. Small bookkeeping still grows with the run: the
+metadata of each shower, the keys of the telescope events and the shower numbers, measured as a few
+MB over 250 showers (13 telescopes: 70.3 MB at 25 showers, 70.9 MB at 250; LSTN-01: 38.7 to 41.5 MB). The files are those of the buffered path, byte for byte. The streaming output is written
 in two steps: the events (EventIO) and the columns (npz) go to temporary files, and the output file
 is written at the end, because its head (the MC run header with the number of showers and the
 energy range, the CORSIKA input cards, which may follow the first event) and the number of npz rows
