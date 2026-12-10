@@ -225,6 +225,54 @@ def _unpolarised_transmission(cos_in, n_in, n_out):
     return 1.0 - 0.5 * (rs * rs + rp * rp)
 
 
+def test_camera_window_rim_opacity_survives_compilation_and_changes_tracing():
+    opaque = model_of(
+        window_records(aperture_diameter_cm=10.0, opaque_rim=True), camera_window="sphere"
+    )
+    transparent = model_of(
+        window_records(aperture_diameter_cm=10.0, opaque_rim=False), camera_window="sphere"
+    )
+    photons = opaque.star_photons(20000, seed=6)
+    blocked = opaque.trace(photons, seed=6, apply_responses=True)
+    transmitted = transparent.trace(photons, seed=6, apply_responses=True)
+    rim_hits = blocked["status"] == STATUS_NAMES.index("blocked_camera_window")
+    recovered = rim_hits & (transmitted["status"] == DETECTED)
+    assert np.count_nonzero(recovered) > 100
+    assert np.all((transmitted["weight"][recovered] > 0) & (transmitted["weight"][recovered] < 1))
+
+
+def test_optional_window_diagnostics_report_rim_losses_and_preserve_defaults():
+    opaque = model_of(
+        window_records(aperture_diameter_cm=10.0, opaque_rim=True), camera_window="sphere"
+    )
+    transparent = model_of(
+        window_records(aperture_diameter_cm=10.0, opaque_rim=False), camera_window="sphere"
+    )
+    photons = opaque.star_photons(20000, seed=6)
+    default = opaque.trace(photons, seed=6)
+    assert "window_transmission" not in default
+    assert "window_incident_weight" not in default
+
+    columns = ["status", "window_incident_weight", "window_transmission"]
+    blocked = opaque.trace(photons, seed=6, outputs=columns)
+    passed = transparent.trace(photons, seed=6, outputs=columns)
+    rim_hits = blocked["status"] == STATUS_NAMES.index("blocked_camera_window")
+    assert np.count_nonzero(rim_hits) > 100
+    assert np.all(blocked["window_transmission"][rim_hits] == 0.0)
+    assert np.all(np.isfinite(blocked["window_incident_weight"][rim_hits]))
+    assert np.all(passed["window_transmission"][rim_hits] > 0.0)
+
+    detected = opaque.trace(photons, seed=6, outputs=columns + ["index"], detected_only=True)
+    mask = default["status"] == DETECTED
+    assert np.array_equal(detected["index"], np.flatnonzero(mask))
+    assert np.array_equal(detected["window_transmission"], blocked["window_transmission"][mask])
+
+    bare = model_of(segmented())
+    no_window = bare.trace(photons, seed=6, outputs=columns[1:])
+    assert np.all(np.isnan(no_window["window_incident_weight"]))
+    assert np.all(np.isnan(no_window["window_transmission"]))
+
+
 def test_camera_window_weights_and_geometry_through_the_mirrors():
     bare = model_of(segmented())
     windowed = model_of(window_records(), camera_window="sphere")

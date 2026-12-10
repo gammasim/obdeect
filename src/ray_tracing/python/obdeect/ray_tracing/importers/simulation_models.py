@@ -385,7 +385,7 @@ def _segmented_telescope(
 CAMERA_WINDOW_NAMES = (
     "camera_window_parameters",
     "camera_window_refractive_index",
-    "camera_window_internal_transmittance",
+    "camera_window_transmittance",
 )
 
 
@@ -463,7 +463,12 @@ def _camera_window(
     if aperture_diameter_m > outer_diameter_m:
         raise ModelError(f"{name}: aperture diameter exceeds outer diameter")
 
+    opaque_rim = parameters.get("opaque_rim", True)
+    if not isinstance(opaque_rim, bool):
+        raise ModelError(f"{name}.opaque_rim must be a boolean")
+
     window: dict[str, Any] = {
+        "opaque_rim": opaque_rim,
         "id": surface_id,
         "shape": shape,
         "axis_direction": "positive_z" if axis_direction > 0 else "negative_z",
@@ -503,7 +508,7 @@ def _camera_window_tables(p: _Parameters) -> tuple[dict[str, Any], dict[str, Any
     """Validate and record the window's response tables in either camera mode."""
     name = "camera_window_parameters"
     refractive_name = "camera_window_refractive_index"
-    transmittance_name = "camera_window_internal_transmittance"
+    transmittance_name = "camera_window_transmittance"
     if not p.has_file(refractive_name):
         raise ModelError(f"{name} requires {refractive_name} table")
     if not p.has_file(transmittance_name):

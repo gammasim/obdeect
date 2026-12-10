@@ -60,6 +60,9 @@ struct TraceResult {
   std::uint32_t terminal_surface{kNoSurface};
   Vec3 position, direction;
   double path_length_m{}, time_ns{}, weight{};
+  // Optional diagnostics: incident weight at the window, and window-only
+  // throughput. NaN means no encounter / incomplete window traversal.
+  double window_incident_weight{nan()}, window_transmission{nan()};
   std::uint32_t primary_surface{kNoSurface}, secondary_surface{kNoSurface};
   Vec3 primary_point{nan(), nan(), nan()}, secondary_point{nan(), nan(), nan()};
   double primary_incidence_deg{nan()}, secondary_incidence_deg{nan()}, focal_incidence_deg{nan()};
@@ -529,9 +532,13 @@ struct TraceOptions {
     // Outside the modeled window footprint, the path remains in air.
     if (radius > window.outer_radius)
       return std::nullopt;
+    out.window_incident_weight = out.weight;
+    out.window_transmission = 1.0;
     path += outer->t;
-    if (radius > window.aperture_radius)
+    if (window.opaque_rim && radius > window.aperture_radius) {
+      out.window_transmission = 0.0;
       return finish(Status::blocked_camera_window, outer->point, window.id);
+    }
     const auto refract = [](const Vec3 &direction, const Vec3 &surface_normal, double n_from,
                             double n_to, Vec3 &out_direction, double &transmission) {
       Vec3 normal = surface_normal;
@@ -555,33 +562,49 @@ struct TraceOptions {
         wavelength_nm * window.refractive_index.wavelength_derivative_per_nm(wavelength_nm, 0.0);
     Vec3 refracted;
     double transmission = 1.0;
-    if (!refract(ray.direction, outer->normal, 1.0, n, refracted, transmission))
+    if (!refract(ray.direction, outer->normal, 1.0, n, refracted, transmission)) {
+      out.window_transmission = 0.0;
       return finish(Status::camera_window_total_reflection, outer->point, window.id);
+    }
+    out.window_transmission *= transmission;
     if (apply_responses)
       out.weight *= transmission;
     ray = {outer->point, refracted};
     const auto inner = intersect_window_surface(window, ray, true, kMinDistanceM);
-    if (!inner)
+    if (!inner) {
+      out.window_transmission = 0.0;
       return finish(Status::missed_focal_surface, ray.origin, kNoSurface);
+    }
     if (const auto b = model.obscurers.nearest(ray, leg, inner->t)) {
       path += b->t;
       time_path_extra += b->t * (group_index - model.propagation_group_index);
+      out.window_transmission = TraceResult::nan();
       return finish(Status::blocked, ray.at(b->t), b->id);
     }
     path += inner->t;
     time_path_extra += inner->t * (group_index - model.propagation_group_index);
-    // Leaving through the non-spherical transition zone counts as a rim loss.
-    if (std::hypot(inner->point.x, inner->point.y) > window.aperture_radius)
+    // An opaque rim blocks rays leaving outside the aperture.
+    const double inner_radius = std::hypot(inner->point.x, inner->point.y);
+    if (inner_radius > window.outer_radius ||
+        (window.opaque_rim && inner_radius > window.aperture_radius)) {
+      out.window_transmission = 0.0;
       return finish(Status::blocked_camera_window, inner->point, window.id);
+    }
+    const double material_transmission =
+        std::pow(window.internal_transmittance.at(wavelength_nm, 0.0), inner->t / window.thickness);
+    out.window_transmission *= material_transmission;
     if (apply_responses)
-      out.weight *= std::pow(window.internal_transmittance.at(wavelength_nm, 0.0),
-                             inner->t / window.thickness);
+      out.weight *= material_transmission;
     Vec3 emerged;
-    if (!refract(ray.direction, inner->normal, n, 1.0, emerged, transmission))
+    if (!refract(ray.direction, inner->normal, n, 1.0, emerged, transmission)) {
+      out.window_transmission = 0.0;
       return finish(Status::camera_window_total_reflection, inner->point, window.id);
+    }
+    out.window_transmission *= transmission;
     if (apply_responses)
       out.weight *= transmission;
     ray = {inner->point, emerged};
+    out.window_transmission = std::clamp(out.window_transmission, 0.0, 1.0);
     return std::nullopt;
   };
   // The mirror that reflected the ray last (its surface holds the ray's origin).
@@ -810,6 +833,7 @@ struct ResultBlock {
   double *primary_incidence_deg{}, *secondary_incidence_deg{}, *focal_incidence_deg{};
   std::uint64_t *index{};
   std::uint8_t *reflections{};
+  double *window_incident_weight{}, *window_transmission{};
 };
 
 // Chunk size of the parallel loops: photons cost very different amounts, so threads
@@ -1037,6 +1061,8 @@ public:
     add_column(columns, out_.path_length_m, 1);
     add_column(columns, out_.time_ns, 1);
     add_column(columns, out_.weight, 1);
+    add_column(columns, out_.window_incident_weight, 1);
+    add_column(columns, out_.window_transmission, 1);
     add_column(columns, out_.primary_point, 3);
     add_column(columns, out_.secondary_point, 3);
     add_column(columns, out_.primary_incidence_deg, 1);
@@ -1086,6 +1112,8 @@ private:
     set(out_.path_length_m, r.path_length_m);
     set(out_.time_ns, r.time_ns);
     set(out_.weight, r.weight);
+    set(out_.window_incident_weight, r.window_incident_weight);
+    set(out_.window_transmission, r.window_transmission);
     set(out_.primary_incidence_deg, r.primary_incidence_deg);
     set(out_.secondary_incidence_deg, r.secondary_incidence_deg);
     set(out_.focal_incidence_deg, r.focal_incidence_deg);

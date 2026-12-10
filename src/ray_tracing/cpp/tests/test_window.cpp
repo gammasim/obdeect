@@ -171,10 +171,27 @@ void rim_and_concentric_sphere() {
                    1, 0, 1, {.apply_responses = true, .direct = true});
   CHECK(exit_rim.status == Status::blocked_camera_window);
   CHECK(exit_rim.position.x > 1.0);
+  flat.camera_window->opaque_rim = false;
+  const auto transparent = trace_photon(flat, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                        {.apply_responses = true, .direct = true});
+  CHECK(transparent.status == Status::detected);
+  const auto transparent_exit =
+      trace_photon(flat, {{0.99 - std::tan(0.3), 0, -1}, {std::sin(0.3), 0, std::cos(0.3)}}, 400, 0,
+                   1, 0, 1, {.apply_responses = true, .direct = true});
+  CHECK(transparent_exit.status == Status::detected);
 
   auto sphere = direct_model(-0.2, 0.1, 1.5);
   sphere.camera_window->shape = Window::Shape::sphere;
   sphere.camera_window->radius_of_curvature = 3.5;
+  const auto blocked_sphere = trace_photon(sphere, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                           {.apply_responses = true, .direct = true});
+  CHECK(blocked_sphere.status == Status::blocked_camera_window);
+  sphere.camera_window->opaque_rim = false;
+  const auto transparent_sphere = trace_photon(sphere, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                               {.apply_responses = true, .direct = true});
+  CHECK(transparent_sphere.status == Status::detected);
+  CHECK(transparent_sphere.weight > 0.0 && transparent_sphere.weight < 1.0);
+  CHECK(std::abs(transparent_sphere.direction.x) > 0.0);
   const auto radial = trace_photon(sphere, {{0, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
                                    {.apply_responses = true, .direct = true});
   CHECK(radial.status == Status::detected);
@@ -305,6 +322,10 @@ void json_window_round_trip() {
   CHECK(model.camera_window.has_value());
   CHECK(model.camera_window->shape == Window::Shape::sphere);
   CHECK(model.camera_window->axis_direction == -1);
+  CHECK(model.camera_window->opaque_rim);
+  auto transparent_doc = doc;
+  transparent_doc.insert(transparent_doc.find("\"outer_radius_m\""), "\"opaque_rim\":false,");
+  CHECK(!load_model(signed_document(transparent_doc)).camera_window->opaque_rim);
   CHECK_NEAR(model.camera_window->radius_of_curvature, 3.5, 1e-15);
   const auto window_pose_rejected = [](const std::string &changed) {
     try {
