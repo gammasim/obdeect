@@ -40,6 +40,7 @@ void usage() {
       "                          [--readout-all] [--forced-readout-time NS] [--trigger-only]\n"
       "                          [--pedestal-events N] [--focal-length M]\n"
       "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
+      "                          [--metadata FILE.json]\n"
       "                          [--output OUT.npz]\n");
 }
 
@@ -54,7 +55,8 @@ int main(int argc, char **argv) {
         std::vector<std::pair<std::uint32_t, std::string>> telescope_models;
         std::optional<std::uint64_t> seed;
         std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
-        std::optional<std::string> array_config, eventio_path, output_path, input_path;
+        std::optional<std::string> array_config, eventio_path, output_path, input_path,
+            metadata_path;
         // Positionals: INPUT, or MODEL INPUT (the form `obdeect camera run` passes on).
         std::vector<std::string> positionals;
         {
@@ -121,6 +123,8 @@ int main(int argc, char **argv) {
               array_config = value("--array-config");
             } else if (arg == "--eventio") {
               eventio_path = value("--eventio");
+            } else if (arg == "--metadata") {
+              metadata_path = value("--metadata");
             } else if (arg == "--output") {
               output_path = value("--output");
             } else if (arg == "-i" || arg == "--input") {
@@ -157,6 +161,10 @@ int main(int argc, char **argv) {
         }
         options.seed = *seed;
         // Option checks (the same as the Python command).
+        if (metadata_path && !eventio_path) {
+          throw UsageError(
+              "--metadata needs --eventio: the metadata is written to the EventIO file");
+        }
         if (options.nsb_scale && options.zenith_deg) {
           throw UsageError("--nsb-scale and --zenith-deg conflict: give one of them");
         }
@@ -247,6 +255,11 @@ int main(int argc, char **argv) {
             throw std::runtime_error("cannot open input stream: " + input);
           }
         }
+        // Read before the simulation, so that a bad metadata file does not cost the run.
+        std::optional<obdeect::camera::eventio_output::HistoryMetadata> history;
+        if (metadata_path) {
+          history = cam::run::load_history(*metadata_path);
+        }
         obdeect::stream::StdinBuffer stdin_buffer;
         std::istream stdin_stream(&stdin_buffer);
         std::istream &in = input == "-" ? stdin_stream : static_cast<std::istream &>(in_file);
@@ -299,9 +312,9 @@ int main(int argc, char **argv) {
         if (eventio_path) {
           // The EventIO output reads only the telescopes that the decision reads out, so the
           // readout mask above does not change it.
-          const std::size_t events =
-              cam::run::write_eventio(*eventio_path, records, decisions, *array, *decided_pointing,
-                                      run.info(), models_ref, focal_length);
+          const std::size_t events = cam::run::write_eventio(
+              *eventio_path, records, decisions, *array, *decided_pointing, run.info(), models_ref,
+              focal_length, history ? &*history : nullptr);
           std::printf("obdeect camera run: %zu array events written to %s\n", events,
                       eventio_path->c_str());
         }

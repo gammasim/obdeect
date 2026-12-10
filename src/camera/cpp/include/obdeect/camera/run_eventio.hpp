@@ -10,15 +10,18 @@
 #include "obdeect/camera/array_config.hpp"
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/eventio_output.hpp"
+#include "obdeect/camera/model_json.hpp"
 #include "obdeect/camera/run.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -428,19 +431,172 @@ inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32
   return 100U * shower + reuse;
 }
 
+// Python repr() of a finite double: the shortest digits that round-trip, in fixed notation for a
+// decimal exponent from -4 to 15 and in scientific notation (1e+16, 1e-05) otherwise; -0.0 keeps
+// its sign.
+inline std::string python_float_repr(double value) {
+  char buffer[64];
+  const auto result =
+      std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
+  const std::string scientific(buffer, result.ptr); // [-]d[.ddd]e(+|-)XX
+  const std::size_t e = scientific.find('e');
+  const bool negative = scientific.front() == '-';
+  std::string digits;
+  for (std::size_t i = negative ? 1 : 0; i < e; ++i) {
+    if (scientific[i] != '.') {
+      digits += scientific[i];
+    }
+  }
+  const int exponent = std::stoi(scientific.substr(e + 1));
+  std::string text = negative ? "-" : "";
+  if (exponent < -4 || exponent >= 16) {
+    text += digits.substr(0, 1);
+    if (digits.size() > 1) {
+      text += "." + digits.substr(1);
+    }
+    text += scientific.substr(e, 2); // 'e' and the sign
+    const std::string magnitude = std::to_string(std::abs(exponent));
+    text += (magnitude.size() < 2 ? "0" : "") + magnitude;
+  } else if (exponent < 0) {
+    text += "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
+  } else if (digits.size() <= static_cast<std::size_t>(exponent) + 1) {
+    text +=
+        digits + std::string(static_cast<std::size_t>(exponent) + 1 - digits.size(), '0') + ".0";
+  } else {
+    text += digits.substr(0, static_cast<std::size_t>(exponent) + 1) + "." +
+            digits.substr(static_cast<std::size_t>(exponent) + 1);
+  }
+  return text;
+}
+
+// The text of a scalar history value, as Python str() writes it (the Python _read_history): a
+// string is itself, true and false are True and False, an integer literal its digits (exact, also
+// above 2^53), any other number its Python float repr (2.0, 1.5, 1e+16, -0.0).
+inline std::string history_text(const json::Value &value) {
+  if (value.kind() == json::Value::Kind::number) {
+    if (!value.integer_literal) {
+      return python_float_repr(std::get<double>(value.data));
+    }
+    if (!value.integer_text.empty()) {
+      return value.integer_text;
+    }
+  }
+  return json_model::py_str(value);
+}
+
+// A telescope id of the metadata: 0 to 32767 (the EventIO small-id range; none is the global
+// identifier -1). The key is converted as Python int() does: surrounding whitespace, a sign and
+// single underscores between digits are accepted.
+inline std::uint32_t history_telescope_id(const std::string &key) {
+  const auto is_space = [](char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+  };
+  std::size_t first = 0;
+  std::size_t last = key.size();
+  while (first < last && is_space(key[first])) {
+    ++first;
+  }
+  while (last > first && is_space(key[last - 1])) {
+    --last;
+  }
+  bool negative = false;
+  if (first < last && (key[first] == '+' || key[first] == '-')) {
+    negative = key[first] == '-';
+    ++first;
+  }
+  std::string digits;
+  bool valid = first < last;
+  for (std::size_t i = first; valid && i < last; ++i) {
+    if (key[i] >= '0' && key[i] <= '9') {
+      digits += key[i];
+    } else if (!(key[i] == '_' && i > first && i + 1 < last && key[i - 1] != '_' &&
+                 key[i + 1] != '_')) {
+      valid = false;
+    }
+  }
+  if (!valid) {
+    throw std::invalid_argument("--metadata: telescope id '" + key + "' is not an integer");
+  }
+  const std::size_t nonzero = digits.find_first_not_of('0');
+  digits.erase(0, nonzero == std::string::npos ? digits.size() - 1 : nonzero);
+  if (digits.size() > 5 || (negative && digits != "0") || std::stoul(digits) > 32767) {
+    throw std::invalid_argument("--metadata: telescope id " + key + " is outside 0 to 32767");
+  }
+  return static_cast<std::uint32_t>(std::stoul(digits));
+}
+
+// The key/value section of the metadata: scalar values as text, null values left out.
+inline eventio_output::HistoryValues history_values(const json::Value &section,
+                                                    const std::string &name) {
+  if (section.kind() != json::Value::Kind::object) {
+    throw std::invalid_argument("--metadata: '" + name + "' must be an object");
+  }
+  const auto &object = std::get<json::Value::Object>(section.data);
+  eventio_output::HistoryValues values;
+  for (std::size_t i = 0; i < object.names.size(); ++i) {
+    const json::Value &value = object.values[i];
+    if (value.kind() == json::Value::Kind::array || value.kind() == json::Value::Kind::object) {
+      throw std::invalid_argument("--metadata: value of '" + object.names[i] +
+                                  "' must be a scalar");
+    }
+    if (value.kind() != json::Value::Kind::null) {
+      values[object.names[i]] = history_text(value);
+    }
+  }
+  return values;
+}
+
+// Reads the simulation metadata of --metadata (Python _read_history): JSON
+// {"global": {key: value}, "telescopes": {telescope id: {key: value}}} with exactly these two
+// sections.
+inline eventio_output::HistoryMetadata load_history(const std::string &path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("cannot open metadata file: " + path);
+  }
+  const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  json::Value document;
+  try {
+    document = json::Parser::parse(text);
+  } catch (const std::runtime_error &error) {
+    throw std::invalid_argument(path + ": not valid JSON (" + error.what() + ")");
+  }
+  const json::Value *global = document.find("global");
+  const json::Value *telescopes = document.find("telescopes");
+  if (document.kind() != json::Value::Kind::object ||
+      std::get<json::Value::Object>(document.data).names.size() != 2 || !global || !telescopes) {
+    throw std::invalid_argument("--metadata: expected exactly the keys 'global' and 'telescopes'");
+  }
+  if (telescopes->kind() != json::Value::Kind::object) {
+    throw std::invalid_argument("--metadata: 'telescopes' must be an object");
+  }
+  eventio_output::HistoryMetadata history;
+  history.global = history_values(*global, "global");
+  const auto &object = std::get<json::Value::Object>(telescopes->data);
+  for (std::size_t i = 0; i < object.names.size(); ++i) {
+    history.telescopes[history_telescope_id(object.names[i])] =
+        history_values(object.values[i], "telescope " + object.names[i]);
+  }
+  return history;
+}
+
 // Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
 // An event without a triggered telescope writes its MC blocks only (no array event). Returns the
-// number of array events written.
+// number of array events written. `history` (the simulation metadata) is written first.
 inline std::size_t write_eventio(const std::filesystem::path &path,
                                  const std::vector<EventRecord> &records,
                                  const std::vector<ArrayEvent> &events, const ArrayConfig &array,
                                  const std::array<double, 2> &pointing, const RunInfo &info,
-                                 const Models &models, std::optional<double> focal_length) {
+                                 const Models &models, std::optional<double> focal_length,
+                                 const eventio_output::HistoryMetadata *history = nullptr) {
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     throw std::invalid_argument("cannot open EventIO file '" + path.string() + "' for writing");
+  }
+  if (history != nullptr) {
+    eventio_output::write_history(out, *history); // first, as in the Python writer
   }
   ArrayTriggerConfig config = array.decide;
   config.pointing_zenith = pointing[0];
