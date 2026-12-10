@@ -163,7 +163,7 @@ private:
   std::vector<double> normal_x_;
   std::vector<double> normal_y_;
   std::vector<double> normal_z_;
-  bool flat_{}; // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
+  bool flat_{};                      // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
