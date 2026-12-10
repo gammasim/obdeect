@@ -669,6 +669,84 @@ int main() {
                         "photons_fiducial"));
     }
 
+    // Skip cut of a thinned stream (no photons_fiducial): a stream thinned with efficiency bounds
+    // keeps a photon with the probability bound_qe x bound_filter, so each kept photon stands for
+    // 1 / (bound_qe x bound_filter) photons of the unthinned stream, and the minimum refers to
+    // that count. Without bounds the weight sum decides (tested above).
+    {
+      const auto event = [&](const CameraModel &m, std::size_t n, float weight,
+                             bool calibration = false) {
+        const CompiledCamera cut(m);
+        PhotonChunk c = photons(n, 0.0, 0.0, 10.0, 0);
+        for (std::size_t i = 0; i < n; ++i) {
+          c[Column::w][i] = weight;
+        }
+        PhotonColumns cols;
+        cols.rows = n;
+        for (const Column column : {Column::x, Column::y, Column::cx, Column::cy, Column::cz,
+                                    Column::t, Column::w, Column::wavelength}) {
+          cols.arrays.push_back({column, c[column].data()});
+        }
+        EventOptions options;
+        options.seed = 11;
+        options.event = 3;
+        options.telescope = 1;
+        options.allow_weighted = true;
+        options.calibration = calibration;
+        if (calibration) {
+          options.forced_readout_time = 0.0;
+        }
+        return simulate_event(cut, cols, options);
+      };
+      const auto bounded = [](double qe_bound, double filter_bound) {
+        CameraModel m = camera_fixtures::hex7();
+        m.trigger.min_photons = 100.0;
+        if (qe_bound > 0.0) {
+          m.detection.quantum_efficiency_bound =
+              Curve{.x = {300.0, 600.0}, .y = {qe_bound, qe_bound}};
+        }
+        if (filter_bound > 0.0) {
+          m.detection.filter_bound = Curve{.x = {300.0, 600.0}, .y = {filter_bound, filter_bound}};
+        }
+        return m;
+      };
+
+      // Unbounded reference: 60 photons are below the minimum of 100.
+      CHECK(event(bounded(0.0, 0.0), 60, 1.0F).skipped);
+
+      // QE bound 0.5: 60 kept photons stand for 120 (kept), 49 for 98 (skipped), 50 for exactly
+      // 100 (kept, the minimum is strict).
+      CHECK(!event(bounded(0.5, 0.0), 60, 1.0F).skipped);
+      CHECK(event(bounded(0.5, 0.0), 49, 1.0F).skipped);
+      CHECK(!event(bounded(0.5, 0.0), 50, 1.0F).skipped);
+
+      // Filter bound alone, and both bounds multiplied (0.5 x 0.25 = 0.125: 13 photons are 104).
+      CHECK(!event(bounded(0.0, 0.5), 50, 1.0F).skipped);
+      CHECK(event(bounded(0.0, 0.5), 49, 1.0F).skipped);
+      CHECK(!event(bounded(0.5, 0.25), 13, 1.0F).skipped);
+      CHECK(event(bounded(0.5, 0.25), 12, 1.0F).skipped);
+
+      // The photon weights enter: 25 photons of weight 2 are 50 kept photons.
+      CHECK(!event(bounded(0.5, 0.0), 25, 2.0F).skipped);
+      CHECK(event(bounded(0.5, 0.0), 24, 2.0F).skipped);
+
+      // A skipped event still reports the raw weight sum (not the corrected count), and no readout.
+      const EventResult skipped = event(bounded(0.5, 0.0), 24, 2.0F);
+      CHECK(skipped.skipped && !skipped.read);
+      CHECK(skipped.counts.rows == 24);
+      CHECK_NEAR(skipped.counts.weight_in, 48.0, 1e-9);
+      CHECK(std::isnan(skipped.photons_fiducial));
+
+      // Calibration events are never skipped.
+      CHECK(!event(bounded(0.5, 0.0), 10, 1.0F, true).skipped);
+
+      // A photon outside the wavelength range of a bound is an error, not a silent count.
+      CameraModel narrow = bounded(0.5, 0.0);
+      narrow.detection.quantum_efficiency_bound = Curve{.x = {300.0, 350.0}, .y = {0.5, 0.5}};
+      CHECK(throws_with<std::out_of_range>([&] { (void)event(narrow, 10, 1.0F); },
+                                           "outside the efficiency bound"));
+    }
+
     // Photo-electron list (store_photoelectrons): kept for an event with at least
     // max(min_photoelectrons, store_photoelectrons) primary photo-electrons, sorted by pixel then
     // time; photon-skipped events have none; no list when store_photoelectrons is -1 (default).

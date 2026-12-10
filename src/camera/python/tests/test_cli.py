@@ -2559,3 +2559,141 @@ def test_run_eventio_without_input_blocks_writes_none(tmp_path, model_file):
     assert run([*args, "--focal-length", "28"]) == 0
     types = [eventio_type for eventio_type, _ in _top_level_blocks(simtel.read_bytes())]
     assert not set(types) & {1212, 1216}
+
+
+def _write_thinned_stream(path, status):
+    """One event, two telescopes of unit-class photons at 400 nm: weight sums 15 and 10.
+
+    ``status`` is the efficiency status of the run: with the QE bound 0.6 every kept photon stands
+    for 1 / 0.6 photons of the unthinned stream, 25 and 16.67 (against min_photons 20).
+    """
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 7})
+        if status is not None:
+            writer.write("efficiency_status", status)
+        writer.write("event", {"event_number": 1})
+        for telescope, weight in ((1, 3.0), (2, 2.0)):
+            writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
+            writer.write_photons(telescope, "camera", 0, _columns(5, w=weight))
+            writer.write("telescope_end", {"telescope_id": telescope})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+@pytest.mark.parametrize(
+    ("status", "skipped"),
+    [
+        (None, [True, True]),  # unthinned: the weight sums 15 and 10 are below 20
+        # thinned: 15 / 0.6 = 25 is kept, 10 / 0.6 = 16.7 is not
+        (_status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND), [False, True]),
+    ],
+)
+def test_run_skip_cut_counts_photons_before_thinning(tmp_path, model, engine, status, skipped):
+    model["trigger"]["min_photons"] = 20.0
+    model_path = tmp_path / "thinned.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "thinned.pst"
+    _write_thinned_stream(stream, status)
+    output = tmp_path / "out.npz"
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    if engine == "python":
+        assert run(args) == 0
+    else:
+        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+    with np.load(output) as npz:
+        np.testing.assert_array_equal(npz["telescope"], [1, 2])
+        np.testing.assert_array_equal(npz["skipped"], skipped)
+        # The weight sum of the rows is reported as it is, not the corrected photon count.
+        np.testing.assert_allclose(npz["weight_in"], [15.0, 10.0])
+
+
+MANY_TELESCOPES = 34  # more than the 32 bits of the trigger and data patterns
+
+
+def _write_many_telescope_stream(path, n_telescopes, dark):
+    """One event; telescope ids 1 to n on a line 100 m apart. Each sees light that triggers it,
+    except the telescopes in ``dark`` (no photons)."""
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": 0.0,
+        "telescope_pointing_azimuth_rad": 0.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0})
+        for telescope in range(1, n_telescopes + 1):
+            writer.write(
+                "telescope",
+                {
+                    "telescope_id": telescope,
+                    "frame": "camera",
+                    "x_m": 100.0 * telescope,
+                    "y_m": 0.0,
+                    "z_m": 0.0,
+                },
+            )
+            if telescope in dark:
+                writer.write("telescope_end", {"telescope_id": telescope, "photons": 0.0})
+            else:
+                writer.write_photons(telescope, "camera", 0, _columns(4, w=2000.0))
+                writer.write("telescope_end", {"telescope_id": telescope, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_eventio_array_of_more_than_32_telescopes(tmp_path, model_file, engine):
+    """The patterns of the central event cover the first 32 telescopes; the lists and the
+    telescope events of all of them are written."""
+    dark = {3, 34}
+    stream = tmp_path / "many.pst"
+    _write_many_telescope_stream(stream, MANY_TELESCOPES, dark)
+    config = _array_config(multiplicity=2, window=1000.0)
+    config["telescopes"] = [
+        {"telescope": t, "name": f"T{t}", "x": 100.0 * t, "y": 0.0, "z": 0.0, "delay": 0.0}
+        for t in range(1, MANY_TELESCOPES + 1)
+    ]
+    config["groups"][0]["telescopes"] = list(range(1, MANY_TELESCOPES + 1))
+    config_path = _write_config(tmp_path, config)
+    simtel = tmp_path / "many.simtel"
+    output = tmp_path / "many.npz"
+    args = [
+        str(model_file),
+        str(stream),
+        "--seed",
+        "5",
+        "--output",
+        str(output),
+        "--array-config",
+        str(config_path),
+        "--eventio",
+        str(simtel),
+        "--focal-length",
+        "28",
+    ]
+    if engine == "python":
+        assert run(args) == 0
+    else:
+        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+
+    lit = [t for t in range(1, MANY_TELESCOPES + 1) if t not in dark]
+    with np.load(output) as npz:
+        assert len(npz["telescope"]) == MANY_TELESCOPES
+        assert bool(npz["array_accepted"].all())
+        np.testing.assert_array_equal(npz["array_readout"], [t in lit for t in npz["telescope"]])
+    data = eventio.read(simtel)
+    assert len(data["events"]) == 1
+    event = data["events"][0]
+    central = event["central"]
+    pattern = sum(1 << (t - 1) for t in lit if t <= 32)
+    assert central["trigger_pattern"] == pattern
+    assert central["data_pattern"] == pattern
+    assert list(central["triggered_telescopes"]) == lit
+    assert list(central["telescopes_with_data"]) == lit
+    assert len(central["trigger_times"]) == len(lit)
+    assert sorted(event["telescopes"]) == lit
+    # The pointing of every telescope of the array is written, lit or not.
+    assert sorted(event["tracking"]) == list(range(1, MANY_TELESCOPES + 1))
