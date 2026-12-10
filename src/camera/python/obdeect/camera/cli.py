@@ -1104,14 +1104,15 @@ def _photoelectron_lists(event_results) -> list[dict]:
     return lists
 
 
-def _mc_truth(event, event_results, events) -> dict | None:
+def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
     None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
     missing or None value counts as absent, as in _write_mc_run_header. A missing array rotation
     is 0 (older streams). The
     shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
-    m, core -TELOFF in m), its core at the array index of the reuse of the array event.
+    m, core -TELOFF in m), its core at the array index of the reuse of the array event (``reuse``
+    for a reuse without telescope events, which has no event results).
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
     without the night-sky background, as sim_telarray's MC truth (sim_conv2hess.c: num_pe =
     photons_detected). Its photons are the photons at the fiducial sphere (the stream's
@@ -1121,7 +1122,8 @@ def _mc_truth(event, event_results, events) -> dict | None:
     record = events.get(event)
     if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
         return None
-    reuse = event_results[0].reuse if event_results else 0
+    if reuse is None:
+        reuse = event_results[0].reuse if event_results else 0
     primary = _hessio_primary(int(record["primary_id"]))
     return {
         "shower": {
@@ -1210,6 +1212,30 @@ def _history_telescope_id(text) -> int:
     return telescope
 
 
+def _reuse_count(record) -> int:
+    """Number of array reuses of a shower: the stream has one core position per array index."""
+    values = None if record is None else record.get("core_x_m")
+    return len(values) if isinstance(values, list | tuple | np.ndarray) else 0
+
+
+def _event_slots(decisions, events):
+    """(event, reuse, entry) of the events to write: per shower, the array events of the stream
+    (entry = indices and decision), then each reuse of the shower without telescope events
+    (entry None; it has MC blocks only). As sim_telarray, which writes the MC event of every
+    reuse of every shower, whether photons reach a telescope or not."""
+    showers = {}
+    for (event, reuse), entry in decisions.items():
+        showers.setdefault(event, {})[reuse] = entry
+    for event in sorted(events or {}):
+        showers.setdefault(event, {})
+    for event, present in showers.items():
+        for reuse, entry in present.items():
+            yield event, reuse, entry
+        for reuse in range(_reuse_count((events or {}).get(event))):
+            if reuse not in present:
+                yield event, reuse, None
+
+
 def _write_eventio(
     path,
     args,
@@ -1250,8 +1276,24 @@ def _write_eventio(
         shower_written = set()
         # Each array event (a shower reuse included) has its own event number, as in sim_telarray;
         # the MC shower block of a shower is written with its first array event.
-        for (event, reuse), (indices, decision) in decisions.items():
+        for event, reuse, entry in _event_slots(decisions, events):
             array_event = _sim_telarray_event_number(event, reuse)
+            if entry is None:
+                # A reuse without telescope events: its MC shower (with the first block of the
+                # shower) and MC event, as sim_telarray writes them.
+                truth = _mc_truth(event, [], events or {}, reuse)
+                if truth is not None:
+                    writer.write_event(
+                        array_event,
+                        {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth},
+                        [],
+                        [],
+                        truth,
+                        shower_block=event not in shower_written,
+                    )
+                    shower_written.add(event)
+                continue
+            indices, decision = entry
             shower_block = event not in shower_written
             shower_written.add(event)
             event_results = [stream_results[i] for i in indices]

@@ -393,6 +393,52 @@ def _write_array_stream(path, with_evth=False):
     return written
 
 
+def _write_reuse_stream(path):
+    """Shower 1 with three reuses (array index 0 to 2): telescope 1 sees light in reuse 0 and 2.
+    Shower 2 has three reuses and no telescope event at all (no photons reach a telescope)."""
+    evth = {
+        **_EVTH,
+        "zenith_rad": math.radians(20.0),
+        "azimuth_rad": 0.5,
+        "core_x_m": np.array([3.0, 4.0, 5.0]),
+        "core_y_m": np.array([-4.0, -5.0, -6.0]),
+    }
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, **evth})
+        for reuse in (0, 2):
+            writer.write(
+                "telescope",
+                {
+                    "telescope_id": 1,
+                    "frame": "camera",
+                    "array_index": reuse,
+                    "x_m": 0.0,
+                    "y_m": 0.0,
+                    "z_m": 0.0,
+                },
+            )
+            writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+            writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("event", {"event_number": 2, **evth})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _mc_blocks(path):
+    """(type, identifier) of the MC shower (2020) and MC event (2021) blocks of an EventIO file."""
+    from eventio import EventIOFile
+
+    with EventIOFile(str(path)) as f:
+        return [(o.header.type, o.header.id) for o in f if o.header.type in (2020, 2021)]
+
+
 def _qe_table(model, wavelength):
     """photons_atm_qe weight (numpy): the quantum efficiency of the model table (linear between
     the nodes, zero outside) times the angle-independent filter cover (the maximum over the
@@ -1638,6 +1684,37 @@ def test_run_eventio_writes_metadata_as_history(tmp_path, model_file):
         b"nsb_integrated_flux": b"1.5",
     }
     assert history[1][1] == {b"optics_config_variant": b"LSTN-01"}
+
+
+def test_run_eventio_writes_an_mc_event_for_every_reuse(tmp_path, model_file):
+    """As sim_telarray, every reuse of every shower has an MC event (event 100 x shower + array
+    index) after the MC shower of its shower, also reuses and showers without telescope events;
+    the readers of the file (simtools) take the core of each reuse from them."""
+    pytest.importorskip("eventio")
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--focal-length", "28"]
+    assert cli.run([*args, "--eventio", str(simtel)]) == 0
+    blocks = _mc_blocks(simtel)
+    assert [b for b in blocks if b[0] == 2020] == [(2020, 1), (2020, 2)]
+    assert sorted(b[1] for b in blocks if b[0] == 2021) == [100, 101, 102, 200, 201, 202]
+    # Each MC event follows the MC shower of its shower, before the next shower.
+    shower_of = None
+    for kind, identifier in blocks:
+        if kind == 2020:
+            shower_of = identifier
+        else:
+            assert identifier // 100 == shower_of
+    native = tmp_path / "native.simtel"
+    done = subprocess.run(
+        [_native_run(), *args, "--eventio", str(native)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native.read_bytes() == simtel.read_bytes()
 
 
 def test_native_run_has_the_options_of_the_python_run(capsys, monkeypatch):
