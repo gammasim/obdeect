@@ -4,6 +4,13 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.16.1] - 2026-12-10
+
+### Fixed
+
+- The native `obdeect camera run` (the program behind the `obdeect camera run` command) accepts `--metadata FILE.json` and writes it as sim_telarray history, as the Python `run` does. In v0.16.0 the option existed only in the Python reference, so the installed command rejected it ("unknown option"). A test now requires the same options in both implementations. (#131) (#131)
+
+
 ## [v0.16.0] - 2026-12-10
 
 ### Added
