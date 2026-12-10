@@ -10,15 +10,18 @@
 #include "obdeect/camera/array_config.hpp"
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/eventio_output.hpp"
+#include "obdeect/camera/model_json.hpp"
 #include "obdeect/camera/run.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -428,19 +431,107 @@ inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32
   return 100U * shower + reuse;
 }
 
+// The text of a scalar history value, as Python str() writes it (the Python _read_history): a
+// string is itself, true and false are True and False, an integer literal its digits, any other
+// number its shortest representation with a fraction (2.0, 1.5).
+inline std::string history_text(const json::Value &value) {
+  if (value.kind() == json::Value::Kind::number && !value.integer_literal) {
+    std::string text = json_model::py_number(std::get<double>(value.data));
+    if (text.find_first_of(".en") == std::string::npos) {
+      text += ".0";
+    }
+    return text;
+  }
+  return json_model::py_str(value);
+}
+
+// A telescope id of the metadata: 0 to 32767 (the EventIO small-id range; none is the global
+// identifier -1).
+inline std::uint32_t history_telescope_id(const std::string &text) {
+  long long id = 0;
+  const char *end = text.data() + text.size();
+  const auto parsed = std::from_chars(text.data(), end, id);
+  if (text.empty() || parsed.ec == std::errc::invalid_argument || parsed.ptr != end) {
+    throw std::invalid_argument("--metadata: telescope id '" + text + "' is not an integer");
+  }
+  if (parsed.ec == std::errc::result_out_of_range || id < 0 || id > 32767) {
+    throw std::invalid_argument("--metadata: telescope id " + text + " is outside 0 to 32767");
+  }
+  return static_cast<std::uint32_t>(id);
+}
+
+// The key/value section of the metadata: scalar values as text, null values left out.
+inline eventio_output::HistoryValues history_values(const json::Value &section,
+                                                    const std::string &name) {
+  if (section.kind() != json::Value::Kind::object) {
+    throw std::invalid_argument("--metadata: '" + name + "' must be an object");
+  }
+  const auto &object = std::get<json::Value::Object>(section.data);
+  eventio_output::HistoryValues values;
+  for (std::size_t i = 0; i < object.names.size(); ++i) {
+    const json::Value &value = object.values[i];
+    if (value.kind() == json::Value::Kind::array || value.kind() == json::Value::Kind::object) {
+      throw std::invalid_argument("--metadata: value of '" + object.names[i] +
+                                  "' must be a scalar");
+    }
+    if (value.kind() != json::Value::Kind::null) {
+      values[object.names[i]] = history_text(value);
+    }
+  }
+  return values;
+}
+
+// Reads the simulation metadata of --metadata (Python _read_history): JSON
+// {"global": {key: value}, "telescopes": {telescope id: {key: value}}} with exactly these two
+// sections.
+inline eventio_output::HistoryMetadata load_history(const std::string &path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("cannot open metadata file: " + path);
+  }
+  const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  json::Value document;
+  try {
+    document = json::Parser::parse(text);
+  } catch (const std::runtime_error &error) {
+    throw std::invalid_argument(path + ": not valid JSON (" + error.what() + ")");
+  }
+  const json::Value *global = document.find("global");
+  const json::Value *telescopes = document.find("telescopes");
+  if (document.kind() != json::Value::Kind::object ||
+      std::get<json::Value::Object>(document.data).names.size() != 2 || !global || !telescopes) {
+    throw std::invalid_argument("--metadata: expected exactly the keys 'global' and 'telescopes'");
+  }
+  if (telescopes->kind() != json::Value::Kind::object) {
+    throw std::invalid_argument("--metadata: 'telescopes' must be an object");
+  }
+  eventio_output::HistoryMetadata history;
+  history.global = history_values(*global, "global");
+  const auto &object = std::get<json::Value::Object>(telescopes->data);
+  for (std::size_t i = 0; i < object.names.size(); ++i) {
+    history.telescopes[history_telescope_id(object.names[i])] =
+        history_values(object.values[i], "telescope " + object.names[i]);
+  }
+  return history;
+}
+
 // Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
 // An event without a triggered telescope writes its MC blocks only (no array event). Returns the
-// number of array events written.
+// number of array events written. `history` (the simulation metadata) is written first.
 inline std::size_t write_eventio(const std::filesystem::path &path,
                                  const std::vector<EventRecord> &records,
                                  const std::vector<ArrayEvent> &events, const ArrayConfig &array,
                                  const std::array<double, 2> &pointing, const RunInfo &info,
-                                 const Models &models, std::optional<double> focal_length) {
+                                 const Models &models, std::optional<double> focal_length,
+                                 const eventio_output::HistoryMetadata *history = nullptr) {
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     throw std::invalid_argument("cannot open EventIO file '" + path.string() + "' for writing");
+  }
+  if (history != nullptr) {
+    eventio_output::write_history(out, *history); // first, as in the Python writer
   }
   ArrayTriggerConfig config = array.decide;
   config.pointing_zenith = pointing[0];

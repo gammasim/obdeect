@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 from threading import Event
@@ -1637,6 +1638,104 @@ def test_run_eventio_writes_metadata_as_history(tmp_path, model_file):
         b"nsb_integrated_flux": b"1.5",
     }
     assert history[1][1] == {b"optics_config_variant": b"LSTN-01"}
+
+
+def test_native_run_has_the_options_of_the_python_run(capsys, monkeypatch):
+    """`obdeect camera run` starts the native program, so every option of the Python reference
+    `run` must exist there and the other way round (an option only in Python is rejected by the
+    installed command: "unknown option")."""
+    monkeypatch.setenv("COLUMNS", "1000")  # no wrapping inside an option name
+    with pytest.raises(SystemExit):
+        cli.run(["--help"])
+    python_options = set(re.findall(r"--[a-z][a-z-]*", capsys.readouterr().out))
+    done = subprocess.run([_native_run(), "--help"], capture_output=True, text=True, check=False)
+    native_options = set(re.findall(r"--[a-z][a-z-]*", done.stderr + done.stdout))
+    ignored = {"--help", "--version"}
+    assert python_options - ignored == native_options - ignored
+
+
+def test_native_run_writes_metadata_like_python(tmp_path, model_file):
+    """`obdeect camera run` is the native program: --metadata gives the same EventIO bytes as the
+    Python reference (values as Python str(): 2.0, 1.5, 3, True; null left out)."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps({
+            "global": {
+                "name": "CTAO-North-Alpha",
+                "flux": 1.5,
+                "whole": 2.0,
+                "n": 3,
+                "on": True,
+                "not_set": None,
+            },
+            "telescopes": {"12": {"variant": "MSTN-01"}, "1": {"variant": "LSTN-01"}},
+        }),
+        encoding="utf-8",
+    )
+    args = ["--seed", "5", "--focal-length", "28", "--metadata", str(metadata)]
+    python_simtel, native_simtel = tmp_path / "python.simtel", tmp_path / "native.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, "--eventio", str(native_simtel)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native_simtel.read_bytes() == python_simtel.read_bytes()
+    assert b"CTAO-North-Alpha" in native_simtel.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("document", "extra", "message"),
+    [
+        ({"global": {}, "telescopes": {}}, [], "--metadata needs --eventio"),
+        ({"global": {}}, ["--eventio", "out.simtel"], "exactly the keys 'global' and 'telescopes'"),
+        (
+            {"global": {"a": [1]}, "telescopes": {}},
+            ["--eventio", "out.simtel"],
+            "must be a scalar",
+        ),
+        (
+            {"global": {}, "telescopes": {"32768": {}}},
+            ["--eventio", "out.simtel"],
+            "outside 0 to 32767",
+        ),
+        (
+            {"global": {}, "telescopes": {"x": {}}},
+            ["--eventio", "out.simtel"],
+            "is not an integer",
+        ),
+    ],
+)
+def test_native_run_rejects_bad_metadata(tmp_path, model_file, document, extra, message):
+    """The native program checks --metadata as the Python command does, before the simulation."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps(document), encoding="utf-8")
+    extra = [str(tmp_path / a) if a == "out.simtel" else a for a in extra]
+    done = subprocess.run(
+        [
+            _native_run(),
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--focal-length",
+            "28",
+            "--metadata",
+            str(metadata),
+            *extra,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert message in done.stderr
 
 
 @pytest.mark.parametrize(
