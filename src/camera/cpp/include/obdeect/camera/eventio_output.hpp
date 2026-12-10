@@ -1177,17 +1177,22 @@ struct McPeSum {
 };
 
 // MC run header (hessio 2001, version 4): the simulated showers of the file. Only the shower count
-// and the energy range (TeV) are known to obdeect; the other fields are written as zero.
+// and the energy range (TeV) and the reuse factor are known to obdeect; the other fields are
+// written as zero.
 struct McRunHeader {
   std::int32_t n_showers{};
   double e_min_tev{};
   double e_max_tev{};
+  std::int32_t n_use{1}; // reuse factor: array reuses (MC events) of each shower
 };
 
 inline constexpr std::uint32_t mc_run_header_type = 2001;
 inline constexpr std::uint32_t mc_run_header_version = 4;
 
 inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
+  if (h.n_use < 1) {
+    encoding::fail("MC run header n_use must be at least 1");
+  }
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
   w.i32(0); // shower_prog_id
@@ -1198,7 +1203,7 @@ inline EventioBlock make_mc_run_header_block(const McRunHeader &h) {
   w.i32(0); // detector_prog_start
   encoding::put_f32(w, 0.0, "MC run header observation height");
   w.i32(h.n_showers);           // n_showers
-  w.i32(h.n_showers);           // n_use
+  w.i32(h.n_use);               // n_use
   w.i32(0);                     // core_pos_mode
   for (int i = 0; i < 6; ++i) { // core_range, alt_range, az_range
     encoding::put_f32(w, 0.0, "MC run header range");

@@ -287,7 +287,8 @@ inline double core_at_reuse(const Metadata &record, const char *key, std::uint32
 }
 
 // MC truth of an array event (shower and photo-electron sums; Python _mc_truth). Absent without an
-// event record of the stream that has all the EVTH values.
+// event record of the stream that has all the EVTH values. `array_index` selects the reuse of an
+// event without telescope events (no indices).
 struct McTruth {
   eventio_output::McShower shower;
   std::vector<std::uint32_t> telescopes;
@@ -305,7 +306,8 @@ inline double fiducial_photons(const EventResult &e) {
 
 inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<EventRecord> &records,
                                        const std::vector<std::size_t> &indices,
-                                       const std::map<std::uint32_t, Metadata> &events) {
+                                       const std::map<std::uint32_t, Metadata> &events,
+                                       std::optional<std::uint32_t> array_index = std::nullopt) {
   const auto it = events.find(event);
   if (it == events.end()) {
     return std::nullopt;
@@ -316,7 +318,9 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
       return std::nullopt;
     }
   }
-  const std::uint32_t reuse = indices.empty() ? 0U : records[indices.front()].reuse;
+  // The reuse of the telescope events; a given array index is the one of a reuse without them.
+  const std::uint32_t reuse =
+      array_index ? *array_index : (indices.empty() ? 0U : records[indices.front()].reuse);
   McTruth truth;
   const auto primary = metadata_number(record, "primary_id", event);
   truth.shower.shower = event;
@@ -345,8 +349,18 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
   return truth;
 }
 
-// The MC run header (2001) with the shower count and energy range (TeV) of all event records of
-// the stream; not written without the shower energies (Python _write_mc_run_header).
+// Number of array reuses of a shower: the stream has one core position per array index.
+inline std::uint32_t reuse_count(const Metadata &record) {
+  const auto it = record.find("core_x_m");
+  if (it == record.end()) {
+    return 0;
+  }
+  const auto *list = std::get_if<std::vector<double>>(&it->second);
+  return list ? static_cast<std::uint32_t>(list->size()) : 0U;
+}
+
+// The MC run header (2001) with the shower count, energy range (TeV) and reuse factor of all event
+// records of the stream; not written without the shower energies (Python _write_mc_run_header).
 inline void write_mc_run_header(std::ostream &out,
                                 const std::map<std::uint32_t, Metadata> &events) {
   if (events.empty()) {
@@ -363,7 +377,24 @@ inline void write_mc_run_header(std::ostream &out,
     tev.push_back(metadata_number(record, "energy_gev", event) / 1000.0);
   }
   const auto [low, high] = std::minmax_element(tev.begin(), tev.end());
-  eventio_output::write_mc_run_header(out, {static_cast<std::int32_t>(events.size()), *low, *high});
+  // The reuse factor: the array reuses of a shower (core positions of its event record, at least
+  // 1). The header has one value, so all showers must have the same number.
+  std::optional<std::uint32_t> n_use;
+  for (const auto &[event, record] : events) {
+    (void)event;
+    if (record.count("core_x_m") == 0) {
+      continue;
+    }
+    const std::uint32_t count = reuse_count(record);
+    if (n_use && *n_use != count) {
+      throw std::invalid_argument("event records have different numbers of core positions (array "
+                                  "reuses): the MC run header has one reuse factor");
+    }
+    n_use = count;
+  }
+  eventio_output::write_mc_run_header(
+      out, {static_cast<std::int32_t>(events.size()), *low, *high,
+            static_cast<std::int32_t>(std::max<std::uint32_t>(1U, n_use.value_or(1U)))});
 }
 
 // Photo-electron lists (1208) of the records of one MC event that kept them (EventResult pe_list),
@@ -629,7 +660,57 @@ inline std::size_t write_eventio(const std::filesystem::path &path,
   std::map<std::uint32_t, std::uint32_t> local_count;
   std::set<std::uint32_t> shower_written;
   std::size_t written = 0;
-  for (const ArrayEvent &event : events) {
+  // Per shower: the array events of the stream, then each reuse of the shower without telescope
+  // events, which has MC blocks only (as sim_telarray, which writes the MC event of every reuse of
+  // every shower, whether photons reach a telescope or not).
+  struct Slot {
+    std::uint32_t event;
+    std::uint32_t reuse;
+    const ArrayEvent *array_event; // null: no telescope events
+  };
+  std::vector<Slot> slots;
+  {
+    std::map<std::uint32_t, std::vector<const ArrayEvent *>> present;
+    std::vector<std::uint32_t> order;
+    for (const ArrayEvent &event : events) {
+      if (present.count(event.event) == 0) {
+        order.push_back(event.event);
+      }
+      present[event.event].push_back(&event);
+    }
+    for (const auto &[shower, record] : info.events) {
+      if (present.count(shower) == 0) {
+        order.push_back(shower); // ascending: std::map order
+        present[shower];
+      }
+    }
+    for (const std::uint32_t shower : order) {
+      std::set<std::uint32_t> have;
+      for (const ArrayEvent *event : present[shower]) {
+        slots.push_back({shower, event->reuse, event});
+        have.insert(event->reuse);
+      }
+      const auto record = info.events.find(shower);
+      const std::uint32_t n_reuse = record == info.events.end() ? 0U : reuse_count(record->second);
+      for (std::uint32_t reuse = 0; reuse < n_reuse; ++reuse) {
+        if (have.count(reuse) == 0) {
+          slots.push_back({shower, reuse, nullptr});
+        }
+      }
+    }
+  }
+  for (const Slot &slot : slots) {
+    if (slot.array_event == nullptr) {
+      const std::uint32_t array_event = sim_telarray_event_number(slot.event, slot.reuse);
+      if (const auto mc = mc_truth(slot.event, records, {}, info.events, slot.reuse); mc) {
+        eventio_output::write_mc_event(
+            out, array_event, mc->shower,
+            std::vector<eventio_output::McPeSum>(config.telescopes.size()),
+            shower_written.insert(slot.event).second, false, {});
+      }
+      continue;
+    }
+    const ArrayEvent &event = *slot.array_event;
     const std::uint32_t array_event = sim_telarray_event_number(event.event, event.reuse);
     // The MC shower block is written with the first array event of its shower.
     const bool shower_block = shower_written.insert(event.event).second;
