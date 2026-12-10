@@ -8,7 +8,7 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 ### Fixed
 
-- `obdeect camera run --eventio` writes the reuse factor `n_use` of the MC run header (the array reuses of a shower, from the core positions of the stream) instead of the number of showers, and an MC shower and MC event for every reuse of every shower, also for reuses (and showers) without a telescope event, as sim_telarray does. Readers that expect `n_use` MC events per shower (the reduced event lists of simtools) found showers with unset core positions. (#133) (#133)
+- `obdeect camera run --eventio` writes the reuse factor `n_use` of the MC run header (the array reuses of a shower, from the core positions of the stream) instead of the number of showers, and an MC shower and MC event for every reuse of every shower, also for reuses (and showers) without a telescope event, as sim_telarray does. Readers that expect `n_use` MC events per shower (the reduced event lists of simtools) found showers with unset core positions. (#133)
 
 
 ## [v0.16.1] - 2026-12-10
