@@ -264,6 +264,17 @@ void test_errors_and_cleanup() {
                       "--array-config lacks telescopes [8, 9] of the stream"));
   }
   {
+    // A temporary body file that cannot be read back is an error, not a truncated output.
+    TempDir temp(scratch.path);
+    EventioStreamWriter writer(scratch.path / "e.simtel", temp, f.array, f.models, 28.0, nullptr);
+    ShowerPipeline pipeline(f.array, pointing, f.info, &writer, nullptr);
+    pipeline(simulate_record(f.camera, 1, 1, 0, 200));
+    pipeline.finish();
+    fs::remove(temp.file("eventio-body"));
+    CHECK(throws_with<std::runtime_error>([&] { writer.finish(*pipeline.config(), f.info); },
+                                          "cannot read temporary file"));
+  }
+  {
     ShowerPipeline pipeline(
         f.array, [] { return std::optional<std::array<double, 2>>(); }, f.info, nullptr, nullptr);
     pipeline(simulate_record(f.camera, 1, 1, 0, 200));

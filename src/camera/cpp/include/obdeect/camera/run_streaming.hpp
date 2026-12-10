@@ -365,16 +365,27 @@ public:
     if (body_.fail()) {
       throw std::runtime_error("write failed: " + body_path_.string());
     }
+    std::ifstream body(body_path_, std::ios::binary);
+    if (!body) {
+      throw std::runtime_error("cannot read temporary file " + body_path_.string());
+    }
     std::ofstream out(path_, std::ios::binary);
     if (!out) {
       throw std::invalid_argument("cannot open EventIO file '" + path_.string() + "' for writing");
     }
     write_eventio_prefix(out, config, info, models_, focal_length_, history_);
-    std::ifstream body(body_path_, std::ios::binary);
     std::vector<char> buffer(1U << 20);
-    while (body) {
+    for (;;) {
       body.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-      out.write(buffer.data(), body.gcount());
+      if (body.gcount() > 0) {
+        out.write(buffer.data(), body.gcount());
+      }
+      if (!body) {
+        break;
+      }
+    }
+    if (!body.eof()) { // a read error, not the end of the file
+      throw std::runtime_error("read failed: " + body_path_.string());
     }
     out.close();
     if (!out) {
