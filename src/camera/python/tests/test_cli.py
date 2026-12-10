@@ -1635,6 +1635,7 @@ def test_run_eventio_writes_mc_run_header_and_tev_energies(tmp_path, model_file)
         run_header = sf.mc_run_headers[0]
         energies = [event["mc_shower"]["energy"] for event in sf]
     assert run_header["n_showers"] == 2
+    assert run_header["n_use"] == 1  # one core position per event record
     assert run_header["E_range"] == pytest.approx([0.0025, 0.0025], rel=1e-6)
     assert energies == pytest.approx([0.0025, 0.0025], rel=1e-6)
 
@@ -1706,6 +1707,12 @@ def test_run_eventio_writes_an_mc_event_for_every_reuse(tmp_path, model_file):
             shower_of = identifier
         else:
             assert identifier // 100 == shower_of
+    from eventio import SimTelFile
+
+    with SimTelFile(str(simtel), skip_non_triggered=False) as sim_file:
+        run_header = sim_file.mc_run_headers[0]
+    # The reuse factor of the header is the number of MC events of each shower.
+    assert (run_header["n_showers"], run_header["n_use"]) == (2, 3)
     native = tmp_path / "native.simtel"
     done = subprocess.run(
         [_native_run(), *args, "--eventio", str(native)],

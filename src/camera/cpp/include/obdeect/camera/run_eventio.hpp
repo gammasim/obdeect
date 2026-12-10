@@ -359,8 +359,8 @@ inline std::uint32_t reuse_count(const Metadata &record) {
   return list ? static_cast<std::uint32_t>(list->size()) : 0U;
 }
 
-// The MC run header (2001) with the shower count and energy range (TeV) of all event records of
-// the stream; not written without the shower energies (Python _write_mc_run_header).
+// The MC run header (2001) with the shower count, energy range (TeV) and reuse factor of all event
+// records of the stream; not written without the shower energies (Python _write_mc_run_header).
 inline void write_mc_run_header(std::ostream &out,
                                 const std::map<std::uint32_t, Metadata> &events) {
   if (events.empty()) {
@@ -377,7 +377,15 @@ inline void write_mc_run_header(std::ostream &out,
     tev.push_back(metadata_number(record, "energy_gev", event) / 1000.0);
   }
   const auto [low, high] = std::minmax_element(tev.begin(), tev.end());
-  eventio_output::write_mc_run_header(out, {static_cast<std::int32_t>(events.size()), *low, *high});
+  // The reuse factor: the array reuses of a shower (core positions of its event record), at
+  // least 1.
+  std::uint32_t n_use = 1;
+  for (const auto &[event, record] : events) {
+    (void)event;
+    n_use = std::max(n_use, reuse_count(record));
+  }
+  eventio_output::write_mc_run_header(out, {static_cast<std::int32_t>(events.size()), *low, *high,
+                                            static_cast<std::int32_t>(n_use)});
 }
 
 // Photo-electron lists (1208) of the records of one MC event that kept them (EventResult pe_list),

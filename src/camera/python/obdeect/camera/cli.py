@@ -1145,8 +1145,9 @@ def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
 
 
 def _write_mc_run_header(writer, events) -> None:
-    """Write the MC run header: the simulated showers of the stream (one event record each) and
-    their energy range in TeV, as sim_telarray does. Without the shower energies it is not written.
+    """Write the MC run header: the simulated showers of the stream (one event record each), their
+    energy range in TeV and the reuse factor n_use (array reuses of a shower), as sim_telarray
+    does. Without the shower energies it is not written.
     """
     if not events:
         return
@@ -1154,7 +1155,9 @@ def _write_mc_run_header(writer, events) -> None:
     if any(energy is None for energy in energies):
         return
     tev = [float(energy) / 1000.0 for energy in energies]
-    writer.write_mc_run_header(len(events), min(tev), max(tev))
+    # The reuse factor: the array reuses of a shower (core positions of its record), at least 1.
+    n_use = max([1, *(_reuse_count(meta) for meta in events.values())])
+    writer.write_mc_run_header(len(events), min(tev), max(tev), n_use)
 
 
 def _sim_telarray_event_number(shower, reuse) -> int:

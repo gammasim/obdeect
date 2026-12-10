@@ -712,8 +712,9 @@ public:
   }
 
   // MC run header (after write_run): the number of simulated showers and their energy range (TeV).
-  void write_mc_run_header(std::int32_t n_showers, double e_min_tev, double e_max_tev) {
-    eventio_output::write_mc_run_header(out_, {n_showers, e_min_tev, e_max_tev});
+  void write_mc_run_header(std::int32_t n_showers, double e_min_tev, double e_max_tev,
+                           std::int32_t n_use) {
+    eventio_output::write_mc_run_header(out_, {n_showers, e_min_tev, e_max_tev, n_use});
   }
 
   // A raw top-level EventIO block (sync tag, header, body), written verbatim. Its type and ident
@@ -1311,8 +1312,9 @@ NB_MODULE(_core, mod) {
            "triggered, the decision of decide_array, the central event and the telescope events "
            "of the read-out telescopes. shower_block: write the MC shower block (once per shower).")
       .def("write_mc_run_header", &PyEventioWriter::write_mc_run_header, nb::arg("n_showers"),
-           nb::arg("e_min_tev"), nb::arg("e_max_tev"),
-           "MC run header: the number of simulated showers and their energy range (TeV).")
+           nb::arg("e_min_tev"), nb::arg("e_max_tev"), nb::arg("n_use") = 1,
+           "MC run header: the number of simulated showers, their energy range (TeV) and the "
+           "reuse factor (array reuses of each shower).")
       .def("write_blob", &PyEventioWriter::write_blob, nb::arg("eventio_type"),
            nb::arg("eventio_id"), nb::arg("data"),
            "A raw EventIO block (sync tag, header and body) of the given type and id, verbatim.")

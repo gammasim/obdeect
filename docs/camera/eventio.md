@@ -140,7 +140,7 @@ Not written: per-type trigger times, trigger sector and physical-address lists, 
 ## MC blocks
 
 As in sim_telarray, the file has the MC run header 2001 v4 once (when the shower energies are known:
-number of showers and energy range in TeV; the other fields are zero). For each stream event with MC
+number of showers, energy range in TeV and reuse factor `n_use`, the array reuses of a shower, which readers use to expect that many MC events per shower; the other fields are zero). For each stream event with MC
 truth, the MC shower 2020 v1 (once per shower, with its first event) and the MC event 2021 v2 are
 written. As in sim_telarray, every reuse of every shower has an MC event, also a reuse (or a whole
 shower) without a telescope event: its MC shower and MC event come from the event record (one core
