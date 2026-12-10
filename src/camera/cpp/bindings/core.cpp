@@ -588,6 +588,15 @@ std::vector<eventio_output::PhotoelectronRecord> photoelectrons_of(const Section
   return out;
 }
 
+// String values of a Python dict (the keys and values must be str).
+eventio_output::HistoryValues history_values(const nb::dict &d) {
+  eventio_output::HistoryValues values;
+  for (auto item : d) {
+    values[nb::cast<std::string>(item.first)] = nb::cast<std::string>(item.second);
+  }
+  return values;
+}
+
 // EventIO file of a run (hessio layout, docs/camera/eventio.md): write_run once, then
 // write_telescope for each telescope, then write_event per array event. Errors are ValueError.
 class PyEventioWriter {
@@ -610,6 +619,17 @@ public:
     info.direction_az = c.pointing_azimuth;
     info.direction_alt = std::numbers::pi / 2.0 - c.pointing_zenith;
     eventio_output::write_run_header(out_, info);
+  }
+
+  // Simulation history (HistoryMeta): global values and per telescope (id -> values).
+  void write_history(nb::dict global, nb::dict telescopes) {
+    eventio_output::HistoryMetadata history;
+    history.global = history_values(global);
+    for (auto item : telescopes) {
+      history.telescopes[nb::cast<std::uint32_t>(item.first)] =
+          history_values(nb::borrow<nb::dict>(item.second));
+    }
+    eventio_output::write_history(out_, history);
   }
 
   void write_telescope(nb::dict model, std::uint32_t telescope,
@@ -1275,6 +1295,10 @@ NB_MODULE(_core, mod) {
       .def("write_run", &PyEventioWriter::write_run, nb::arg("run"), nb::arg("time"),
            nb::arg("target"), nb::arg("observer"), nb::arg("config"),
            "Run header (2000) from the array config (telescope positions and pointing).")
+      .def("write_history", &PyEventioWriter::write_history, nb::arg("global_values"),
+           nb::arg("telescope_values"),
+           "Simulation history (HistoryMeta, sim_telarray style): global string values and a dict "
+           "of telescope id -> string values.")
       .def("write_telescope", &PyEventioWriter::write_telescope, nb::arg("model"),
            nb::arg("telescope"), nb::arg("focal_length") = nb::none(),
            "Camera and telescope description blocks of one telescope from its camera model. "

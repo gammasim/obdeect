@@ -1592,6 +1592,96 @@ def test_run_eventio_writes_mc_run_header_and_tev_energies(tmp_path, model_file)
     assert energies == pytest.approx([0.0025, 0.0025], rel=1e-6)
 
 
+def test_run_eventio_writes_metadata_as_history(tmp_path, model_file):
+    """--metadata is written as sim_telarray history: global values (identifier -1) first, then
+    the telescope values of each telescope id; null values are left out."""
+    pytest.importorskip("eventio")
+    from eventio import EventIOFile
+    from eventio.simtel import HistoryMeta
+
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps({
+            "global": {
+                "array_config_name": "CTAO-North-Alpha",
+                "nsb_integrated_flux": 1.5,
+                "not_set": None,
+            },
+            "telescopes": {"1": {"optics_config_variant": "LSTN-01"}},
+        }),
+        encoding="utf-8",
+    )
+    simtel = tmp_path / "out.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+            "--metadata",
+            str(metadata),
+        ])
+        == 0
+    )
+    with EventIOFile(str(simtel)) as f:
+        history = [(o.header.id, o.parse()) for o in f if isinstance(o, HistoryMeta)]
+    assert [ident for ident, _ in history] == [-1, 1]
+    assert history[0][1] == {
+        b"array_config_name": b"CTAO-North-Alpha",
+        b"nsb_integrated_flux": b"1.5",
+    }
+    assert history[1][1] == {b"optics_config_variant": b"LSTN-01"}
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {},
+        {"global": {}},
+        {"telescopes": {}},
+        {"global": {}, "telescopes": {}, "other": {}},
+        [],
+    ],
+)
+def test_read_history_requires_both_sections(tmp_path, document):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly the keys 'global' and 'telescopes'"):
+        cli._read_history(path)
+
+
+def test_read_history_rejects_non_scalar_values(tmp_path):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps({"global": {"a": [1, 2]}, "telescopes": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a scalar"):
+        cli._read_history(path)
+
+
+@pytest.mark.parametrize("telescope", ["-1", "32768", "4294967295", "x"])
+def test_read_history_rejects_telescope_ids_outside_small_ids(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {telescope: {"a": "1"}}}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        cli._read_history(path)
+
+
+@pytest.mark.parametrize("telescope", [0, 1, 1000, 32767])
+def test_read_history_accepts_telescope_ids_in_range(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {str(telescope): {"a": "1"}}}), encoding="utf-8"
+    )
+    assert cli._read_history(path)["telescopes"] == {telescope: {"a": "1"}}
+
+
 def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file):
     """Telescope 2 has its own camera model (a shorter readout window): its EventIO readout has
     that window, telescope 1 keeps the positional model. A mixed array writes no npz."""
