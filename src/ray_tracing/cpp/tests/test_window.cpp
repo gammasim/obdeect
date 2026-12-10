@@ -18,15 +18,9 @@ OpticalModel direct_model(double z = 0.0, double thickness = 0.1, double n = 1.5
                           double tau = 0.9) {
   OpticalModel model;
   model.focal_surface = {1, 1.0, std::nullopt};
-  Window window;
-  window.id = 2;
-  window.outer_apex_z = z;
-  window.thickness = thickness;
-  window.aperture_radius = 1.0;
-  window.outer_radius = 2.0;
-  window.refractive_index = constant(n);
-  window.internal_transmittance = constant(tau);
-  model.camera_window = window;
+  // Exercise the positional aggregate initializer that predates opaque_rim.
+  model.camera_window =
+      Window{2, Window::Shape::flat, z, 1, 0.0, thickness, 1.0, 2.0, constant(n), constant(tau)};
   return model;
 }
 
@@ -84,10 +78,10 @@ void flat_plate_shift_and_weight() {
              (n - 1.0) * thickness / kSpeedOfLightMPerNs, 1e-12);
 
   const auto diagnostic =
-      trace_photon(with_window, ray, 400, 0, 1, 0, 1, {.apply_responses = false, .direct = true});
-  const auto geometry_only =
       trace_photon(with_window, ray, 400, 0, 1, 0, 1,
-                   {.apply_responses = false, .direct = true, .window_transmission = false});
+                   {.apply_responses = false, .direct = true, .window_transmission = true});
+  const auto geometry_only =
+      trace_photon(with_window, ray, 400, 0, 1, 0, 1, {.apply_responses = false, .direct = true});
   CHECK(geometry_only.status == Status::detected);
   CHECK_NEAR(diagnostic.window_transmission, actual.weight, 1e-12);
   CHECK_NEAR(geometry_only.weight, 1.0, 1e-12);

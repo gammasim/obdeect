@@ -415,13 +415,13 @@ inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double 
 // Per-photon switches of trace_photon (see the comment there). `sub_photon` numbers the photons
 // that share one photon_id; `from_below` traces a photon that moves up from below the optics.
 struct TraceOptions {
-  bool apply_responses{true};     // Reflectivities, degradation and telescope transmission.
-  bool direct{false};             // Start inside the telescope on the leg to the focal surface.
-  bool incidence_angles{true};    // Compute the incidence angles (NaN otherwise).
-  bool classify_losses{true};     // Report a photon that misses the primary as missed_primary.
-  std::uint32_t sub_photon{0};    // Photon number within a bunch (its random numbers).
-  bool from_below{false};         // Traces up from below the optics.
-  bool window_transmission{true}; // Report window-only throughput in the result.
+  bool apply_responses{true};      // Reflectivities, degradation and telescope transmission.
+  bool direct{false};              // Start inside the telescope on the leg to the focal surface.
+  bool incidence_angles{true};     // Compute the incidence angles (NaN otherwise).
+  bool classify_losses{true};      // Report a photon that misses the primary as missed_primary.
+  std::uint32_t sub_photon{0};     // Photon number within a bunch (its random numbers).
+  bool from_below{false};          // Traces up from below the optics.
+  bool window_transmission{false}; // Report window-only throughput in the result.
 };
 
 // Trace one photon through the optical model: one loop for every photon.

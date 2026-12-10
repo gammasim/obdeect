@@ -105,13 +105,13 @@ struct Window {
   int axis_direction{1};
   double radius_of_curvature{};
   double thickness{};
-  bool opaque_rim{true};
   double aperture_radius{};
   double outer_radius{};
   Response refractive_index;
   // Internal transmittance (no Fresnel loss) at normal incidence of the full `thickness`; a
   // path L through the glass transmits internal_transmittance^(L / thickness).
   Response internal_transmittance;
+  bool opaque_rim{true};
 };
 
 struct OpticalModel {
