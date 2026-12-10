@@ -136,15 +136,16 @@ struct ArrayEvent {
   ArrayDecision decision;
 };
 
-// Array decisions of the stream records (the first n_stream), in order of first appearance of
-// (event, reuse). `pointing` is the telescope pointing (zenith, azimuth [rad]).
+// Array decisions of the stream records [first, last), in order of first appearance of
+// (event, reuse). `pointing` is the telescope pointing (zenith, azimuth [rad]). The indices of the
+// array events are into `records`.
 inline std::vector<ArrayEvent> decide_events(const ArrayConfig &array,
                                              const std::vector<EventRecord> &records,
-                                             std::size_t n_stream,
+                                             std::size_t first, std::size_t last,
                                              const std::array<double, 2> &pointing) {
   std::vector<ArrayEvent> events;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> index;
-  for (std::size_t i = 0; i < n_stream; ++i) {
+  for (std::size_t i = first; i < last; ++i) {
     const auto key = std::make_pair(records[i].event, records[i].reuse);
     const auto [it, inserted] = index.emplace(key, events.size());
     if (inserted) {
@@ -164,6 +165,14 @@ inline std::vector<ArrayEvent> decide_events(const ArrayConfig &array,
     event.decision = decide(config, summaries);
   }
   return events;
+}
+
+// Array decisions of the stream records (the first n_stream).
+inline std::vector<ArrayEvent> decide_events(const ArrayConfig &array,
+                                             const std::vector<EventRecord> &records,
+                                             std::size_t n_stream,
+                                             const std::array<double, 2> &pointing) {
+  return decide_events(array, records, 0, n_stream, pointing);
 }
 
 // The array fields of the npz output, one row per record (pedestal rows and untriggered
@@ -611,6 +620,176 @@ inline eventio_output::HistoryMetadata load_history(const std::string &path) {
   return history;
 }
 
+// The array decision configuration with the telescope pointing (zenith, azimuth [rad]).
+inline ArrayTriggerConfig decision_config(const ArrayConfig &array,
+                                          const std::array<double, 2> &pointing) {
+  ArrayTriggerConfig config = array.decide;
+  config.pointing_zenith = pointing[0];
+  config.pointing_azimuth = pointing[1];
+  return config;
+}
+
+// Everything of the EventIO file before the events: the history (first, as in the Python writer),
+// the run header, the MC run header (of all event records of the stream), the input card and the
+// atmospheric profiles of the CORSIKA file, verbatim (none if absent), and the camera and the
+// telescope description of each telescope of the array.
+inline void write_eventio_prefix(std::ostream &out, const ArrayTriggerConfig &config,
+                                 const RunInfo &info, const Models &models,
+                                 std::optional<double> focal_length,
+                                 const eventio_output::HistoryMetadata *history) {
+  if (history != nullptr) {
+    eventio_output::write_history(out, *history);
+  }
+  eventio_output::RunInfo header;
+  header.run = info.run ? static_cast<std::int32_t>(*info.run) : 1;
+  header.time = 0;
+  header.telescopes = config.telescopes;
+  header.direction_az = config.pointing_azimuth;
+  header.direction_alt = std::numbers::pi / 2.0 - config.pointing_zenith;
+  eventio_output::write_run_header(out, header);
+  write_mc_run_header(out, info.events);
+  for (const std::vector<std::uint8_t> &block : info.input_cards) {
+    out.write(reinterpret_cast<const char *>(block.data()),
+              static_cast<std::streamsize>(block.size()));
+  }
+  for (const std::vector<std::uint8_t> &block : info.atmospheric_profiles) {
+    out.write(reinterpret_cast<const char *>(block.data()),
+              static_cast<std::streamsize>(block.size()));
+  }
+  for (const ArrayTelescope &t : config.telescopes) {
+    const CameraModel &model = models.at(t.telescope);
+    eventio_output::write_camera(out, t.telescope, model, focal_length);
+    eventio_output::write_telescope_description(out, t.telescope, model,
+                                                eventio_output::TrackingSetup{});
+  }
+}
+
+// One event of the EventIO output: an array event of a shower, or (array_event null) a reuse of a
+// shower without telescope events, which has MC blocks only (as sim_telarray, which writes the MC
+// event of every reuse of every shower, whether photons reach a telescope or not).
+struct Slot {
+  std::uint32_t event;
+  std::uint32_t reuse;
+  const ArrayEvent *array_event;
+};
+
+// The running state of the EventIO events: the count of read-out events of each telescope and the
+// number of array events written.
+struct EventioState {
+  std::map<std::uint32_t, std::uint32_t> local_count;
+  std::size_t written{0};
+};
+
+// The slots of one shower in file order: its array events (first appearance of (event, reuse)),
+// then each reuse of the shower that has none. `array_events` are the array events of the shower
+// (empty for a shower without telescope events).
+inline std::vector<Slot> shower_slots(std::uint32_t shower,
+                                      const std::vector<const ArrayEvent *> &array_events,
+                                      const std::map<std::uint32_t, Metadata> &events) {
+  std::vector<Slot> slots;
+  std::set<std::uint32_t> have;
+  for (const ArrayEvent *event : array_events) {
+    slots.push_back({shower, event->reuse, event});
+    have.insert(event->reuse);
+  }
+  const auto record = events.find(shower);
+  const std::uint32_t n_reuse = record == events.end() ? 0U : reuse_count(record->second);
+  for (std::uint32_t reuse = 0; reuse < n_reuse; ++reuse) {
+    if (have.count(reuse) == 0) {
+      slots.push_back({shower, reuse, nullptr});
+    }
+  }
+  return slots;
+}
+
+// Writes the blocks of one slot. `shower_block`: the first slot of its shower (the MC shower block
+// is written with it). `records` are the telescope events that the array events index.
+inline void write_slot(std::ostream &out, const Slot &slot, bool shower_block,
+                       const std::vector<EventRecord> &records, const ArrayTriggerConfig &config,
+                       const ArrayConfig &array, const RunInfo &info, const Models &models,
+                       EventioState &state) {
+  if (slot.array_event == nullptr) {
+    const std::uint32_t array_event = sim_telarray_event_number(slot.event, slot.reuse);
+    if (const auto mc = mc_truth(slot.event, records, {}, info.events, slot.reuse); mc) {
+      eventio_output::write_mc_event(out, array_event, mc->shower,
+                                     std::vector<eventio_output::McPeSum>(config.telescopes.size()),
+                                     shower_block, false, {});
+    }
+    return;
+  }
+  const ArrayEvent &event = *slot.array_event;
+  const std::uint32_t array_event = sim_telarray_event_number(event.event, event.reuse);
+  std::set<std::uint32_t> read_out;
+  for (std::size_t k = 0; k < config.telescopes.size(); ++k) {
+    if (event.decision.readout[k] != 0) {
+      read_out.insert(config.telescopes[k].telescope);
+    }
+  }
+  std::vector<eventio_output::TelescopeReadout> readouts;
+  std::vector<TelescopeSummary> summaries;
+  for (const std::size_t i : event.indices) {
+    const EventRecord &r = records[i];
+    summaries.push_back(summary_of(r, array.delays));
+    if (read_out.count(r.telescope) == 0) {
+      continue;
+    }
+    const EventResult &e = r.result;
+    if (!e.read) {
+      throw std::invalid_argument("event " + std::to_string(event.event) + ": telescope " +
+                                  std::to_string(r.telescope) + " has no readout");
+    }
+    const std::uint32_t count = state.local_count[r.telescope]++;
+    const CameraModel &model = models.at(r.telescope);
+    const double start_bin =
+        std::nearbyint((e.readout_start - e.grid_origin) * model.electronics.sampling_rate);
+    if (!(start_bin >= 0.0 && start_bin <= 4294967295.0)) {
+      throw std::invalid_argument("readouts[" + std::to_string(readouts.size()) +
+                                  "].start_bin: expected an integer from 0 to 2^32 - 1");
+    }
+    eventio_output::TelescopeReadout x;
+    x.telescope = r.telescope;
+    x.local_count = count;
+    x.n_gains = static_cast<std::uint32_t>(model.electronics.gains.size());
+    x.n_pixels = static_cast<std::uint32_t>(model.pixels.size());
+    x.n_samples = model.electronics.n_samples;
+    x.start_bin = static_cast<std::uint32_t>(start_bin);
+    x.readout_time = e.readout_start + e.time_origin;
+    x.relative_trigger_time = (e.local.trigger.time - e.time_origin) - e.readout_start;
+    x.samples = e.samples;
+    // Trigger pixels of a triggered telescope (majority trigger; pixel list 2027).
+    if (e.local.trigger.triggered) {
+      for (std::size_t p = 0; p < e.local.trigger.pixel_fired.size(); ++p) {
+        if (e.local.trigger.pixel_fired[p] != 0) {
+          x.trigger_pixels.push_back(static_cast<std::uint32_t>(p));
+        }
+      }
+    }
+    readouts.push_back(std::move(x));
+  }
+  // Only an event with a triggered telescope is written as an array event, with its
+  // photo-electron sum; its MC shower and MC event are written in any case (sim_telarray).
+  const bool triggered = eventio_output::any_triggered(summaries);
+  if (const auto mc = mc_truth(event.event, records, event.indices, info.events); mc) {
+    // Photo-electron sums in the array configuration order; a telescope listed twice keeps its
+    // last entry, a telescope not listed has zeros.
+    std::vector<eventio_output::McPeSum> sums(config.telescopes.size());
+    for (std::size_t i = 0; i < config.telescopes.size(); ++i) {
+      for (std::size_t j = 0; j < mc->telescopes.size(); ++j) {
+        if (mc->telescopes[j] == config.telescopes[i].telescope) {
+          sums[i] = eventio_output::McPeSum{mc->npe[j], mc->photons[j], mc->photons_atm_qe[j]};
+        }
+      }
+    }
+    eventio_output::write_mc_event(out, array_event, mc->shower, sums, shower_block, triggered,
+                                   photoelectron_records(config, records, event.indices, models));
+  }
+  if (triggered) {
+    eventio_output::write_array_event(out, array_event, config, event.decision, summaries,
+                                      readouts);
+    ++state.written;
+  }
+}
+
 // Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
@@ -626,48 +805,13 @@ inline std::size_t write_eventio(const std::filesystem::path &path,
   if (!out) {
     throw std::invalid_argument("cannot open EventIO file '" + path.string() + "' for writing");
   }
-  if (history != nullptr) {
-    eventio_output::write_history(out, *history); // first, as in the Python writer
-  }
-  ArrayTriggerConfig config = array.decide;
-  config.pointing_zenith = pointing[0];
-  config.pointing_azimuth = pointing[1];
+  const ArrayTriggerConfig config = decision_config(array, pointing);
+  write_eventio_prefix(out, config, info, models, focal_length, history);
 
-  eventio_output::RunInfo header;
-  header.run = info.run ? static_cast<std::int32_t>(*info.run) : 1;
-  header.time = 0;
-  header.telescopes = config.telescopes;
-  header.direction_az = config.pointing_azimuth;
-  header.direction_alt = std::numbers::pi / 2.0 - config.pointing_zenith;
-  eventio_output::write_run_header(out, header);
-  write_mc_run_header(out, info.events);
-  // The input card and atmospheric profiles of the CORSIKA file, verbatim (none if absent).
-  for (const std::vector<std::uint8_t> &block : info.input_cards) {
-    out.write(reinterpret_cast<const char *>(block.data()),
-              static_cast<std::streamsize>(block.size()));
-  }
-  for (const std::vector<std::uint8_t> &block : info.atmospheric_profiles) {
-    out.write(reinterpret_cast<const char *>(block.data()),
-              static_cast<std::streamsize>(block.size()));
-  }
-  for (const ArrayTelescope &t : config.telescopes) {
-    const CameraModel &model = models.at(t.telescope);
-    eventio_output::write_camera(out, t.telescope, model, focal_length);
-    eventio_output::write_telescope_description(out, t.telescope, model,
-                                                eventio_output::TrackingSetup{});
-  }
-
-  std::map<std::uint32_t, std::uint32_t> local_count;
+  EventioState state;
   std::set<std::uint32_t> shower_written;
-  std::size_t written = 0;
   // Per shower: the array events of the stream, then each reuse of the shower without telescope
-  // events, which has MC blocks only (as sim_telarray, which writes the MC event of every reuse of
-  // every shower, whether photons reach a telescope or not).
-  struct Slot {
-    std::uint32_t event;
-    std::uint32_t reuse;
-    const ArrayEvent *array_event; // null: no telescope events
-  };
+  // events, which has MC blocks only.
   std::vector<Slot> slots;
   {
     std::map<std::uint32_t, std::vector<const ArrayEvent *>> present;
@@ -685,107 +829,16 @@ inline std::size_t write_eventio(const std::filesystem::path &path,
       }
     }
     for (const std::uint32_t shower : order) {
-      std::set<std::uint32_t> have;
-      for (const ArrayEvent *event : present[shower]) {
-        slots.push_back({shower, event->reuse, event});
-        have.insert(event->reuse);
-      }
-      const auto record = info.events.find(shower);
-      const std::uint32_t n_reuse = record == info.events.end() ? 0U : reuse_count(record->second);
-      for (std::uint32_t reuse = 0; reuse < n_reuse; ++reuse) {
-        if (have.count(reuse) == 0) {
-          slots.push_back({shower, reuse, nullptr});
-        }
-      }
+      const auto more = shower_slots(shower, present[shower], info.events);
+      slots.insert(slots.end(), more.begin(), more.end());
     }
   }
   for (const Slot &slot : slots) {
-    if (slot.array_event == nullptr) {
-      const std::uint32_t array_event = sim_telarray_event_number(slot.event, slot.reuse);
-      if (const auto mc = mc_truth(slot.event, records, {}, info.events, slot.reuse); mc) {
-        eventio_output::write_mc_event(
-            out, array_event, mc->shower,
-            std::vector<eventio_output::McPeSum>(config.telescopes.size()),
-            shower_written.insert(slot.event).second, false, {});
-      }
-      continue;
-    }
-    const ArrayEvent &event = *slot.array_event;
-    const std::uint32_t array_event = sim_telarray_event_number(event.event, event.reuse);
-    // The MC shower block is written with the first array event of its shower.
-    const bool shower_block = shower_written.insert(event.event).second;
-    std::set<std::uint32_t> read_out;
-    for (std::size_t k = 0; k < config.telescopes.size(); ++k) {
-      if (event.decision.readout[k] != 0) {
-        read_out.insert(config.telescopes[k].telescope);
-      }
-    }
-    std::vector<eventio_output::TelescopeReadout> readouts;
-    std::vector<TelescopeSummary> summaries;
-    for (const std::size_t i : event.indices) {
-      const EventRecord &r = records[i];
-      summaries.push_back(summary_of(r, array.delays));
-      if (read_out.count(r.telescope) == 0) {
-        continue;
-      }
-      const EventResult &e = r.result;
-      if (!e.read) {
-        throw std::invalid_argument("event " + std::to_string(event.event) + ": telescope " +
-                                    std::to_string(r.telescope) + " has no readout");
-      }
-      const std::uint32_t count = local_count[r.telescope]++;
-      const CameraModel &model = models.at(r.telescope);
-      const double start_bin =
-          std::nearbyint((e.readout_start - e.grid_origin) * model.electronics.sampling_rate);
-      if (!(start_bin >= 0.0 && start_bin <= 4294967295.0)) {
-        throw std::invalid_argument("readouts[" + std::to_string(readouts.size()) +
-                                    "].start_bin: expected an integer from 0 to 2^32 - 1");
-      }
-      eventio_output::TelescopeReadout x;
-      x.telescope = r.telescope;
-      x.local_count = count;
-      x.n_gains = static_cast<std::uint32_t>(model.electronics.gains.size());
-      x.n_pixels = static_cast<std::uint32_t>(model.pixels.size());
-      x.n_samples = model.electronics.n_samples;
-      x.start_bin = static_cast<std::uint32_t>(start_bin);
-      x.readout_time = e.readout_start + e.time_origin;
-      x.relative_trigger_time = (e.local.trigger.time - e.time_origin) - e.readout_start;
-      x.samples = e.samples;
-      // Trigger pixels of a triggered telescope (majority trigger; pixel list 2027).
-      if (e.local.trigger.triggered) {
-        for (std::size_t p = 0; p < e.local.trigger.pixel_fired.size(); ++p) {
-          if (e.local.trigger.pixel_fired[p] != 0) {
-            x.trigger_pixels.push_back(static_cast<std::uint32_t>(p));
-          }
-        }
-      }
-      readouts.push_back(std::move(x));
-    }
-    // Only an event with a triggered telescope is written as an array event, with its
-    // photo-electron sum; its MC shower and MC event are written in any case (sim_telarray).
-    const bool triggered = eventio_output::any_triggered(summaries);
-    if (const auto mc = mc_truth(event.event, records, event.indices, info.events); mc) {
-      // Photo-electron sums in the array configuration order; a telescope listed twice keeps its
-      // last entry, a telescope not listed has zeros.
-      std::vector<eventio_output::McPeSum> sums(config.telescopes.size());
-      for (std::size_t i = 0; i < config.telescopes.size(); ++i) {
-        for (std::size_t j = 0; j < mc->telescopes.size(); ++j) {
-          if (mc->telescopes[j] == config.telescopes[i].telescope) {
-            sums[i] = eventio_output::McPeSum{mc->npe[j], mc->photons[j], mc->photons_atm_qe[j]};
-          }
-        }
-      }
-      eventio_output::write_mc_event(out, array_event, mc->shower, sums, shower_block, triggered,
-                                     photoelectron_records(config, records, event.indices, models));
-    }
-    if (triggered) {
-      eventio_output::write_array_event(out, array_event, config, event.decision, summaries,
-                                        readouts);
-      ++written;
-    }
+    const bool shower_block = shower_written.insert(slot.event).second;
+    write_slot(out, slot, shower_block, records, config, array, info, models, state);
   }
   out.close();
-  return written;
+  return state.written;
 }
 
 } // namespace obdeect::camera::run
