@@ -1688,6 +1688,34 @@ def test_native_run_writes_metadata_like_python(tmp_path, model_file):
     assert b"CTAO-North-Alpha" in native_simtel.read_bytes()
 
 
+def test_native_run_writes_numbers_and_telescope_ids_like_python(tmp_path, model_file):
+    """Number text follows Python str(): float repr at the notation boundaries, -0.0, integers
+    above 2^53 exactly; telescope ids are read as Python int() does ("+1", " 12 ", "1_0")."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        '{"global": {"a": 1000000000000000.0, "b": 1e16, "c": -0.0, "d": 1e-5, "e": 0.0001,'
+        ' "f": 123456789012345678, "g": -9007199254740993, "h": 0.1, "i": 1.5e300,'
+        ' "j": 12345678.5, "k": 1E2, "l": -0},'
+        ' "telescopes": {"+1": {"v": "A"}, " 12 ": {"v": "B"}, "1_0": {"v": "C"}}}',
+        encoding="utf-8",
+    )
+    args = ["--seed", "5", "--focal-length", "28", "--metadata", str(metadata)]
+    python_simtel, native_simtel = tmp_path / "python.simtel", tmp_path / "native.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, "--eventio", str(native_simtel)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native_simtel.read_bytes() == python_simtel.read_bytes()
+    assert b"-9007199254740993" in native_simtel.read_bytes()
+    assert b"1e+16" in native_simtel.read_bytes()
+
+
 @pytest.mark.parametrize(
     ("document", "extra", "message"),
     [

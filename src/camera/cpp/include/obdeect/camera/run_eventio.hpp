@@ -431,33 +431,98 @@ inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32
   return 100U * shower + reuse;
 }
 
-// The text of a scalar history value, as Python str() writes it (the Python _read_history): a
-// string is itself, true and false are True and False, an integer literal its digits, any other
-// number its shortest representation with a fraction (2.0, 1.5).
-inline std::string history_text(const json::Value &value) {
-  if (value.kind() == json::Value::Kind::number && !value.integer_literal) {
-    std::string text = json_model::py_number(std::get<double>(value.data));
-    if (text.find_first_of(".en") == std::string::npos) {
-      text += ".0";
+// Python repr() of a finite double: the shortest digits that round-trip, in fixed notation for a
+// decimal exponent from -4 to 15 and in scientific notation (1e+16, 1e-05) otherwise; -0.0 keeps
+// its sign.
+inline std::string python_float_repr(double value) {
+  char buffer[64];
+  const auto result =
+      std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
+  const std::string scientific(buffer, result.ptr); // [-]d[.ddd]e(+|-)XX
+  const std::size_t e = scientific.find('e');
+  const bool negative = scientific.front() == '-';
+  std::string digits;
+  for (std::size_t i = negative ? 1 : 0; i < e; ++i) {
+    if (scientific[i] != '.') {
+      digits += scientific[i];
     }
-    return text;
+  }
+  const int exponent = std::stoi(scientific.substr(e + 1));
+  std::string text = negative ? "-" : "";
+  if (exponent < -4 || exponent >= 16) {
+    text += digits.substr(0, 1);
+    if (digits.size() > 1) {
+      text += "." + digits.substr(1);
+    }
+    text += scientific.substr(e, 2); // 'e' and the sign
+    const std::string magnitude = std::to_string(std::abs(exponent));
+    text += (magnitude.size() < 2 ? "0" : "") + magnitude;
+  } else if (exponent < 0) {
+    text += "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
+  } else if (digits.size() <= static_cast<std::size_t>(exponent) + 1) {
+    text +=
+        digits + std::string(static_cast<std::size_t>(exponent) + 1 - digits.size(), '0') + ".0";
+  } else {
+    text += digits.substr(0, static_cast<std::size_t>(exponent) + 1) + "." +
+            digits.substr(static_cast<std::size_t>(exponent) + 1);
+  }
+  return text;
+}
+
+// The text of a scalar history value, as Python str() writes it (the Python _read_history): a
+// string is itself, true and false are True and False, an integer literal its digits (exact, also
+// above 2^53), any other number its Python float repr (2.0, 1.5, 1e+16, -0.0).
+inline std::string history_text(const json::Value &value) {
+  if (value.kind() == json::Value::Kind::number) {
+    if (!value.integer_literal) {
+      return python_float_repr(std::get<double>(value.data));
+    }
+    if (!value.integer_text.empty()) {
+      return value.integer_text;
+    }
   }
   return json_model::py_str(value);
 }
 
 // A telescope id of the metadata: 0 to 32767 (the EventIO small-id range; none is the global
-// identifier -1).
-inline std::uint32_t history_telescope_id(const std::string &text) {
-  long long id = 0;
-  const char *end = text.data() + text.size();
-  const auto parsed = std::from_chars(text.data(), end, id);
-  if (text.empty() || parsed.ec == std::errc::invalid_argument || parsed.ptr != end) {
-    throw std::invalid_argument("--metadata: telescope id '" + text + "' is not an integer");
+// identifier -1). The key is converted as Python int() does: surrounding whitespace, a sign and
+// single underscores between digits are accepted.
+inline std::uint32_t history_telescope_id(const std::string &key) {
+  const auto is_space = [](char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+  };
+  std::size_t first = 0;
+  std::size_t last = key.size();
+  while (first < last && is_space(key[first])) {
+    ++first;
   }
-  if (parsed.ec == std::errc::result_out_of_range || id < 0 || id > 32767) {
-    throw std::invalid_argument("--metadata: telescope id " + text + " is outside 0 to 32767");
+  while (last > first && is_space(key[last - 1])) {
+    --last;
   }
-  return static_cast<std::uint32_t>(id);
+  bool negative = false;
+  if (first < last && (key[first] == '+' || key[first] == '-')) {
+    negative = key[first] == '-';
+    ++first;
+  }
+  std::string digits;
+  bool valid = first < last;
+  for (std::size_t i = first; valid && i < last; ++i) {
+    if (key[i] >= '0' && key[i] <= '9') {
+      digits += key[i];
+    } else if (!(key[i] == '_' && i > first && i + 1 < last && key[i - 1] != '_' &&
+                 key[i + 1] != '_')) {
+      valid = false;
+    }
+  }
+  if (!valid) {
+    throw std::invalid_argument("--metadata: telescope id '" + key + "' is not an integer");
+  }
+  const std::size_t nonzero = digits.find_first_not_of('0');
+  digits.erase(0, nonzero == std::string::npos ? digits.size() - 1 : nonzero);
+  if (digits.size() > 5 || (negative && digits != "0") || std::stoul(digits) > 32767) {
+    throw std::invalid_argument("--metadata: telescope id " + key + " is outside 0 to 32767");
+  }
+  return static_cast<std::uint32_t>(std::stoul(digits));
 }
 
 // The key/value section of the metadata: scalar values as text, null values left out.
