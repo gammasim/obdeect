@@ -4,6 +4,15 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.17.1] - 2026-12-11
+
+### Maintenance
+
+- Camera: tests for the skip cut of a thinned stream (minimum photon count with efficiency bounds) and for EventIO array events of more than 32 telescopes. No change of results. (#138)
+- The camera skips the nearest-pixel search for a photon on the plane of a flat camera that lies outside the pixel grid or in a grid cell without pixels. A wide flasher, with most photons outside the camera, runs about 7 times faster (30 to 4 CPU s for 20 events of 1e6 photons); the output is unchanged. (#139)
+- The release wheel build runs one job per wheel (Python version and platform tag) instead of building the wheels of a platform in sequence, and runs the wheel test suites in parallel with pytest-xdist. All wheels are still built and fully tested. (#140)
+
+
 ## [v0.17.0] - 2026-12-10
 
 ### Added
