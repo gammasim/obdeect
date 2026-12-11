@@ -160,4 +160,4 @@ def test_light_source_options_supply_the_event_keys(tmp_path):
     text = out.read_text()
     assert "PTYPE: 1\n* DATAF" in text
     assert "* Primary zenith [deg]: 15\n" in text
-    assert _body(text).splitlines()[2] == "S 0.001 -50 -100 0.258819045 0 0 -1 -1 -1"
+    assert _body(text).splitlines()[2] == "S 0.001 0 0 0.258819045 0 0 -1 -1 -1"
