@@ -69,11 +69,28 @@ def stream_to_grisu(
     input_path: str,
     output_path: str,
     telescope_config: str,
-    qe: float,
+    qe: float | None,
     expand_bunches: bool,
     event_details: bool,
+    primary_id: int | None,
+    energy_gev: float | None,
+    telescope_zenith_deg: float | None,
+    telescope_azimuth_deg: float | None,
+    first_interaction_m: float | None,
 ) -> str:
     """Convert a photon stream to a GRISU-format file; returns the summary."""
+
+def stream_to_unit_photons(
+    input_path: str,
+    output_path: str,
+    keep: float,
+    fov_radius_deg: float | None,
+    telescope_zenith_deg: float | None,
+    telescope_azimuth_deg: float | None,
+    seed: int,
+    max_photons: float,
+) -> int:
+    """Convert weighted photons to unit-weight photons; returns the number written."""
 
 def parse_camera_map(text: str) -> list[tuple[int, int, float]]:
     """Parse a camera map (pixel id, telescope id, factor)."""

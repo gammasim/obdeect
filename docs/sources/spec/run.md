@@ -43,6 +43,7 @@ Values are typed as the stream metadata (`i64`, `f64`, `vector<f64>`, string).
 | `atmosphere_id` | i64 | |
 | `refraction_applied`, `curvature_applied` | i64 | 0 |
 | `n_telescopes` | i64 | |
+| `telescope_photons_identical` | i64 | 1 if there is more than one telescope: every telescope block holds the same photons |
 | `telescope_x_m`, `_y_m`, `_z_m`, `_r_m` | vector f64 | one entry per telescope |
 | `wavelength_min_nm`, `wavelength_max_nm` | f64 | over all emissions (only if there is one) |
 | `ground_representation` | string | `sphere` in ground runs only (absent: sky, telescope, camera) |

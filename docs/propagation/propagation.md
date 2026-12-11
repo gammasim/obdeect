@@ -226,7 +226,7 @@ obdeect propagation run: photons in <n>, out <m> (weight <w>), dropped <d>, thin
 | `--pathlen M` | path inside each telescope [m], finite and ≥ 0; required with extinction |
 | `--telescope-pathlen ID=M` | path inside telescope ID (1-based) [m]; overrides `--pathlen`; repeatable |
 | `--threads N` | threads for the extinction of each chunk, 1 to 256 (default 1); the sky-to-G, sphere and scattering stages are serial ([Threads](#stages)); the output does not depend on N |
-| `--scattering-primaries ID[,ID...]` | only the photons of these telescopes (1-based ids) are scattered; default all blocks; needs `--scattering`; ids must exist in the run |
+| `--scattering-primaries ID[,ID...]` | only the photons of these telescopes (1-based ids) are scattered; default all blocks, except that a run with `telescope_photons_identical` (obdeect sources, more than one telescope) is rejected without it; needs `--scattering`; ids must exist in the run |
 | `--telescopes ID[,ID...]` | keep only these telescopes (1-based ids); other telescope blocks are dropped and not decoded (with `--scattering`: the kept telescopes are the scattering targets) (default all) |
 | `-i FILE\|-`, `-o FILE\|-` | input and output stream (default stdin, stdout) |
 
@@ -255,6 +255,10 @@ $ obdeect propagation run ... --scattering scattering_exponential.dat --scatteri
 
 The scattered photons of telescopes 2 and 3 are the same as in a run whose input holds only the
 block of telescope 1.
+
+The sources write the same photons into every telescope block. With more than one telescope the
+run has `telescope_photons_identical = 1`, and scattering without `--scattering-primaries` is an
+error: all blocks would scatter the same pulse once per telescope. Use `--scattering-primaries 1`.
 
 ## Python
 
