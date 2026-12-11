@@ -582,3 +582,28 @@ def test_lidar_chain_to_scattered_light(obdeect_cli, tmp_path):
         "-i", str(primaries), "-o", str(scattered),
     )  # fmt: skip
     assert _photon_rows(obdeect_cli, scattered) > _photon_rows(obdeect_cli, primaries)
+
+
+def test_lidar_chain_with_two_telescopes_names_the_primaries(obdeect_cli, tmp_path):
+    """Both telescope blocks hold the same pulse: scattering needs one primary block."""
+    data = Path(__file__).resolve().parents[3] / "propagation" / "cpp" / "tests" / "data"
+    primaries = tmp_path / "primaries.pst"
+    _run(
+        obdeect_cli, "sources", "run", "lidar",
+        "--observation-level", "2000", "--satellite-altitude", "100000",
+        "--satellite-offset", "1000,0", "--beam-zenith", "180", "--beam-azimuth", "0",
+        "--divergence", "0.01", "--pulse-energy", "1e-3", "--wavelength-nm", "355",
+        "--telescope", "0,0,0,12.5", "--telescope", "80,0,0,12.5",
+        "--rows", "100", "-o", str(primaries),
+    )  # fmt: skip
+    command = [
+        obdeect_cli, "propagation", "run",
+        "--transmission", str(data / "atm_trans_2000_1_10_0_0_2000.dat"),
+        "--site-altitude", "2000", "--pathlen", "0", "--seed", "1", "--mode", "weighted",
+        "--scattering", str(data / "scattering_exponential.dat"), "--scattering-points", "16",
+        "-i", str(primaries), "-o", str(tmp_path / "scattered.pst"),
+    ]  # fmt: skip
+    refused = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert refused.returncode != 0
+    assert "--scattering-primaries" in refused.stderr
+    _run(*command, "--scattering-primaries", "1")

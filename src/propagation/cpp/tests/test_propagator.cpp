@@ -1278,9 +1278,14 @@ struct Block {
 
 // One event with the blocks in the given order. Block i has vertical beams at x = 200 m (i - 1),
 // in chunks of chunk_rows.
-std::string scatter3_stream(const std::vector<Block> &blocks, std::size_t chunk_rows) {
+std::string scatter3_stream(const std::vector<Block> &blocks, std::size_t chunk_rows,
+                            bool identical_photons = false) {
   return make_stream([&](obdeect::stream::Writer &writer) {
-    writer.write_metadata(RecordType::run, scatter3_run_keys());
+    auto run_keys_3 = scatter3_run_keys();
+    if (identical_photons) {
+      run_keys_3["telescope_photons_identical"] = i64(1); // as written by obdeect sources
+    }
+    writer.write_metadata(RecordType::run, run_keys_3);
     writer.write_metadata(RecordType::event, event_keys());
     for (const Block &block : blocks) {
       auto keys = telescope_keys(block.id, Frame::sky);
@@ -1422,6 +1427,37 @@ void test_scattering_array_index() {
   const std::string message =
       message_of([&] { propagate(scatter3_stream({{1, n, 0}, {2, n, 1}}, n), config); });
   CHECK(message.find("single scattering needs one array_index per event") != std::string::npos);
+}
+
+// A run whose blocks hold the same photons (telescope_photons_identical, written by the sources
+// for more than one telescope) is not scattered without naming the primaries: all blocks would
+// count each photon once per telescope. With one primary the scattered photons are the same as
+// for a single block.
+void test_scattering_identical_blocks() {
+  const auto table = real_table();
+  const std::size_t n = 100;
+  const std::string input = scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n, true);
+  const std::string message = message_of([&] { propagate(input, scattering_config(table, true)); });
+  CHECK(message.find("telescope_photons_identical") != std::string::npos);
+  CHECK(message.find("--scattering-primaries") != std::string::npos);
+
+  auto config = scattering_config(table, true);
+  config.scattering_primaries = std::vector<std::uint32_t>{1};
+  CHECK(accepts([&] { propagate(input, config); }));
+  config.scattering_primaries = std::vector<std::uint32_t>{1, 2};
+  CHECK(throws_with([&] { propagate(input, config); }, "exactly one"));
+  CHECK(accepts(
+      [&] { propagate(scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n), config); }));
+
+  // The key is only a marker: without scattering, and with the key absent, nothing changes.
+  auto no_scattering = scattering_config(table, true);
+  no_scattering.scattering = obdeect::propagation::ScatteringConfig{};
+  no_scattering.scattering_table.reset();
+  CHECK(accepts([&] { propagate(input, no_scattering); }));
+  CHECK(accepts([&] {
+    propagate(scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n),
+              scattering_config(table, true));
+  }));
 }
 
 // Invalid ids and combinations are rejected: id 0, an id the run does not have, an empty list,
@@ -2151,6 +2187,7 @@ int main() {
     test_scattering_telescope_selection();
     test_scattering_array_index();
     test_scattering_primaries_rejects();
+    test_scattering_identical_blocks();
     test_first_index_must_not_repeat();
     test_scattering_rejects_repeated_block();
     test_propagator_not_copyable();

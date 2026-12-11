@@ -412,6 +412,11 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
   m["refraction_applied"] = std::int64_t{0};
   m["curvature_applied"] = std::int64_t{0};
   m["n_telescopes"] = static_cast<std::int64_t>(run.telescopes.size());
+  // Every telescope block holds the same photons (keyed on telescope 0). A consumer that works per
+  // block, such as single scattering of the primaries, must use one block
+  // (docs/sources/spec/run.md).
+  if (run.telescopes.size() > 1)
+    m["telescope_photons_identical"] = std::int64_t{1};
   std::vector<double> tx, ty, tz, tr;
   for (const auto &t : run.telescopes) {
     tx.push_back(t.position.x);

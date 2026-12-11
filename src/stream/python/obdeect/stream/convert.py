@@ -134,9 +134,14 @@ def stream_to_grisu(
     input_path: str | os.PathLike,
     output_path: str | os.PathLike,
     telescope_config: str | os.PathLike | None = None,
-    qe: float = 1.0,
+    qe: float | None = None,
     expand_bunches: bool = False,
     event_details: bool = False,
+    primary_id: int | None = None,
+    energy_gev: float | None = None,
+    telescope_zenith_deg: float | None = None,
+    telescope_azimuth_deg: float | None = None,
+    first_interaction_m: float | None = None,
 ) -> None:
     """Convert a ground-frame photon stream file to GrISU/GrOptics photon text input.
 
@@ -144,19 +149,67 @@ def stream_to_grisu(
     north, metres): stream telescopes map to the GrISU id of the line within 0.5 m of their
     position; unmatched telescopes are skipped with a warning. Without it the GrISU id is the
     stream telescope id. ``qe`` is written as the global QE factor (``R`` line) and not
-    applied. Photon bunches with weight above 1 raise ``RuntimeError`` unless
+    applied; without it the run key ``photon_fraction`` of ``to-photons`` is used, or 1.
+    Photon bunches with weight above 1 raise ``RuntimeError`` unless
     ``expand_bunches`` writes ``round(w)`` copies. The wavelength must be assigned and the
     efficiency status factor ``atmosphere`` must be ``applied``; otherwise ``RuntimeError``
     is raised.
     ``event_details`` adds a ``C`` line after each ``S`` line.
+    A stream without a shower (a light source) lacks the event keys ``primary_id``,
+    ``energy_gev``, ``zenith_rad``, ``azimuth_rad`` and ``first_interaction_m``: the keyword
+    arguments ``primary_id``, ``energy_gev``, ``telescope_zenith_deg``, ``telescope_azimuth_deg``
+    and ``first_interaction_m`` supply them. The telescope zenith and azimuth are those of the
+    sources presets (astronomical azimuth, clockwise from north, of the direction the telescope
+    points to); the shower comes from there, so its CORSIKA azimuth is 180 deg minus the telescope
+    azimuth. A key in the stream wins over the argument. A primary id is also written as the
+    ``PTYPE:`` header line that GrOptics reads.
     """
     text = _core.stream_to_grisu(
         os.fspath(input_path),
         os.fspath(output_path),
         "" if telescope_config is None else os.fspath(telescope_config),
-        float(qe),
+        None if qe is None else float(qe),
         bool(expand_bunches),
         bool(event_details),
+        None if primary_id is None else int(primary_id),
+        None if energy_gev is None else float(energy_gev),
+        None if telescope_zenith_deg is None else float(telescope_zenith_deg),
+        None if telescope_azimuth_deg is None else float(telescope_azimuth_deg),
+        None if first_interaction_m is None else float(first_interaction_m),
     )
     if text:
         warnings.warn(text.strip(), stacklevel=2)
+
+
+def stream_to_photons(
+    input_path: str | os.PathLike,
+    output_path: str | os.PathLike,
+    keep: float = 1.0,
+    fov_radius_deg: float | None = None,
+    telescope_zenith_deg: float | None = None,
+    telescope_azimuth_deg: float | None = None,
+    seed: int = 1,
+    max_photons: float = 1e8,
+) -> int:
+    """Weighted photon stream to unit-weight photons; returns the number of photons written.
+
+    A row of weight ``w`` becomes a Poisson number of rows of weight 1 with mean ``w * keep``
+    (the Gaussian approximation for a mean of 20 or more). With ``fov_radius_deg``, only
+    photons within that angle of the telescope pointing are kept; zenith and azimuth are those
+    of the sources presets (astronomical azimuth, clockwise from north, of the direction the
+    telescope points to). The run record gets
+    ``photon_fraction = keep``, which ``stream_to_grisu`` writes as the ``R`` line unless ``qe``
+    is given. More than ``max_photons`` photons raise ``RuntimeError``.
+    """
+    return int(
+        _core.stream_to_unit_photons(
+            os.fspath(input_path),
+            os.fspath(output_path),
+            float(keep),
+            None if fov_radius_deg is None else float(fov_radius_deg),
+            None if telescope_zenith_deg is None else float(telescope_zenith_deg),
+            None if telescope_azimuth_deg is None else float(telescope_azimuth_deg),
+            int(seed),
+            float(max_photons),
+        )
+    )

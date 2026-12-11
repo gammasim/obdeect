@@ -15,7 +15,9 @@ namespace {
 
 void usage() {
   std::fprintf(stderr, "usage: obdeect stream to-grisu [--telescope-config FILE] [--qe FACTOR] "
-                       "[--expand-bunches] [--event-details] [-o FILE|-] [input|-]\n");
+                       "[--expand-bunches] [--event-details] [--primary-id N] [--energy-gev E] "
+                       "[--telescope-zenith D] [--telescope-azimuth D] "
+                       "[--first-interaction-m M] [-o FILE|-] [input|-]\n");
 }
 
 } // namespace
@@ -45,6 +47,16 @@ int main(int argc, char **argv) {
         output = args.value(arg);
       } else if (arg == "--telescope-config") {
         config_path = args.value(arg);
+      } else if (arg == "--primary-id") {
+        options.primary_id = obdeect::stream::cli::integer(args.value(arg), arg, 0);
+      } else if (arg == "--energy-gev") {
+        options.energy_gev = obdeect::stream::cli::number(args.value(arg), arg);
+      } else if (arg == "--telescope-zenith") {
+        options.telescope_zenith_deg = obdeect::stream::cli::number(args.value(arg), arg);
+      } else if (arg == "--telescope-azimuth") {
+        options.telescope_azimuth_deg = obdeect::stream::cli::number(args.value(arg), arg);
+      } else if (arg == "--first-interaction-m") {
+        options.first_interaction_m = obdeect::stream::cli::number(args.value(arg), arg);
       } else if (arg == "--qe") {
         options.qe = obdeect::stream::cli::number(args.value(arg), arg);
       } else if (arg.size() > 1 && arg[0] == '-') {
