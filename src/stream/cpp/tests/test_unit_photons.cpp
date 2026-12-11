@@ -18,16 +18,20 @@ struct Row {
 };
 
 // One run, one event, one telescope; the rows go in chunks of `chunk` rows.
-std::string weighted_stream(const std::vector<Row> &rows, std::size_t chunk = 65536) {
+std::string weighted_stream(const std::vector<Row> &rows, std::size_t chunk = 65536,
+                            Frame frame = Frame::ground, Metadata run_keys = {},
+                            Metadata end_keys = {}) {
   std::ostringstream out;
   Writer writer(out, "test");
-  writer.write_metadata(RecordType::run, Metadata{{"observation_level_m", 2000.0}});
+  run_keys["observation_level_m"] = 2000.0;
+  writer.write_metadata(RecordType::run, run_keys);
   writer.write_metadata(RecordType::event, Metadata{{"event_number", std::int64_t{1}}});
   writer.write_metadata(RecordType::telescope, Metadata{{"telescope_id", std::int64_t{1}}});
   for (std::size_t first = 0; first < rows.size(); first += chunk) {
     const std::size_t n = std::min(chunk, rows.size() - first);
     PhotonChunk c;
     c.telescope_id = 1;
+    c.frame = frame;
     c.first_index = first;
     c.resize(n, required_columns | column_bit(Column::cz));
     for (std::size_t i = 0; i < n; ++i) {
@@ -42,7 +46,8 @@ std::string weighted_stream(const std::vector<Row> &rows, std::size_t chunk = 65
     }
     writer.write_chunk(c);
   }
-  writer.write_metadata(RecordType::telescope_end, Metadata{{"telescope_id", std::int64_t{1}}});
+  end_keys["telescope_id"] = std::int64_t{1};
+  writer.write_metadata(RecordType::telescope_end, end_keys);
   writer.write_metadata(RecordType::event_end, {});
   writer.write_metadata(RecordType::run_end, {});
   writer.finish();
@@ -53,6 +58,8 @@ struct Result {
   std::size_t rows{};
   bool all_unit{true};
   double photon_fraction{-1.0};
+  double end_photons{-1.0};
+  double end_fiducial{-1.0};
   std::vector<float> times;
 };
 
@@ -69,6 +76,15 @@ Result convert(const std::string &input, const UnitPhotonOptions &options) {
       const auto it = record.metadata.find("photon_fraction");
       if (it != record.metadata.end()) {
         result.photon_fraction = std::get<double>(it->second);
+      }
+    } else if (record.type == RecordType::telescope_end) {
+      const auto photons = record.metadata.find("photons");
+      if (photons != record.metadata.end()) {
+        result.end_photons = std::get<double>(photons->second);
+      }
+      const auto fiducial = record.metadata.find("photons_fiducial");
+      if (fiducial != record.metadata.end()) {
+        result.end_fiducial = std::get<double>(fiducial->second);
       }
     } else if (record.type == RecordType::photons) {
       result.rows += record.chunk.rows();
@@ -153,7 +169,34 @@ void chunking_does_not_change_the_result() {
   CHECK(convert(weighted_stream(rows), options).rows != one.rows);
 }
 
+void bookkeeping() {
+  const std::vector<Row> rows = straight_down(1000, 2.0F);
+  UnitPhotonOptions options;
+  options.keep = 0.5;
+  const Result result =
+      convert(weighted_stream(rows, 65536, Frame::ground, {{"photon_fraction", 0.5}},
+                              {{"photons", 2000.0}, {"photons_fiducial", 2000.0}}),
+              options);
+  CHECK_NEAR(result.photon_fraction, 0.25, 0.0); // successive steps multiply
+  CHECK_NEAR(result.end_photons, static_cast<double>(result.rows), 0.0);
+  CHECK_NEAR(result.end_fiducial, 2000.0, 0.0);
+}
+
 void limits_and_errors() {
+  // A mean beyond the range of an integer reaches the photon limit, it is not dropped.
+  UnitPhotonOptions huge;
+  CHECK(throws_with<std::runtime_error>(
+      [&] { convert(weighted_stream(straight_down(1, 3.0e38F)), huge); }, "--max-photons"));
+  // Photons in the camera frame have no sky axis: a field-of-view cut is refused.
+  UnitPhotonOptions cut;
+  cut.fov_radius_deg = 5.0;
+  cut.telescope_zenith_deg = 10.0;
+  cut.telescope_azimuth_deg = 0.0;
+  CHECK(throws_with(
+      [&] { convert(weighted_stream(straight_down(1, 1.0F), 65536, Frame::camera), cut); },
+      "frame"));
+  cut.fov_radius_deg.reset();
+  CHECK(convert(weighted_stream(straight_down(10, 1.0F), 65536, Frame::camera), cut).rows > 0);
   UnitPhotonOptions options;
   options.max_photons = 100.0;
   CHECK(throws_with<std::runtime_error>(
@@ -175,6 +218,7 @@ int main() {
     mean_is_weight_times_keep();
     field_of_view();
     azimuth_convention();
+    bookkeeping();
     chunking_does_not_change_the_result();
     limits_and_errors();
   });

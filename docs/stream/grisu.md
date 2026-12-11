@@ -87,13 +87,16 @@ $ obdeect stream to-photons --keep 0.5 --fov-radius 1.79 \
 - `--fov-radius D` drops photons more than D degrees from the telescope axis before the draw: most
   of the weight of a scattered pulse misses the camera. The pointing is the direction the
   telescope points to (`--telescope-zenith`, `--telescope-azimuth`, both needed). Use the camera
-  radius, here 1.79 degrees. A pointing with no photons gives zero rows, not an error.
+  radius, here 1.79 degrees. The cut needs photons in the sky or ground frame (the axes of the
+  pointing); telescope and camera frames are rejected. A pointing with no photons gives zero rows,
+  not an error.
 - `--keep` is the fraction of the photons kept (default 1). It is written to the run record as
-  `photon_fraction`.
+  `photon_fraction`; if the input already has one (a thinned stream), the two multiply.
 - The draws are keyed on (`--seed`, event, telescope, row index), so the result does not depend on
   how the input is split into chunks. `--max-photons` (default 1e8) stops a run that would write
   more; narrow the field of view or lower `--keep`.
-- The efficiency status, the other columns and all other records are copied.
+- `telescope_end.photons`, the sum of the weights, becomes the number of photons written for the
+  telescope; `photons_fiducial` and all other records, columns and the efficiency status are copied.
 
 In Python: `obdeect.stream.stream_to_photons(weighted.pst, photons.pst, keep=0.5,
 fov_radius_deg=1.79, telescope_zenith_deg=15, telescope_azimuth_deg=270, seed=5)`.

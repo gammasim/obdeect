@@ -8,7 +8,8 @@
 // The draws are counter based (stage_unit_photons, event, telescope, row index of the stream):
 // the output does not depend on the chunking of the input.
 //
-// The run record of the output gets `photon_fraction = keep`; `to-grisu` writes it as the `R` line
+// The run record of the output gets `photon_fraction = keep` (times the value of the input, if it
+// has one); `to-grisu` writes it as the `R` line
 // unless `--qe` is given.
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -47,24 +48,25 @@ namespace unit_photons_detail {
 inline constexpr double gaussian_from = 20.0;
 
 // Poisson draw from two uniform deviates in (0, 1).
-inline std::uint64_t poisson(double mean, double u1, double u2) {
+// The count is a double: a mean beyond the range of an integer is checked before any conversion.
+inline double poisson(double mean, double u1, double u2) {
   if (!(mean > 0.0)) {
-    return 0;
+    return 0.0;
   }
   if (mean < gaussian_from) {
     double p = std::exp(-mean);
     double cumulative = p;
-    std::uint64_t k = 0;
-    while (u1 > cumulative && k < 200) {
-      ++k;
-      p *= mean / static_cast<double>(k);
+    double k = 0.0;
+    while (u1 > cumulative && k < 200.0) {
+      k += 1.0;
+      p *= mean / k;
       cumulative += p;
     }
     return k;
   }
   const double z = std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * std::numbers::pi * u2);
   const double n = std::floor(mean + std::sqrt(mean) * z + 0.5);
-  return n > 0.0 ? static_cast<std::uint64_t>(n) : 0;
+  return n > 0.0 ? n : 0.0;
 }
 
 } // namespace unit_photons_detail
@@ -112,8 +114,32 @@ public:
       return;
     case RecordType::run: {
       Metadata run = record.metadata;
-      run["photon_fraction"] = options_.keep;
+      // The kept fractions of successive thinning steps multiply.
+      double fraction = options_.keep;
+      if (const auto it = run.find("photon_fraction"); it != run.end()) {
+        if (const auto *value = std::get_if<double>(&it->second)) {
+          fraction *= *value;
+        } else {
+          throw std::invalid_argument(
+              "obdeect stream to-photons: the run key photon_fraction is not a float");
+        }
+      }
+      run["photon_fraction"] = fraction;
       writer_.write_metadata(record.type, run);
+      return;
+    }
+    case RecordType::telescope:
+      telescope_sum_ = 0.0;
+      writer_.write_metadata(record.type, record.metadata);
+      return;
+    case RecordType::telescope_end: {
+      // `photons` is the sum of the weights of the block: now the number of output rows.
+      // `photons_fiducial` (the photons before the thinning) is passed through.
+      Metadata end = record.metadata;
+      if (end.find("photons") != end.end()) {
+        end["photons"] = telescope_sum_;
+      }
+      writer_.write_metadata(record.type, end);
       return;
     }
     case RecordType::event:
@@ -136,6 +162,10 @@ private:
     if (in.rows() == 0) {
       return;
     }
+    if (cos_fov_ && in.frame != Frame::sky && in.frame != Frame::ground) {
+      throw std::invalid_argument("obdeect stream to-photons: a field-of-view cut needs photons in "
+                                  "the sky or ground frame, not the telescope or camera frame");
+    }
     out_.telescope_id = in.telescope_id;
     out_.frame = in.frame;
     const std::uint32_t mask = in.mask();
@@ -156,17 +186,18 @@ private:
       }
       const auto u = uniform4(
           {options_.seed, stage_unit_photons, event_, in.telescope_id, in.first_index + i, 0});
-      const std::uint64_t n = unit_photons_detail::poisson(
+      const double n = unit_photons_detail::poisson(
           static_cast<double>(in[Column::w][i]) * options_.keep, u[0], u[1]);
-      if (written_ + static_cast<double>(n) > options_.max_photons) {
+      if (!(written_ + n <= options_.max_photons)) {
         throw std::runtime_error("obdeect stream to-photons: more than " +
                                  std::to_string(static_cast<std::uint64_t>(options_.max_photons)) +
                                  " photons (--max-photons); narrow the field of view or raise "
                                  "the limit");
       }
-      for (std::uint64_t k = 0; k < n; ++k) {
+      for (double k = 0.0; k < n; k += 1.0) {
         copy_row(in, i, mask);
         written_ += 1.0;
+        telescope_sum_ += 1.0;
         if (buffered_ == max_chunk_rows) {
           flush(next);
           out_.resize(max_chunk_rows, mask);
@@ -207,6 +238,7 @@ private:
   bool event_started_{};
   std::map<std::uint32_t, std::uint64_t> next_index_;
   double written_{};
+  double telescope_sum_{};
 };
 
 // Photon stream from `in` to unit-weight photons on `out`; returns the number of photons.
