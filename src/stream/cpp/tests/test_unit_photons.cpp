@@ -184,15 +184,18 @@ void bookkeeping() {
 }
 
 void limits_and_errors() {
+  UnitPhotonOptions cut;
+  cut.fov_radius_deg = 5.0;
+  cut.telescope_zenith_deg = 30.0;
+  cut.telescope_azimuth_deg = 0.0;
+  CHECK(throws_with<std::invalid_argument>(
+      [&] { convert(weighted_stream(straight_down(1, -1.0F)), cut); }, "weight"));
+  // Non-finite column values are rejected by the stream reader before conversion.
   for (const float weight :
-       {-1.0F, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+       {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
         std::numeric_limits<float>::quiet_NaN()}) {
-    UnitPhotonOptions cut;
-    cut.fov_radius_deg = 5.0;
-    cut.telescope_zenith_deg = 30.0;
-    cut.telescope_azimuth_deg = 0.0;
-    CHECK(throws_with<std::invalid_argument>(
-        [&] { convert(weighted_stream(straight_down(1, weight)), cut); }, "weight"));
+    CHECK(throws_with<MalformedStreamError>(
+        [&] { convert(weighted_stream(straight_down(1, weight)), cut); }, "not finite"));
   }
   CHECK(convert(weighted_stream(straight_down(1, 0.0F)), {}).rows == 0);
   // A mean beyond the range of an integer reaches the photon limit, it is not dropped.
@@ -200,7 +203,6 @@ void limits_and_errors() {
   CHECK(throws_with<std::runtime_error>(
       [&] { convert(weighted_stream(straight_down(1, 3.0e38F)), huge); }, "--max-photons"));
   // Photons in the camera frame have no sky axis: a field-of-view cut is refused.
-  UnitPhotonOptions cut;
   cut.fov_radius_deg = 5.0;
   cut.telescope_zenith_deg = 10.0;
   cut.telescope_azimuth_deg = 0.0;
