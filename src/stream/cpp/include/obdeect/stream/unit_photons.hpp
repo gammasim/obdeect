@@ -174,6 +174,11 @@ private:
     out_.resize(max_chunk_rows, mask);
     const bool has_cz = in.has(Column::cz);
     for (std::size_t i = 0; i < in.rows(); ++i) {
+      const double weight = in[Column::w][i];
+      if (!std::isfinite(weight) || weight < 0.0) {
+        throw std::invalid_argument("obdeect stream to-photons: photon weight must be finite and "
+                                    "non-negative");
+      }
       if (cos_fov_) {
         const double cx = in[Column::cx][i];
         const double cy = in[Column::cy][i];
@@ -186,8 +191,7 @@ private:
       }
       const auto u = uniform4(
           {options_.seed, stage_unit_photons, event_, in.telescope_id, in.first_index + i, 0});
-      const double n = unit_photons_detail::poisson(
-          static_cast<double>(in[Column::w][i]) * options_.keep, u[0], u[1]);
+      const double n = unit_photons_detail::poisson(weight * options_.keep, u[0], u[1]);
       if (!(written_ + n <= options_.max_photons)) {
         throw std::runtime_error("obdeect stream to-photons: more than " +
                                  std::to_string(static_cast<std::uint64_t>(options_.max_photons)) +

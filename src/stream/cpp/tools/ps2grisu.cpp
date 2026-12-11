@@ -48,8 +48,7 @@ int main(int argc, char **argv) {
       } else if (arg == "--telescope-config") {
         config_path = args.value(arg);
       } else if (arg == "--primary-id") {
-        options.primary_id =
-            static_cast<std::int64_t>(obdeect::stream::cli::number(args.value(arg), arg));
+        options.primary_id = obdeect::stream::cli::integer(args.value(arg), arg, 0);
       } else if (arg == "--energy-gev") {
         options.energy_gev = obdeect::stream::cli::number(args.value(arg), arg);
       } else if (arg == "--telescope-zenith") {

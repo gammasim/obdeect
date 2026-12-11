@@ -161,3 +161,13 @@ def test_light_source_options_supply_the_event_keys(tmp_path):
     assert "PTYPE: 1\n* DATAF" in text
     assert "* Primary zenith [deg]: 15\n" in text
     assert _body(text).splitlines()[2] == "S 0.001 0 0 0.258819045 0 0 -1 -1 -1"
+
+
+@pytest.mark.parametrize("value", ["1.5", "-1", "9223372036854775808"])
+def test_cli_rejects_invalid_primary_id(value):
+    program = find_program("obdeect.stream", "obdeect-stream-to-grisu")
+    if program is None:
+        pytest.skip("obdeect stream to-grisu is not installed")
+    result = subprocess.run([program, "--primary-id", value], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "--primary-id" in result.stderr

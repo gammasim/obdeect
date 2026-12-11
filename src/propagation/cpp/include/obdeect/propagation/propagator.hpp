@@ -860,13 +860,13 @@ private:
     }
     // The blocks of the run hold the same photons: scattering all of them counts every primary
     // once per telescope, so the primaries are named explicitly.
-    if (scattering_on() && !config_.scattering_primaries && x_m.size() > 1 &&
-        metadata.count("telescope_photons_identical") != 0 &&
-        checked_integer(metadata, "telescope_photons_identical", 1) == 1) {
+    if (scattering_on() && x_m.size() > 1 && metadata.count("telescope_photons_identical") != 0 &&
+        checked_integer(metadata, "telescope_photons_identical", 1) == 1 &&
+        (!config_.scattering_primaries || config_.scattering_primaries->size() != 1)) {
       throw std::invalid_argument(
           "the telescope blocks of the run hold the same photons (telescope_photons_identical): "
           "scattering all of them counts each photon once per telescope; select one block with "
-          "scattering_primaries (--scattering-primaries 1)");
+          "scattering_primaries (--scattering-primaries 1); exactly one is required");
     }
     const double observation_m = number_field(metadata, "observation_level_m");
     if (std::abs(observation_m - config_.site_altitude_m) > altitude_tolerance_m) {

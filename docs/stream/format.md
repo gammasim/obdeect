@@ -80,7 +80,7 @@ Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources): `run_number`,
 `n_telescopes`, `telescope_x_m`, `telescope_y_m`, `telescope_z_m`,
 `telescope_r_m` (float arrays), `atmosphere_id`, `wavelength_min_nm`,
 `wavelength_max_nm`, `refraction_applied` (int 0/1), `curvature_applied` (int 0/1).
-`telescope_photons_identical` (int 1, optional) says that all telescope blocks of a run hold the same photons (obdeect sources with more than one telescope). Single scattering then needs `--scattering-primaries`, because scattering every block counts each photon once per telescope. `curvature_applied` is 1 if the producer already applied Earth curvature (CORSIKA CURVED
+`telescope_photons_identical` (int 1, optional) says that all telescope blocks of a run hold the same photons (obdeect sources with more than one telescope). Single scattering then needs exactly one `--scattering-primaries` ID, because scattering multiple blocks counts each photon more than once. `curvature_applied` is 1 if the producer already applied Earth curvature (CORSIKA CURVED
 option, EVTH word 79 = 1 or 2); sources write 0.
 
 Run key `ground_representation` (string, format 1.2): `plane` or `sphere`. Absent means `plane`;

@@ -1444,6 +1444,10 @@ void test_scattering_identical_blocks() {
   auto config = scattering_config(table, true);
   config.scattering_primaries = std::vector<std::uint32_t>{1};
   CHECK(accepts([&] { propagate(input, config); }));
+  config.scattering_primaries = std::vector<std::uint32_t>{1, 2};
+  CHECK(throws_with([&] { propagate(input, config); }, "exactly one"));
+  CHECK(accepts(
+      [&] { propagate(scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n), config); }));
 
   // The key is only a marker: without scattering, and with the key absent, nothing changes.
   auto no_scattering = scattering_config(table, true);
