@@ -35,14 +35,14 @@ jobs:
         # full test suites run in parallel instead of in sequence inside one job.
         variant: ${{ github.event_name == 'pull_request' && fromJSON('["cp314-manylinux"]') || fromJSON('["cp314-manylinux", "cp315-manylinux", "cp314-musllinux", "cp315-musllinux", "cp314-macosx", "cp315-macosx"]') }}
         exclude:
-          - { os: macos-15, variant: cp314-manylinux }
-          - { os: macos-15, variant: cp315-manylinux }
-          - { os: macos-15, variant: cp314-musllinux }
-          - { os: macos-15, variant: cp315-musllinux }
-          - { os: ubuntu-26.04, variant: cp314-macosx }
-          - { os: ubuntu-26.04, variant: cp315-macosx }
-          - { os: ubuntu-26.04-arm, variant: cp314-macosx }
-          - { os: ubuntu-26.04-arm, variant: cp315-macosx }
+          - {os: macos-15, variant: cp314-manylinux}
+          - {os: macos-15, variant: cp315-manylinux}
+          - {os: macos-15, variant: cp314-musllinux}
+          - {os: macos-15, variant: cp315-musllinux}
+          - {os: ubuntu-26.04, variant: cp314-macosx}
+          - {os: ubuntu-26.04, variant: cp315-macosx}
+          - {os: ubuntu-26.04-arm, variant: cp314-macosx}
+          - {os: ubuntu-26.04-arm, variant: cp315-macosx}
     name: wheels (${{ matrix.os }}, ${{ matrix.component }}, ${{ matrix.variant }})
     runs-on: ${{ matrix.os }}
     steps:
