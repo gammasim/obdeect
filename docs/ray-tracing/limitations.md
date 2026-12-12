@@ -1,8 +1,9 @@
 # Scope and limitations
 
-The trace ends at the focal surface. A camera window can optionally be included in the
-optical model; effects not represented there remain outside the trace. Their impact
-depends on the instrument and its model parameters.
+The trace ends at the focal surface. A traced camera window (`window.type` `traced`) is part of the
+optical model; a filter window is not traced, and the camera applies its transmission. Effects not
+represented in the model remain outside the trace. Their impact depends on the instrument and its
+model parameters.
 
 ## Misalignment of aspheric (dual-mirror) mirrors
 
@@ -11,22 +12,22 @@ polynomial surfaces (`mirror_class` 2) built from segments. In the real telescop
 segment, and the secondary as a whole, can be tilted or shifted from the design.
 
 The native optical model accepts explicit poses for whole mirrors and individual asphere segments
-(see [Optical models](optical-models.md)). The simulation-model importer applies
-`mirror_align_random_distance`, `mirror_align_random_horizontal`,
-`mirror_align_random_vertical` and `random_focal_length` to facets of segmented dishes
-(`mirror_class` 0). Its dual-mirror models retain the design poses, with segment gaps defined by
-`primary_segmentation` and `secondary_segmentation`. To study measured alignment errors in a
-dual-mirror system, supply the poses in the native optical model.
+(see [Optical models](optical-models.md)). The bundle importer applies the random focal-length
+and alignment errors of the facets of segmented dishes (`mirror_class` 0), read from the canonical
+records of the telescope bundle (`importers/bundle.py`). Its dual-mirror models retain the design
+poses, with segment gaps defined by `telescope.optics.primary.segmentation` and
+`telescope.optics.secondary.segmentation`. To study measured alignment errors in a dual-mirror
+system, supply the poses in the native optical model.
 
-`mirror_reflection_random_angle` tilts the surface normal at each reflection. See
-[mirror scatter conventions](optics.md#mirror-scatter-conventions). For cross-tool comparisons,
+The surface scatter (`telescope.optics.primary.surface_scattering`) perturbs the reflected
+direction at each reflection. See [mirror scatter conventions](optics.md#mirror-scatter-conventions). For cross-tool comparisons,
 see [obdeect-validation](https://github.com/gammasim/obdeect-validation).
 
 ## Curvature and refraction of the camera window (LST and others)
 
 A camera window is a transparent plate, flat or curved, in front of the pixels. The optical
 model can trace refraction at both surfaces, Fresnel loss, bulk transmittance and added flight
-time. An optional constant `camera_transmission` is applied separately. The rim and flange absorb
+time (a traced window, see [Optical models](optical-models.md)). An optional constant `camera_transmission` is applied separately. The rim and flange absorb
 photons. See [Optical elements](optical-elements.md).
 
 **Size of the effects** for a flat plate of thickness t and refractive index n (PMMA n = 1.49

@@ -11,18 +11,18 @@ import numpy as np
 import pytest
 from obdeect.ray_tracing import ModelError, OpticalModel, ThreadPool, __version__, _core, trace_many
 from obdeect.ray_tracing.cli import main
-from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.model import DETECTED, STATUS_NAMES
 from obdeect.ray_tracing.psf import containment, summary
-from obdeect.ray_tracing.repository import read_telescope
 from telescopes import (
-    STRUCTURE,
+    compile_telescope,
+    deg,
     dual,
-    record,
+    m,
+    number,
     segmented,
-    window_records,
-    write_simulation_models,
+    with_structure,
+    write_bundle,
 )
 
 
@@ -33,29 +33,11 @@ def test_cli_version(capsys):
     assert capsys.readouterr().out.strip() == f"obdeect ray-tracing {__version__}"
 
 
-def test_repository_compile_command(tmp_path, capsys):
-    root = tmp_path / "simulation-models"
-    records, files = segmented()
-    write_simulation_models(root, "TEST-design", records, files)
-    telescope = read_telescope(root, "TEST-design", "9.9.9")
-    assert set(telescope.records) == set(records)
-    # No site, so no air index: the compile command needs one.
-    assert telescope.propagation_group_index is None
-
+def test_bundle_compile_command(tmp_path, capsys):
+    root = write_bundle(tmp_path / "bundle", segmented())
     output = tmp_path / "compiled.json"
-    command = [
-        "compile",
-        "--simulation-models",
-        str(root),
-        "--model",
-        "TEST-design",
-        "--version",
-        "9.9.9",
-        "--seed",
-        "3",
-        "--output",
-        str(output),
-    ]
+    command = ["compile", "--bundle", str(root), "--seed", "3", "--output", str(output)]
+    # No site bundle: the air index is needed.
     assert main(command) == 1
     assert "give propagation_group_index" in capsys.readouterr().err
     assert main([*command, "--propagation-group-index", "1.0"]) == 0
@@ -65,16 +47,8 @@ def test_repository_compile_command(tmp_path, capsys):
     assert compiled.document["optics"]["primary"]["vertex_z_m"] == 0.5
 
 
-def model_of(records_files, *, seed=1, zenith_deg=None, camera_window=None):
-    records, files = records_files
-    return optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=seed,
-        zenith_deg=zenith_deg,
-        propagation_group_index=1.0,
-        camera_window=camera_window,
-    )
+def model_of(telescope, *, seed=1, zenith_deg=None):
+    return compile_telescope(telescope, seed=seed, zenith_deg=zenith_deg)
 
 
 def test_fixed_optical_model_loads():
@@ -225,67 +199,16 @@ def _unpolarised_transmission(cos_in, n_in, n_out):
     return 1.0 - 0.5 * (rs * rs + rp * rp)
 
 
-def test_camera_window_weights_and_geometry_through_the_mirrors():
-    bare = model_of(segmented())
-    windowed = model_of(window_records(), camera_window="sphere")
-    photons = bare.star_photons(200000, seed=6)
-    wavelengths = np.unique(photons["wavelength_nm"])
-    assert wavelengths.size == 1  # One wavelength: the window tables are evaluated there.
-    wavelength = float(wavelengths[0])
-    without = bare.trace(photons, seed=6, apply_responses=True)
-    with_window = windowed.trace(photons, seed=6, apply_responses=True)
-    detected = without["status"] == DETECTED
-
-    # Same photons detected: the window removes none here (no rim losses, no blocking).
-    assert not np.any(with_window["status"] == STATUS_NAMES.index("blocked_camera_window"))
-    assert np.array_equal(with_window["status"], without["status"])
-    assert np.count_nonzero(detected) > 10000  # Enough photons for the checks below.
-
-    # Window tables are linear between 400 nm and 700 nm (see window_records).
-    n = float(np.interp(wavelength, [400.0, 700.0], [1.5, 1.48]))
-    tau = float(np.interp(wavelength, [400.0, 700.0], [0.91, 0.94]))
-    # Normal incidence: two Fresnel interfaces and one thickness of glass. Oblique incidence
-    # lowers both the Fresnel transmission and tau**(path / thickness), so this is an upper bound.
-    upper = (1.0 - ((n - 1.0) / (n + 1.0)) ** 2) ** 2 * tau
-    # Lower bound at the largest incidence angle on the window. Rays from the mirror discs
-    # (centres within 1.25 m, radius 0.5 m) reach the window (aperture radius 1.18 m) at a
-    # distance of about 7 m, so their angle to the axis is below atan(2.93 / 7) = 23 deg; the
-    # window normal tilts by at most asin(1.18 / 3.5) = 20 deg. 45 deg is a generous limit.
-    theta = math.radians(45.0)
-    cos_out = math.cos(theta)
-    sin_glass = math.sin(theta) / n
-    cos_glass = math.sqrt(1.0 - sin_glass * sin_glass)
-    # Shell path inside the glass is thickness / cos(theta_glass), curvature adds ~0.2 %.
-    lower = (
-        _unpolarised_transmission(cos_out, 1.0, n)
-        * _unpolarised_transmission(cos_glass, n, 1.0)
-        * tau ** (1.01 / cos_glass)
-    )
-    ratio = with_window["weight"][detected] / without["weight"][detected]
-    assert np.all(ratio <= upper * (1 + 1e-9))
-    assert np.all(ratio >= lower)
-    assert ratio.max() == pytest.approx(upper, rel=2e-3)
-
-    # The image stays on the axis, on the focal plane.
-    result = summary(with_window, windowed.sampling_area_m2)
-    assert abs(result["centroid_x_m"]) < 1e-4 and abs(result["centroid_y_m"]) < 1e-4
-    assert np.allclose(with_window["position_m"][detected, 2], windowed.focal_surface_z_m)
-
-    # Thread count does not change the result.
-    one = windowed.trace(photons, seed=6, threads=1)
-    four = windowed.trace(photons, seed=6, threads=4)
-    for name in one:
-        assert np.array_equal(one[name], four[name], equal_nan=True), name
-    assert np.array_equal(one["weight"], with_window["weight"], equal_nan=True)
-
-
 def test_results_do_not_depend_on_threads_or_order():
     model = model_of(
-        segmented(
-            mirror_reflection_random_angle=record(
-                "mirror_reflection_random_angle", [0.01, 0.2, 0.05], ["deg", "null", "deg"]
-            )
-        )
+        segmented({
+            "telescope.optics.primary.surface_scattering": {
+                "type": "two_component_gaussian",
+                "sigma_1": deg(0.01),
+                "fraction_2": number(0.2),
+                "sigma_2": deg(0.05),
+            }
+        })
     )
     photons = model.star_photons(50000, seed=9, towards_source=(0.01, 0.0, math.sqrt(1 - 1e-4)))
     one = model.trace(photons, seed=2, threads=1)
@@ -417,11 +340,18 @@ def test_upward_photons_follow_the_obscurer_leg_rules(leg):
     # start on the final leg: only an after_primary obscurer blocks them. Upward photons from
     # below (not direct) meet the obscurers of every leg, so any leg blocks them.
     model = model_of(
-        segmented(
-            focus_offset=record(
-                "focus_offset", [6.55, 20.0, 0.0, 0.0], ["cm", "deg", "null", "null"]
-            )
-        )
+        segmented({
+            "telescope.optics.focal_surface": {
+                "frame": "telescope",
+                "focal_length": m(8.0),
+                "focus_offset": {
+                    "axial_offset": m(0.0655),
+                    "reference_zenith_angle": deg(20.0),
+                    "cosine_scale": m(0.0),
+                    "sine_scale": m(0.0),
+                },
+            }
+        })
     )
     camera = model.focal_surface_z_m
     photons = model.emitter_photons(
@@ -490,7 +420,7 @@ def test_traced_emitter_light_does_not_depend_on_blocks():
 
 
 def test_off_axis_image_moves_by_the_plate_scale():
-    model = model_of(segmented(camera_body_diameter=record("camera_body_diameter", 0.0, "cm")))
+    model = model_of(segmented({"telescope.camera.body.diameter": m(0.0)}))
     theta = math.radians(1.0)
     photons = model.star_photons(
         50000, seed=1, towards_source=(math.sin(theta), 0.0, math.cos(theta))
@@ -679,7 +609,7 @@ def test_pool_trace_equals_threads_trace():
 
 def test_classify_losses_only_renames_photons_missing_the_primary():
     # The mast of the structure sits on the incoming leg, beside the dish.
-    model = model_of(segmented(telescope_structure=STRUCTURE))
+    model = model_of(segmented(with_structure()))
     photons = model.star_photons(60_000, seed=5)
     full = model.trace(photons, seed=6, threads=1)
     default = model.trace(photons, seed=6, threads=1, classify_losses=True)
@@ -734,7 +664,7 @@ def _without_obscurer(model, name):
 @pytest.mark.parametrize(
     ("fixture", "removed"),
     [
-        (segmented(telescope_structure=STRUCTURE), "mast-0"),
+        (segmented(with_structure()), "mast-0"),
         (dual(), "secondary-baffle"),
     ],
 )
@@ -793,11 +723,18 @@ def test_emitter_spectrum_and_invalid_density():
 
 def test_direct_flasher_ignores_incoming_camera_shadow():
     model = model_of(
-        segmented(
-            focus_offset=record(
-                "focus_offset", [6.55, 20.0, 0.0, 0.0], ["cm", "deg", "null", "null"]
-            )
-        )
+        segmented({
+            "telescope.optics.focal_surface": {
+                "frame": "telescope",
+                "focal_length": m(8.0),
+                "focus_offset": {
+                    "axial_offset": m(0.0655),
+                    "reference_zenith_angle": deg(20.0),
+                    "cosine_scale": m(0.0),
+                    "sine_scale": m(0.0),
+                },
+            }
+        })
     )
     camera = model.focal_surface_z_m
     photons = model.emitter_photons(

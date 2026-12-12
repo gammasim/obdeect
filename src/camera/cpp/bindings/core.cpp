@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -176,276 +177,321 @@ TriggerKind trigger_kind(const std::string &name, const std::string &where) {
 
 } // namespace
 
-CameraModel to_model(nb::handle h) {
-  const Section top(h, "model");
-  CameraModel m;
-  m.name = top.text("name");
-  m.pixel_shape = pixel_shape(top.text("pixel_shape"), top.where("pixel_shape"));
-  m.pixel_size = top.real("pixel_size");
-  m.pixel_rotation = top.real("pixel_rotation");
+namespace {
 
-  const Section px = top.section("pixels");
-  Pixels &p = m.pixels;
-  p.x = px.reals("x");
-  p.y = px.reals("y");
-  p.z = px.reals("z");
-  p.nx = px.reals("nx");
-  p.ny = px.reals("ny");
-  p.nz = px.reals("nz");
-  p.id = px.integers<std::uint32_t>("id");
-  p.module = px.integers<std::uint32_t>("module");
-  p.enabled = px.integers<std::uint8_t>("enabled");
-  for (const std::uint8_t e : p.enabled)
-    if (e > 1)
-      bad(px.where("enabled"), "expected 0 or 1");
-  p.qe_scale = px.reals("qe_scale");
-  p.gain_scale = px.reals("gain_scale");
-  p.nsb_rate = px.reals("nsb_rate");
-  p.time_offset = px.reals("time_offset");
-
-  const Section det = top.section("detection");
-  m.detection.quantum_efficiency = det.curve("quantum_efficiency");
-  if (det.has_value("filter")) {
-    const Section f = det.section("filter");
-    m.detection.filter = Table2D{f.reals("u"), f.reals("v"), f.reals("values")};
+bool flag_of(const Section &s, const char *key) {
+  const nb::object v = s.get(key);
+  if (!nb::isinstance<nb::bool_>(v)) {
+    bad(s.where(key), "expected true or false");
   }
-  // Optional angle reference of the filter (absent = pixel_normal). It only has a meaning with a
-  // filter table, so a filter_angle without a filter is an error, not silently dropped.
-  if (det.has_value("filter_angle")) {
-    if (!det.has_value("filter"))
-      bad(det.where("filter_angle"), "needs a detection filter table");
-    m.detection.filter_angle = filter_angle(det.text("filter_angle"), det.where("filter_angle"));
-  }
-  if (det.has_value("light_guide"))
-    m.detection.light_guide = det.curve("light_guide");
-  m.detection.collection_efficiency = det.real("collection_efficiency");
-  // Optional constant camera transmission (absent = 1); the efficiency status decides whether the
-  // camera applies it (see the Python camera CLI).
-  if (det.has_value("camera_transmission"))
-    m.detection.camera_transmission = det.real("camera_transmission");
-  // Optional SiPM cells per pixel (absent = 0: no cell saturation).
-  if (det.has_value("pixel_cells")) {
-    const std::int64_t cells = det.integer("pixel_cells");
-    if (cells < 0 || cells > 0xffffffffLL) {
-      bad(det.where("pixel_cells"), "must be a non-negative integer");
-    }
-    m.detection.pixel_cells = static_cast<std::uint32_t>(cells);
-  }
+  return nb::cast<bool>(v);
+}
 
-  const Section spe = top.section("spe");
-  m.spe.amplitude_pdf = spe.curve("amplitude_pdf");
-  // Optional NSB amplitude distribution (absent = the NSB uses amplitude_pdf).
-  if (spe.has_value("amplitude_pdf_nsb"))
-    m.spe.amplitude_pdf_nsb = spe.curve("amplitude_pdf_nsb");
-  m.spe.time_jitter = spe.real("time_jitter");
+// Trigger ids of the model, as the trigger struct stores them: the pixel index of an id.
+std::uint32_t index_of(const std::map<std::uint64_t, std::uint32_t> &index, std::int64_t id,
+                       const std::string &where) {
+  if (id < 0 || !index.contains(static_cast<std::uint64_t>(id)))
+    bad(where, "unknown pixel id " + std::to_string(id));
+  return index.at(static_cast<std::uint64_t>(id));
+}
 
-  const Section el = top.section("electronics");
-  Electronics &e = m.electronics;
-  e.sampling_rate = el.real("sampling_rate");
-  const std::int64_t n_samples = el.integer("n_samples");
-  if (n_samples <= 0 || n_samples > 1'000'000)
-    bad(el.where("n_samples"), "expected 1 to 10^6");
-  e.n_samples = static_cast<std::uint32_t>(n_samples);
-  e.readout_offset = el.real("readout_offset");
-  e.analog_step = el.real("analog_step");
-  e.trace_start = el.real("trace_start");
-  e.trace_length = el.real("trace_length");
+// Digital-sum zero clipping, the model enum: none, after_shaping or after_presummation.
+std::int64_t zero_clipping(const std::string &name, const std::string &where) {
+  if (name == "none")
+    return 0;
+  if (name == "after_shaping")
+    return 1;
+  if (name == "after_presummation")
+    return -1;
+  bad(where, "unknown zero clipping '" + name + "'");
+}
+
+// Gain channels, high gain first (the names are checked by obdeect.camera.model.check).
+std::vector<GainChannel> gain_channels_of(const Section &signal_chain) {
+  std::vector<GainChannel> gains;
   std::size_t g = 0;
-  for (nb::handle item : el.list("gains")) {
-    const Section gs(item, el.where("gains") + "[" + std::to_string(g++) + "]");
-    e.gains.push_back(GainChannel{gs.curve("pulse_shape"), gs.real("amplitude"),
-                                  gs.real("pedestal"), gs.real("noise"), gs.real("max_signal")});
+  for (nb::handle item : signal_chain.list("gain_channels")) {
+    const Section gs(item, signal_chain.where("gain_channels") + "[" + std::to_string(g++) + "]");
+    GainChannel gain{gs.curve("pulse_shape"), gs.real("amplitude"), gs.real("pedestal"),
+                     gs.real("noise"), gs.real("saturation")};
+    // Optional intensity-dependent templates (docs/camera/model.md); absent = linear response.
+    if (gs.has_value("intensity_templates")) {
+      std::size_t t = 0;
+      for (nb::handle entry : gs.list("intensity_templates")) {
+        const Section ts(entry, gs.where("intensity_templates") + "[" + std::to_string(t++) + "]");
+        gain.intensity_templates.push_back(
+            IntensityTemplate{ts.real("intensity"), ts.curve("pulse_shape")});
+      }
+    }
+    gains.push_back(std::move(gain));
   }
-  // Optional AC coupling (docs/camera/model.md, electronics); absent = decoupled.
-  if (el.has_value("fadc_ac_coupled")) {
-    const nb::object ac = el.get("fadc_ac_coupled");
-    if (!nb::isinstance<nb::bool_>(ac))
-      bad(el.where("fadc_ac_coupled"), "expected true or false");
-    e.fadc_ac_coupled = nb::cast<bool>(ac);
-  }
-  if (el.has_value("disc_ac_coupled")) {
-    const nb::object ac = el.get("disc_ac_coupled");
-    if (!nb::isinstance<nb::bool_>(ac))
-      bad(el.where("disc_ac_coupled"), "expected true or false");
-    e.disc_ac_coupled = nb::cast<bool>(ac);
-  }
+  return gains;
+}
 
-  // Optional trigger-path window offset and pixel current limit; absent = 0 and inactive.
-  if (el.has_value("trigger_path_offset"))
-    e.trigger_path_offset = el.real("trigger_path_offset");
-  // Optional photon delay (ns); absent = 0.
-  if (el.has_value("photon_delay"))
-    e.photon_delay = el.real("photon_delay");
-  if (el.has_value("nsb_autoscale_airmass")) {
-    const std::vector<double> a = el.reals("nsb_autoscale_airmass");
-    if (a.size() != 2)
-      bad(el.where("nsb_autoscale_airmass"), "expected [airglow fraction, extinction]");
-    e.nsb_autoscale_airmass = {a[0], a[1]};
+// Per-gain variation list (one value per gain channel, 0 when the key is absent).
+std::vector<double> gain_values(const Section &signal_chain, const char *key) {
+  std::vector<double> values;
+  std::size_t g = 0;
+  for (nb::handle item : signal_chain.list("gain_channels")) {
+    const Section gs(item, signal_chain.where("gain_channels") + "[" + std::to_string(g++) + "]");
+    values.push_back(gs.has_value(key) ? gs.real(key) : 0.0);
   }
-  if (el.has_value("pixel_current")) {
-    const Section pc = el.section("pixel_current");
-    e.pixel_current.active = true;
-    e.pixel_current.limit_ua = pc.real("limit_ua");
-    e.pixel_current.pm_gain = pc.real("pm_gain");
-    e.pixel_current.spe_norm = pc.real("spe_norm");
-    e.pixel_current.elementary_charge_c = pc.real("elementary_charge_c");
-  }
+  return values;
+}
 
-  const Section tr = top.section("trigger");
-  Trigger &t = m.trigger;
-  t.kind = trigger_kind(tr.text("kind"), tr.where("kind"));
+bool any_gain_has(const Section &signal_chain, const char *key) {
+  for (nb::handle item : signal_chain.list("gain_channels")) {
+    const Section gs(item, signal_chain.where("gain_channels"));
+    if (gs.has_value(key))
+      return true;
+  }
+  return false;
+}
+
+// Optional real of a section (absent or null = the default of the C++ struct).
+double real_or(const Section &s, const char *key, double fallback) {
+  return s.has_value(key) ? s.real(key) : fallback;
+}
+
+// Trigger groups of the model: pixel ids are converted to pixel indices here.
+void trigger_groups(const Section &tr, const std::map<std::uint64_t, std::uint32_t> &index,
+                    Trigger &t) {
   std::size_t k = 0;
   for (nb::handle item : tr.list("groups")) {
     const Section gs(item, tr.where("groups") + "[" + std::to_string(k++) + "]");
     TriggerGroup group;
-    group.pixels = gs.integers<std::uint32_t>("pixels");
+    for (const std::int64_t id : gs.signed_integers("pixels"))
+      group.pixels.push_back(index_of(index, id, gs.where("pixels")));
     group.required = gs.integers<std::uint8_t>("required");
     const std::int64_t mult = gs.integer("multiplicity");
     if (mult < 0 || mult > UINT32_MAX)
       bad(gs.where("multiplicity"), "out of range");
     group.multiplicity = static_cast<std::uint32_t>(mult);
-    // Digital sum pre-summation (optional): one list of pixel indices per member.
+    // Digital sum and majority pre-summation (optional): one list of pixel ids per member.
     if (gs.has_value("presum_from")) {
       const std::string w = gs.where("presum_from");
       for (nb::handle member : gs.list("presum_from")) {
         if (!nb::isinstance<nb::list>(member))
           bad(w, "expected a list per member");
         std::vector<std::uint32_t> from;
-        for (nb::handle px : nb::borrow<nb::list>(member)) {
-          const std::int64_t v = Section::as_integer(px, w);
-          if (v < 0 || v > UINT32_MAX)
-            bad(w, "pixel index out of range");
-          from.push_back(static_cast<std::uint32_t>(v));
-        }
+        for (nb::handle px : nb::borrow<nb::list>(member))
+          from.push_back(index_of(index, Section::as_integer(px, w), w));
         group.presum_from.push_back(std::move(from));
       }
     }
     t.groups.push_back(std::move(group));
   }
-  // Optional telescope skip cut (absent or 0 = off; docs/camera/model.md).
-  if (tr.has_value("min_photons"))
-    t.min_photons = tr.real("min_photons");
-  if (tr.has_value("min_photoelectrons")) {
-    const std::int64_t n = tr.integer("min_photoelectrons");
-    if (n < 0)
-      bad(tr.where("min_photoelectrons"), "expected an integer >= 0");
-    t.min_photoelectrons = static_cast<std::uint64_t>(n);
-  }
-  if (tr.has_value("pulse_shape"))
-    t.pulse_shape = tr.curve("pulse_shape");
-  if (tr.has_value("amplitude"))
-    t.amplitude = tr.real("amplitude");
-  t.threshold = tr.real("threshold");
-  t.clipping = tr.real("clipping");
-  t.gate_length = tr.real("gate_length");
-  t.hysteresis = tr.real("hysteresis");
+}
+
+// The trigger of the model: the fields of the selected trigger kind, the common skip cuts and
+// the sector output (majority). Unused blocks keep the defaults of the trigger struct.
+void trigger_of(const Section &tr, const std::map<std::uint64_t, std::uint32_t> &index,
+                Trigger &t) {
+  t.kind = trigger_kind(tr.text("algorithm"), tr.where("algorithm"));
+  trigger_groups(tr, index, t);
+  t.delay = -tr.real("delay_compensation");
   t.time_step = tr.real("time_step");
-  t.delay = tr.real("delay");
-  // Optional parameters (defaults are inactive, docs/camera/model.md).
-  if (tr.has_value("threshold_scale"))
-    t.threshold_scale = tr.real("threshold_scale");
-  if (tr.has_value("time_over_threshold"))
-    t.time_over_threshold = tr.real("time_over_threshold");
-  if (tr.has_value("sigsum_over_threshold"))
-    t.sigsum_over_threshold = tr.real("sigsum_over_threshold");
-  if (tr.has_value("gate_strict")) {
-    const nb::object strict = tr.get("gate_strict");
-    if (!nb::isinstance<nb::bool_>(strict))
-      bad(tr.where("gate_strict"), "expected true or false");
-    t.gate_strict = nb::cast<bool>(strict);
+  if (tr.has_value("pixel_signal")) {
+    const Section ps = tr.section("pixel_signal");
+    t.pulse_shape = ps.curve("pulse_shape");
+    t.amplitude = ps.real("amplitude");
   }
-  if (tr.has_value("output_amplitude"))
-    t.output_amplitude = tr.real("output_amplitude");
-  if (tr.has_value("output_rise_time"))
-    t.output_rise_time = tr.real("output_rise_time");
-  if (tr.has_value("output_fall_time"))
-    t.output_fall_time = tr.real("output_fall_time");
-  if (tr.has_value("multiplicity_offset"))
-    t.multiplicity_offset = tr.real("multiplicity_offset");
-  if (tr.has_value("min_time"))
-    t.min_time = tr.real("min_time");
-  if (tr.has_value("min_sigsum"))
-    t.min_sigsum = tr.real("min_sigsum");
-  if (tr.has_value("asum_shape"))
-    t.asum_shape = tr.reals("asum_shape");
-  if (tr.has_value("asum_offset"))
-    t.asum_offset = tr.real("asum_offset");
-
-  // Optional digital sum parameters (defaults inactive except dsum_pedsub,
-  // docs/camera/model.md, "Digital sum").
-  const auto flag = [](const Section &s, const char *key) {
-    const nb::object v = s.get(key);
-    if (!nb::isinstance<nb::bool_>(v))
-      bad(s.where(key), "expected true or false");
-    return nb::cast<bool>(v);
-  };
-  if (tr.has_value("dsum_pedsub"))
-    t.dsum_pedsub = flag(tr, "dsum_pedsub");
-  if (tr.has_value("dsum_pre_clipping"))
-    t.dsum_pre_clipping = tr.integer("dsum_pre_clipping");
-  if (tr.has_value("dsum_shape"))
-    t.dsum_shape = tr.signed_integers("dsum_shape");
-  if (tr.has_value("dsum_shape_offset"))
-    t.dsum_shape_offset = tr.integer("dsum_shape_offset");
-  if (tr.has_value("dsum_offset"))
-    t.dsum_offset = tr.real("dsum_offset");
-  if (tr.has_value("dsum_ignore_below"))
-    t.dsum_ignore_below = tr.integer("dsum_ignore_below");
-  if (tr.has_value("dsum_zero_clip"))
-    t.dsum_zero_clip = tr.integer("dsum_zero_clip");
-  if (tr.has_value("dsum_prescale")) {
-    const std::vector<std::int64_t> pr = tr.signed_integers("dsum_prescale");
-    if (pr.size() != 2)
-      bad(tr.where("dsum_prescale"), "expected two integers [numerator, denominator]");
-    t.dsum_prescale = {pr[0], pr[1]};
+  if (tr.has_value("analog_sum")) {
+    const Section as = tr.section("analog_sum");
+    t.threshold = as.real("threshold");
+    t.clipping = as.real("clipping");
+    t.asum_offset = as.real("offset");
   }
-  if (tr.has_value("dsum_presum_shift"))
-    t.dsum_presum_shift = tr.integer("dsum_presum_shift");
-  if (tr.has_value("dsum_presum_max"))
-    t.dsum_presum_max = tr.integer("dsum_presum_max");
+  if (tr.has_value("majority")) {
+    const Section mj = tr.section("majority");
+    t.threshold = mj.real("threshold");
+    t.threshold_scale = mj.real("threshold_scaling");
+    t.gate_length = mj.real("gate_length");
+    t.gate_strict = flag_of(mj, "gate_strict");
+    t.hysteresis = mj.real("hysteresis");
+    t.time_over_threshold = mj.real("time_over_threshold");
+    t.sigsum_over_threshold = mj.real("signal_integral_threshold");
+    t.output_amplitude = mj.real("output_amplitude");
+    t.output_rise_time = mj.real("rise_time");
+    t.output_fall_time = mj.real("fall_time");
+    t.multiplicity_offset = real_or(mj, "multiplicity_offset", -0.5);
+  }
+  if (tr.has_value("sector_output")) {
+    const Section so = tr.section("sector_output");
+    t.min_time = so.real("minimum_time");
+    t.min_sigsum = so.real("minimum_signal_sum");
+  }
+  if (tr.has_value("digital_sum")) {
+    const Section ds = tr.section("digital_sum");
+    t.threshold = static_cast<double>(ds.integer("threshold"));
+    t.clipping = static_cast<double>(ds.integer("clipping"));
+    t.dsum_ignore_below = ds.integer("input_threshold");
+    t.dsum_offset = ds.real("offset");
+    t.dsum_pedsub = flag_of(ds, "pedestal_subtraction");
+    t.dsum_pre_clipping = ds.integer("pre_clipping");
+    t.dsum_shape = ds.signed_integers("shaping");
+    t.dsum_shape_offset = ds.integer("shaping_centre");
+    const Section pr = ds.section("prescale");
+    t.dsum_prescale = {pr.integer("multiplier"), pr.integer("divisor")};
+    t.dsum_presum_shift = ds.integer("presummation_shift");
+    t.dsum_zero_clip = zero_clipping(ds.text("zero_clipping"), ds.where("zero_clipping"));
+    // Null = no presummation limit (the core reads 0 as no limit).
+    t.dsum_presum_max = ds.has_value("presummation_limit") ? ds.integer("presummation_limit") : 0;
+  }
+}
 
-  // Optional channel variations (docs/camera/model.md, section variations); absent = none.
-  if (top.has_value("variations")) {
-    const Section vs = top.section("variations");
-    Variations &v = m.variations;
-    v.qe_relative_sigma = vs.real("qe_relative_sigma");
-    v.gain_relative_sigma = vs.real("gain_relative_sigma");
-    v.voltage_relative_sigma = vs.real("voltage_relative_sigma");
-    v.sensitivity_relative_sigma = vs.reals("sensitivity_relative_sigma");
-    v.pedestal_sigma = vs.reals("pedestal_sigma");
-    v.discriminator_threshold_sigma = vs.real("discriminator_threshold_sigma");
-    v.discriminator_gate_length_sigma = vs.real("discriminator_gate_length_sigma");
-    v.discriminator_time_over_threshold_sigma = vs.real("discriminator_time_over_threshold_sigma");
-    v.transit_time_sigma = vs.real("transit_time_sigma");
-    v.pedestal_event_sigma = vs.reals("pedestal_event_sigma");
-    if (vs.has_value("pedestal_calibration_sigma"))
-      v.pedestal_calibration_sigma = vs.reals("pedestal_calibration_sigma");
-    // Optional settings (absent = inactive); see docs/camera/model.md.
-    if (vs.has_value("sensitivity_shared_between_gains")) {
-      const nb::object shared = vs.get("sensitivity_shared_between_gains");
-      if (!nb::isinstance<nb::bool_>(shared))
-        bad(vs.where("sensitivity_shared_between_gains"), "expected true or false");
-      v.sensitivity_shared_between_gains = nb::cast<bool>(shared);
+} // namespace
+
+CameraModel to_model(nb::handle h) {
+  const Section top(h, "model");
+  const Section camera = top.section("camera");
+  CameraModel m;
+  m.name = top.text("name");
+
+  // Pixels: the layout columns; the pixel ids are kept, and the trigger refers to them.
+  const Section pixels = camera.section("pixels");
+  m.pixel_shape = pixel_shape(pixels.text("shape"), pixels.where("shape"));
+  m.pixel_size = pixels.real("size");
+  m.pixel_rotation = pixels.real("rotation");
+  const Section lay = pixels.section("layout");
+  Pixels &p = m.pixels;
+  p.x = lay.reals("x");
+  p.y = lay.reals("y");
+  p.z = lay.reals("z");
+  p.nx = lay.reals("nx");
+  p.ny = lay.reals("ny");
+  p.nz = lay.reals("nz");
+  p.id = lay.integers<std::uint32_t>("id");
+  p.module = lay.integers<std::uint32_t>("module");
+  p.enabled = lay.integers<std::uint8_t>("enabled");
+  for (const std::uint8_t e : p.enabled)
+    if (e > 1)
+      bad(lay.where("enabled"), "expected 0 or 1");
+  p.qe_scale = lay.reals("relative_qe");
+  p.gain_scale = lay.reals("relative_gain");
+  p.nsb_rate = lay.reals("nsb_rate");
+  p.time_offset = lay.reals("time_offset");
+  std::map<std::uint64_t, std::uint32_t> pixel_index;
+  for (std::size_t i = 0; i < p.id.size(); ++i)
+    pixel_index[p.id[i]] = static_cast<std::uint32_t>(i);
+  if (pixels.has_value("light_guide"))
+    m.detection.light_guide = pixels.curve("light_guide");
+
+  // Entrance: the constant transmission and the camera window (a filter table or traced).
+  const Section entrance = camera.section("entrance");
+  if (entrance.has_value("transmission"))
+    m.detection.camera_transmission = entrance.real("transmission");
+  if (entrance.has_value("window")) {
+    const Section w = entrance.section("window");
+    if (w.text("type") == "filter") {
+      const Section f = w.section("filter");
+      m.detection.filter = Table2D{f.reals("u"), f.reals("v"), f.reals("values")};
+      m.detection.filter_angle = filter_angle(f.text("angle"), f.where("angle"));
     }
-    if (vs.has_value("transit_time_error"))
-      v.transit_time_error = vs.real("transit_time_error");
-    if (vs.has_value("transit_time_compensate_step"))
-      v.transit_time_compensate_step = vs.real("transit_time_compensate_step");
-    if (vs.has_value("transit_time_compensate_error"))
-      v.transit_time_compensate_error = vs.real("transit_time_compensate_error");
-    if (vs.has_value("discriminator_output_var_percent"))
-      v.discriminator_output_var_percent = vs.real("discriminator_output_var_percent");
-    const nb::object flat = vs.get("flatfielding");
-    if (!nb::isinstance<nb::bool_>(flat))
-      bad(vs.where("flatfielding"), "expected true or false");
-    v.flatfielding = nb::cast<bool>(flat);
-    const Section vo = vs.section("voltage");
-    v.voltage.transit_time = vo.real("transit_time");
-    v.voltage.transit_time_first_dynode = vo.real("transit_time_first_dynode");
-    v.voltage.first_dynode_fraction = vo.real("first_dynode_fraction");
-    v.voltage.gain_index = vo.real("gain_index");
   }
-  // Optional telescope optics (docs/camera/model.md, section optics); absent = not given.
+
+  // Photodetector: efficiency, collection, SiPM cells, SPE response and timing.
+  const Section pd = camera.section("photodetector");
+  m.detection.quantum_efficiency = pd.curve("detection_efficiency");
+  m.detection.collection_efficiency = pd.real("collection_efficiency");
+  if (pd.has_value("sipm")) {
+    const std::int64_t cells = pd.section("sipm").integer("cell_count");
+    if (cells < 0 || cells > 0xffffffffLL)
+      bad(pd.where("sipm"), "cell_count must be a non-negative integer");
+    m.detection.pixel_cells = static_cast<std::uint32_t>(cells);
+  }
+  const Section spe = pd.section("single_pe_response");
+  m.spe.amplitude_pdf = spe.curve("amplitude_pdf");
+  // Optional NSB amplitude distribution (absent = the NSB uses amplitude_pdf).
+  if (spe.has_value("amplitude_pdf_nsb"))
+    m.spe.amplitude_pdf_nsb = spe.curve("amplitude_pdf_nsb");
+  const Section timing = pd.section("timing");
+  m.spe.time_jitter = timing.real("photon_jitter");
+
+  // Signal chain and digitiser.
+  const Section chain = camera.section("signal_chain");
+  Electronics &e = m.electronics;
+  e.sampling_rate = camera.section("digitiser").real("sampling_rate");
+  const Section readout = camera.section("readout").section("window");
+  const std::int64_t n_samples = readout.integer("bins");
+  if (n_samples <= 0 || n_samples > 1'000'000)
+    bad(readout.where("bins"), "expected 1 to 10^6");
+  e.n_samples = static_cast<std::uint32_t>(n_samples);
+  e.readout_offset = readout.real("offset");
+  e.gains = gain_channels_of(chain);
+  e.fadc_ac_coupled = flag_of(chain, "coupling");
+  e.photon_delay = real_or(chain, "photon_delay", 0.0);
+
+  const Section run = top.section("run");
+  e.analog_step = run.real("analog_step");
+  e.trace_start = run.real("trace_start");
+  e.trace_length = run.real("trace_length");
+  e.trigger_path_offset = real_or(run, "trigger_path_offset", 0.0);
+
+  // Trigger: the model fields of the selected kind (see trigger_of).
+  const Section tr = camera.section("trigger");
+  if (tr.has_value("pixel_signal"))
+    e.disc_ac_coupled = flag_of(tr.section("pixel_signal"), "coupling");
+  if (tr.has_value("current_limit")) {
+    const Section cl = tr.section("current_limit");
+    e.pixel_current.active = true;
+    e.pixel_current.limit_ua = cl.real("limit");
+    e.pixel_current.pm_gain = pd.section("gain").real("value");
+    e.pixel_current.spe_norm = cl.real("spe_norm");
+    e.pixel_current.elementary_charge_c = cl.real("elementary_charge_c");
+  }
+  // Zenith night-sky auto-scale (docs/camera/model.md); null = inactive.
+  const Section night = top.section("conditions").section("night_sky");
+  if (night.has_value("airmass_scaling")) {
+    const Section am = night.section("airmass_scaling");
+    e.nsb_autoscale_airmass = {am.real("airglow_fraction"), am.real("extinction_coefficient")};
+  }
+  trigger_of(tr, pixel_index, m.trigger);
+  m.trigger.min_photons = real_or(run, "min_photons", 0.0);
+  if (run.has_value("min_photoelectrons")) {
+    const std::int64_t n = run.integer("min_photoelectrons");
+    if (n < 0)
+      bad(run.where("min_photoelectrons"), "expected an integer >= 0");
+    m.trigger.min_photoelectrons = static_cast<std::uint64_t>(n);
+  }
+
+  // Channel variations: each sigma is read next to the value it varies (0 = inactive).
+  Variations &v = m.variations;
+  v.qe_relative_sigma = real_or(pd.section("detection_efficiency"), "relative_sigma", 0.0);
+  v.gain_relative_sigma = real_or(pd.section("gain"), "relative_sigma", 0.0);
+  v.voltage_relative_sigma = 0.0;
+  if (pd.has_value("pmt")) {
+    const Section pmt = pd.section("pmt");
+    v.voltage_relative_sigma = real_or(pmt, "relative_sigma", 0.0);
+    v.voltage.transit_time = pmt.real("transit_time");
+    v.voltage.transit_time_first_dynode = pmt.real("transit_time_first_dynode");
+    v.voltage.first_dynode_fraction = pmt.real("first_dynode_fraction");
+    v.voltage.gain_index = pmt.real("gain_index");
+  }
+  v.sensitivity_relative_sigma = gain_values(chain, "sensitivity_relative_sigma");
+  v.pedestal_sigma = gain_values(chain, "pedestal_sigma");
+  v.pedestal_event_sigma = gain_values(chain, "pedestal_event_sigma");
+  if (any_gain_has(chain, "pedestal_calibration_sigma"))
+    v.pedestal_calibration_sigma = gain_values(chain, "pedestal_calibration_sigma");
+  v.sensitivity_shared_between_gains = chain.has_value("sensitivity_shared_between_gains") &&
+                                       flag_of(chain, "sensitivity_shared_between_gains");
+  v.transit_time_sigma = timing.has_value("event_sigma") ? timing.real("event_sigma") : 0.0;
+  v.transit_time_error = real_or(timing, "measurement_error", 0.0);
+  v.flatfielding = flag_of(pd.section("equalisation"), "flatfielding");
+  if (chain.has_value("transit_time_compensation")) {
+    const Section ttc = chain.section("transit_time_compensation");
+    v.transit_time_compensate_step = ttc.real("step");
+    v.transit_time_compensate_error = ttc.real("error");
+  }
+  if (tr.has_value("majority")) {
+    const Section mj = tr.section("majority");
+    v.discriminator_threshold_sigma = real_or(mj, "threshold_sigma", 0.0);
+    v.discriminator_gate_length_sigma = real_or(mj, "gate_length_sigma", 0.0);
+    v.discriminator_time_over_threshold_sigma = real_or(mj, "time_over_threshold_sigma", 0.0);
+    v.discriminator_output_var_percent = real_or(mj, "output_amplitude_sigma_percent", 0.0);
+  }
+
+  // Telescope optics (optional; absent = not given).
   if (top.has_value("optics")) {
     const Section os = top.section("optics");
     m.optics = Optics{os.real("focal_length"), os.real("effective_focal_length")};
@@ -867,14 +913,6 @@ std::uint32_t uint32_of(const Section &s, const char *key) {
     bad(s.where(key), "expected an integer from 0 to 2^32 - 1");
   }
   return static_cast<std::uint32_t>(v);
-}
-
-bool flag_of(const Section &s, const char *key) {
-  const nb::object v = s.get(key);
-  if (!nb::isinstance<nb::bool_>(v)) {
-    bad(s.where(key), "expected true or false");
-  }
-  return nb::cast<bool>(v);
 }
 
 bool flag_or(const Section &s, const char *key, bool fallback) {

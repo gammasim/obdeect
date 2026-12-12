@@ -1,0 +1,1 @@
+Read resolved simulation-model bundles with the shared reader `obdeect.stream.model_bundle` (`ModelBundle`, `Table`, `convert`), used by the ray-tracing and camera components. The ray-tracing importer no longer reads sim_telarray configuration files: `obdeect.ray_tracing.importers.sim_telarray` is removed, and obdeect reads canonical bundles only.

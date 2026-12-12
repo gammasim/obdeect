@@ -14,10 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel
-from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.stream import trace_stream
-from telescopes import dual, segmented
+from telescopes import compile_telescope, dual, segmented
 from test_stream import (
     RUN,
     SEED,
@@ -50,10 +49,7 @@ def models(tmp_path_factory):
     folder = tmp_path_factory.mktemp("models")
     out = {}
     for name, build in (("segmented", segmented), ("dual", dual)):
-        records, files = build()
-        model = optical_model_from_records(
-            records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-        )
+        model = compile_telescope(build())
         path = folder / f"{name}.json"
         model.save(path)
         out[name] = (OpticalModel.load(path), path)

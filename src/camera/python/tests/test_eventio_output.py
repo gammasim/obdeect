@@ -7,6 +7,7 @@ is an external reference and is skipped when pyeventio is not importable, also u
 OBDEECT_REQUIRE_TOOLS=1.
 """
 
+import copy
 import json
 import math
 import struct
@@ -115,12 +116,18 @@ def test_camera_settings_equal_the_model(data, model):
         camera = data["telescopes"][telescope]["camera"]
         assert camera["n_pixels"] == N_PIXELS
         assert camera["focal_length"] == pytest.approx(FOCAL_LENGTH)
-        np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-7)
-        np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-7)
-        np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"])
+        np.testing.assert_allclose(
+            camera["pixel_x"], model["camera"]["pixels"]["layout"]["x"], atol=1e-7
+        )
+        np.testing.assert_allclose(
+            camera["pixel_y"], model["camera"]["pixels"]["layout"]["y"], atol=1e-7
+        )
+        np.testing.assert_allclose(camera["pixel_size"], model["camera"]["pixels"]["size"])
         assert np.all(camera["pixel_shape"] == 3)  # code 3: hexagon
         np.testing.assert_allclose(
-            camera["pixel_area"], (model["pixel_size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0), rtol=1e-6
+            camera["pixel_area"],
+            (model["camera"]["pixels"]["size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0),
+            rtol=1e-6,
         )
 
 
@@ -312,8 +319,8 @@ def test_pyeventio_cross_check(written, data):
 def test_rotated_camera_written_in_hessio_layout(tmp_path, model):
     """pixel_rotation rho: positions rotated by -rho, cam_rot = rho, hexagon code 3, version 5."""
     rho = 0.19011871541974232  # value of a reference EventIO camera file
-    rotated = dict(model)
-    rotated["pixel_rotation"] = rho
+    rotated = copy.deepcopy(model)
+    rotated["camera"]["pixels"]["rotation"] = rho
     path = tmp_path / "rotated.simtel"
     config = {
         "telescopes": [{"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0}],
@@ -328,8 +335,8 @@ def test_rotated_camera_written_in_hessio_layout(tmp_path, model):
     finally:
         writer.close()
     camera = eventio.read(path)["telescopes"][1]["camera"]
-    x = np.asarray(model["pixels"]["x"])
-    y = np.asarray(model["pixels"]["y"])
+    x = np.asarray(model["camera"]["pixels"]["layout"]["x"])
+    y = np.asarray(model["camera"]["pixels"]["layout"]["y"])
     np.testing.assert_allclose(camera["pixel_x"], np.cos(rho) * x + np.sin(rho) * y, atol=1e-6)
     np.testing.assert_allclose(camera["pixel_y"], -np.sin(rho) * x + np.cos(rho) * y, atol=1e-6)
     assert camera["camera_rotation"] == pytest.approx(rho, abs=1e-7)
@@ -466,12 +473,12 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     """A camera with a curved focal surface and tilted pixels: the settings carry the flags, the
     pixel heights and the normal slopes, and the reader returns them."""
     curved = json.loads(json.dumps(model))
-    n = len(curved["pixels"]["x"])
-    curved["pixels"]["z"] = [0.01 * (i + 1) for i in range(n)]
+    n = len(curved["camera"]["pixels"]["layout"]["x"])
+    curved["camera"]["pixels"]["layout"]["z"] = [0.01 * (i + 1) for i in range(n)]
     nz = math.sqrt(1.0 - 0.1 * 0.1)  # unit normals: (0.1, 0, nz)
-    curved["pixels"]["nz"] = [nz] * n
-    curved["pixels"]["nx"] = [0.1] * n
-    curved["pixels"]["ny"] = [0.0] * n
+    curved["camera"]["pixels"]["layout"]["nz"] = [nz] * n
+    curved["camera"]["pixels"]["layout"]["nx"] = [0.1] * n
+    curved["camera"]["pixels"]["layout"]["ny"] = [0.0] * n
     path = tmp_path / "curved.simtel"
     writer = _core.EventioWriter(str(path))
     try:
@@ -482,5 +489,7 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     camera = eventio.read(path)["telescopes"][1]["camera"]
     assert camera["curved_surface"] == 1
     assert camera["pixels_parallel"] == 0
-    np.testing.assert_allclose(camera["pixel_z"], curved["pixels"]["z"], rtol=1e-6)
+    np.testing.assert_allclose(
+        camera["pixel_z"], curved["camera"]["pixels"]["layout"]["z"], rtol=1e-6
+    )
     np.testing.assert_allclose(camera["pixel_nx"], [0.1 / nz] * n, rtol=1e-6)

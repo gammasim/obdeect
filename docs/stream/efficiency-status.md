@@ -89,7 +89,7 @@ detector; the rule per path is:
 | Path | Applied by | Efficiency status of `camera_transmission` | Sim_telarray / camera setting |
 |---|---|---|---|
 | traced: photons go through `obdeect ray-tracing` (`obdeect_optics`) | ray tracing | `applied` | sim_telarray `camera_transmission = 1` (`--unity-factor`) |
-| direct injection, native camera (`obdeect camera run`) | camera, from `detection.camera_transmission` | absent or `pending` | none |
+| direct injection, native camera (`obdeect camera run`) | camera, from `camera.entrance.transmission` | absent or `pending` | none |
 | direct injection, sim_telarray reference (`obdeect stream to-simtel`) | sim_telarray, its `camera_transmission` | absent or `pending` | sim_telarray value as configured |
 
 Never both: a traced stream is `applied`, so the camera and sim_telarray (set to 1) do not apply it

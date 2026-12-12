@@ -1,0 +1,1 @@
+Model intensity-dependent FADC response templates of the camera (schema obdeect.camera.model 0.2.0, optional gains[].intensity_templates) as sim_telarray does: bright pixels are digitized with the templates interpolated in intensity; the bundle reader no longer rejects the 8.0.0 LST pulse table.

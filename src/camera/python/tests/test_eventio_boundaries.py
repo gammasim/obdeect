@@ -59,9 +59,9 @@ def _without(mapping, key):
 def _with_normals(model, normals):
     """The camera model with the normal (nx, ny, nz) of each pixel."""
     camera = copy.deepcopy(model)
-    camera["pixels"]["nx"] = [n[0] for n in normals]
-    camera["pixels"]["ny"] = [n[1] for n in normals]
-    camera["pixels"]["nz"] = [n[2] for n in normals]
+    camera["camera"]["pixels"]["layout"]["nx"] = [n[0] for n in normals]
+    camera["camera"]["pixels"]["layout"]["ny"] = [n[1] for n in normals]
+    camera["camera"]["pixels"]["layout"]["nz"] = [n[2] for n in normals]
     return camera
 
 

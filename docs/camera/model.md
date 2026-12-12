@@ -4,7 +4,7 @@ A camera model is the immutable, resolved description of one telescope camera. s
 writes it as JSON from the resolved simulation-model parameters. obdeect never fills in CTAO
 values: every field is required unless marked optional, and unknown keys are rejected.
 
-Schema `obdeect.camera.model`, version `0.1.0`. Readers reject other major versions.
+Schema `obdeect.camera.model`, version `1.0.0`. Readers reject other major versions.
 
 ## Units and frames
 
@@ -41,217 +41,216 @@ counter-clockwise.
 
 ## Layout
 
+The sections mirror the canonical simulation-model paths (`telescope.camera.pixels` is
+`camera.pixels`, `telescope.camera.trigger.majority` is `camera.trigger.majority`, and so on), and
+field names are the canonical field names. A field that varies carries its Gaussian sigma next to
+its value (`threshold` and `threshold_sigma`). Values are in the units below. Absent optional keys
+take the defaults of the defaults table; `null` marks an inactive optional object.
+
 ```text
-schema            "obdeect.camera.model"
-schema_version    "0.1.0"
-name              string
-pixel_shape       "hexagon" | "square" | "circle"
-pixel_size        m
-pixel_rotation    rad
-pixels            columns, one value per pixel:
-  x y z           m, pixel centre
-  nx ny nz        unit normal
-  id module       integers, preserved identifiers and order
-  enabled         0 | 1
-  qe_scale        relative QE/PDE
-  gain_scale      relative gain
-  nsb_rate        GHz, night-sky photoelectron rate of the pixel before the QE and the
-                  collection efficiency. The effective
-                  rate of the pixel is nsb_rate x detection.collection_efficiency x qe_scale
-                  (`pixel_nsb_rate`); realize_run changes qe_scale (the QE
-                  draw) and leaves nsb_rate as it is, so the QE is applied once.
-  time_offset     ns, for example the transit time
-detection
-  quantum_efficiency    curve {x: nm, y: 1}
-  filter                optional table {u: rad (incidence), v: nm, values: row-major}; the full
-                        transmission (see "Detection filter")
-  filter_angle          optional, default "pixel_normal": angle at which the filter is evaluated,
-                        "pixel_normal" (angle to the pixel normal) or "camera_axis" (angle to the
-                        camera axis, for a camera filter). Needs a filter table.
-  light_guide           optional curve {x: rad (incidence), y: 1}
-  collection_efficiency 0..1
-  camera_transmission   optional, (0, 1], default 1: constant factor of the detected photons. The
+schema                  "obdeect.camera.model"
+schema_version          "1.0.0"
+name                    string
+camera
+  pixels
+    shape               "hexagon" | "square" | "circle"
+    size                m
+    rotation            rad
+    layout              columns, one value per pixel:
+      id                integer, unique pixel identifier; trigger groups refer to pixels by id
+      module            integer, module of the pixel
+      enabled           0 | 1
+      x y z             m, pixel centre
+      nx ny nz          unit normal of the sensitive surface
+      relative_qe       relative QE of the pixel (nominal 1)
+      relative_gain     relative gain of the pixel (nominal 1)
+      nsb_rate          GHz, night-sky photoelectron rate of the pixel before the QE and the
+                        collection efficiency (derived, see "Derived values"). The effective rate
+                        is nsb_rate x photodetector.collection_efficiency x qe (`pixel_nsb_rate`);
+                        realize_run changes the QE draw and leaves nsb_rate as it is.
+      time_offset       ns, for example the transit time
+    light_guide         null | curve {x: rad (incidence), y: 1}: light-guide response of the pixels
+  entrance
+    transmission        optional, (0, 1], default 1: constant factor of the detected photons. The
                         camera applies it to camera-frame photons whose efficiency status says
                         `camera_transmission` is pending or absent, and not when it is `applied`
                         (the ray tracing applied it). It is not applied to the night-sky rate.
                         Its efficiency status `envelope` is an error. See
                         [efficiency status](../stream/efficiency-status.md#camera-transmission).
-  pixel_cells           optional integer, default 0 = no saturation: SiPM cells per pixel. A pixel
-                        with n primary photo-electrons scales all its pulses (signal and NSB) by
-                        exp(-(n - 1) / pixel_cells). Physical reading: after n - 1 photo-electrons have
-                  hit random SiPM cells, a new one finds a free cell with probability
-                  exp(-(n - 1) / cells). The NSB
-                        baseline is the event-independent unsaturated expectation, so a saturated
-                        pixel shows a negative residual (sat - 1) x baseline in AC-coupled traces
-                        and triggers, with sat the scale factor above.
-spe
-  amplitude_pdf   curve over amplitude in units of the mean single-photoelectron amplitude.
-                  Negative values that are negligible (|y| <= 1e-9 of the peak, e.g. the -1e-64
-                  tails of measured tables) are read as 0, with no visible effect on the
-                  distribution. Clearly negative values are rejected. Signal photoelectrons draw
-                  their amplitudes from it.
-                  `obdeect.camera.simulate.spe_mean` returns the mean sampled amplitude.
-  amplitude_pdf_nsb  optional curve, same units and checks: the amplitude distribution of the
-                  night-sky photoelectrons. If absent, NSB uses amplitude_pdf. The NSB amplitudes
-                  are drawn from this table. The NSB baselines (FADC
-                  and discriminator AC coupling, digital-sum pedestal) use the mean of
-                  `amplitude_pdf` (the signal, prompt spectrum). With AC
-                  coupling the NSB pulses then leave a residual of (NSB mean - signal mean) in the
-                  signal. The NSB baseline is the event-independent unsaturated expectation, so a
-                  saturated pixel (`pixel_cells`) shows a negative residual (sat - 1) x baseline.
-  time_jitter     ns (Gaussian sigma)
-electronics
-  sampling_rate   GHz
-  n_samples       samples per readout
-  readout_offset  ns, readout window start relative to the telescope trigger time
-  analog_step     ns, step of the oversampled analog signal
-  trace_start     ns, start of the simulated signal relative to the event time origin t0 (exporter
-                  value 0). t0 = median photoelectron time - fadc_delay per event
-                  (architecture.md, timing conventions); the FADC grid starts at t0 + trace_start.
-  trace_length    ns; trace_length x sampling_rate must be a whole number of FADC bins
-  photon_delay    optional ns, default 0 (the value comes from the model, not the code). It is
-                  part of fadc_delay, so the light sits photon_delay later in the trace.
-  gains           list, high gain first: {pulse_shape: curve (ns, peak 1), amplitude: counts
-                  per mean photoelectron at the peak, pedestal: counts per sample, noise: counts,
-                  max_signal: counts}
-  fadc_ac_coupled optional boolean, default false: subtract the expected NSB baseline from the
-                  FADC samples
-  disc_ac_coupled optional boolean, default false: the same for the trigger input
-  n_samples       must not exceed trace_length x sampling_rate: the readout window lies in the
-                  trace (checked at load time)
-  trigger_path_offset optional ns, default 0: start of the trigger-path window relative to
-                  trace_start; the window is trace_length long. A negative value starts the
-                  discriminator window before the readout window; the exporter writes
-                  -disc_start / sampling_rate (disc_start in FADC bins). Analog and majority
-                  trigger times are reported in the discriminator frame (trace time -
-                  trigger_path_offset); the readout is anchored to them. See
-                  docs/camera/architecture.md, timing conventions. Not allowed for digital sums.
-  nsb_autoscale_airmass optional [a, e], default [0, 0] = inactive: zenith
-                  auto-scale of the NSB. For a telescope at
-                  zenith z, X = (1 - 0.96 sin^2 z)^(-1/2) and the NSB scale is
-                  ((1 - a) + a X) exp(-e (X - 1)).
-                  Applied when the camera is compiled with the zenith (`zenith`, `--zenith-deg`);
-                  not combined with an explicit NSB scale.
-  pixel_current   optional object, absent = inactive:
-                  {limit_ua: uA, pm_gain: photomultiplier gain,
-                  spe_norm: achieved / expected mean single-p.e. signal,
-                  elementary_charge_c: C}. `elementary_charge_c` must be the exact SI value,
-                  1.602176634e-19 C. The exporter is outside this repository and must pass it.
-                  The core checks only that it is finite and > 0, not its value. See the channel
-                  variations for the pixel current.
-trigger
-  kind            "analog_sum" | "majority" | "digital_sum"
-  groups          list of {pixels: [index], required: [0|1], multiplicity, presum_from: optional
-                  list per member of [index] (majority and digital sum pre-summation, see below;
-                  not allowed for analog sums)}
-  pulse_shape     curve (ns, peak 1); required for analog paths. Discriminator pulse for the
-                  majority and analog sum kinds
-  amplitude       trigger-path amplitude per mean photoelectron (analog paths)
-  threshold       mV (analog sum or majority discriminator) or counts (digital sum)
-  clipping        per-pixel clipping, 0 = none; analog sum: after the shaping; digital sum:
-                  digital sum clipping, after shaping and prescale (counts, integer)
-  gate_length     ns, discriminator output gate (majority). Only the absolute value is used
-  hysteresis      mV, discriminator hysteresis (majority)
-  time_step       ns, step of the trigger evaluation. Majority and analog sum: one
-                  discriminator sub-bin, (1 / sampling_rate) / 4
-  delay           ns, added to the local trigger time
-  min_photons     optional, default 0 = off: telescope skip cut on the photons entering the camera
-                  (sum of the photon weights before detection, see "Telescope skip cut")
-  min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
-                  photoelectrons (after detection, before the electronics)
-  optional parameters (absent keys take the default listed in [](#defaults)):
-  threshold_scale         1; majority: discriminator threshold = threshold x threshold_scale
-  time_over_threshold     0 ns; majority: a discriminator must stay over threshold this long
-  sigsum_over_threshold   0 mV ns; majority: and the integral of (signal - threshold) over it
-                          must reach this value
-  gate_strict             false; majority: strict gate, one output gate per over-threshold
-                          episode (negative gate length)
-  output_amplitude        0 mV; majority: discriminator output amplitude, which converts
-                          min_sigsum to pixel steps (0 = no minimum integral)
-  output_rise_time        0 ns; majority: output rise. output_fall_time 0 ns: output fall.
-                          Both 0 selects the binary logic
-  multiplicity_offset     -0.5; majority, amplitude output: the group sum is (sum - offset) / 100
-                          pixels, offset in -0.5 .. 0.5
-  min_time                0 ns; majority group: minimum time over the group threshold
-  min_sigsum              0 mV ns; majority group: minimum integral over the group threshold
-  asum_shape              empty list; analog sum: shaping sampled at time_step (empty = delta)
-  asum_offset             0 ns; analog sum: the shaped sample k takes the input at k + asum_offset /
-                          time_step (truncated to steps)
-  digital sum (FADC counts and samples; defaults in [](#defaults)):
-  dsum_pedsub             true; subtract the gain-0 pedestal, truncated to an integer
-  dsum_pre_clipping       0 counts; clip after pedestal subtraction, before shaping
-  dsum_shape              empty list; integer FIR taps over the FADC samples (empty = delta)
-  dsum_shape_offset       0 samples; shape offset (the shape centre)
-  dsum_offset             0 ns; added to the shape offset as (int)(dsum_offset x sampling_rate)
-                          samples
-  dsum_ignore_below       0 counts; shaped samples below this are set to 0
-  dsum_zero_clip          0; > 0 sets negative shaped samples to 0 when ignore_below is 0;
-                          < 0 clamps pre-summed patch sums at 0
-  dsum_prescale           [1, 1]; [numerator, denominator]; shaped samples x num / den, truncated
-                          toward zero; equal entries are inactive
-  dsum_presum_shift       0; right bit shift of patch sums
-  dsum_presum_max         0; upper limit of patch sums before the shift, 0 = none
-provenance
-  model_version   string
-  telescope       string
-  parameters      {name: {instrument, version, unit, sha256}} for model parameters, or
-                  {source, ref, value} for values taken from defaults or constants
-  ignored         optional list of {name, value}: active simulation-model settings that the
-                  schema cannot represent and that the exporter dropped on explicit request
-  applied_upstream  optional list of {name, applied_by, value}: factors of camera-frame photons
-                  that an upstream module applies, not the camera. The exporter (simtools) writes
-                  none; the constant camera transmission is detection.camera_transmission.
-optics            optional; absent = not given. The EventIO camera settings need a focal length:
-                  from here, or from the caller (`--focal-length`), which must then agree.
+    window              null (no camera window) | {type: "traced"} |
+                        {type: "filter", filter: {u, v, values, angle}}
+                        filter: u rad (incidence), v nm, values row-major (see "Detection filter");
+                        angle "pixel_normal" (angle to the pixel normal) or "camera_axis" (angle to
+                        the camera axis, for a camera filter). A traced window applies no filter.
+  photodetector
+    type                "pmt" | "sipm"
+    detection_efficiency
+                        curve {x: nm, y: 1}; relative_sigma: relative sigma of the QE per pixel
+    collection_efficiency
+                        0..1
+    gain                {value: photomultiplier gain (1 for SiPM), relative_sigma}
+    sipm                null | {cell_count: integer >= 0, 0 = no cell saturation}: SiPM cells per
+                        pixel. A pixel with n primary photo-electrons scales all its pulses (signal
+                        and NSB) by exp(-(n - 1) / cell_count). Physical reading: after n - 1
+                        photo-electrons have hit random SiPM cells, a new one finds a free cell with
+                        probability exp(-(n - 1) / cells). The NSB baseline is the event-independent
+                        unsaturated expectation, so a saturated pixel shows a negative residual
+                        (sat - 1) x baseline in AC-coupled traces and triggers, with sat the scale
+                        factor above.
+    pmt                 null | {transit_time, transit_time_first_dynode, first_dynode_fraction,
+                        gain_index, relative_sigma}: ns, ns, 0..1, gain index, relative sigma of the
+                        total voltage. Null gives zero transit times and no voltage relation.
+    timing              {measurement_error: ns, photon_jitter: ns, event_sigma: ns}
+                        measurement_error: run-level Gaussian error of the transit time per pixel;
+                        photon_jitter: Gaussian sigma per photo-electron; event_sigma: Gaussian
+                        sigma of the transit time per event and pixel (the primary photo-electrons
+                        of a pixel share it).
+    single_pe_response  {amplitude_pdf: curve, amplitude_pdf_nsb: optional curve}
+                        amplitude_pdf: curve over amplitude in units of the mean single-photoelectron
+                        amplitude. Negative values that are negligible (|y| <= 1e-9 of the peak, e.g.
+                        the -1e-64 tails of measured tables) are read as 0, with no visible effect on
+                        the distribution. Clearly negative values are rejected. Signal photoelectrons
+                        draw their amplitudes from it. `obdeect.camera.simulate.spe_mean` returns the
+                        mean sampled amplitude.
+                        amplitude_pdf_nsb: optional curve, same units and checks: the amplitude
+                        distribution of the night-sky photoelectrons. If absent, NSB uses
+                        amplitude_pdf. The NSB baselines (FADC and discriminator AC coupling,
+                        digital-sum pedestal) use the mean of `amplitude_pdf` (the signal, prompt
+                        spectrum). With AC coupling the NSB pulses then leave a residual of
+                        (NSB mean - signal mean) in the signal.
+    equalisation        {flatfielding: true | false}
+  signal_chain
+    coupling            true: AC-coupled FADC samples (the expected NSB baseline is subtracted,
+                        see "Channel variations"); false: DC coupled (default false)
+    photon_delay        optional ns, default 0: the light sits photon_delay later in the trace; it
+                        is part of fadc_delay.
+    sensitivity_shared_between_gains
+                        optional true | false, default false: every gain uses the sensitivity draw
+                        of gain 0 of its pixel (equal sigmas required)
+    transit_time_compensation
+                        {step: ns, error: ns}; step 0 = off. See "Channel variations".
+    gain_channels       list, high gain first; one or two entries:
+      name              "high_gain" | "low_gain"
+      pulse_shape       curve (ns, peak 1)
+      intensity_templates
+                        optional list (see below)
+      amplitude         counts per mean photoelectron at the peak
+      pedestal          counts per sample; pedestal_sigma: counts, run-level;
+                        pedestal_event_sigma: counts, per event; pedestal_calibration_sigma:
+                        optional counts, calibration estimate error of the initial pedestal
+      noise             counts
+      saturation        counts, maximum signal of the channel
+      sensitivity_relative_sigma
+                        relative sigma of the FADC sensitivity of the channel
+  digitiser
+    sampling_rate       GHz
+  readout
+    window              {bins: integer, samples per readout, offset: ns, readout window start
+                        relative to the telescope trigger time}
+  trigger
+    algorithm           "analog_sum" | "majority" | "digital_sum"
+    groups              list of {id: integer, pixels: [pixel id], required: [0 | 1] (one per
+                        member), multiplicity: integer, presum_from: optional list per member, each
+                        a list of pixel ids (majority and digital sum pre-summation, see below; not
+                        allowed for analog sums)}
+    delay_compensation  ns, delay compensation of the trigger (the core applies the sign)
+    time_step           ns, step of the trigger evaluation: one discriminator sub-bin, (1 / sampling_rate) / 4
+                        for analog and majority triggers, 1 / sampling_rate for digital sums
+    current_limit       null | {limit: uA, spe_norm, elementary_charge_c}: DC current limit of a
+                        pixel (see "Channel variations"). The gain of the current is
+                        photodetector.gain.value; spe_norm: achieved / expected mean single-p.e. signal;
+                        elementary_charge_c: C, the exact SI value 1.602176634e-19. The core checks
+                        only that it is finite and > 0, not its value.
+    pixel_signal        null (digital sum) | {amplitude: mV per photoelectron, coupling: true |
+                        false (AC-coupled discriminator input, see "Channel variations"),
+                        pulse_shape: curve (ns, peak 1)}. The discriminator pulse of the majority
+                        and analog sum kinds.
+    analog_sum          null | {threshold: mV, clipping: mV (after the shaping), offset: ns}
+    majority            null | {threshold: mV, threshold_sigma: mV (the canonical sigma times
+                        threshold_scaling, see "Derived values"), threshold_scaling: 1,
+                        gate_length: ns, gate_length_sigma: ns, gate_strict: true | false,
+                        hysteresis: mV, time_over_threshold: ns, time_over_threshold_sigma: ns,
+                        signal_integral_threshold: mV ns, output_amplitude: mV,
+                        output_amplitude_sigma_percent: percent, rise_time: ns, fall_time: ns,
+                        multiplicity_offset: optional, default -0.5}
+    digital_sum         null | {threshold: counts, clipping: counts, input_threshold: counts,
+                        offset: ns, pedestal_subtraction: true | false, pre_clipping: counts,
+                        shaping: list of integer FIR taps (empty = delta), shaping_centre:
+                        integer sample of the shape centre, prescale: {multiplier, divisor},
+                        presummation_limit: null | integer, presummation_shift: integer,
+                        zero_clipping: "none" | "after_shaping" | "after_presummation"}
+    sector_output       null | {minimum_time: ns, minimum_signal_sum: mV ns} (majority only)
+conditions
+  night_sky
+    airmass_scaling     null | {airglow_fraction: 0..1, extinction_coefficient}
+                        Zenith auto-scale of the NSB. For a telescope at zenith z,
+                        X = (1 - 0.96 sin^2 z)^(-1/2) and the NSB scale is
+                        ((1 - a) + a X) exp(-e (X - 1)) with a = airglow_fraction and
+                        e = extinction_coefficient. Applied when the camera is compiled with the
+                        zenith (`zenith`, `--zenith-deg`); not combined with an explicit NSB scale.
+optics              optional; absent = not given. The EventIO camera settings need a focal length:
+                    from here, or from the caller (`--focal-length`), which must then agree.
   focal_length            m, nominal focal length
-  effective_focal_length  m, effective focal length, 0 = unknown. Otherwise
-                  within [0.9, 1.25] x focal_length; the exporter writes 0 for a value outside
-                  that range.
-variations        optional; absent = no channel variation (see below)
-  qe_relative_sigma                   relative sigma of QE per pixel
-  gain_relative_sigma                 relative sigma of gain per pixel
-  voltage_relative_sigma              relative sigma of the total voltage
-  sensitivity_relative_sigma          list per gain: FADC sensitivity
-  pedestal_sigma                      list per gain: counts
-  pedestal_calibration_sigma          optional list per gain: counts, calibration estimate error
-  discriminator_threshold_sigma       mV
-  discriminator_gate_length_sigma     ns
-  discriminator_time_over_threshold_sigma  ns
-  transit_time_sigma                  ns, per event and pixel
-  pedestal_event_sigma                list per gain: counts, per event
-  flatfielding                        boolean
-  sensitivity_shared_between_gains    optional boolean, default false: one sensitivity draw of gain 0
-                                      for all gains; equal sigmas required
-  transit_time_error                  optional ns, run-level Gaussian per pixel
-  transit_time_compensate_step        optional ns
-  transit_time_compensate_error       optional ns
-  discriminator_output_var_percent    optional percent
-  voltage         {transit_time, transit_time_first_dynode: ns,
-                  first_dynode_fraction: 0..1, gain_index}
+  effective_focal_length  m, effective focal length, 0 = unknown. Otherwise within
+                          [0.9, 1.25] x focal_length; the exporter writes 0 for a value outside
+                          that range.
+run                 settings of the simulation without a model counterpart
+  analog_step       ns, step of the oversampled analog signal
+  trace_start       ns, start of the simulated signal relative to the event time origin t0 (exporter
+                    value 0). t0 = median photoelectron time - fadc_delay per event
+                    (architecture.md, timing conventions); the FADC grid starts at t0 + trace_start.
+  trace_length      ns; trace_length x sampling_rate must be a whole number of FADC bins
+  trigger_path_offset
+                    optional ns, default 0: start of the trigger-path window relative to
+                    trace_start; the window is trace_length long. A negative value starts the
+                    discriminator window before the readout window; the exporter writes
+                    -disc_start / sampling_rate (disc_start in FADC bins). Analog and majority
+                    trigger times are reported in the discriminator frame (trace time -
+                    trigger_path_offset); the readout is anchored to them. See
+                    docs/camera/architecture.md, timing conventions. Not allowed for digital sums.
+  min_photons       optional, default 0 = off: telescope skip cut on the photons entering the camera
+                    (sum of the photon weights before detection, see "Telescope skip cut")
+  min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
+                    photoelectrons (after detection, before the electronics)
+provenance
+  model_version     string
+  telescope         string
+  parameters        {path: parameter version} for the model parameters read, or {source, ref,
+                    value} for values taken from defaults or constants
+  ignored           optional list of {name, value}: active simulation-model settings that the
+                    schema cannot represent and that the exporter dropped on explicit request
+  applied_upstream  optional list of {name, applied_by, value}: factors of camera-frame photons
+                    that an upstream module applies, not the camera. The exporter (simtools) writes
+                    none; the constant camera transmission is entrance.transmission.
 ```
 
 Curves are `{"x": [...], "y": [...]}` with strictly increasing `x`, linear between nodes and zero
 outside the tabulated range. Tables are `{"u": [...], "v": [...], "values": [...]}`, bilinear
 inside and zero outside.
 
-Pixel indices in trigger groups refer to the order of the `pixels` columns.
+Pixel ids in trigger groups refer to `camera.pixels.layout.id`; the core maps them to the pixel
+columns. Gain channels and trigger members are named or listed explicitly; no list position carries
+an identity other than the order of the gain channels (high gain first).
 
-Per-pixel variations (`trigger.pixel_threshold_offset` mV, `pixel_gate_length` ns,
-`pixel_time_over_threshold` ns; empty = nominal) replace the nominal value for the majority
-discriminators.
+Derived values are computed once, by the Python builder (`obdeect.camera.bundle`): the trigger
+`time_step`, the pixel
+night-sky rate (`layout.nsb_rate`), the normals and heights of module-tilted pixels, the mirrored
+frame of dual-mirror telescopes, the PMT voltage relation (`pmt`), the SPE normalisation
+(`current_limit.spe_norm`), the digital-sum taps and centre, and the zenith scaling switch. The core
+does not recompute them.
 
 ### Trigger semantics
 
 - Discriminator (per pixel, per step): over threshold while the signal is at or above
-  `threshold x threshold_scale`, lowered by `hysteresis` only inside an episode. The discriminator
+  `threshold x threshold_scaling`, lowered by `hysteresis` only inside an episode. The discriminator
   fires when the episode lasts `time_over_threshold` and the integral of (signal - threshold)
-  reaches `sigsum_over_threshold`. Gate: `gate_length` steps from the firing step (strict: a new
+  reaches `signal_integral_threshold`. Gate: `gate_length` steps from the firing step (strict: a new
   gate starts only when none is open).
-- Majority group, logic (`output_rise_time = output_fall_time = 0`): count of fired members with
+- Majority group, logic (`rise_time = fall_time = 0`): count of fired members with
   an open gate. Amplitude: sum of the outputs in percent (rise and fall ramps as above),
   n = (sum - offset) / 100. The group is over threshold while n (or the count) reaches the
-  multiplicity; it fires at the first step that is over threshold for `min_time` with an
-  integral excess of at least `min_sigsum / output_amplitude` pixel steps, and whose required
+  multiplicity; it fires at the first step that is over threshold for `sector_output.minimum_time` with an
+  integral excess of at least `minimum_signal_sum / output_amplitude` pixel steps, and whose required
   members are all at full output.
 - Majority pre-summation (`presum_from`, `head[a,b]` lists): the analog signal rows of the listed
   pixels are added to the discriminator input of their head pixel, before the discriminator. The
@@ -260,7 +259,7 @@ discriminators.
   heads, a head that is a source, a source that is a member, and a pixel listed as its own source.
   Trigger masks: a masked head does not fire, a masked source contributes nothing, a
   trigger-disabled source still contributes (sums do not check the flag).
-- Analog sum: shaping (`asum_shape`, `asum_offset`), then clipping per pixel, then the group sum,
+- Analog sum: shaping (`analog_sum.offset`; no shaping), then clipping per pixel, then the group sum,
   which fires at the first step strictly above the threshold. The analog sum has no pre-summation
   (`presum_from` is rejected for this kind).
 - Group time is the sample time t0 + k * time_step (+ delay); the camera time is the earliest group.
@@ -286,50 +285,54 @@ neither missing nor in coincidence (`docs/camera/architecture.md`).
 
 For each pixel, in this order (masked and trigger-disabled pixels give 0):
 
-1. `z = counts - (dsum_pedsub ? (int) pedestal_p : 0)`; `pedestal_p` is the gain-0 pedestal of
+1. `z = counts - (digital_sum.pedestal_subtraction ? (int) pedestal_p : 0)`; `pedestal_p` is the gain-0 pedestal of
    pixel p, truncated. It is the calibrated per-pixel pedestal, `pedestal` + the realized
    `pixels.pedestal_offset[0][p]` and the realized calibration estimate error, plus the mean NSB baseline of the pixel,
    `amplitude x signal_mean x gain_scale x nsb_rate x integral(pulse shape)` (signal_mean: the mean
    of `amplitude_pdf`, the signal spectrum, also when `amplitude_pdf_nsb` is set), when the FADC is DC coupled
-   (`fadc_ac_coupled` false) and the NSB is in the signal. With AC coupling the baseline is removed
+   (`signal_chain.coupling` false) and the NSB is in the signal. With AC coupling the baseline is removed
    from the samples instead, so the pedestal is the plain one. The event-level pedestal offset
    (`pedestal_event_sigma`) is not subtracted here.
-2. `z = min(z, dsum_pre_clipping)` if `dsum_pre_clipping > 0`.
-3. Shaping: `s[j] = sum_i shape[i] z[clamp(j - i + ks)]`, `ks = dsum_shape_offset +
-   (int)(dsum_offset x sampling_rate)`. Indices are clamped to the trace (the first and last sample
+2. `z = min(z, digital_sum.pre_clipping)` if `digital_sum.pre_clipping > 0`.
+3. Shaping: `s[j] = sum_i shape[i] z[clamp(j - i + ks)]`, `ks = digital_sum.shaping_centre +
+   (int)(digital_sum.offset x sampling_rate)`. Indices are clamped to the trace (the first and last sample
    are extended as constants). An empty shape is the delta `{1}`, which still applies `ks`.
-4. `dsum_ignore_below > 0`: `s < ignore_below` gives 0; otherwise `dsum_zero_clip > 0`: `s < 0`
+4. `digital_sum.input_threshold > 0`: `s < ignore_below` gives 0; otherwise `digital_sum.zero_clipping > 0`: `s < 0`
    gives 0.
 5. Prescale, if the entries differ: `s = (s x num) / den` in integer arithmetic, truncated toward zero.
-6. `dsum_clipping > 0`: `s = min(s, clipping)`.
+6. `digital_sum.clipping > 0`: `s = min(s, clipping)`.
 
 Per group, the members are the pixels of the group. With pre-summation (`presum_from`),
 member j is the patch `s[head] + sum s[presum_from]`. If the presum path is active
-(`dsum_presum_shift > 0`, `dsum_presum_max > 0` or `dsum_zero_clip < 0`), the patch is limited to
-`[0, presum_max]` (`presum_max` 0 means 2^24 - 1) and shifted right by `dsum_presum_shift`. Without
-pre-summation each pixel is shifted by `dsum_presum_shift`. The group sum is strictly compared with
+(`digital_sum.presummation_shift > 0`, `digital_sum.presummation_limit > 0` or `digital_sum.zero_clipping < 0`), the patch is limited to
+`[0, presum_max]` (`presum_max` 0 means 2^24 - 1) and shifted right by `digital_sum.presummation_shift`. Without
+pre-summation each pixel is shifted by `digital_sum.presummation_shift`. The group sum is strictly compared with
 the threshold, `sum > threshold`, and fires at the first sample where that holds. The group time is
-the sample time `t0 + k / sampling_rate` plus `delay`. The exporter writes
-`delay = -trigger_delay_compensation[2]`.
+the sample time `t0 + k / sampling_rate` plus `delay`, the delay compensation of the trigger with
+the sign reversed (`delay = -delay_compensation`).
 
 A digital sum runs on FADC samples: `time_step` must equal `1 / sampling_rate` (checked by
-`CompiledCamera`), and the counts must be integers. `dsum_shape` holds the integer taps inline in
+`CompiledCamera`), and the counts must be integers. `digital_sum.shaping` holds the integer taps inline in
 the model (non-integer values are rejected); the model has no renormalisation option. A shaping kernel whose centre of gravity is undefined (for example [1, 1, -1, -1]) takes
-`dsum_shape_offset` 0.
+`digital_sum.shaping_centre` 0.
 
-AC coupling of the trigger path (`electronics.disc_ac_coupled`) subtracts the mean background
+AC coupling of the trigger path (`camera.trigger.pixel_signal.coupling`) subtracts the mean background
 baseline from the trigger-path signal in the telescope task, before every trigger kind. The
 baseline is `amplitude x signal_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
 `signal_mean` the mean of `amplitude_pdf` (the signal spectrum), the same convention as the FADC and
 digital-sum baselines. The baseline is event-independent and unsaturated, so a saturated pixel
-(`pixel_cells`) gives a negative residual (sat - 1) x baseline in the trigger path. Not
-implemented: a shaping file with a centre of gravity (the exporter must pass `dsum_shape_offset` and
-`asum_offset`), and pixel trigger times. The analog and majority paths do not use `dsum_*`.
+(`sipm.cell_count`) gives a negative residual (sat - 1) x baseline in the trigger path. Not
+implemented: a shaping file with a centre of gravity (the exporter must pass `digital_sum.shaping_centre` and
+`analog_sum.offset`), and pixel trigger times. The analog and majority paths do not use the digital-sum fields.
 
 ### Detection filter
 
-The filter is the camera-filter table of the telescope, a 2-D function
-`q(lambda, theta)` of wavelength and incidence angle. It is split into two factors:
+The camera window is described once (`telescope.camera.entrance.window.type`). With the `filter`
+branch, the filter is the window's transmission table (`telescope.camera.entrance.window.filter.transmission`),
+a 2-D function `q(lambda, theta)` of wavelength and incidence angle. With the `traced` branch the
+window transmission is traced by the optical model, so the camera writes no `filter`; a filter
+table next to a traced window is rejected, and so is a traced window next to a filter selection.
+The filter is split into two factors:
 
 - cover projection `cover(lambda) = max over theta of q(lambda, theta)` (the upper envelope along
   the angle, linear in wavelength). It multiplies the QE table of the telescope, evaluated at the
@@ -354,7 +357,7 @@ where `w` is the photon weight after the atmosphere. It is written as `photons_a
 EventIO output (interop name) and as `weight_qe` in the camera npz output. `cover` is the
 envelope of the camera filter (`filter_cover`), or 1 without a filter. It is evaluated at the photon
 wavelength, linear between the nodes of the QE table and of the cover, and held at the edges of the
-filter table. The light guide, the pixel factor `qe_scale` and the angle-dependent filter factor
+filter table. The light guide, the pixel factor `relative_qe` and the angle-dependent filter factor
 are not included. The weight is written for every photon of the telescope, including photons that
 are not detected (gaps, disabled pixels, photons from behind a pixel) and photons of skipped
 events.
@@ -364,7 +367,7 @@ A model with tabulated bins (for example 1 nm bins evaluated at the bin edge or 
 monochromatic line by the change of the cover over the bin offset: about half a per cent for a
 filter slope of 1 % per nm and an offset of 0.5 nm. Broadband spectra average out the difference.
 
-Angle reference: `filter_angle` selects the angle in `q`. `pixel_normal` (default) uses the angle
+Angle reference: `window.filter.angle` selects the angle in `q`. `pixel_normal` (default) uses the angle
 between the photon and the pixel normal. `camera_axis` uses `atan2(sqrt(cx^2 + cy^2), cz)` of the
 photon direction in the C frame, which equals `ti` for `cz > 0`. Light guides keep the pixel-normal
 angle. A photon behind the pixel surface (`d . n <= 0`) is still counted as back-side
@@ -374,13 +377,14 @@ Outside its range the filter table takes its edge values; other curves are zero 
 
 ## Channel variations
 
-The `variations` section holds the pixel-to-pixel and event-to-event spread of the electronics.
+The variation sigmas sit next to the values they vary (see the layout). They hold the pixel-to-pixel and
+event-to-event spread of the electronics.
 The run-level settings are drawn once per run and telescope by
-`realize_run` (`realize.hpp`), which fills the per-pixel columns (`qe_scale`, `gain_scale`,
+`realize_run` (`realize.hpp`), which fills the per-pixel columns (`relative_qe`, `relative_gain`,
 `nsb_rate`, `time_offset`, `Pixels::pedestal_offset`, `Pixels::pedestal_calibration_offset`,
 `Pixels::sensitivity`) and the realized discriminator arrays of `trigger`. Its output has zero
 run-level sigmas, so realizing it again changes nothing. The event-level settings
-(`transit_time_sigma`, `pedestal_event_sigma`) stay in the model and are drawn for each event by
+(`timing.event_sigma`, `pedestal_event_sigma`) stay in the model and are drawn for each event by
 the telescope task.
 
 Each draw is Gaussian with mean 1 (relative) or 0 (offsets). Relative QE, gain, voltage and
@@ -390,7 +394,7 @@ factor when flatfielded and by the sensitivity factor in both cases, so the digi
 photoelectron is `gain / QE` (sensitivity cancels separately for each FADC channel), while the trigger
 amplitude keeps the gain-0 `1 / sensitivity` factor. Readout noise retains each channel’s sensitivity. The voltage follows the gain ratio through the gain index and
 sets the transit time `(transit_time - transit_time_first_dynode) (1/sqrt(v) - 1)`. The NSB rate
-follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `qe_scale` only.
+follows the pixel QE scale (`pixel_nsb_rate`); the QE draw is applied through `relative_qe` only.
 
 Event-level: the transit time is drawn once per pixel and applies to its primary photoelectrons.
 The pedestal offset is common to all pixels of an event and is applied to the digitized samples.
@@ -400,9 +404,9 @@ and pixel, in ADC counts per sample. It is drawn once per run and telescope inde
 the physical pedestal variation. It affects digital-sum pedestal subtraction, not raw samples.
 Calibration updates and interleaved-ADC-specific estimates are not modeled.
 
-AC coupling: with `fadc_ac_coupled`, the expected NSB baseline per sample, `amplitude x signal_mean x
+AC coupling: with `signal_chain.coupling`, the expected NSB baseline per sample, `amplitude x signal_mean x
 gain x rate x integral(pulse shape)`, is subtracted before digitization. The same holds for the trigger
-input with `disc_ac_coupled`. With an NSB spectrum the subtracted mean is the signal mean, so AC-coupled
+input with `pixel_signal.coupling`. With an NSB spectrum the subtracted mean is the signal mean, so AC-coupled
 samples keep (NSB mean - signal mean) x amplitude x gain x rate x integral. The decoupled default
 keeps the NSB baseline in the signal. The default is decoupled.
 
@@ -410,22 +414,22 @@ Shared sensitivity: with `sensitivity_shared_between_gains`, every gain uses the
 its pixel. `realize_run` draws the same value for both gains.
 
 Transit-time error and compensation: the delay of a pixel is the voltage term, plus a Gaussian
-error with sigma `transit_time_error`. With `transit_time_compensate_step` = s > 0, the electronics
+error with sigma `timing.measurement_error`. With `transit_time_compensation.step` = s > 0, the electronics
 remove the delay rounded to whole steps: the delay is offset by a Gaussian with sigma
-`transit_time_compensate_error` before rounding, and the residual `delay - s floor(delay / s + 1/2)`
+`transit_time_compensation.error` before rounding, and the residual `delay - s floor(delay / s + 1/2)`
 remains. The residual is added to `pixels.time_offset`. The draws are run-level (`realize_run`,
 Philox parameters 6 and 7). A uniform error within one FADC bin (a special value of the transit-time
 error) is rejected. A calibration-time error does not change the signal and is not represented.
 
 Discriminator output amplitude: per pixel, the output is `round(100 + sigma N(0, 1))` percent of
-nominal, with sigma `discriminator_output_var_percent` (not truncated). `realize_run` stores
+nominal, with sigma `output_amplitude_sigma_percent` (not truncated). `realize_run` stores
 `output_amplitude x percent / 100` in `trigger.pixel_output_amplitude` (mV). Only majority triggers
 use it; analog sums and digital sums do not use the discriminator output.
 
-Pixel current limit: the DC current of a pixel is
+Pixel current limit (`camera.trigger.current_limit`): the DC current of a pixel is
 `rate x 1e9 x gain_scale x pm_gain x elementary_charge x 1e6 x spe_norm` in uA, with the realized
-effective NSB rate (nsb_rate x collection efficiency x realized qe_scale) and the realized gain.
-`realize_run` sets `trigger.pixel_trigger_disabled = 1` for pixels at or above `limit_ua` and for
+effective NSB rate (nsb_rate x collection efficiency x realized relative_qe) and the realized gain.
+`realize_run` sets `trigger.pixel_trigger_disabled = 1` for pixels at or above `current_limit.limit` and for
 pixels that are off. The flag is evaluated once per run and telescope; re-alignment of the telescope
 during a run is not represented. A disabled pixel is excluded from discriminator firing only; the
 analog sum keeps it.
@@ -447,9 +451,119 @@ generated over both the trace and the trigger window. A PE's discriminator pulse
 FADC bin that holds it, so a pulse that lies before `trace_start` can trigger when the trigger-path
 window starts earlier than the readout window.
 
-Not represented: the sigsum-over-threshold variation, the high-gain/low-gain ratio variation, the
+Not represented: the signal-integral-threshold variation, the high-gain/low-gain ratio variation, the
 uniform transit-time error and more than one FADC per channel. The exporter must still fail on an
 active setting it cannot represent.
+
+## Building the model from a resolved bundle
+
+`obdeect camera build-model --bundle DIR --site-bundle DIR --analog-step NS --trace-start NS
+--output model.json` builds the model directly from the resolved bundle of a telescope and the
+resolved bundle of its site (`obdeect.camera.bundle.camera_model_from_bundle`). The bundle format
+is the resolved-bundle format read by `obdeect.stream.model_bundle`. The table maps the canonical
+paths to the model fields; the model field has the canonical name of the path's last element.
+Table units come from the ECSV headers and are converted explicitly.
+
+| Canonical path (bundle) | Model field |
+| --- | --- |
+| `telescope.camera.pixels.layout` (table) | `camera.pixels.layout` `id`, `module`, `enabled`, `relative_qe`, `relative_gain`; `x`, `y`, `z` (cm to m) |
+| `telescope.camera.pixels.layout` (`normal_x`, `normal_y`) | `camera.pixels.layout` `nx`, `ny`, `nz` (derived) |
+| `telescope.camera.pixels.rotation` | `camera.pixels.rotation` (with the base rotation of the pixel shape) |
+| `telescope.camera.pixels.types` (`funnel_shape`, `funnel_diameter`) | `camera.pixels.shape`, `size` |
+| `telescope.camera.pixels.count` | checked against the layout rows |
+| `telescope.optics.type` (`dual_mirror`) | mirrored pixel frame (`y`, `z`, `nx` negated; `rotation` sign) |
+| `telescope.optics.focal_surface` (`shape`, `pixel_orientation`) | `camera.pixels.layout` `z`, `nx`, `ny` (per module, see the placement rule below) |
+| `telescope.optics.focal_surface.focal_length` | `optics.focal_length` |
+| `telescope.optics.effective_focal_length.mean` | `optics.effective_focal_length` |
+| `telescope.camera.night_sky.pixel_rate` | `camera.pixels.layout.nsb_rate` (times degradation, enabled, off-axis factor, `conditions.night_sky.scaling`) |
+| `telescope.camera.night_sky.off_axis_response` | `camera.pixels.layout.nsb_rate` (radial falloff) |
+| `telescope.optics.primary.degradation`, `telescope.optics.secondary.degradation`, `telescope.camera.entrance.degradation` | `camera.pixels.layout.nsb_rate` (factors) |
+| `conditions.night_sky.scaling` | `camera.pixels.layout.nsb_rate` (factor) |
+| `conditions.night_sky.airmass_scaling` | `conditions.night_sky.airmass_scaling` (null when the NSB scaling is not 1 or the switch is off; the switch off writes airglow_fraction 0) |
+| `telescope.camera.entrance.transmission` | `camera.entrance.transmission` |
+| `telescope.camera.entrance.window.type` (`filter` or `traced`) | `camera.entrance.window` |
+| `telescope.camera.entrance.window.filter.transmission` (table, optional `incidence_angle`; `filter` branch) | `camera.entrance.window.filter` (`u`, `v`, `values`, `angle`) |
+| `telescope.camera.photodetector.detection_efficiency` (table) | `camera.photodetector.detection_efficiency` (`x`, `y`, `relative_sigma`) |
+| `telescope.camera.pixels.lightguide_response.incidence_angle` (table) | `camera.pixels.light_guide` |
+| `telescope.camera.photodetector.collection_efficiency` | `camera.photodetector.collection_efficiency` (1 when absent) |
+| `telescope.camera.photodetector.sipm.cell_count` | `camera.photodetector.sipm.cell_count` (type `sipm`) |
+| `telescope.camera.photodetector.single_pe_response` (table) | `camera.photodetector.single_pe_response` (`amplitude_pdf`, `amplitude_pdf_nsb`), `camera.trigger.current_limit.spe_norm` |
+| `telescope.camera.photodetector.timing` (`variations` `photon` scope; `measurement_error`; `variations` `event` scope) | `camera.photodetector.timing` (`photon_jitter`, `measurement_error`, `event_sigma`) |
+| `telescope.camera.digitiser.sampling_rate` | `camera.digitiser.sampling_rate` |
+| `telescope.camera.readout.window` | `camera.readout.window` (`bins`, `offset`) |
+| `software.sim_telarray.simulated_samples` | `run.trace_length` (samples / sampling rate) |
+| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum), trigger window check |
+| `telescope.camera.signal_chain.photon_delay` | `camera.signal_chain.photon_delay` |
+| `telescope.camera.signal_chain.gain_channels` | `camera.signal_chain.gain_channels` (`name`, high gain first) |
+| `telescope.camera.signal_chain.pulse_shape` (table, single-p.e. rows per gain) | `camera.signal_chain.gain_channels[].pulse_shape` (peak 1), `intensity_templates` |
+| `telescope.camera.signal_chain.amplitude`, `saturation`, `noise` (per channel) | `gain_channels[].amplitude`, `saturation`, `noise` |
+| `telescope.camera.signal_chain.pedestal` (`nominal` per channel) | `gain_channels[].pedestal` |
+| `telescope.camera.signal_chain.coupling` | `camera.signal_chain.coupling` |
+| `telescope.camera.trigger.pixel_signal.coupling` | `camera.trigger.pixel_signal.coupling` (null for digital sum) |
+| `telescope.camera.trigger.current_limit`, `telescope.camera.photodetector.gain` | `camera.trigger.current_limit.limit`, `camera.photodetector.gain.value` (1 for SiPM) |
+| `telescope.camera.trigger.algorithm`, `groups`, `members` | `camera.trigger.algorithm`, `camera.trigger.groups` (`id`, `pixels`, `required`, `multiplicity`, `presum_from`) |
+| `telescope.camera.trigger.pixel_signal.amplitude`, `pulse_shape` | `camera.trigger.pixel_signal.amplitude`, `pulse_shape` (analog and majority) |
+| `telescope.camera.trigger.analog_sum.threshold`, `clipping`, `offset` | `camera.trigger.analog_sum` `threshold`, `clipping`, `offset` |
+| `telescope.camera.trigger.majority.*` | `camera.trigger.majority` (same field names; `gate_length` and `gate_strict` from `gate_length`) |
+| `telescope.camera.trigger.digital_sum.*` | `camera.trigger.digital_sum` (`shaping` taps and `shaping_centre` derived from the shaping table; `presummation_limit` null when none) |
+| `telescope.camera.trigger.delay_compensation.<kind>` | `camera.trigger.delay_compensation` (the value of the trigger kind) |
+| `telescope.camera.trigger.sector_output.*` | `camera.trigger.sector_output` (majority only) |
+| `telescope.camera.trigger.pixel_time_step` (zero) | not used by the model (non-zero is unsupported) |
+| `telescope.camera.photodetector.pmt.transit_time`, `pmt.gain_voltage_response` | `camera.photodetector.pmt` (`transit_time`, `transit_time_first_dynode`, `first_dynode_fraction`, `gain_index`; null without a PMT) |
+| `telescope.camera.photodetector.pmt` voltage variation | `camera.photodetector.pmt.relative_sigma` |
+| `telescope.camera.photodetector.gain.variations`, `detection_efficiency.variations` | `camera.photodetector.gain.relative_sigma`, `detection_efficiency.relative_sigma` |
+| `telescope.camera.signal_chain.sensitivity` (variations, channels) | `gain_channels[].sensitivity_relative_sigma`, `camera.signal_chain.sensitivity_shared_between_gains` |
+| `telescope.camera.signal_chain.pedestal` (variations) | `gain_channels[].pedestal_sigma`, `pedestal_event_sigma` |
+| `telescope.camera.photodetector.equalisation` | `camera.photodetector.equalisation.flatfielding` |
+| `telescope.camera.signal_chain.transit_time_compensation` | `camera.signal_chain.transit_time_compensation` (`step`, `error`) |
+| `telescope.camera.trigger.majority.*` variations | `majority.threshold_sigma`, `gate_length_sigma`, `time_over_threshold_sigma`, `output_amplitude_sigma_percent` (percent) |
+
+Rules of the mapping:
+
+- Canonical values with no model counterpart are either zero (majority-only variations for the
+  analog and digital sums) or the neutral value of the model (no collection efficiency for SiPMs).
+  Analog-sum gate and hysteresis are zero: the analog sum does not use the pixel discriminator.
+- `software.sim_telarray.minimum_photons` and `minimum_photoelectrons` are sim_telarray software
+  controls, not obdeect inputs; they are not read, and the model writes the telescope skip cuts as
+  off (0).
+- Module placement on a curved focal surface follows sim_telarray module-parallel pixels
+  (`camera_setup_inclined_pixels`, `sim_imaging.c`). The height of a module is the unweighted mean,
+  over its pixels, of the surface height at each pixel radius, plus the layout offset
+  (`sim_imaging.c:7206`, `:7225-7226`). Heights are relative to the surface vertex, the reference of
+  the photon hit z as well: sim_telarray removes p0 from the surface and keeps it as `camera_offset
+  = p0 R` (`sim_config.c:4508-4510`), so pixel z is the polynomial without p0 (`sim_imaging.c:7229`,
+  `:7345`) and the camera plane is z = 0 (`sim_imaging.c:5955`). The stream C frame measures z from
+  the focal vertex too (`stream_trace.hpp:194-200`, vertex from `telescope.optics.focal_surface`
+  `p0`). The surface is z = R sum_i p_i (r / R)^(2 i) with p0 excluded from the heights. For
+  `module_focal_surface_normal` (sim_telarray pixels_parallel 2), the module normal is (-s x / r, -s
+  y / r) at the module centre of gravity, with s = dz/dr (`sim_imaging.c:7262-7266`). For
+  `module_optical_axis` (pixels_parallel 3: one plane per module looking along the optical axis),
+  the normal is (0, 0, 1), and the layout must have no manual rotations or normals
+  (`sim_imaging.c:7236`, `:7242`; `sim_config.c:4570-4575`). For dual-mirror telescopes the pixel layout
+  is mirrored: y, z and the x component of the normal are negated, and the pixel rotation sign is
+  flipped (`_pixels_section` in `src/camera/python/obdeect/camera/bundle.py`).
+- Intensity-dependent response templates (8.0.0 LST `signal_chain.pulse_shape`, rows with
+  `template_kind` = `intensity_dependent`) become `gain_channels[].intensity_templates`, one per
+  intensity and gain, ascending. They follow sim_telarray `apply_nonlinear_pulse` (`sim_signal.c`,
+  from the `origin/feature/update-defaults`, lines 139-236 read, 237-321 reference, 352-435 apply; the
+  checked-out sim_telarray branch does not contain them): the effective intensity of a pixel is the
+  peak of its signal photoelectron amplitudes convolved with the single-p.e. pulse smeared by the
+  transit-time jitter, in units of the nominal peak. At or below the lowest template intensity the
+  linear path is used. Above it, each signal photoelectron contributes its amplitude / intensity
+  times the template pair bracketing the intensity (linear weight in intensity; the last template is
+  held above its range), at its arrival time before the per-pulse jitter. Night-sky photoelectrons
+  and the trigger path stay linear, as in sim_telarray. Differences: the per-photoelectron sum
+  replaces sim_telarray's binning of arrival times on the oversampled grid (both place the template
+  at the arrival time).
+- The sensitivity is shared between two gains when both channels have identical records.
+- A non-zero value of a feature the model cannot represent is an error, named by its canonical
+  path (`--ignore PATH` drops it on purpose, and the provenance lists it). Unsupported features:
+  long window and long event threshold enabled, pixel time step, gain correlation, timing
+  calibration error, uniform transit-time error (`-1`), NSB gain drop, sum saturation limits,
+  degradation maps, sky maps, low-gain sensitivity differing from the high gain, pre-summed pixels
+  of an analog sum, analog-sum shaping, digital-sum shaping normalisation and the digital-sum
+  trigger window offset, and majority signal-integral-threshold variations.
+- The zenith night-sky scaling is site data: `site_bundle_dir` is required.
 
 (defaults)=
 ## Defaults
@@ -460,44 +574,45 @@ Python check writes nothing into the model. "Active" means the default changes t
 
 | Key | Default | Status |
 | --- | --- | --- |
-| `electronics.photon_delay` | 0 ns | inactive (adds nothing to `fadc_delay`) |
-| `electronics.trigger_path_offset` | 0 ns | inactive |
-| `electronics.fadc_ac_coupled` | false | inactive (NSB baseline stays in the samples) |
-| `electronics.disc_ac_coupled` | false | inactive |
-| `electronics.pixel_current` | absent | inactive (no current limit) |
-| `electronics.nsb_autoscale_airmass` | [0, 0] | inactive (no zenith scaling) |
-| `detection.pixel_cells` | 0 | inactive (no cell saturation) |
-| `detection.camera_transmission` | 1 | identity |
-| `detection.filter_angle` | "pixel_normal" | active when a `filter` table is given |
-| `detection.filter`, `detection.light_guide` | absent | inactive |
-| `spe.amplitude_pdf_nsb` | absent | NSB uses `amplitude_pdf` (active: NSB draws from the signal spectrum) |
-| `variations` | absent | inactive (no channel variation) |
-| `variations.sensitivity_shared_between_gains` | false | inactive |
+| `camera.entrance.transmission` | 1 | identity |
+| `camera.entrance.window` | null | no camera window (no filter) |
+| `camera.photodetector.sipm.cell_count` | 0 | inactive (no cell saturation) |
+| `camera.photodetector.single_pe_response.amplitude_pdf_nsb` | absent | NSB uses `amplitude_pdf` (active: NSB draws from the signal spectrum) |
+| `camera.photodetector.*.relative_sigma`, `*_sigma` (any sigma) | 0 | inactive (no variation) |
+| `camera.photodetector.pmt` | null | no transit time and no voltage relation (inactive) |
+| `camera.photodetector.timing.measurement_error` | 0 ns | inactive |
+| `camera.signal_chain.coupling` | false | inactive (NSB baseline stays in the samples) |
+| `camera.signal_chain.photon_delay` | 0 ns | inactive (adds nothing to `fadc_delay`) |
+| `camera.signal_chain.sensitivity_shared_between_gains` | false | inactive |
+| `camera.signal_chain.transit_time_compensation.step` | 0 ns | inactive (no compensation) |
+| `camera.signal_chain.gain_channels[].intensity_templates` | absent | linear response |
+| `camera.trigger.current_limit` | null | inactive (no current limit) |
+| `camera.trigger.pixel_signal.coupling` | false | inactive |
+| `camera.trigger.majority.threshold_scaling` | 1 | identity |
+| `camera.trigger.majority.time_over_threshold` | 0 ns | inactive |
+| `camera.trigger.majority.gate_strict` | false | inactive (non-strict gate) |
+| `camera.trigger.majority.signal_integral_threshold` | 0 mV ns | inactive |
+| `camera.trigger.majority.output_amplitude` | 0 mV | inactive (no amplitude mode) |
+| `camera.trigger.majority.rise_time`, `fall_time` | 0 ns, 0 ns | active: binary logic |
+| `camera.trigger.majority.multiplicity_offset` | -0.5 | active in amplitude mode: the output sum is rounded to the nearest pixel |
+| `camera.trigger.sector_output` | null | inactive (minimum time and integral 0) |
+| `camera.trigger.analog_sum.offset` | 0 ns | inactive |
+| `camera.trigger.digital_sum.pedestal_subtraction` | true | active: the gain-0 pedestal is subtracted |
+| `camera.trigger.digital_sum.pre_clipping` | 0 | inactive |
+| `camera.trigger.digital_sum.shaping` | [] | inactive as delta (the shape centre still applies) |
+| `camera.trigger.digital_sum.shaping_centre` | 0 | inactive |
+| `camera.trigger.digital_sum.offset` | 0 ns | inactive |
+| `camera.trigger.digital_sum.input_threshold` | 0 | inactive |
+| `camera.trigger.digital_sum.zero_clipping` | "none" | inactive |
+| `camera.trigger.digital_sum.prescale` | {multiplier: 1, divisor: 1} | identity |
+| `camera.trigger.digital_sum.presummation_shift` | 0 | inactive |
+| `camera.trigger.digital_sum.presummation_limit` | null | inactive (no upper limit) |
+| `camera.trigger.groups[].presum_from` | absent | inactive (no pre-summation) |
+| `conditions.night_sky.airmass_scaling` | null | inactive (no zenith scaling) |
 | `optics` | absent | the caller gives the focal length |
-| `trigger.min_photons` | 0 | inactive (no telescope skip cut) |
-| `trigger.min_photoelectrons` | 0 | inactive (no telescope skip cut) |
-| `trigger.threshold_scale` | 1 | identity |
-| `trigger.time_over_threshold` | 0 ns | inactive |
-| `trigger.sigsum_over_threshold` | 0 mV ns | inactive |
-| `trigger.gate_strict` | false | inactive (non-strict gate) |
-| `trigger.output_amplitude` | 0 mV | inactive (no amplitude mode) |
-| `trigger.output_rise_time`, `trigger.output_fall_time` | 0 ns, 0 ns | active: binary logic |
-| `trigger.multiplicity_offset` | -0.5 | active in amplitude mode: the output sum is rounded to the nearest pixel |
-| `trigger.min_time` | 0 ns | inactive |
-| `trigger.min_sigsum` | 0 mV ns | inactive |
-| `trigger.asum_shape` | [] | active as delta: analog sum without shaping |
-| `trigger.asum_offset` | 0 ns | inactive |
-| `trigger.dsum_pedsub` | true | active: the gain-0 pedestal is subtracted |
-| `trigger.dsum_pre_clipping` | 0 | inactive |
-| `trigger.dsum_shape` | [] | inactive as delta (the shape offset still applies) |
-| `trigger.dsum_shape_offset` | 0 | inactive |
-| `trigger.dsum_offset` | 0 ns | inactive |
-| `trigger.dsum_ignore_below` | 0 | inactive |
-| `trigger.dsum_zero_clip` | 0 | inactive |
-| `trigger.dsum_prescale` | [1, 1] | identity |
-| `trigger.dsum_presum_shift` | 0 | inactive |
-| `trigger.dsum_presum_max` | 0 | inactive (no upper limit) |
-| `groups[].presum_from` | absent | inactive (no pre-summation) |
+| `run.trigger_path_offset` | 0 ns | inactive |
+| `run.min_photons` | 0 | inactive (no telescope skip cut) |
+| `run.min_photoelectrons` | 0 | inactive (no telescope skip cut) |
 | `provenance.ignored`, `provenance.applied_upstream` | absent | empty list (no entries) |
 
 ## Limits
@@ -509,5 +624,5 @@ the schema cannot represent, instead of dropping it, unless the caller names tha
 explicitly; it is then listed in `provenance.ignored`, and a model with ignored settings cannot
 claim parity for them. A wavelength-only window or filter table is written as an
 angle-independent `filter` table. A 2-D camera filter is written as the
-full table with `filter_angle: "camera_axis"`, and the QE without the cover factor (see
+full table with `window.filter.angle: "camera_axis"`, and the QE without the cover factor (see
 "Detection filter").

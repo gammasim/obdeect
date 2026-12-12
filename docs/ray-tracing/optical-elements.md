@@ -8,12 +8,13 @@ surface where tracing ends.
 Mirrors redirect photons by specular reflection. Reflectivity and degradation change
 their weights; scattering perturbs the reflected direction.
 
-**Segmented dishes** (`mirror_class` 0): mirror centres from `mirror_list`, on the dish
-shape (`parabolic_dish`, `dish_shape_length`) unless a z is given. Each mirror is a
+**Segmented dishes** (`mirror_class` 0): mirror centres from the facets table
+(`telescope.optics.primary.segmented.facets`), on the dish shape
+(`telescope.optics.primary.segmented.dish`) unless a z is given. Each mirror is a
 sphere. Its focal length is the catalogue value or, if zero, the automatic prescription
-(distance to the focus or `mirror_focal_length`), with `random_focal_length` errors
-(clipped Gaussian or uniform). Alignment follows `mirror_align_random_distance`,
-`_horizontal` and `_vertical`, with zenith-dependent widths
+(distance to the focus or `facet_focal_length`), with random focal-length errors
+(`focal_length_variation`: clipped Gaussian or uniform). Alignment follows `alignment_distance`
+and the facet orientation (`facet_orientation`), with zenith-dependent widths
 `sqrt(r0² + d0²(cos θ - cos θ0)² + e0²(sin θ - sin θ0)²)` at the telescope zenith θ.
 Mirror apertures: circle, hexagon (both orientations), square.
 
@@ -29,7 +30,7 @@ An optional camera window can be traced as a flat plate or spherical shell. The 
 refracts rays at both surfaces with Snell's law, applies Fresnel transmission at each
 surface, and counts reflected photons as lost. Bulk transmittance is
 `tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness
-(`thickness_cm`); `tau` is `camera_window_internal_transmittance`, the internal transmittance
+(the window thickness); `tau` is the traced internal transmittance (`telescope.camera.entrance.window.traced.internal_transmittance`), the internal transmittance
 at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
 flight time through the window uses its dispersive group index. Both window tables are
 wavelength-only: a table with an incidence-angle column is rejected rather than ignored.
@@ -40,21 +41,16 @@ An optional constant `camera_transmission` is applied separately to every photon
 
 A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
 
-Configure the window with `camera_window_parameters`,
-`camera_window_refractive_index` and `camera_window_internal_transmittance`. A model with
-these records must state how the window is treated; there is no default. Choose with
-`obdeect ray-tracing compile --camera-window` (`camera_window` in `optical_model_from_records`
-and `optical_model_from_simulation_models`):
+The window comes from the telescope bundle (`telescope.camera.entrance.window`, see
+[Optical models](optical-models.md)) and is traced when `window.type` selects `traced`:
 
-- `flat`: the flat-window approximation. The window is not traced; `camera_filter` holds its
-  transmission downstream, applied by the camera as a function of wavelength and incidence
-  angle (on the pixel normal or the camera axis). Refraction, the focus and lateral shifts and
-  the extra flight time are not modelled, and for a curved window the angle to the camera axis
-  is not the incidence angle on the glass. The compiler records the choice in the provenance
-  and a note.
-- `sphere`: the window is traced from its records. `camera_filter` must then be `none`,
-  otherwise compiling fails, because the window transmission would be counted twice. Traced
-  windows support single- and dual-mirror telescopes.
+- `shape` `flat`: a plane plate, traced with refraction at both surfaces.
+- `shape` `sphere`: a spherical shell convex towards the mirror, with the radius of curvature
+  of its outer surface.
+
+A filter window (`window.type` `filter`) is not traced: the camera applies its transmission
+table. A filter table next to a traced window is rejected, because the window transmission would
+be counted twice. Traced windows support single- and dual-mirror telescopes.
 
 Refraction in air is omitted. The model's `propagation_group_index` sets photon flight times
 outside the window; it does not bend rays. See [Scope and limitations](limitations.md).

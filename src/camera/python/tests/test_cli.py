@@ -21,11 +21,11 @@ def test_check(tmp_path, model, capsys):
 
 
 def test_check_reports_errors(tmp_path, model, capsys):
-    model["pixels"]["qe_scale"] = [1.0]
+    model["camera"]["pixels"]["layout"]["relative_qe"] = [1.0]
     path = tmp_path / "camera.json"
     path.write_text(json.dumps(model), encoding="utf-8")
     assert cli.check([str(path)]) == 1
-    assert "qe_scale" in capsys.readouterr().err
+    assert "relative_qe" in capsys.readouterr().err
 
 
 def _columns(n, x=0.0, w=2000.0, wavelength=400.0, frame_cz=1.0):
@@ -209,27 +209,19 @@ def test_run_rejects_non_camera_frame(tmp_path, model_file, capsys):
     assert not output.exists()
 
 
-def _qe_variations(sigma):
-    """Run-level variations with only the QE spread (event-level keys are required but zero)."""
-    return {
-        "qe_relative_sigma": sigma,
-        "gain_relative_sigma": 0.0,
-        "voltage_relative_sigma": 0.0,
-        "sensitivity_relative_sigma": [],
-        "pedestal_sigma": [],
-        "discriminator_threshold_sigma": 0.0,
-        "discriminator_gate_length_sigma": 0.0,
-        "discriminator_time_over_threshold_sigma": 0.0,
-        "transit_time_sigma": 0.0,
-        "pedestal_event_sigma": [],
-        "flatfielding": True,
-        "voltage": {
-            "transit_time": 20.0,
-            "transit_time_first_dynode": 9.7,
-            "first_dynode_fraction": 0.27,
-            "gain_index": 4.0,
-        },
+def _qe_variations(model, sigma):
+    """Run-level variations with only the QE spread (event-level sigmas zero, flatfielding on)."""
+    photodetector = model["camera"]["photodetector"]
+    photodetector["detection_efficiency"]["relative_sigma"] = sigma
+    photodetector["equalisation"]["flatfielding"] = True
+    photodetector["pmt"] = {
+        "transit_time": 20.0,
+        "transit_time_first_dynode": 9.7,
+        "first_dynode_fraction": 0.27,
+        "gain_index": 4.0,
+        "relative_sigma": 0.0,
     }
+    return model
 
 
 def _grid_model(model, nx=50, ny=40, sigma=None):
@@ -238,35 +230,36 @@ def _grid_model(model, nx=50, ny=40, sigma=None):
     n = nx * ny
     xs = [(i % nx - (nx - 1) / 2) * 0.02 for i in range(n)]
     ys = [(i // nx - (ny - 1) / 2) * 0.02 for i in range(n)]
-    model["pixel_shape"] = "square"
-    model["pixel_size"] = 0.02
-    model["pixels"] = {
+    pixels = model["camera"]["pixels"]
+    pixels["shape"] = "square"
+    pixels["size"] = 0.02
+    pixels["layout"] = {
+        "id": list(range(n)),
+        "module": [0] * n,
+        "enabled": [1] * n,
         "x": xs,
         "y": ys,
         "z": [0.0] * n,
         "nx": [0.0] * n,
         "ny": [0.0] * n,
         "nz": [1.0] * n,
-        "id": list(range(n)),
-        "module": [0] * n,
-        "enabled": [1] * n,
-        "qe_scale": [1.0] * n,
-        "gain_scale": [1.0] * n,
+        "relative_qe": [1.0] * n,
+        "relative_gain": [1.0] * n,
         "nsb_rate": [0.0] * n,
         "time_offset": [0.0] * n,
     }
-    model["trigger"]["groups"] = [
-        {"pixels": list(range(n)), "required": [0] * n, "multiplicity": 2}
+    model["camera"]["trigger"]["groups"] = [
+        {"id": 0, "pixels": list(range(n)), "required": [0] * n, "multiplicity": 2}
     ]
     if sigma is not None:
-        model["variations"] = _qe_variations(sigma)
+        _qe_variations(model, sigma)
     return model
 
 
 def _grid_stream(path, model, run_number=7, weight=2000.0):
     """One event, one telescope: uniform light, one photon row of `weight` at each pixel centre."""
-    x = np.asarray(model["pixels"]["x"], np.float32)
-    y = np.asarray(model["pixels"]["y"], np.float32)
+    x = np.asarray(model["camera"]["pixels"]["layout"]["x"], np.float32)
+    y = np.asarray(model["camera"]["pixels"]["layout"]["y"], np.float32)
     n = x.size
     columns = {
         "x": x,
@@ -393,12 +386,12 @@ def _qe_table(model, wavelength):
     """photons_atm_qe weight (numpy): the quantum efficiency of the model table (linear between
     the nodes, zero outside) times the angle-independent filter cover (the maximum over the
     incidence angle of the filter table, linear in wavelength; 1 without a filter)."""
-    table = model["detection"]["quantum_efficiency"]
+    table = model["camera"]["photodetector"]["detection_efficiency"]
     x = np.asarray(table["x"], float)
     y = np.asarray(table["y"], float)
     inside = (wavelength >= x[0]) & (wavelength <= x[-1])
     qe = np.where(inside, np.interp(wavelength, x, y), 0.0)
-    camera_filter = model["detection"].get("filter")
+    camera_filter = (model["camera"]["entrance"]["window"] or {}).get("filter")
     if camera_filter is None:
         return qe
     v = np.asarray(camera_filter["v"], float)
@@ -408,8 +401,11 @@ def _qe_table(model, wavelength):
 
 def test_run_nsb_scale_and_zenith(tmp_path, model, capsys):
     lstn = copy.deepcopy(model)
-    lstn["pixels"]["nsb_rate"] = [0.2] * 7
-    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    lstn["camera"]["pixels"]["layout"]["nsb_rate"] = [0.2] * 7
+    lstn["conditions"]["night_sky"]["airmass_scaling"] = {
+        "airglow_fraction": 0.84,
+        "extinction_coefficient": 0.29,
+    }
     model_path = tmp_path / "lstn.json"
     model_path.write_text(json.dumps(lstn), encoding="utf-8")
     stream = tmp_path / "photons.pst"
@@ -433,7 +429,10 @@ def test_run_nsb_scale_and_zenith(tmp_path, model, capsys):
 
 def test_run_zenith_from_stream_pointing(tmp_path, model, capsys):
     lstn = copy.deepcopy(model)
-    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    lstn["conditions"]["night_sky"]["airmass_scaling"] = {
+        "airglow_fraction": 0.84,
+        "extinction_coefficient": 0.29,
+    }
     model_path = tmp_path / "lstn.json"
     model_path.write_text(json.dumps(lstn), encoding="utf-8")
     stream = tmp_path / "array.pst"
@@ -588,9 +587,15 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
     # Pixel positions of the model.
     for telescope in (1, 2):
         camera = data["telescopes"][telescope]["camera"]
-        np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-6)
-        np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-6)
-        np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"], atol=1e-7)
+        np.testing.assert_allclose(
+            camera["pixel_x"], model["camera"]["pixels"]["layout"]["x"], atol=1e-6
+        )
+        np.testing.assert_allclose(
+            camera["pixel_y"], model["camera"]["pixels"]["layout"]["y"], atol=1e-6
+        )
+        np.testing.assert_allclose(
+            camera["pixel_size"], model["camera"]["pixels"]["size"], atol=1e-7
+        )
 
 
 def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0), *, split=False):
@@ -1081,7 +1086,10 @@ def test_run_rejects_more_than_one_run_record(tmp_path, model_file, capsys, run_
 
 def test_run_pedestal_events_use_run_zenith_and_run_number(tmp_path, model, capsys):
     lstn = copy.deepcopy(model)
-    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    lstn["conditions"]["night_sky"]["airmass_scaling"] = {
+        "airglow_fraction": 0.84,
+        "extinction_coefficient": 0.29,
+    }
     model_path = tmp_path / "lstn.json"
     model_path.write_text(json.dumps(lstn), encoding="utf-8")
     stream = tmp_path / "array.pst"
@@ -1327,7 +1335,7 @@ def transmission_model_file(tmp_path, model):
     """The model with a constant camera transmission of 0.5 (the factor the camera may apply)."""
     path = tmp_path / "camera_transmission.json"
     model = copy.deepcopy(model)
-    model["detection"]["camera_transmission"] = 0.5
+    model["camera"]["entrance"]["transmission"] = 0.5
     path.write_text(json.dumps(model), encoding="utf-8")
     return path
 
@@ -1370,7 +1378,7 @@ def test_run_skipped_telescope_reaches_npz_and_array_decision(tmp_path, model, c
     # Telescope events with fewer than 5 primary photoelectrons are skipped: telescope 2 of event 1
     # (one photon in the gap) and nothing else. Telescope 1 (bright) and telescope 2 of event 2
     # (bright) are kept. Multiplicity 1: each kept telescope is a satisfied group.
-    model["trigger"]["min_photoelectrons"] = 5
+    model["run"]["min_photoelectrons"] = 5
     model_path = tmp_path / "skip.json"
     model_path.write_text(json.dumps(model), encoding="utf-8")
     stream = tmp_path / "stereo.pst"
@@ -1399,7 +1407,10 @@ def test_run_eventio_writes_mc_truth_from_event_records(
     filter, photons_atm_qe applies its cover."""
     if with_filter:
         model = copy.deepcopy(model)
-        model["detection"]["filter"] = camera_filter
+        model["camera"]["entrance"]["window"] = {
+            "type": "filter",
+            "filter": {**camera_filter, "angle": "pixel_normal"},
+        }
     model_file = tmp_path / "camera.json"
     model_file.write_text(json.dumps(model), encoding="utf-8")
     stream = tmp_path / "array.pst"
@@ -1577,7 +1588,7 @@ def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file)
     that window, telescope 1 keeps the positional model. A mixed array writes no npz."""
     other = copy.deepcopy(model)
     other["name"] = "other-camera"
-    other["electronics"]["n_samples"] = 20
+    other["camera"]["readout"]["window"]["bins"] = 20
     other_file = tmp_path / "other.json"
     other_file.write_text(json.dumps(other))
     stream = tmp_path / "array.pst"
@@ -1605,7 +1616,7 @@ def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file)
 
 def test_run_mixed_array_npz_output_is_refused(tmp_path, model_file, model, capsys):
     other = copy.deepcopy(model)
-    other["electronics"]["n_samples"] = 20
+    other["camera"]["readout"]["window"]["bins"] = 20
     other_file = tmp_path / "other.json"
     other_file.write_text(json.dumps(other))
     stream = tmp_path / "array.pst"

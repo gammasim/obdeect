@@ -21,7 +21,8 @@ An optical model (`obdeect.optical-model.v2`) is one JSON document:
 
 - `format`, `sha256` (of the document without it), `provenance` (parameter versions,
   file hashes, seed, zenith angle, structure flag; its keys `configuration_seed`, `zenith_deg`,
-  `structure`, `parameters` and `files_sha256` belong to the compiler), `notes`;
+  `structure`, `parameters` and `files_sha256` belong to the compiler, with `instrument`, `model_version`,
+  `design`, `site`, `site_parameters` and `site_files_sha256`), `notes`;
 - `sampling`: the star-light disk (`disk_radius_m` > 0, `disk_z_m`, `start_z_m`);
 - `optics`: `primary`, optional `secondary` (each `facets` or an `asphere` with
   `segments`, a `reflectivity` table, `scatter`, optional `degradation` map; a facet or segment may
@@ -63,24 +64,37 @@ caller checks it. The text parser and the canonical hash accept the same documen
 white-space characters, `\uXXXX` escapes (surrogate pairs decoded, lone surrogates rejected) and a
 nesting depth of 64.
 
-## Compiling from simulation-models
+## Compiling from resolved model bundles
 
-`obdeect.ray_tracing.importers.simulation_models` is the only code that knows simulation-models
-parameter names and sim_telarray conventions; the core model does not depend on it.
+`obdeect.ray_tracing.importers.bundle` is the only code that knows the canonical parameter paths
+and how they map to the optical model. It reads a resolved bundle (`ctao.simulation-model.resolved`,
+format version 1.x: `model.json` and the ECSV assets it names) with `obdeect.stream.model_bundle`,
+the reader shared with the camera component. A telescope compile takes:
 
-- The air group index comes from the telescope's site (its atmosphere at the observation level).
-  A telescope without a site (for example `MSTx-FlashCam`) needs `propagation_group_index`
-  (`obdeect ray-tracing compile --propagation-group-index`); `compile_model` has no default.
-- Values with no optical effect are accepted exactly: a zero shadow offset selects the automatic
-  position of the secondary shadow, a zero outer power of the telescope transmission means 1, a
-  zero mirror-list height or focal length is the automatic prescription, and the panel id (the
-  seventh mirror-list column) labels a mirror without acting on it. Every other value the tracer
-  cannot use is rejected: a method-0 transmission amplitude, a dual-mirror outer power other than
-  0 or 1, a negative shadow offset, a single zenith term of the focus offset, an overshooting
-  reflectivity, a zero dish length, and an RPOL table with a 2-D scheme other than 1, a zero scale
-  or a z limit.
-- Parameters without a no-op default (`mirror_class`, `camera_body_shape`, `dish_shape_length`)
-  are required.
+- the telescope bundle (`telescope.*`);
+- its site bundle (`OBS-North` or `OBS-South`), which gives the air group index at the observation
+  level from the atmospheric profile, unless `propagation_group_index` is given explicitly;
+- `configuration_seed` and, for the zenith-dependent terms, `zenith_deg`.
+
+Without a site bundle, `propagation_group_index` is required.
+
+The camera window is read from the bundle. `telescope.camera.entrance.window.type` selects one
+branch and the other must be absent. With `traced`, the window is compiled into `camera_window`
+from `telescope.camera.entrance.window.traced.geometry` (`shape` `flat` or `sphere`; `thickness`,
+`aperture_diameter`, `outer_diameter` and `flange_offset` in m; `radius_of_curvature` for a sphere
+only) and the tables `traced.refractive_index` (1-D, n >= 1) and `traced.internal_transmittance`
+(1-D, normal incidence). The window is placed at its flange offset in front of the focal surface;
+its id follows the focal surface and the mirror surfaces. With `filter`, no window is traced: the
+camera applies `telescope.camera.entrance.window.filter.transmission` (see [Camera](../camera/model.md)).
+
+Quantities are read with their units (lengths in m, cm, mm or km; angles in deg or rad). Tables are read by
+their ECSV column names and declared units; a table or quantity without a declared unit is rejected.
+Rigid-body pose offsets must be zero: the canonical pivot is the element vertex, the optical model
+pivots about the telescope origin, and the conversion is not implemented. A degradation map is
+rejected until bundles carry one. Facet ids are row numbers of the mirror list.
+
+The provenance lists the canonical paths of the telescope and site parameters with their versions,
+and the sha256 of every asset the compiler read.
 
 ### Simulator conventions
 
@@ -95,9 +109,10 @@ equals the native chain. Cross-tool comparisons are in
 
 ## Axes offset
 
-Some telescopes have the optical origin displaced from the rotation axes. The sim_telarray
-`axes_offsets` record gives the horizontal offset between the azimuth and altitude axes,
-then the altitude-to-optical-axis offset, in its units (cm in sim_telarray).
+Some telescopes have the optical origin displaced from the rotation axes. The canonical
+`telescope.positioner.axes_offsets` record gives the horizontal offset between the azimuth and
+altitude axes (`azimuth_to_elevation`), then the altitude-to-optical-axis offset
+(`elevation_to_optical`), each with its length unit.
 
 The compiler stores the offset in the telescope frame, in metres, as
 `optics.axes_offset_m` = [x, y, z]. The key is written only when the offset is non-zero,

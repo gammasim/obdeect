@@ -108,14 +108,27 @@ struct SinglePe {
   double time_jitter{0.0};
 };
 
+// Intensity-dependent response template of one FADC gain (sim_telarray non-linear FADC
+// templates). `intensity` is the effective pixel signal in mean photoelectrons (>= 1).
+// `pulse_shape` (ns, not normalised) is the complete pulse of a pixel with that signal, in units of
+// the nominal single-photoelectron peak of the gain. The templates include the transit-time jitter.
+struct IntensityTemplate {
+  double intensity{};
+  Curve pulse_shape;
+};
+
 // One FADC gain channel. Pulse shape peak normalized to 1 (time in ns relative to the
 // photoelectron arrival). `amplitude` is the peak in counts per mean photoelectron.
+// `intensity_templates` (ascending intensity, optional): above the lowest template intensity the
+// pixel's signal photoelectrons are digitized with the templates instead of `pulse_shape`
+// (electronics.hpp, accumulate_template_pulses). Empty = linear response.
 struct GainChannel {
   Curve pulse_shape;
   double amplitude{};
   double pedestal{};   // counts per sample
   double noise{};      // Gaussian noise per sample (counts, sigma)
   double max_signal{}; // largest count (saturation)
+  std::vector<IntensityTemplate> intensity_templates{};
 };
 
 // Pixel DC (anode) current limit. The DC current of a pixel
@@ -408,6 +421,20 @@ inline void CameraModel::validate() const {
         !std::isfinite(c.pedestal)) {
       fail("gain channel " + std::to_string(g) +
            " needs amplitude > 0, noise >= 0, max_signal > 0");
+    }
+    if (!c.intensity_templates.empty()) {
+      const std::string where = "electronics.gains[" + std::to_string(g) + "].intensity_templates";
+      if (c.intensity_templates.size() < 2) {
+        fail(where + " needs at least two templates");
+      }
+      for (std::size_t i = 0; i < c.intensity_templates.size(); ++i) {
+        const IntensityTemplate &t = c.intensity_templates[i];
+        if (!std::isfinite(t.intensity) || !(t.intensity >= 1.0) ||
+            (i > 0 && !(t.intensity > c.intensity_templates[i - 1].intensity))) {
+          fail(where + ": intensities must be finite, >= 1 p.e. and strictly increasing");
+        }
+        t.pulse_shape.validate(where + "[" + std::to_string(i) + "].pulse_shape");
+      }
     }
   }
   if (!pixels.pedestal_offset.empty() && pixels.pedestal_offset.size() != e.gains.size()) {

@@ -24,7 +24,7 @@ standard library.
    electronics, NSB, trigger or readout (also not a forced readout), and reports `skipped`.
 1. `add_photons`: for each chunk, locate the pixel the photon reaches (`PixelIndex::locate`,
    `docs/camera/model.md`, "Pixel assignment"), compute the incidence angle on the pixel normal,
-   and the detection probability QE(λ) · qe_scale · filter(θ, λ) · light_guide(θ) · collection
+   and the detection probability QE(λ) · relative_qe · filter(θ, λ) · light_guide(θ) · collection
    efficiency. The filter angle θ is the pixel-normal angle or, with `filter_angle`
    `camera_axis`, the camera-axis angle of the photon (`docs/camera/model.md`, "Detection filter").
    The flight time is the path from the photon's start to the pixel plane divided by c, added
@@ -37,7 +37,7 @@ standard library.
    (QE / f_env, filter / f_env). The bound is a per-event table of `CameraModel.detection`, not part
    of the model file. A probability above 1, or a wavelength outside the bound, is an error. Applied
    is rejected, since the camera would apply the factor again. The constant camera transmission
-   (`detection.camera_transmission`) follows the same rule for `applied` and `pending`/absent: the
+   (`entrance.transmission`) follows the same rule for `applied` and `pending`/absent: the
    camera uses the model value for pending or absent and 1 when it is applied upstream; an envelope
    is an error (see [efficiency status](../stream/efficiency-status.md#camera-transmission)).
 2. Photoelectron counts: a row with integer weight n ≤ 2048 is a bunch of n photons with one
@@ -49,8 +49,8 @@ standard library.
    (`obdeect camera run --allow-weighted`).
 3. `local_trigger`: photoelectrons are sorted by photon index, then single-photoelectron
    amplitudes, transit-time jitter and NSB (Poisson process from the per-pixel rates) are drawn.
-   Signal amplitudes come from `spe.amplitude_pdf`; NSB amplitudes come from `spe.amplitude_pdf_nsb`
-   when the model has one, else from `spe.amplitude_pdf`.
+   Signal amplitudes come from `photodetector.single_pe_response.amplitude_pdf`; NSB amplitudes come from `photodetector.single_pe_response.amplitude_pdf_nsb`
+   when the model has one, else from `photodetector.single_pe_response.amplitude_pdf`.
    The trigger path is evaluated on the model's trigger grid over the simulated trace. A digital
    sum uses the FADC samples of the first gain, so trigger and readout share the same noise.
    Majority and analog sum groups use the discriminator and group logic on discriminator
@@ -87,7 +87,7 @@ sample. The rules below are fixed conventions of the camera model, not model fie
   `t0 = median - fadc_delay`, where `median` is the median of the primary photoelectron arrival
   times (photon frame, before transit-time jitter and transit delay) and
   `fadc_delay = (0.2 fadc_bins + 1.5 + phase) I + photon_delay`. `fadc_bins` is the trace length in
-  FADC bins (`trace_length` x `sampling_rate`), `photon_delay` is `electronics.photon_delay`
+  FADC bins (`trace_length` x `sampling_rate`), `photon_delay` is `signal_chain.photon_delay`
   (a model parameter; 0 when absent), and `phase = (u - 1/2) I` with u
   uniform from stream 9 (one draw per telescope event, `random-numbers.md`). The shower light
   therefore sits about 0.2 fadc_bins + 1.5 + photon_delay bins after the trace start, whatever its
@@ -124,7 +124,7 @@ sample. The rules below are fixed conventions of the camera model, not model fie
   readout is anchored to that time (`istart = trigger_time / I - noff`). Native: `TriggerInput::report_offset`
   = -trigger_path_offset, applied to all reported group and camera times and to the readout.
 - Analog sum: the group sums the members' sub-bin
-  signals (`asum_shape` empty = delta; `asum_offset` shifts by whole sub-bins), clips each pixel
+  signals (no shaping; `analog_sum.offset` shifts by whole sub-bins), clips each pixel
   when `clipping` > 0, and reports the first sub-bin whose sum is strictly above
   `threshold` (keys as in `docs/camera/model.md`, trigger). The time is the sub-bin start. The model's grid step must be I / 4
   (checked by the model validation).

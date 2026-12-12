@@ -10,9 +10,8 @@ from pathlib import Path
 
 import numpy as np
 from obdeect.ray_tracing import __version__
-from obdeect.ray_tracing.compile import optical_model_from_simulation_models
+from obdeect.ray_tracing.compile import optical_model_from_bundle
 from obdeect.ray_tracing.errors import ModelError
-from obdeect.ray_tracing.importers.simulation_models import CAMERA_WINDOW_MODES
 from obdeect.ray_tracing.model import STATUS_NAMES, OpticalModel
 from obdeect.ray_tracing.psf import summary
 from obdeect.stream.cli import Command, Group
@@ -37,18 +36,18 @@ def _trace(args: argparse.Namespace) -> None:
 
 
 def _compile(args: argparse.Namespace) -> None:
-    model = optical_model_from_simulation_models(
-        args.simulation_models,
-        args.model,
-        args.version,
+    model = optical_model_from_bundle(
+        args.bundle,
+        args.site_bundle,
         configuration_seed=args.seed,
         zenith_deg=args.zenith_deg,
         propagation_group_index=args.propagation_group_index,
-        camera_window=args.camera_window,
     )
     model.save(args.output)
+    provenance = model.document["provenance"]
     print(
-        f"{args.model} {args.version}: optical model {model.sha256[:12]} written to {args.output}"
+        f"{provenance['instrument']} {provenance['model_version']}: optical model "
+        f"{model.sha256[:12]} written to {args.output}"
     )
     for note in model.document["notes"]:
         print(f"note: {note}")
@@ -140,24 +139,20 @@ def main(argv: list[str] | None = None, prog: str = "obdeect ray-tracing") -> in
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    c = commands.add_parser("compile", help="compile an optical model from simulation-models")
-    c.add_argument("--simulation-models", type=Path, required=True)
-    c.add_argument("--model", required=True, help="telescope model name")
-    c.add_argument("--version", required=True, help="simulation-models production version")
+    c = commands.add_parser("compile", help="compile an optical model from a resolved bundle")
+    c.add_argument("--bundle", type=Path, required=True, help="resolved telescope bundle")
+    c.add_argument(
+        "--site-bundle",
+        type=Path,
+        help="resolved bundle of the telescope's site (OBS-North or OBS-South): gives the air "
+        "group index; required unless --propagation-group-index is given",
+    )
     c.add_argument("--seed", type=int, required=True, help="seed of the random mirror errors")
     c.add_argument("--zenith-deg", type=float)
     c.add_argument(
         "--propagation-group-index",
         type=float,
-        help="group index of air at the telescope (default: the site's, from its atmosphere; "
-        "required for a telescope without a site)",
-    )
-    c.add_argument(
-        "--camera-window",
-        choices=CAMERA_WINDOW_MODES,
-        help="treatment of a camera window in the model (required if it has one): 'flat', the "
-        "window is not traced, or 'sphere' (refraction and delay are traced). In both modes, "
-        "traced windows apply transmission; camera_filter must be none",
+        help="group index of air inside the telescope (default: the site's)",
     )
     c.add_argument("--output", type=Path, required=True)
     c.set_defaults(run=_compile)
@@ -201,7 +196,7 @@ group = Group(
     help="ray tracing through telescope optics",
     commands={
         "compile": Command(
-            "compile an optical model from simulation-models", function=_command("compile")
+            "compile an optical model from resolved model bundles", function=_command("compile")
         ),
         "trace": Command("trace a star or point source", function=_command("trace")),
         "obscurers": Command("which obscurers shade a star", function=_command("obscurers")),

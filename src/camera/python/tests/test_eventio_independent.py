@@ -113,9 +113,9 @@ def oracle_model(model):
     """The fixture camera with two non-nominal pixels: pixel 1 is disabled, and pixel 3 has a
     tilted normal (nx, nz) = (-0.6, 0.8). Photons at its centre travel along BACK_DIRECTION, so
     they arrive from behind its surface (cos < 0)."""
-    model["pixels"]["enabled"][1] = 0
-    model["pixels"]["nx"][3] = -0.6
-    model["pixels"]["nz"][3] = 0.8
+    model["camera"]["pixels"]["layout"]["enabled"][1] = 0
+    model["camera"]["pixels"]["layout"]["nx"][3] = -0.6
+    model["camera"]["pixels"]["layout"]["nz"][3] = 0.8
     return model
 
 
@@ -160,7 +160,10 @@ def _positions(model, points):
         if where == "gap":
             xy.append((5.0, 0.0))
         else:
-            xy.append((model["pixels"]["x"][where], model["pixels"]["y"][where]))
+            xy.append((
+                model["camera"]["pixels"]["layout"]["x"][where],
+                model["camera"]["pixels"]["layout"]["y"][where],
+            ))
     return np.array(xy, dtype=np.float32)
 
 
@@ -283,7 +286,10 @@ def run_output(tmp_path_factory, oracle_model):
 def filtered_run_output(tmp_path_factory, oracle_model, camera_filter):
     """The run of the oracle camera with a 2-D camera filter (photons_atm_qe applies its cover)."""
     model = copy.deepcopy(oracle_model)
-    model["detection"]["filter"] = camera_filter
+    model["camera"]["entrance"]["window"] = {
+        "type": "filter",
+        "filter": {**camera_filter, "angle": "pixel_normal"},
+    }
     return _run_camera(tmp_path_factory.mktemp("eventio_filter"), model)
 
 
@@ -302,7 +308,7 @@ def sim_telarray_file(run_output):
 
 def _qe(model, wavelength):
     """Quantum efficiency of the model table: linear between the nodes, zero outside."""
-    table = model["detection"]["quantum_efficiency"]
+    table = model["camera"]["photodetector"]["detection_efficiency"]
     x = np.asarray(table["x"], float)
     y = np.asarray(table["y"], float)
     inside = (wavelength >= x[0]) & (wavelength <= x[-1])
@@ -313,7 +319,8 @@ def _cover(model, wavelength):
     """Angle-independent filter cover (numpy): the maximum over the incidence angle of the filter
     table at each wavelength node, linear in wavelength and held at the edges. One without a
     filter."""
-    table = model["detection"].get("filter")
+    window = model["camera"]["entrance"]["window"]
+    table = None if window is None else window.get("filter")
     if table is None:
         return np.ones_like(wavelength, dtype=float)
     v = np.asarray(table["v"], float)
@@ -324,8 +331,8 @@ def _cover(model, wavelength):
 def _qe_weight(model, wavelength):
     """photons_atm_qe weight (numpy): QE x filter cover x collection efficiency x camera
     transmission (the model defaults to 1 for the transmission)."""
-    detection = model["detection"]
-    transmission = detection.get("camera_transmission", 1.0)
+    detection = model["camera"]["photodetector"]
+    transmission = model["camera"]["entrance"]["transmission"]
     return (
         _qe(model, wavelength)
         * _cover(model, wavelength)
@@ -338,14 +345,18 @@ def _categories(model, points):
     """Loss categories of photons (numpy): masks and weight sums of gap, disabled pixel, behind
     the pixel surface (cos <= 0) and accepted photons (in an enabled pixel, facing it)."""
     xy = _positions(model, points)
-    centres = np.column_stack([model["pixels"]["x"], model["pixels"]["y"]]).astype(np.float32)
+    centres = np.column_stack([
+        model["camera"]["pixels"]["layout"]["x"],
+        model["camera"]["pixels"]["layout"]["y"],
+    ]).astype(np.float32)
     distance = np.hypot(xy[:, None, 0] - centres[None, :, 0], xy[:, None, 1] - centres[None, :, 1])
     hit = np.where(distance.min(axis=1) <= RADIUS_OF_PIXEL_CENTRE, distance.argmin(axis=1), -1)
     weights = np.array([p[2] for p in points])
-    disabled = np.array(model["pixels"]["enabled"])[np.maximum(hit, 0)] == 0
+    disabled = np.array(model["camera"]["pixels"]["layout"]["enabled"])[np.maximum(hit, 0)] == 0
     directions = np.array([_direction(p[0]) for p in points])
     normals = np.column_stack([
-        np.array(model["pixels"][key])[np.maximum(hit, 0)] for key in ("nx", "ny", "nz")
+        np.array(model["camera"]["pixels"]["layout"][key])[np.maximum(hit, 0)]
+        for key in ("nx", "ny", "nz")
     ])
     cosine = np.sum(directions * normals, axis=1)
     masks = {
@@ -400,7 +411,9 @@ def test_camera_settings_read_by_sim_telarray(sim_telarray_file, oracle_model):
         expected_slope = np.zeros(7)
         expected_slope[BACK_PIXEL] = -0.6 / 0.8
         np.testing.assert_allclose(camera["nxpix"], expected_slope, atol=1e-6)
-        np.testing.assert_allclose(camera["pixel_x"], oracle_model["pixels"]["x"], atol=1e-7)
+        np.testing.assert_allclose(
+            camera["pixel_x"], oracle_model["camera"]["pixels"]["layout"]["x"], atol=1e-7
+        )
 
 
 def test_photons_atm_qe_is_the_sum_of_weight_times_qe(sim_telarray_file, oracle_model):

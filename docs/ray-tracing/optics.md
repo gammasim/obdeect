@@ -20,8 +20,9 @@ limitations
 2. Incoming leg: nearest of primary mirror, secondary back side (if it blocks incoming
    light) and obscurers. Lost photons record where and on what.
 3. Primary: the nearest valid mirror hit gives a specular reflection, scattered by
-   `mirror_reflection_random_angle` (two Gaussian components). For facets the reflected
-   direction is rotated; for polynomial mirrors the normal is tilted by half the angle.
+   the surface scatter `telescope.optics.primary.surface_scattering` (two Gaussian components).
+   For facets the reflected direction is rotated; for polynomial mirrors the normal is tilted by
+   half the angle.
 4. Secondary (dual mirror): same, with the after-primary obscurers.
 5. Focal surface: plane or polynomial. Position, direction, time and incidence angles are
    recorded. Tracing stops at the camera entrance; pixels, light guides and the camera
@@ -29,7 +30,8 @@ limitations
 
 ## Mirror scatter conventions
 
-`mirror_reflection_random_angle` follows the convention of the simulation it comes from.
+The surface scatter (`telescope.optics.primary.surface_scattering`) follows the convention of the
+simulation it comes from.
 It is not a measured RMS of the reflected-ray angle. Per reflection, one Gaussian width is
 drawn (the second component with the given fraction), then two independent deviations
 a1 and a2 with that width:

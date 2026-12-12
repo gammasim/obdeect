@@ -9,9 +9,8 @@ import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel
 from obdeect.ray_tracing._core import camera_frame
-from obdeect.ray_tracing.compile import optical_model_from_records
-from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.errors import ModelError
+from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.model import STATUS_NAMES, _obscurer_support
 from obdeect.ray_tracing.psf import containment
 from obdeect.ray_tracing.stream import (
@@ -21,8 +20,7 @@ from obdeect.ray_tracing.stream import (
     minimum_input_plane_height_m,
     trace_stream,
 )
-from telescopes import dual, segmented, window_records
-from telescopes import record as telescope_record
+from telescopes import NO_TRANSMISSION, compile_telescope, dual, number, segmented
 
 FOCAL_LENGTH_M = 8.0  # focal length of segmented()
 RUN = {"run_number": 7, "wavelength_min_nm": 300.0, "wavelength_max_nm": 600.0}
@@ -456,14 +454,9 @@ def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obd
 def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
     tmp_path, obdeect_stream
 ):
-    records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
-    camera = optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
-    plain_records, plain_files = segmented()
-    plain = optical_model_from_records(
-        plain_records, plain_files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
+    telescope = segmented({"telescope.camera.entrance.transmission": number(0.8)})
+    camera = compile_telescope(telescope)
+    plain = compile_telescope(segmented())
     photons = beam(3000, (0.0, 0.0))
     _, base, _ = focus(plain, tmp_path, obdeect_stream, photons, pointing=(0, 0), name="plain")
     _, scaled, output = focus(
@@ -496,10 +489,8 @@ def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
     ],
 )
 def test_camera_transmission_input_status_must_be_pending(tmp_path, obdeect_stream, state, message):
-    records, files = segmented(camera_transmission=telescope_record("camera_transmission", 0.8))
-    camera = optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
+    telescope = segmented({"telescope.camera.entrance.transmission": number(0.8)})
+    camera = compile_telescope(telescope)
     status = {"factors": "camera_transmission", **state}
     with pytest.raises(ModelError, match=message):
         focus(
@@ -813,130 +804,9 @@ def test_angular_efficiency_status_marks_telescope_level_transmission(
     assert telescope_efficiency_status[f"{CONSTANT_FACTOR}.state"] == "pending"
 
 
-@pytest.fixture
-def window_model():
-    records, files = window_records()
-    return optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=1,
-        propagation_group_index=1.0,
-        camera_window="sphere",
-    )
-
-
-def test_traced_window_compares_the_same_off_axis_rays(window_model):
-    records, files = window_records()
-    flat = optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=1,
-        propagation_group_index=1.0,
-        camera_window="flat",
-    )
-    photons = flat.star_photons(10_000, seed=3, towards_source=(0.02, 0.0, 1.0))
-    options = {
-        "seed": 3,
-        "threads": 1,
-        "detected_only": True,
-        "outputs": ("index", "position_m", "direction", "time_ns", "weight"),
-    }
-    before = flat.trace(photons, **options)
-    after = window_model.trace(photons, **options)
-
-    # The beam misses the rim, so both modes detect the same photons. The traced
-    # window adds bulk absorption and Fresnel losses at both surfaces.
-    np.testing.assert_array_equal(before["index"], after["index"])
-    assert before["index"].size > 3000
-    transmission = after["weight"] / before["weight"]
-    normal_incidence = 0.91 * (1.0 - ((1.5 - 1.0) / (1.5 + 1.0)) ** 2) ** 2
-    assert np.all((normal_incidence - 0.002 < transmission) & (transmission <= normal_incidence))
-    shift = np.linalg.norm(after["position_m"][:, :2] - before["position_m"][:, :2], axis=1)
-    bend = np.linalg.norm(after["direction"] - before["direction"], axis=1)
-    delay = after["time_ns"] - before["time_ns"]
-    assert 0.0001 < shift.max() < 0.0006
-    assert 0.00001 < bend.max() < 0.0003
-    assert np.all((0.008 < delay) & (delay < 0.010))
-    np.testing.assert_array_equal(after["position_m"][:, 2], before["position_m"][:, 2])
-
-
-def test_traced_camera_window_is_recorded_as_applied(model, window_model, tmp_path, obdeect_stream):
-    _, _, plain_out = focus(
-        model, tmp_path, obdeect_stream, beam(10, (0, 0)), pointing=(0, 0), name="nowin"
-    )
-    assert "camera_window" not in efficiency_status_of(plain_out, obdeect_stream)[0]["factors"]
-    _, _, out = focus(
-        window_model, tmp_path, obdeect_stream, beam(10, (0, 0)), pointing=(0, 0), name="win"
-    )
-    status = efficiency_status_of(out, obdeect_stream)[0]
-    assert status["factors"].split(",") == [
-        "mirror_reflectivity",
-        "telescope_transmission",
-        "camera_window",
-    ]
-    assert status["camera_window.state"] == "applied"
-    assert status["camera_window.source"].endswith(window_model.sha256)
-
-
-def test_traced_camera_window_leaves_filter_pending(window_model, tmp_path, obdeect_stream):
-    camera_filter = {"factors": "camera_filter", "camera_filter.state": "pending"}
-    _, _, out = focus(
-        window_model,
-        tmp_path,
-        obdeect_stream,
-        beam(10, (0, 0)),
-        pointing=(0, 0),
-        name="winfilter",
-        run_efficiency_statuses=[camera_filter],
-    )
-    statuses = efficiency_status_of(out, obdeect_stream)
-    assert any(
-        "camera_filter" in status["factors"].split(",")
-        and status["camera_filter.state"] == "pending"
-        for status in statuses
-    )
-    assert any(status.get("camera_window.state") == "applied" for status in statuses)
-
-
-def test_window_and_camera_transmission_are_both_recorded(tmp_path, obdeect_stream):
-    records, files = window_records()
-    records["camera_transmission"] = telescope_record("camera_transmission", 0.8)
-    model = optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=1,
-        propagation_group_index=1.0,
-        camera_window="sphere",
-    )
-    _, _, output = focus(
-        model, tmp_path, obdeect_stream, beam(10, (0, 0)), pointing=(0, 0), name="both"
-    )
-    status = efficiency_status_of(output, obdeect_stream)[0]
-    assert {"camera_window", "camera_transmission"} <= set(status["factors"].split(","))
-    assert status["camera_window.state"] == "applied"
-    assert status["camera_transmission.state"] == "applied"
-    assert status["camera_transmission.value"] == pytest.approx(0.8)
-
-
-def test_camera_window_already_applied_is_rejected(window_model, tmp_path, obdeect_stream):
-    applied = {"factors": "camera_window", "camera_window.state": "applied"}
-    with pytest.raises(ModelError, match="camera_window is already applied"):
-        focus(
-            window_model,
-            tmp_path,
-            obdeect_stream,
-            beam(10, (0, 0)),
-            pointing=(0, 0),
-            name="winapplied",
-            run_efficiency_statuses=[applied],
-        )
-
-
 def test_angular_transmission_needs_a_model_with_transmission(model, tmp_path, obdeect_stream):
-    records, files = segmented(telescope_transmission=None)
-    bare = optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
+    telescope = segmented(NO_TRANSMISSION)
+    bare = compile_telescope(telescope)
     with pytest.raises(ModelError, match="has none"):
         focus(
             bare,
@@ -1004,10 +874,8 @@ def test_unknown_transmission_part_and_existing_constant_are_rejected(
 
 def dual_without_obscurers():
     """SST-like dual mirror with no obscurers: its dish reaches above the camera at grazing."""
-    records, files = dual()
-    model = optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
+    telescope = dual()
+    model = compile_telescope(telescope)
     document = model.document
     document["optics"]["obscurers"] = []
     document["sha256"] = model_hash(document)
@@ -1084,10 +952,8 @@ def test_input_plane_clears_the_mirror_at_grazing_pointing():
 
 @pytest.fixture(scope="module")
 def dual_model():
-    records, files = dual()
-    return optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
+    telescope = dual()
+    return compile_telescope(telescope)
 
 
 def two_telescope_stream(path):

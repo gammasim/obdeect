@@ -2,6 +2,7 @@
 
 import bisect
 import math
+from collections.abc import Sequence
 
 from obdeect.ray_tracing.numerics import interval_coefficients
 
@@ -9,10 +10,12 @@ from obdeect.ray_tracing.numerics import interval_coefficients
 AMBIENT_GRID_POINTS = 40_000
 
 
-def ambient_group_index(contents: str, observation_level_m: float) -> float:
+def ambient_group_index(
+    altitudes_km: Sequence[float], refractivities: Sequence[float], observation_level_m: float
+) -> float:
     """Return the air index 1 + (n - 1) at the observation level, from a profile of n - 1.
 
-    The `refractive_index` column holds n - 1 (refractivity) at the profile's reference
+    The profile gives the altitudes (km) and the refractivities n - 1 at the profile's reference
     wavelength, so the returned value is the phase index n at that wavelength. It is used as the
     group index of the air: the dispersion term n_g - n is neglected (k_group = 1).
 
@@ -21,16 +24,12 @@ def ambient_group_index(contents: str, observation_level_m: float) -> float:
     ln(n - 1) between nodes. Below the first level the first value is used; at or above the
     last level the index is 1.
     """
-    lines = [
-        line.split()
-        for line in contents.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
+    if len(altitudes_km) != len(refractivities):
+        raise ValueError("atmospheric profile needs one refractivity per altitude")
+    samples = [
+        (float(altitude) * 1000, float(index))
+        for altitude, index in zip(altitudes_km, refractivities, strict=True)
     ]
-    if not lines or "altitude" not in lines[0] or "refractive_index" not in lines[0]:
-        raise ValueError("atmospheric profile requires altitude and refractive_index columns")
-    altitude_column = lines[0].index("altitude")
-    index_column = lines[0].index("refractive_index")
-    samples = [(float(row[altitude_column]) * 1000, float(row[index_column])) for row in lines[1:]]
     if len(samples) < 2 or any(
         not math.isfinite(h) or not math.isfinite(n) or n <= 0 for h, n in samples
     ):

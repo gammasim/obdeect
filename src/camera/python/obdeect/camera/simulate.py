@@ -43,8 +43,8 @@ class TelescopeResult:
     photon-frame time of an ADC time t is t + time_origin. ``grid_origin`` (ns, ADC frame) is the
     FADC grid origin, trace_start. Sample k of the grid lies at grid_origin + k / sampling_rate.
 
-    ``skipped`` is True for a telescope event below the skip cut (``trigger.min_photons`` or
-    ``trigger.min_photoelectrons``): it has no electronics, NSB, trigger or readout. Its counts
+    ``skipped`` is True for a telescope event below the skip cut (``run.min_photons`` or
+    ``run.min_photoelectrons``): it has no electronics, NSB, trigger or readout. Its counts
     hold the photons (``rows``, ``weight_in``) and, when the photoelectrons were detected before the
     cut, ``photoelectrons_primary``. Calibration events are never skipped.
 
@@ -122,10 +122,10 @@ def _nsb_scale(checked: Mapping[str, Any], nsb_scale, zenith) -> float:
         if not math.isfinite(value) or value < 0.0:
             raise ValueError(f"nsb_scale must be a finite number >= 0, not {nsb_scale}")
         return value
-    airmass = checked["electronics"].get("nsb_autoscale_airmass", [0.0, 0.0])
-    if airmass[0] != 0.0:
+    airmass = checked["conditions"]["night_sky"]["airmass_scaling"]
+    if airmass is not None and airmass["airglow_fraction"] != 0.0:
         raise ValueError(
-            "the model has an NSB zenith auto-scale (electronics.nsb_autoscale_airmass): "
+            "the model has an NSB zenith auto-scale (conditions.night_sky.airmass_scaling): "
             "give the telescope zenith (zenith, rad) or nsb_scale"
         )
     return 1.0
@@ -160,7 +160,7 @@ def compile_camera(
 
     The NSB scale (dimensionless) multiplies the nominal NSB rate of every pixel before the
     realization. It is ``nsb_scale`` (>= 0), or, for a telescope at zenith angle ``zenith`` (rad,
-    0 to pi/2), the model's zenith auto-scale (electronics.nsb_autoscale_airmass; 1 when the
+    0 to pi/2), the model's zenith auto-scale (conditions.night_sky.airmass_scaling; 1 when the
     model has none). Give one of them, or neither when the model has no auto-scale.
 
     The compiled camera reports ``realized``, ``run``, ``telescope`` and ``nsb_scale`` (the applied

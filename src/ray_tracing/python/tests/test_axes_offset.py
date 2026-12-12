@@ -4,9 +4,8 @@ import math
 
 import numpy as np
 import pytest
-from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.errors import ModelError
-from telescopes import record, segmented
+from telescopes import compile_telescope, m, segmented
 
 SEED = 20261029
 THETA_DEG = 20.0
@@ -22,18 +21,17 @@ EXPECTED_OFFSET_M = ROTATION @ GROUND_OFFSET_M  # (O cos, 0, O sin)
 
 
 def compiled(axes_offsets=None, zenith_deg=THETA_DEG):
-    """Single-mirror telescope without transmission, with an optional axes_offsets record (cm)."""
-    changes = {"telescope_transmission": None}
+    """Single-mirror telescope without transmission; axes offsets in cm (as the earlier records)."""
+    changes = {
+        "telescope.optics.obscuration.type": None,
+        "telescope.optics.obscuration.parametrised.transmission": None,
+    }
     if axes_offsets is not None:
-        changes["axes_offsets"] = record("axes_offsets", axes_offsets, ["cm", "cm"])
-    records, files = segmented(**changes)
-    return optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=1,
-        zenith_deg=zenith_deg,
-        propagation_group_index=1.0,
-    )
+        changes["telescope.positioner.axes_offsets"] = {
+            "azimuth_to_elevation": m(axes_offsets[0] / 100.0),
+            "elevation_to_optical": m(axes_offsets[1] / 100.0),
+        }
+    return compile_telescope(segmented(changes), zenith_deg=zenith_deg)
 
 
 @pytest.fixture(scope="module")

@@ -8,7 +8,7 @@ supported.
 | Stream | Value | Identity |
 | --- | --- | --- |
 | detection | 1 | photon index (`first_index` + row) |
-| single-photoelectron amplitude | 2 | (pixel, draw): primary photoelectron k of the pixel at draw k, NSB pulse j at 2^23 + j (NSB amplitudes from `spe.amplitude_pdf_nsb` when present) |
+| single-photoelectron amplitude | 2 | (pixel, draw): primary photoelectron k of the pixel at draw k, NSB pulse j at 2^23 + j (NSB amplitudes from `photodetector.single_pe_response.amplitude_pdf_nsb` when present) |
 | night-sky background | 3 | (pixel, draw j): exponential gap of NSB pulse j |
 | transit-time jitter | 4 | as the amplitude stream |
 | electronic noise | 5 | (pixel, gain · 2^20 + absolute FADC grid index) |
