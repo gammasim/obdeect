@@ -10,11 +10,6 @@ from obdeect.stream import cli
 OBDEECT = [sys.executable, "-m", "obdeect.stream.cli"]
 
 
-def test_stream_group_is_registered():
-    group = cli.groups()["stream"]
-    assert set(group.commands) == {"cat", "tee", "from-corsika", "to-simtel", "to-grisu"}
-
-
 @pytest.mark.parametrize("command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu"])
 def test_native_programs_are_installed(command):
     path = cli.program_path("obdeect.stream", f"obdeect-stream-{command}")

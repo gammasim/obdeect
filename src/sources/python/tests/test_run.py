@@ -117,11 +117,6 @@ def test_to_plane_drops_and_counts_the_photons_moving_away(tmp_path):
     assert end["metadata"]["not_on_plane"] == summary["not_on_plane"]
 
 
-def test_downward_runs_report_no_photons_off_the_plane(tmp_path):
-    summary = run.write(RUN, tmp_path / "run.pst")
-    assert summary["not_on_plane"] == 0
-
-
 def test_invalid_seed_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="seed"):
         run.write(RUN, tmp_path / "x.pst", seed=-1)

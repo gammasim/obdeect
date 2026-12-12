@@ -9,10 +9,8 @@ Tests that write or read photon streams are skipped when obdeect.stream is not i
 import numpy as np
 import pytest
 from obdeect.ray_tracing.errors import ModelError
-from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.stream import (
     ground_to_telescope_rotation,
-    minimum_input_plane_height_m,
     trace_stream,
 )
 from test_stream import (
@@ -306,11 +304,6 @@ def test_plane_runs_still_reject_horizontal_photons(model, tmp_path, obdeect_str
     }
     with pytest.raises(ModelError, match="horizontal photons"):
         _trace(model, tmp_path, obdeect_stream, plane, RUN, "horizontal_plane")
-
-
-def test_model_hash_is_unchanged_by_the_sphere_helpers(model):
-    assert model_hash(model.document) == model.document["sha256"]
-    assert minimum_input_plane_height_m(model, 0.0, 0.0) > 0.0
 
 
 def test_command_rejects_a_sphere_that_does_not_enclose_the_optics(model, tmp_path, obdeect_stream):

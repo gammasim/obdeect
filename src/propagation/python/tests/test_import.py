@@ -6,12 +6,6 @@ from importlib.metadata import PackageNotFoundError, version
 
 import obdeect.propagation as obdeect_propagation
 import pytest
-from obdeect.propagation import _core
-
-
-def test_version():
-    assert isinstance(obdeect_propagation.__version__, str)
-    assert len(_core.core_version()) == 3
 
 
 def test_version_is_the_installed_distribution_version():

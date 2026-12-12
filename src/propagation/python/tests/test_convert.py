@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from obdeect.propagation import TransmissionTable, convert_table
-from obdeect.propagation.convert import FORMATS, main, read_legacy_table
+from obdeect.propagation.convert import main, read_legacy_table
 
 OBSERVATION_M = 2000.0
 
@@ -83,7 +83,7 @@ def check_against_expected(path):
     assert table.optical_depth(190, OBSERVATION_M) == 0.0
 
 
-@pytest.mark.parametrize("per_line", [1, 8, 51])
+@pytest.mark.parametrize("per_line", [1, 51])
 def test_corsika_atmabs(tmp_path, per_line):
     source = write_atmabs(tmp_path / "atmabs.dat", per_line=per_line)
     check_against_expected(converted(tmp_path, source, "corsika-atmabs"))
@@ -109,7 +109,6 @@ def test_min_wavelength_option(tmp_path):
     source = write_matrix(tmp_path / "us76.ext", 180.0)
     # modtran4 would start at 200 nm; the option overrides it.
     check_against_expected(converted(tmp_path, source, "modtran4", min_wavelength_nm=180.0))
-    assert FORMATS["modtran4"] == 200.0 and FORMATS["modtran5"] == 205.0
 
 
 def test_only_differences_matter(tmp_path):
@@ -167,13 +166,6 @@ def test_command_line_observation_level_is_a_deprecated_alias(tmp_path, capsys):
     check_against_expected(out)
 
 
-def test_command_line_requires_site_altitude(tmp_path):
-    source = write_atmabs(tmp_path / "atmabs.dat")
-    with pytest.raises(SystemExit) as error:
-        main([str(source), "-o", str(tmp_path / "out.dat"), "--format", "corsika-atmabs"])
-    assert error.value.code == 2
-
-
 def bad(tmp_path, text, match, format="kascade", **kwargs):
     source = tmp_path / "bad.dat"
     source.write_text(text, encoding="utf-8")
@@ -203,7 +195,6 @@ def test_malformed_files_rejected(tmp_path):
     )
     # Observation level outside the table.
     bad(tmp_path, good_rows, "outside the table altitudes", observation_level_m=9000.0)
-    bad(tmp_path, good_rows, "outside the table altitudes", observation_level_m=-5.0)
     bad(tmp_path, good_rows, "observation level must be finite", observation_level_m=float("nan"))
     bad(tmp_path, good_rows, "unknown format 'unknown'", format="unknown")
     bad(

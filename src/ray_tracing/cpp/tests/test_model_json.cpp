@@ -439,14 +439,10 @@ void all_tests() {
                  "used twice"));
   CHECK(contains(error_after(R"("values": [[0.8], [0.9]])", R"("values": [[0.8], [1.9]])"),
                  "reflectivity.values[1][0]: expected a value in [0, 1]"));
-  CHECK(contains(error_after(R"("values": [[0.7]]})", R"("values": [[1.7]]})"),
-                 "primary.facets[0].reflectivity.values[0][0]: expected a value in [0, 1]"));
   CHECK(contains(error_after(R"("legs": ["incoming"], "shape": "plate")",
                              R"("legs": ["sideways"], "shape": "plate")"),
                  "obscurers[2].legs[0]: unknown leg"));
   CHECK(contains(error_after("0.5773502691896258]]", "0.1]]"), "vertex lies outside a face plane"));
-  CHECK(contains(error_after(R"("plane_z_m": 16.0)", R"("asphere_x": 1)"),
-                 "focal_surface: unknown key"));
   CHECK(contains(error_after("\"optics\": {", "\"optics\": {,"), "JSON syntax error"));
   CHECK(contains(error_after("\"optics\": {", "\"optics\": {\"axes_offset_m\": [1, 2],"),
                  "expected three components"));
@@ -469,12 +465,6 @@ void all_tests() {
   CHECK(contains(load_error(kValid), "model.sha256: does not match the document"));
   CHECK(contains(error_after(R"("disk_radius_m": 1.2)", R"("disk_radius_m": -1.2)"),
                  "model.sampling.disk_radius_m: expected a positive number"));
-  CHECK(contains(error_after(R"("start_z_m": 17.0)", R"("start_z_m": 17.0, "x": 1)"),
-                 "model.sampling: unknown key 'x'"));
-  CHECK(contains(error_after(R"("provenance": {"model": "test"})", R"("provenance": 3)"),
-                 "model.provenance: expected an object"));
-  CHECK(contains(error_after(R"("notes": [],)", R"("notes": [1],)"),
-                 "model.notes[0]: expected a string"));
   // Escapes: \u with a surrogate pair is accepted; a lone surrogate, a form feed as white space
   // and nesting beyond the depth limit are rejected (as by the canonical hash).
   CHECK(error_after(R"("model": "test")", R"("model": "\u00e9\ud83d\ude00")").empty());

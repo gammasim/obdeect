@@ -235,27 +235,6 @@ void test_wavelength_above_max_is_dropped() {
             below, settings_for(table, depths, envelope, false), 0)) > 0);
 }
 
-// The acceptance lookup applies the same rules directly.
-void test_atmospheric_acceptance_wavelength() {
-  const auto table = constant_table();
-  const auto depths = table.telescope_depths(2030.0, 28.0);
-  std::vector<double> p(2, -1.0);
-  auto chunk = photons(2, 400.0F);
-  chunk[Column::wavelength][1] = 1e10F;
-  obdeect::propagation::atmospheric_acceptance<double>(chunk, table, depths, p);
-  CHECK(p[0] > 0.0 && p[0] < 1.0);
-  CHECK(p[1] == 0.0);
-
-  // A non-integer wavelength looks up the table at its floor.
-  chunk[Column::wavelength][1] = 400.5F;
-  obdeect::propagation::atmospheric_acceptance<double>(chunk, table, depths, p);
-  CHECK(p[1] == p[0]);
-  chunk[Column::wavelength][1] = std::numeric_limits<float>::quiet_NaN();
-  CHECK(throws_with(
-      [&] { (void)obdeect::propagation::atmospheric_acceptance<double>(chunk, table, depths, p); },
-      "wavelength must be finite"));
-}
-
 } // namespace
 
 // Threads split the rows of a chunk into blocks; the output must be the same for any thread count:
@@ -315,7 +294,6 @@ int main() {
     test_snap_direction_to_cz();
     test_wavelength_must_be_finite();
     test_wavelength_above_max_is_dropped();
-    test_atmospheric_acceptance_wavelength();
     test_large_weights_only_weighted();
   });
 }

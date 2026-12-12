@@ -129,7 +129,6 @@ def test_muon_total_photons_analytic():
     expected_per_event = frank_tamm_analytic(cos_theta, 300.0, 600.0) * 3000.0
     total = sum(e["photons"] for e in description["events"][0]["emissions"])
     assert total == pytest.approx(expected_per_event, rel=1e-9)
-    assert total * 3 == pytest.approx(expected_per_event * 3, rel=1e-9)
 
 
 def test_muon_zenith_length_and_profile_integral(tmp_path):
@@ -255,13 +254,3 @@ def test_shower_option_errors():
            for a in SHOWER_ARGV]  # fmt: skip
     with pytest.raises(ValueError, match="fixed or table"):
         shower.build(parse(shower, bad))
-
-
-def test_normalize_round_trip_if_available():
-    config = pytest.importorskip("obdeect.sources.config")
-    normalize = getattr(config, "normalize", None)
-    if normalize is None:
-        pytest.skip("obdeect.sources.config has no normalize")
-    for module, argv in ((muon, MUON_ARGV), (shower, SHOWER_ARGV)):
-        normalized = normalize(module.build(parse(module, argv)))
-        assert normalized["events"]

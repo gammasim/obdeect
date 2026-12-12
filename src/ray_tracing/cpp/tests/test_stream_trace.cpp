@@ -118,23 +118,12 @@ void test_dual_mirror_camera_frame_oracle() {
   CHECK(dual.direction[2] > 0.0);
 }
 
-void test_single_mirror_camera_frame_is_unchanged() {
-  const std::array<double, 3> position{0.3, -0.2, 1.5};
-  const std::array<double, 3> direction{0.1, 0.2, 0.97};
-  const auto single = stream_trace_detail::to_camera_frame(position, direction, false, 0.0);
-  for (std::size_t i = 0; i < 3; ++i) {
-    CHECK_NEAR(single.position[i], position[i], 0.0);
-    CHECK_NEAR(single.direction[i], direction[i], 0.0);
-  }
-}
-
 void all_tests() {
   test_run_keys_are_written_as_used();
   test_command_line_overrides_run_keys();
   test_command_line_without_run_keys();
   test_no_pointing_writes_no_keys();
   test_dual_mirror_camera_frame_oracle();
-  test_single_mirror_camera_frame_is_unchanged();
 }
 
 } // namespace

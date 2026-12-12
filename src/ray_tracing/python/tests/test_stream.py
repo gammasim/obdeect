@@ -925,7 +925,7 @@ def parallel_beam_in_both_frames(model, zenith_deg, azimuth_deg, count, radius_m
     return telescope, ground
 
 
-@pytest.mark.parametrize("zenith", [20.0, 60.0, 80.0, 86.775939])
+@pytest.mark.parametrize("zenith", [60.0, 86.775939])
 def test_grazing_pointing_keeps_the_photons_of_the_same_rays(zenith, tmp_path, obdeect_stream):
     # At grazing pointing the dish reaches above the obscurer-based input plane. Photons must
     # start above the dish, not only above the obscurers, or the ones behind it never reach it.

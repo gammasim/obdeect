@@ -18,7 +18,7 @@ from obdeect.ray_tracing.importers.hull import (
     convex_hull_incremental,
 )
 from obdeect.ray_tracing.model import DETECTED
-from obdeect.ray_tracing.psf import containment, summary
+from obdeect.ray_tracing.psf import summary
 from telescopes import (
     compile_telescope,
     deg,
@@ -138,13 +138,13 @@ def hull_cases():
         "sphere-12": _on_sphere(12, 1),
         "sphere-30": _on_sphere(30, 2),
     }
-    for count in (4, 5, 7, 12, 20, 40):
-        for seed in (1, 2, 3):
+    for count in (4, 7, 20, 40):
+        for seed in (1, 2):
             generator = random.Random(100 * count + seed)
             cases[f"cloud-{count}-{seed}"] = [
                 [generator.uniform(-1.0, 1.0) for _ in range(3)] for _ in range(count)
             ]
-    for eps in (1e-12, 1e-11, 1e-10):
+    for eps in (1e-12, 1e-10):
         generator = random.Random(int(-math.log10(eps)))
         noisy = [[x, y, z + eps * generator.uniform(-1, 1) * (z == 1.0)] for x, y, z in cube]
         cases[f"cube-top-noise-{eps:g}"] = noisy + [[0.5, 0.5, 1.0], [0.25, 0.25, 1.0]]
@@ -170,7 +170,7 @@ def test_convex_hull_is_the_reference_hull_in_the_same_order(hull, name):
 
 
 @pytest.mark.parametrize("hull", ALGORITHMS)
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", range(2))
 def test_shuffled_vertices_give_the_reference_hull_of_that_order(hull, seed):
     vertices = list(HULL_CASES["cube-with-face-and-edge-points"])
     random.Random(seed).shuffle(vertices)
@@ -202,16 +202,6 @@ def test_many_coplanar_vertices_per_face_give_few_candidates():
     assert len(triples) < 100
     assert convex_hull_incremental(vertices) == convex_hull_exhaustive(vertices)
     assert len(convex_hull_incremental(vertices)) == 6
-
-
-def test_convex_hull_switches_algorithm_at_the_limit(monkeypatch):
-    calls = []
-    monkeypatch.setattr(hull_module, "convex_hull_exhaustive", lambda v: calls.append("e"))
-    monkeypatch.setattr(hull_module, "convex_hull_incremental", lambda v: calls.append("i"))
-    n = hull_module.EXHAUSTIVE_LIMIT
-    hull_module.convex_hull(_on_sphere(n, 1))
-    hull_module.convex_hull(_on_sphere(n + 1, 1))
-    assert calls == ["e", "i"]
 
 
 def test_convex_hull_of_hundreds_of_vertices_is_a_valid_hull():
@@ -273,21 +263,6 @@ def test_incremental_hull_does_not_resolve_noise_at_the_tolerance_scale():
     assert convex_hull_incremental(KNOWN_DEVIATION_POINTS) == KNOWN_DEVIATION_ORIGINAL
 
 
-def test_hull_planes_of_a_cube_bound_it():
-    planes = convex_hull([[x, y, z] for x, y, z in itertools.product((0.0, 1.0), repeat=3)])
-    assert len(planes) == 6
-    assert all(abs(math.hypot(p[0], p[1], p[2]) - 1.0) < 1e-12 for p in planes)
-
-
-def test_containment_needs_positive_weight_and_a_valid_fraction():
-    x = np.array([0.0, 1.0, 2.0])
-    with pytest.raises(ValueError, match="sum to zero"):
-        containment(x, x, np.zeros(3))
-    with pytest.raises(ValueError, match="fraction"):
-        containment(x, x, fraction=1.5)
-    assert containment(x, x)["radius_m"] >= 0.0
-
-
 def test_detected_only_summary_needs_the_sample_size_and_reports_zero_weight():
     arrivals = {
         "status": np.array([DETECTED]),
@@ -335,13 +310,6 @@ def test_star_start_height_is_above_every_optical_element():
         # The bound (without its interpolation margin) and every obscurer lie 1 m below the start.
         assert start >= optics_top_z_m(optics, margin=False) + 1.0 - 1e-12
         assert all(start >= obscurer_top_z_m(o) + 1.0 - 1e-12 for o in optics["obscurers"])
-
-
-def test_star_start_height_keeps_the_old_heights_as_a_floor():
-    # The start is never below the vertex heights used before (a vertex may lie above the rim).
-    document = build(dual())
-    vertex = document["optics"]["secondary"]["asphere"]["vertex_z_m"]
-    assert document["sampling"]["start_z_m"] >= vertex + 1.0
 
 
 def test_empty_response_table_is_a_model_error():

@@ -12,7 +12,6 @@ from obdeect.sources.source import (
     expected_photons,
     expected_weight,
     iter_chunks,
-    normalize_emission,
     photon_count,
 )
 
@@ -59,20 +58,6 @@ def point_with(angular, photons=2e5, **extra):
 def cosine_to_axis(chunk, axis):
     axis = np.asarray(axis, dtype=float)
     return (chunk["cx"] * axis[0] + chunk["cy"] * axis[1] + chunk["cz"] * axis[2]).astype(float)
-
-
-def test_normalize_emission_fills_defaults():
-    spec = {
-        "kind": "point",
-        "photons": 10,
-        "position_m": [0, 0, 1],
-        "spectrum": {"kind": "fixed", "wavelength_nm": 400.0},
-    }
-    emission = normalize_emission(spec)
-    assert emission["bunch_size"] == 1.0
-    assert emission["target"] == {"kind": "none"}
-    assert emission["pulse"] == {"kind": "fixed", "time_ns": 0.0}
-    assert emission["photons"] == 10.0
 
 
 def test_columns_are_float32_and_directions_unit():

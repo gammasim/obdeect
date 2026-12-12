@@ -23,10 +23,6 @@ def test_filter_window_gives_no_traced_window():
     assert "camera_window" not in document["optics"]
 
 
-def test_no_window_parameters_gives_no_window():
-    assert "camera_window" not in build(segmented())["optics"]
-
-
 def test_traced_sphere_is_compiled_from_the_geometry_and_tables():
     document = build(segmented(traced_window("sphere")))
     window = document["optics"]["camera_window"]

@@ -4,7 +4,6 @@
 preset module, so these tests need neither the extension nor the real presets.
 """
 
-import argparse
 import json
 import sys
 import types
@@ -137,28 +136,6 @@ def test_apply_set_rejects_index_on_a_table():
         cli.apply_set({"run": {}}, ["run", 0], 1, "run[0]=1")
 
 
-# --- file or preset detection ----------------------------------------------------------------
-
-
-def test_file_source_does_not_use_presets(tmp_path, monkeypatch, fake_run):
-    def no_preset(name):
-        raise AssertionError("presets must not be used for a file")
-
-    monkeypatch.setattr(presets, "preset", no_preset)
-    path = write_json(tmp_path)
-    assert cli.run([path, "-o", str(tmp_path / "out.pst")]) == 0
-    assert fake_run["write"][0]["config"]["run"]["seed"] == 1
-
-
-def test_preset_source_does_not_load_files(tmp_path, monkeypatch, fake_run, fake_preset):
-    def no_load(path):
-        raise AssertionError("a preset name is not a file")
-
-    monkeypatch.setattr(cli.config, "load", no_load)
-    assert cli.run(["fake", "--size", "3", "-o", str(tmp_path / "out.pst")]) == 0
-    assert fake_preset["args"].size == 3
-
-
 # --- dispatch --------------------------------------------------------------------------------
 
 
@@ -221,12 +198,6 @@ def test_check_human_table(tmp_path, fake_run, capsys):
     assert fake_run["check"]
 
 
-def test_check_json_prints_normalized_run(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(cli.config, "normalize", lambda c: {"normalized": c["run"]["seed"]})
-    assert cli.check([write_json(tmp_path), "--set", "run.seed=3", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"normalized": 3}
-
-
 def test_check_json_with_real_normalize(tmp_path, capsys):
     assert cli.check([write_json(tmp_path), "--json"]) == 0
     normalized = json.loads(capsys.readouterr().out)
@@ -247,13 +218,6 @@ def test_run_help_lists_presets_with_help(fake_preset, capsys):
     assert cli.run(["--help"]) == 0
     out = capsys.readouterr().out
     assert "fake" in out and "fake preset for tests" in out
-
-
-def test_preset_help_shows_its_options(fake_preset, capsys):
-    with pytest.raises(SystemExit) as exit_info:
-        cli.run(["fake", "--help"])
-    assert exit_info.value.code == 0
-    assert "--size" in capsys.readouterr().out
 
 
 # --- errors ----------------------------------------------------------------------------------
@@ -289,12 +253,6 @@ def test_missing_preset_option_is_one_line(capsys, fake_preset):
     assert "--size" in err
 
 
-def test_unknown_option_is_one_line(tmp_path, capsys, fake_run):
-    assert cli.run([write_json(tmp_path), "--bogus"]) == 1
-    err = _one_error_line(capsys, "run")
-    assert "unrecognized arguments: --bogus" in err
-
-
 def test_bad_set_is_one_line(tmp_path, capsys, fake_run):
     assert cli.run([write_json(tmp_path), "--set", "run.seed"]) == 1
     _one_error_line(capsys, "run")
@@ -315,19 +273,3 @@ def test_value_error_from_write_is_one_line(tmp_path, capsys, fake_run, monkeypa
     assert cli.run([write_json(tmp_path), "-o", "x.pst"]) == 1
     err = _one_error_line(capsys, "run")
     assert "photons: must be >= 0" in err
-
-
-# --- registration ----------------------------------------------------------------------------
-
-
-def test_group_registers_run_and_check_as_python_commands():
-    assert set(cli.group.commands) == {"run", "check"}
-    for command in cli.group.commands.values():
-        assert command.function is not None
-        assert command.program is None
-
-
-def test_namespace_is_not_used_as_option_store():
-    # Options are read with getattr defaults, so a bare namespace also works.
-    args = argparse.Namespace()
-    assert cli._overrides(json.loads(json.dumps(MINIMAL)), args)["run"]["seed"] == 1

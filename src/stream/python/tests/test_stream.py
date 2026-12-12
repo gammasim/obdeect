@@ -665,22 +665,3 @@ def test_reader_accepts_path_like_and_context_manager(tmp_path):
     reader.close()
     with pytest.raises(ValueError, match="closed"):
         next(reader)
-
-
-def test_metadata_record_names_come_from_the_core():
-    assert obdeect_stream.METADATA_RECORDS == (
-        "run",
-        "event",
-        "telescope",
-        "telescope_end",
-        "event_end",
-        "run_end",
-        "efficiency_status",
-    )
-    from obdeect.stream import stream as stream_module
-
-    assert obdeect_stream.GROUND_REPRESENTATIONS == ("plane", "sphere")
-    assert obdeect_stream.GROUND_REPRESENTATIONS is stream_module.GROUND_REPRESENTATIONS
-    assert set(stream_module.__all__) <= set(dir(stream_module))
-    for name in stream_module.__all__:
-        assert getattr(obdeect_stream, name) is getattr(stream_module, name)

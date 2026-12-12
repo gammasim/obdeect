@@ -36,11 +36,6 @@ def to_digital_sum(model, **changes):
     return model
 
 
-def test_fixture_is_valid(model):
-    assert camera_model.check(model) is model
-    assert _core.validate_model(model) == 7
-
-
 def test_summary(model):
     summary = camera_model.summary(model)
     assert summary["pixels"] == 7

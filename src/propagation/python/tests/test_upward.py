@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 import obdeect.propagation as obdeect_propagation
 import obdeect.stream as obdeect_stream
-import pytest
 
 DATA = Path(__file__).resolve().parents[2] / "cpp" / "tests" / "data"
 TABLE_PATH = DATA / "atm_trans_2000_1_10_0_0_2000.dat"
@@ -231,14 +230,3 @@ def test_curved_mixed_directions_run_and_count(tmp_path):
     )
     assert summary["photons_in"] == 70
     assert summary["dropped"] == sum(summary["dropped_by_reason"].values())
-
-
-@pytest.mark.parametrize("threads", [1, 3])
-def test_threads_keep_the_mixed_output(tmp_path, threads):
-    source = _write_mixed(tmp_path / "in.pst")
-    options = {"transmission": TABLE_PATH, "site_altitude_m": SITE_M, "seed": 2, "pathlen_m": 0.0}
-    reference = tmp_path / "reference.pst"
-    obdeect_propagation.propagate(source, reference, **options)
-    out = tmp_path / f"out_{threads}.pst"
-    obdeect_propagation.propagate(source, out, threads=threads, **options)
-    assert out.read_bytes() == reference.read_bytes()

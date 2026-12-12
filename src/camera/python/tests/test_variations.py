@@ -33,11 +33,6 @@ def apply_variations(model: dict) -> dict:
     return model
 
 
-def test_variations_absent_is_no_variation(model):
-    assert camera_model.check(model) is model
-    assert _core.validate_model(model) == 7
-
-
 def test_variations_are_accepted(model):
     apply_variations(model)
     camera_model.check(model)

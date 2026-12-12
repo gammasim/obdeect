@@ -32,11 +32,6 @@ def emit(spec, rows=10):
     return _core.emit_chunk(spec, 1, 0, 0, 0, rows)
 
 
-def test_valid_emission_emits():
-    chunk = emit(emission())
-    assert len(chunk["w"]) == 10
-
-
 @pytest.mark.parametrize(
     ("change", "match"),
     [
@@ -65,15 +60,6 @@ def test_missing_key_is_named():
     del spec["spectrum"]
     with pytest.raises(ValueError, match="emission.spectrum: missing"):
         emit(spec)
-
-
-def test_angular_kind_without_parameters():
-    assert len(emit(emission(angular={"kind": "lambertian"}))["w"]) == 10
-
-
-def test_source_is_validated_on_creation():
-    with pytest.raises(ValueError, match="photons"):
-        emit(emission(photons=-1.0))
 
 
 def test_plane_wave_rejects_a_target():

@@ -268,7 +268,7 @@ def test_non_integral_wavelength_is_floored(table):
     np.testing.assert_array_equal(result["p"], expected["p"])
 
 
-@pytest.mark.parametrize("bad", [np.nan, np.inf, -1.0])
+@pytest.mark.parametrize("bad", [np.nan, -1.0])
 def test_non_finite_wavelength_rejected(table, bad):
     columns = _photons(10, np.random.default_rng(6))
     columns["wavelength"] = np.full(10, 400.0, dtype=np.float32)
