@@ -15,6 +15,7 @@ from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.model import DETECTED, STATUS_NAMES
 from obdeect.ray_tracing.psf import containment, summary
 from telescopes import (
+    NO_BODY,
     compile_telescope,
     deg,
     dual,
@@ -413,7 +414,7 @@ def test_traced_emitter_light_does_not_depend_on_blocks():
 
 
 def test_off_axis_image_moves_by_the_plate_scale():
-    model = model_of(segmented({"telescope.camera.body.diameter": m(0.0)}))
+    model = model_of(segmented({"telescope.camera.body": NO_BODY}))
     theta = math.radians(1.0)
     photons = model.star_photons(
         50000, seed=1, towards_source=(math.sin(theta), 0.0, math.cos(theta))

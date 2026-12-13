@@ -7,7 +7,7 @@ import pytest
 from obdeect.ray_tracing import OpticalModel, ThreadPool
 from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.model import _mirror_support, _obscurer_top_z_m
-from telescopes import NO_TRANSMISSION, compile_telescope, deg, m, number, segmented
+from telescopes import NO_BODY, NO_TRANSMISSION, compile_telescope, deg, number, segmented
 from telescopes import dual as telescopes_dual
 
 IDENTITY = np.eye(3)
@@ -702,7 +702,7 @@ def test_plane_height_uses_the_length_unit():
 
 
 def test_without_incoming_obscurers_no_height_is_rejected():
-    model = compiled({**NO_TRANSMISSION, "telescope.camera.body.diameter": m(0.0)})
+    model = compiled({**NO_TRANSMISSION, "telescope.camera.body": NO_BODY})
     assert model.max_incoming_obscurer_z_m() is None
     bunches, plane_z = star_bunches(model, 1000)
     assert "weight" in trace_bunches(model, bunches, plane_z)

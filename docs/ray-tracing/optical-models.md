@@ -180,7 +180,7 @@ written in the camera frame, rotated 180 deg about x (y, cy and cz change sign),
   after-primary leg).
 
 The model has no fiducial radius. A plane focal surface is unbounded; the camera body obscurers
-(`camera_body_diameter`, `camera_depth`) give it a lateral extent only as shadows, not as a
+(`telescope.camera.body` diameter and depth) give it a lateral extent only as shadows, not as a
 detection area. The asphere's outer radius is the only lateral extent of a focal surface.
 
 ### Loop rules

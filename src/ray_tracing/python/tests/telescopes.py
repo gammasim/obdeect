@@ -100,6 +100,14 @@ NO_TRANSMISSION = {
 }
 
 
+# A camera body without extent (no camera obscuration).
+NO_BODY = {
+    "diameter": {"value": 0.0, "unit": "m"},
+    "depth": {"value": 0.0, "unit": "m"},
+    "shape": {"type": "circle"},
+}
+
+
 def polynomial(coefficients_cm: list[float]) -> dict:
     """A canonical normalised polynomial equal to the centimetre powers (R = 1 m):
     p_i = c_i * 0.01 ** (1 - 2 i), padded to 20 terms."""
@@ -173,9 +181,11 @@ def segmented(changes: dict[str, Any] | None = None) -> Telescope:
                 "power": number(2.0),
                 "outer_power": number(1.0),
             },
-            "telescope.camera.body.diameter": m(0.6),
-            "telescope.camera.body.depth": m(0.0),
-            "telescope.camera.body.shape": {"type": "square", "rotation": deg(0.0)},
+            "telescope.camera.body": {
+                "diameter": m(0.6),
+                "depth": m(0.0),
+                "shape": {"type": "square", "rotation": deg(0.0)},
+            },
         },
         {},
     )
@@ -264,9 +274,11 @@ def dual(changes: dict[str, Any] | None = None) -> Telescope:
                 "power": number(0.45),
                 "outer_power": number(1.0),
             },
-            "telescope.camera.body.diameter": m(0.57),
-            "telescope.camera.body.depth": m(0.5),
-            "telescope.camera.body.shape": {"type": "square", "rotation": deg(0.0)},
+            "telescope.camera.body": {
+                "diameter": m(0.57),
+                "depth": m(0.5),
+                "shape": {"type": "square", "rotation": deg(0.0)},
+            },
         },
         {},
     )

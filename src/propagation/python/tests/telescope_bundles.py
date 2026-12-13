@@ -112,9 +112,11 @@ def segmented(*, mirror_offset_m: float = 0.0) -> Telescope:
             "table": f"assets/{INSTRUMENT}/telescope.optics.primary.segmented.facets/"
             "mirror_list-1.0.0.ecsv"
         },
-        "telescope.camera.body.diameter": m(0.6),
-        "telescope.camera.body.depth": m(0.0),
-        "telescope.camera.body.shape": {"type": "square", "rotation": deg(0.0)},
+        "telescope.camera.body": {
+            "diameter": m(0.6),
+            "depth": m(0.0),
+            "shape": {"type": "square", "rotation": deg(0.0)},
+        },
         **NO_OBSCURATION,
     }
     assets = {
@@ -147,9 +149,11 @@ def dual(*, mirror_offset_m: float = 0.0) -> Telescope:
         "telescope.optics.secondary.surface": polynomial([300.0]),
         "telescope.optics.secondary.diameter": m(1.0),
         "telescope.optics.secondary.hole_diameter": m(0.0),
-        "telescope.camera.body.diameter": m(0.5),
-        "telescope.camera.body.depth": m(0.0),
-        "telescope.camera.body.shape": {"type": "square", "rotation": deg(0.0)},
+        "telescope.camera.body": {
+            "diameter": m(0.5),
+            "depth": m(0.0),
+            "shape": {"type": "square", "rotation": deg(0.0)},
+        },
         **NO_OBSCURATION,
     }
     return Telescope(values)

@@ -31,7 +31,7 @@ ABS_PATH = "telescope.camera.trigger.analog_sum"
 SECTOR_PATH = "telescope.camera.trigger.sector_output"
 DSUM_PATH = "telescope.camera.trigger.digital_sum"
 MAJ_PATH = "telescope.camera.trigger.majority"
-PIX_PATH = "telescope.camera.trigger.pixel_signal"
+PIX_PATH = "telescope.camera.trigger.pixel.signal"
 
 
 def _node(bundle, path, required=True):
@@ -537,7 +537,7 @@ def _trigger_kind(bundle):
     algorithm = _selected(bundle, "telescope.camera.trigger.algorithm")
     if algorithm not in ALGORITHM_KINDS.values():
         raise ValueError(f"Unsupported trigger algorithm {algorithm!r}")
-    groups = _table(bundle, "telescope.camera.trigger.groups")
+    groups = _table(bundle, "telescope.camera.trigger.group.definition")
     kinds = {ALGORITHM_KINDS.get(kind.lower().replace("_", "")) for kind in groups.column("kind")}
     if kinds != {algorithm}:
         raise ValueError(
@@ -569,7 +569,7 @@ def _member_rows(members):
 
 def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
     """Return the trigger groups: head pixel ids, required flags and presummation (pixel ids)."""
-    members = _member_rows(_table(bundle, "telescope.camera.trigger.members"))
+    members = _member_rows(_table(bundle, "telescope.camera.trigger.group.members"))
     result = []
     for group_id, multiplicity in sorted(
         zip(groups.integers("group_id"), groups.integers("multiplicity"))
@@ -578,7 +578,7 @@ def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
         for rows in members.get(group_id, {}).values():
             head, summed = rows[0], rows[1:]
             if summed and algorithm == "analog_sum":
-                if "telescope.camera.trigger.members" not in dropped:
+                if "telescope.camera.trigger.group.members" not in dropped:
                     raise ValueError(f"Trigger group {group_id} pre-sums pixels (analog sum)")
                 summed = []
             if head["required"] and algorithm == "digital_sum":
@@ -638,8 +638,8 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
         active["telescope.camera.readout.long_window"] = True
     if _enabled(_node(bundle, "telescope.camera.readout.long_event_threshold", required=False)):
         active["telescope.camera.readout.long_event_threshold"] = True
-    if _scalar(bundle, "telescope.camera.trigger.pixel_time_step", "ns") > 0:
-        active["telescope.camera.trigger.pixel_time_step"] = True
+    if _scalar(bundle, "telescope.camera.trigger.pixel.time_step", "ns") > 0:
+        active["telescope.camera.trigger.pixel.time_step"] = True
     # Absent for single-gain cameras (no correlation between gains).
     if (
         _scalar(bundle, "telescope.camera.signal_chain.gain_correlation", "1", required=False) or 0
@@ -670,7 +670,7 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
         if channels["low_gain"] != channels["high_gain"]:
             active["telescope.camera.signal_chain.sensitivity.channels.low_gain"] = True
     if presummed:
-        active["telescope.camera.trigger.members"] = "presummed pixels"
+        active["telescope.camera.trigger.group.members"] = "presummed pixels"
     # sim_telarray scales thresholds and reference amplitudes by adjust_gain
     # (common/sim_config.c:5881, 5922-5927); obdeect.camera.model has no such factor.
     equalisation = _node(bundle, "telescope.camera.photodetector.equalisation")
@@ -823,7 +823,7 @@ def camera_model_from_bundle(
 
 def _has_presummed(bundle):
     """Return True when a trigger member is pre-summed into a head (role presummed)."""
-    members = _table(bundle, "telescope.camera.trigger.members")
+    members = _table(bundle, "telescope.camera.trigger.group.members")
     return "presummed" in members.column("role")
 
 
@@ -1003,7 +1003,7 @@ def _night_sky_factor(site, night_sky_scaling):
 def _current_limit(bundle, spe_table):
     """Return the pixel DC-current limit and the single-p.e. normalisation."""
     return {
-        "limit": _scalar(bundle, "telescope.camera.trigger.current_limit", "uA"),
+        "limit": _scalar(bundle, "telescope.camera.trigger.pixel.current_limit", "uA"),
         "spe_norm": _spe_norm(spe_table),
         "elementary_charge_c": ELEMENTARY_CHARGE_C,
     }

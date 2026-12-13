@@ -77,9 +77,7 @@ PATH = {
     "transmission": "telescope.optics.obscuration.parametrised.transmission",
     "structure": "telescope.optics.obscuration.structure.geometry",
     "pose_offsets": "telescope.optics.pose_offsets",
-    "body_diameter": "telescope.camera.body.diameter",
-    "body_depth": "telescope.camera.body.depth",
-    "body_shape": "telescope.camera.body.shape",
+    "body": "telescope.camera.body",
     "camera_transmission": "telescope.camera.entrance.transmission",
     "window_prefix": "telescope.camera.entrance.window.",
     "window_type": "telescope.camera.entrance.window.type",
@@ -88,7 +86,7 @@ PATH = {
     "window_transmittance": "telescope.camera.entrance.window.traced.internal_transmittance",
     "axes_offsets": "telescope.positioner.axes_offsets",
     "site_profile": "conditions.atmosphere.profile",
-    "site_location": "site.location",
+    "site_location": "array.location",
 }
 
 
@@ -551,15 +549,14 @@ def _camera_body(b: Bundle, front_z: float, *, after_primary: bool) -> list[dict
     telescopes test the rays between the mirrors against the camera back plane
     and an open circular side wall.
     """
-    diameter = _body_diameter(b)
+    if not b.has(PATH["body"]):
+        return []
+    body = b.value(PATH["body"])
+    diameter = _length(body["diameter"], "camera body diameter", allow_zero=True)
     if diameter == 0:
         return []
-    shape = _aperture_of(b.value(PATH["body_shape"]), "camera body shape")
-    depth = (
-        _length(b.value(PATH["body_depth"]), "camera depth", allow_zero=True)
-        if b.has(PATH["body_depth"])
-        else 0.0
-    )
+    shape = _aperture_of(body["shape"], "camera body shape")
+    depth = _length(body["depth"], "camera depth", allow_zero=True)
 
     def plate(name: str, z: float, legs: list[str]) -> dict[str, Any]:
         return {
@@ -598,9 +595,9 @@ def _camera_body(b: Bundle, front_z: float, *, after_primary: bool) -> list[dict
 
 
 def _body_diameter(b: Bundle) -> float:
-    if not b.has(PATH["body_diameter"]):
+    if not b.has(PATH["body"]):
         return 0.0
-    return _length(b.value(PATH["body_diameter"]), "camera body diameter", allow_zero=True)
+    return _length(b.value(PATH["body"])["diameter"], "camera body diameter", allow_zero=True)
 
 
 def _reflectivity(b: Bundle, mirror: dict[str, Any], table: str, degradation: str) -> None:

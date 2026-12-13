@@ -345,17 +345,17 @@ def make_telescope_bundle(
             "telescope.optics.secondary.degradation",
             {"factor": {"value": 1.0}, "map": {"value": None}},
         )
-    _record(root, "telescope.camera.trigger.current_limit", {"value": 20.0, "unit": "uA"})
-    _record(root, "telescope.camera.trigger.pixel_time_step", {"value": 0.0, "unit": "ns"})
+    _record(root, "telescope.camera.trigger.pixel.current_limit", {"value": 20.0, "unit": "uA"})
+    _record(root, "telescope.camera.trigger.pixel.time_step", {"value": 0.0, "unit": "ns"})
     _record(
         root,
-        "telescope.camera.trigger.pixel_signal",
+        "telescope.camera.trigger.pixel.signal",
         {"amplitude": {"value": 6.5, "unit": "mV"}, "coupling": {"value": True}},
     )
     _table(
         root,
         directory,
-        "telescope.camera.trigger.pixel_signal",
+        "telescope.camera.trigger.pixel.signal",
         {"time": time, "amplitude": [math.exp(-0.5 * (t - 2.0) ** 2) for t in time]},
         {"time": "ns"},
         "disc.ecsv",
@@ -432,7 +432,7 @@ def make_telescope_bundle(
     _record(root, "telescope.camera.trigger.digital_sum", digital_fields)
     if algorithm == "digital_sum":
         # Pixel-trigger signal inputs are masked for the digital sum.
-        root["parameters"].pop("telescope.camera.trigger.pixel_signal")
+        root["parameters"].pop("telescope.camera.trigger.pixel.signal")
         root["parameters"].pop("telescope.camera.trigger.analog_sum")
     if sipm:
         _record(root, "telescope.camera.photodetector.type", {"selected": "sipm"})
@@ -468,7 +468,7 @@ def _write_groups(root, directory, algorithm, *, presummed):
         algorithm
     ]
     groups = {"group_id": [0, 1], "kind": [kind, kind], "multiplicity": [2, 2]}
-    _table(root, directory, "telescope.camera.trigger.groups", groups, {}, "groups.ecsv")
+    _table(root, directory, "telescope.camera.trigger.group.definition", groups, {}, "groups.ecsv")
     members = {"group_id": [], "member_id": [], "role": [], "pixel_id": [], "required": []}
 
     def add(group, member, role, pixel, required):
@@ -486,7 +486,7 @@ def _write_groups(root, directory, algorithm, *, presummed):
     add(1, 0, "head", 3, "False")
     add(1, 1, "head", 4, "False")
     add(1, 2, "head", 5, "False")
-    _table(root, directory, "telescope.camera.trigger.members", members, {}, "members.ecsv")
+    _table(root, directory, "telescope.camera.trigger.group.members", members, {}, "members.ecsv")
 
 
 def _load_document(directory):
@@ -895,9 +895,9 @@ def test_readout_window_larger_than_trace_is_rejected(tmp_path, site):
 def test_missing_record_names_the_path(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     document = _load_document(telescope)
-    del document["parameters"]["telescope.camera.trigger.current_limit"]
+    del document["parameters"]["telescope.camera.trigger.pixel.current_limit"]
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ValueError, match="telescope.camera.trigger.current_limit"):
+    with pytest.raises(ValueError, match="telescope.camera.trigger.pixel.current_limit"):
         _write_model(tmp_path, telescope, site)
 
 

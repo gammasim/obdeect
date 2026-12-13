@@ -316,7 +316,7 @@ A digital sum runs on FADC samples: `time_step` must equal `1 / sampling_rate` (
 the model (non-integer values are rejected); the model has no renormalisation option. A shaping kernel whose centre of gravity is undefined (for example [1, 1, -1, -1]) takes
 `digital_sum.shaping_centre` 0.
 
-AC coupling of the trigger path (`camera.trigger.pixel_signal.coupling`) subtracts the mean background
+AC coupling of the trigger path (`camera.trigger.pixel.signal.coupling`) subtracts the mean background
 baseline from the trigger-path signal in the telescope task, before every trigger kind. The
 baseline is `amplitude x signal_mean x gain_scale x nsb_rate x integral(trigger pulse)`, with
 `signal_mean` the mean of `amplitude_pdf` (the signal spectrum), the same convention as the FADC and
@@ -426,7 +426,7 @@ nominal, with sigma `output_amplitude_sigma_percent` (not truncated). `realize_r
 `output_amplitude x percent / 100` in `trigger.pixel_output_amplitude` (mV). Only majority triggers
 use it; analog sums and digital sums do not use the discriminator output.
 
-Pixel current limit (`camera.trigger.current_limit`): the DC current of a pixel is
+Pixel current limit (`camera.trigger.pixel.current_limit`): the DC current of a pixel is
 `rate x 1e9 x gain_scale x pm_gain x elementary_charge x 1e6 x spe_norm` in uA, with the realized
 effective NSB rate (nsb_rate x collection efficiency x realized relative_qe) and the realized gain.
 `realize_run` sets `trigger.pixel_trigger_disabled = 1` for pixels at or above `current_limit.limit` and for
@@ -487,7 +487,7 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.pixels.lightguide_response.incidence_angle` (table) | `camera.pixels.light_guide` |
 | `telescope.camera.photodetector.collection_efficiency` | `camera.photodetector.collection_efficiency` (1 when absent) |
 | `telescope.camera.photodetector.sipm.cell_count` | `camera.photodetector.sipm.cell_count` (type `sipm`) |
-| `telescope.camera.photodetector.single_pe_response` (table) | `camera.photodetector.single_pe_response` (`amplitude_pdf`, `amplitude_pdf_nsb`), `camera.trigger.current_limit.spe_norm` |
+| `telescope.camera.photodetector.single_pe_response` (table) | `camera.photodetector.single_pe_response` (`amplitude_pdf`, `amplitude_pdf_nsb`), `camera.trigger.pixel.current_limit.spe_norm` |
 | `telescope.camera.photodetector.timing` (`variations` `photon` scope; `measurement_error`; `variations` `event` scope) | `camera.photodetector.timing` (`photon_jitter`, `measurement_error`, `event_sigma`) |
 | `telescope.camera.digitiser.sampling_rate` | `camera.digitiser.sampling_rate` |
 | `telescope.camera.readout.window` | `camera.readout.window` (`bins`, `offset`) |
@@ -499,16 +499,16 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.signal_chain.amplitude`, `saturation`, `noise` (per channel) | `gain_channels[].amplitude`, `saturation`, `noise` |
 | `telescope.camera.signal_chain.pedestal` (`nominal` per channel) | `gain_channels[].pedestal` |
 | `telescope.camera.signal_chain.coupling` | `camera.signal_chain.coupling` |
-| `telescope.camera.trigger.pixel_signal.coupling` | `camera.trigger.pixel_signal.coupling` (null for digital sum) |
-| `telescope.camera.trigger.current_limit`, `telescope.camera.photodetector.gain` | `camera.trigger.current_limit.limit`, `camera.photodetector.gain.value` (1 for SiPM) |
-| `telescope.camera.trigger.algorithm`, `groups`, `members` | `camera.trigger.algorithm`, `camera.trigger.groups` (`id`, `pixels`, `required`, `multiplicity`, `presum_from`) |
-| `telescope.camera.trigger.pixel_signal.amplitude`, `pulse_shape` | `camera.trigger.pixel_signal.amplitude`, `pulse_shape` (analog and majority) |
+| `telescope.camera.trigger.pixel.signal.coupling` | `camera.trigger.pixel.signal.coupling` (null for digital sum) |
+| `telescope.camera.trigger.pixel.current_limit`, `telescope.camera.photodetector.gain` | `camera.trigger.pixel.current_limit.limit`, `camera.photodetector.gain.value` (1 for SiPM) |
+| `telescope.camera.trigger.algorithm`, `groups`, `members` | `camera.trigger.algorithm`, `camera.trigger.group.definition` (`id`, `pixels`, `required`, `multiplicity`, `presum_from`) |
+| `telescope.camera.trigger.pixel.signal.amplitude`, `pulse_shape` | `camera.trigger.pixel.signal.amplitude`, `pulse_shape` (analog and majority) |
 | `telescope.camera.trigger.analog_sum.threshold`, `clipping`, `offset` | `camera.trigger.analog_sum` `threshold`, `clipping`, `offset` |
 | `telescope.camera.trigger.majority.*` | `camera.trigger.majority` (same field names; `gate_length` and `gate_strict` from `gate_length`) |
 | `telescope.camera.trigger.digital_sum.*` | `camera.trigger.digital_sum` (`shaping` taps and `shaping_centre` derived from the shaping table; `presummation_limit` null when none) |
 | `telescope.camera.trigger.delay_compensation.<kind>` | `camera.trigger.delay_compensation` (the value of the trigger kind) |
 | `telescope.camera.trigger.sector_output.*` | `camera.trigger.sector_output` (majority only) |
-| `telescope.camera.trigger.pixel_time_step` (zero) | not used by the model (non-zero is unsupported) |
+| `telescope.camera.trigger.pixel.time_step` (zero) | not used by the model (non-zero is unsupported) |
 | `telescope.camera.photodetector.pmt.transit_time`, `pmt.gain_voltage_response` | `camera.photodetector.pmt` (`transit_time`, `transit_time_first_dynode`, `first_dynode_fraction`, `gain_index`; null without a PMT) |
 | `telescope.camera.photodetector.pmt` voltage variation | `camera.photodetector.pmt.relative_sigma` |
 | `telescope.camera.photodetector.gain.variations`, `detection_efficiency.variations` | `camera.photodetector.gain.relative_sigma`, `detection_efficiency.relative_sigma` |
@@ -586,8 +586,8 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `camera.signal_chain.sensitivity_shared_between_gains` | false | inactive |
 | `camera.signal_chain.transit_time_compensation.step` | 0 ns | inactive (no compensation) |
 | `camera.signal_chain.gain_channels[].intensity_templates` | absent | linear response |
-| `camera.trigger.current_limit` | null | inactive (no current limit) |
-| `camera.trigger.pixel_signal.coupling` | false | inactive |
+| `camera.trigger.pixel.current_limit` | null | inactive (no current limit) |
+| `camera.trigger.pixel.signal.coupling` | false | inactive |
 | `camera.trigger.majority.threshold_scaling` | 1 | identity |
 | `camera.trigger.majority.time_over_threshold` | 0 ns | inactive |
 | `camera.trigger.majority.gate_strict` | false | inactive (non-strict gate) |
@@ -607,7 +607,7 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `camera.trigger.digital_sum.prescale` | {multiplier: 1, divisor: 1} | identity |
 | `camera.trigger.digital_sum.presummation_shift` | 0 | inactive |
 | `camera.trigger.digital_sum.presummation_limit` | null | inactive (no upper limit) |
-| `camera.trigger.groups[].presum_from` | absent | inactive (no pre-summation) |
+| `camera.trigger.group.definition[].presum_from` | absent | inactive (no pre-summation) |
 | `conditions.night_sky.airmass_scaling` | null | inactive (no zenith scaling) |
 | `optics` | absent | the caller gives the focal length |
 | `run.trigger_path_offset` | 0 ns | inactive |

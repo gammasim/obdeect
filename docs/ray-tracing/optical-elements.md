@@ -61,7 +61,7 @@ Obscurers block light on the legs `incoming`, `after_primary` and `after_seconda
 include camera bodies, secondary shadows, baffles and telescope structure. A blocked photon
 records the obscurer's id as its `terminal_surface`.
 
-- Camera body (`camera_body_diameter`, `_shape`, `camera_depth`): incoming photons are
+- Camera body (`telescope.camera.body`: shape, diameter, depth): incoming photons are
   tested on the camera front and back planes (single mirror). Rays between primary and
   secondary are tested on the camera back plate and an open side wall (dual mirror).
 - `secondary_mirror_shadow_diameter`/`_offset`: a plate tested by incoming light, or the
