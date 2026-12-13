@@ -44,6 +44,7 @@ class Asset:
 
 
 # Seven circular 1 m mirrors on a Davies-Cotton dish (positions in cm, as the source table).
+# shape_type is the sim_telarray geometry code (0 circle); mirror_panel_id numbers the list.
 MIRROR_LIST = """# %ECSV 1.0
 # ---
 # datatype:
@@ -51,18 +52,18 @@ MIRROR_LIST = """# %ECSV 1.0
 # - {name: mirror_y, unit: cm, datatype: float64}
 # - {name: mirror_diameter, unit: cm, datatype: float64}
 # - {name: focal_length, unit: cm, datatype: float64}
-# - {name: shape, datatype: string}
-# - {name: shape_rotation, unit: deg, datatype: float64}
+# - {name: shape_type, datatype: float64, description: Mirror shape code}
 # - {name: mirror_z, unit: cm, datatype: float64}
+# - {name: mirror_panel_id, datatype: int64, description: Mirror number in original list}
 # schema: astropy-2.0
-mirror_x mirror_y mirror_diameter focal_length shape shape_rotation mirror_z
-0.0 0.0 100.0 0.0 circle 0.0 0.0
-125.0 0.0 100.0 0.0 circle 0.0 0.0
--125.0 0.0 100.0 0.0 circle 0.0 0.0
-62.5 108.3 100.0 0.0 circle 0.0 0.0
--62.5 108.3 100.0 0.0 circle 0.0 0.0
-62.5 -108.3 100.0 0.0 circle 0.0 0.0
--62.5 -108.3 100.0 0.0 circle 0.0 0.0
+mirror_x mirror_y mirror_diameter focal_length shape_type mirror_z mirror_panel_id
+0.0 0.0 100.0 0.0 0 0.0 1
+125.0 0.0 100.0 0.0 0 0.0 2
+-125.0 0.0 100.0 0.0 0 0.0 3
+62.5 108.3 100.0 0.0 0 0.0 4
+-62.5 108.3 100.0 0.0 0 0.0 5
+62.5 -108.3 100.0 0.0 0 0.0 6
+-62.5 -108.3 100.0 0.0 0 0.0 7
 """
 
 STRUCTURE = """# %ECSV 1.0

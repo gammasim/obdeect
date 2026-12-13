@@ -292,8 +292,8 @@ def _signal_chain(chain: Any):
 def _pixel_signal(value: Any):
     if value is None:
         return
-    _keys(value, "model.camera.trigger.pixel.signal", _PIXEL_SIGNAL)
-    _curve(value["pulse_shape"], "model.camera.trigger.pixel.signal.pulse_shape")
+    _keys(value, "model.camera.trigger.pixel_signal", _PIXEL_SIGNAL)
+    _curve(value["pulse_shape"], "model.camera.trigger.pixel_signal.pulse_shape")
 
 
 def _current_limit(value: Any):
@@ -329,10 +329,10 @@ def _trigger(trigger: Any, pixel_ids: set[int]):
             raise ModelError(f"model.camera.trigger.{key}: must be given for {kind} only")
     if kind == "digital_sum":
         if trigger.get("pixel_signal") is not None:
-            raise ModelError("model.camera.trigger.pixel.signal: not used by a digital sum")
+            raise ModelError("model.camera.trigger.pixel_signal: not used by a digital sum")
     else:
         if trigger.get("pixel_signal") is None:
-            raise ModelError(f"model.camera.trigger.pixel.signal: required for {kind}")
+            raise ModelError(f"model.camera.trigger.pixel_signal: required for {kind}")
         _pixel_signal(trigger["pixel_signal"])
     _current_limit(trigger.get("current_limit"))
     if trigger.get("analog_sum") is not None:
@@ -347,6 +347,11 @@ def _trigger(trigger: Any, pixel_ids: set[int]):
     for i, group in enumerate(groups):
         where = f"model.camera.trigger.group.definition[{i}]"
         _keys(group, where, _GROUP | _GROUP_OPTIONAL, _GROUP_OPTIONAL)
+        multiplicity = group["multiplicity"]
+        if isinstance(multiplicity, bool) or not isinstance(multiplicity, int) or multiplicity < 1:
+            raise ModelError(
+                f"{where}.multiplicity: expected an integer >= 1, found {multiplicity!r}"
+            )
         unknown = [pixel for pixel in group["pixels"] if pixel not in pixel_ids]
         if unknown:
             raise ModelError(f"{where}.pixels: unknown pixel ids {unknown}")

@@ -179,6 +179,8 @@ def make_telescope_bundle(
             }
         },
     )
+    if gains == 2:
+        _record(root, "telescope.camera.signal_chain.gain_correlation", {"value": 0.0})
     _record(
         root,
         "telescope.camera.signal_chain.pedestal",
@@ -210,10 +212,13 @@ def make_telescope_bundle(
     _record(root, "telescope.camera.readout.long_event_threshold", {"enabled": False})
     _record(root, "telescope.camera.entrance.transmission", {"value": 1.0})
     _record(root, "telescope.camera.entrance.degradation", {"factor": 1.0})
-    _record(
+    _table(
         root,
+        directory,
         "telescope.camera.night_sky.pixel_rate",
-        {"value": 0.2, "unit": "GHz", "applies_to": "all_pixels"},
+        {"pixel_id": list(range(len(PIXEL_CM))), "pixel_rate": [0.2] * len(PIXEL_CM)},
+        {"pixel_rate": "GHz"},
+        "nsb_pixel_rate.ecsv",
     )
     _record(root, "telescope.camera.night_sky.off_axis_response", {"function": "none"})
     _record(root, "telescope.camera.photodetector.collection_efficiency", {"value": 1.0})
@@ -467,30 +472,65 @@ def _write_groups(root, directory, algorithm, *, presummed):
     kind = {"analog_sum": "analogsum", "majority": "majority", "digital_sum": "digitalsum"}[
         algorithm
     ]
-    groups = {"group_id": [0, 1], "kind": [kind, kind], "multiplicity": [2, 2]}
+    # Group 0 has its own multiplicity 2; group 1 takes the telescope default (3).
+    groups = {
+        "group_id": [0, 1],
+        "group_order": [0, 1],
+        "kind": [kind, kind],
+        "use_default_multiplicity": [0, 1],
+        "multiplicity": [2, 0],
+    }
+    _record(root, "telescope.camera.trigger.group.default_multiplicity", {"value": 3})
     _table(root, directory, "telescope.camera.trigger.group.definition", groups, {}, "groups.ecsv")
-    members = {"group_id": [], "member_id": [], "role": [], "pixel_id": [], "required": []}
+    # Original columns: a member is the rows of one member_order; pixel_order 0 is its head.
+    members = {
+        "group_id": [],
+        "member_order": [],
+        "pixel_order": [],
+        "pixel_id": [],
+        "required": [],
+    }
 
-    def add(group, member, role, pixel, required):
+    def add(group, member, pixel_order, pixel, required=0):
         members["group_id"].append(group)
-        members["member_id"].append(member)
-        members["role"].append(role)
+        members["member_order"].append(member)
+        members["pixel_order"].append(pixel_order)
         members["pixel_id"].append(pixel)
         members["required"].append(required)
 
-    add(0, 0, "head", 0, "False")
-    add(0, 1, "head", 1, "False")
-    add(0, 2, "head", 2, "False")
+    add(0, 0, 0, 0)
+    add(0, 1, 0, 1)
+    add(0, 2, 0, 2)
     if presummed:
-        add(0, 2, "presummed", 3, "False")
-    add(1, 0, "head", 3, "False")
-    add(1, 1, "head", 4, "False")
-    add(1, 2, "head", 5, "False")
+        add(0, 2, 1, 3)
+    add(1, 0, 0, 3)
+    add(1, 1, 0, 4)
+    add(1, 2, 0, 5)
     _table(root, directory, "telescope.camera.trigger.group.members", members, {}, "members.ecsv")
 
 
 def _load_document(directory):
     return json.loads((Path(directory) / "model.json").read_text(encoding="utf-8"))
+
+
+def _edit_document(directory, edit):
+    """Apply ``edit(parameters)`` to the parameters of a written telescope bundle."""
+    document = _load_document(directory)
+    edit(document["parameters"])
+    (Path(directory) / "model.json").write_text(
+        json.dumps(document, indent=2, sort_keys=True), encoding="utf-8"
+    )
+
+
+def _replace_table(directory, path, columns, units, name):
+    """Replace the table of an existing record of a written telescope bundle."""
+    document = _load_document(directory)
+    relative = f"assets/TEL/{path}/{name}"
+    _ecsv(Path(directory) / relative, columns, units)
+    document["parameters"][path]["value"] = {"table": relative}
+    (Path(directory) / "model.json").write_text(
+        json.dumps(document, indent=2, sort_keys=True), encoding="utf-8"
+    )
 
 
 def _write_model(tmp_path, bundle_dir, site_dir, **kwargs):
@@ -786,6 +826,37 @@ def test_nsb_scale_multiplies_rates_and_switches_autoscale_off(tmp_path, site):
     assert model["conditions"]["night_sky"]["airmass_scaling"] is None
 
 
+def test_nsb_rates_are_read_by_pixel_id_and_unit(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    # Rows in reverse order, in MHz: the same rates as 0.2 GHz, matched by pixel id.
+    ids = list(range(len(PIXEL_CM)))[::-1]
+    rates = [200.0 + 10.0 * pixel_id for pixel_id in ids]
+    _replace_table(
+        telescope,
+        "telescope.camera.night_sky.pixel_rate",
+        {"pixel_id": ids, "pixel_rate": rates},
+        {"pixel_rate": "MHz"},
+        "nsb_pixel_rate.ecsv",
+    )
+    model = _write_model(tmp_path, telescope, site)
+    nsb = model["camera"]["pixels"]["layout"]["nsb_rate"]
+    expected = [0.2 + 0.01 * pixel_id for pixel_id in range(len(PIXEL_CM))]
+    assert nsb == pytest.approx([value * 0.8 for value in expected])
+
+
+def test_nsb_rate_table_must_cover_the_layout(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _replace_table(
+        telescope,
+        "telescope.camera.night_sky.pixel_rate",
+        {"pixel_id": [0, 1], "pixel_rate": [0.2, 0.2]},
+        {"pixel_rate": "GHz"},
+        "nsb_pixel_rate.ecsv",
+    )
+    with pytest.raises(ValueError, match="pixel_rate has 2 pixel ids"):
+        _write_model(tmp_path, telescope, site)
+
+
 def test_unsupported_active_feature_is_rejected_unless_ignored(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     document = _load_document(telescope)
@@ -842,7 +913,140 @@ def test_ignore_of_inactive_feature_is_rejected(tmp_path, site):
 
 def test_presummed_analog_sum_is_rejected(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel", members_presummed=True)
-    with pytest.raises(ValueError, match="trigger.members=presummed pixels"):
+    with pytest.raises(ValueError, match="group.members=presummed pixels"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_default_multiplicity_is_read_from_the_record(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.update({
+            "telescope.camera.trigger.group.default_multiplicity": _entry({"value": 5})
+        }),
+    )
+    model = _write_model(tmp_path, telescope, site)
+    # Group 0 keeps its own multiplicity 2; group 1 uses the default 5.
+    assert [group["multiplicity"] for group in model["camera"]["trigger"]["groups"]] == [2, 5]
+
+
+def test_trigger_multiplicity_below_one_is_rejected(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.definition",
+        {
+            "group_id": [0, 1],
+            "group_order": [0, 1],
+            "kind": ["analogsum", "analogsum"],
+            "use_default_multiplicity": [0, 0],
+            "multiplicity": [2, 0],
+        },
+        {},
+        "groups.ecsv",
+    )
+    with pytest.raises(ValueError, match="group 1 has multiplicity 0"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_member_pixel_orders_must_be_contiguous(tmp_path, site):
+    telescope = make_telescope_bundle(
+        tmp_path / "tel", algorithm="majority", members_presummed=True
+    )
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.members",
+        {
+            "group_id": [0, 0, 0, 1, 1, 1],
+            "member_order": [0, 1, 2, 0, 1, 2],
+            "pixel_order": [0, 0, 2, 0, 0, 0],
+            "pixel_id": [0, 1, 2, 3, 4, 5],
+            "required": [0, 0, 0, 0, 0, 0],
+        },
+        {},
+        "members.ecsv",
+    )
+    with pytest.raises(ValueError, match="pixel orders must be contiguous"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_required_pixel_of_a_presummed_member_is_rejected(tmp_path, site):
+    telescope = make_telescope_bundle(
+        tmp_path / "tel", algorithm="majority", members_presummed=True
+    )
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.members",
+        {
+            "group_id": [0, 0, 0, 1, 1, 1],
+            "member_order": [0, 1, 1, 0, 1, 2],
+            "pixel_order": [0, 0, 1, 0, 0, 0],
+            "pixel_id": [0, 1, 3, 3, 4, 5],
+            "required": [0, 0, 1, 0, 0, 0],
+        },
+        {},
+        "members.ecsv",
+    )
+    with pytest.raises(ValueError, match="Only the head of a trigger member may be required"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_pmt_without_gain_value_is_an_error(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.update({
+            "telescope.camera.photodetector.gain": _entry({"variations": []})
+        }),
+    )
+    with pytest.raises(ValueError, match="photodetector.gain has no value"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_pmt_without_collection_efficiency_is_an_error(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.pop("telescope.camera.photodetector.collection_efficiency"),
+    )
+    with pytest.raises(ValueError, match="collection_efficiency is required for pmt"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_zero_collection_efficiency_is_kept(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.update({
+            "telescope.camera.photodetector.collection_efficiency": _entry({"value": 0.0})
+        }),
+    )
+    model = _write_model(tmp_path, telescope, site)
+    assert model["camera"]["photodetector"]["collection_efficiency"] == 0.0
+
+
+def test_two_gains_without_gain_correlation_are_an_error(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.pop("telescope.camera.signal_chain.gain_correlation"),
+    )
+    with pytest.raises(ValueError, match="gain_correlation is required for two gains"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_non_integer_trigger_window_is_rejected(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.update({
+            "software.sim_telarray.trigger_simulation_window": _entry({
+                "samples": {"value": 20.5},
+                "start": {"value": 3},
+            })
+        }),
+    )
+    with pytest.raises(ValueError, match="trigger window samples must be an integer"):
         _write_model(tmp_path, telescope, site)
 
 

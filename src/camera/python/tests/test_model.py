@@ -279,6 +279,13 @@ def test_traced_window_applies_no_filter(model):
     assert _core.validate_model(model) == 7
 
 
+@pytest.mark.parametrize("multiplicity", [0, -1, 1.5, True])
+def test_trigger_group_multiplicity_must_be_an_integer_of_at_least_one(model, multiplicity):
+    model["camera"]["trigger"]["groups"][0]["multiplicity"] = multiplicity
+    with pytest.raises(camera_model.ModelError, match=r"multiplicity: expected an integer >= 1"):
+        camera_model.check(model)
+
+
 def test_presum_by_trigger_kind(model):
     # Pre-summation: majority and digital sum groups accept it, analog sums do not.
     group = model["camera"]["trigger"]["groups"][0]

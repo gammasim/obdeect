@@ -244,8 +244,8 @@ def _site_group_index(site: Bundle) -> float:
         _field(site.value(PATH["site_location"]), "observation_level"), "observation_level"
     )
     return ambient_group_index(
-        [float(item) for item in profile.column("altitude")],
-        [float(item) for item in profile.column("refractive_index")],
+        profile.values("altitude", "km"),
+        profile.values("refractive_index"),
         level,
     )
 
@@ -1277,23 +1277,37 @@ def _aperture(kind: object, rotation: float, name: str) -> str:
     raise ModelError(f"{name}: unsupported shape {kind!r}")
 
 
+# Geometry codes of the mirror list (sim_telarray shape code, simtools model/mirrors.py):
+# 0 circle, 1 hexagon with vertices at 30 deg, 2 square, 3 hexagon with vertices at 0 deg.
+_SHAPE_CODES = {0: ("circle", 0.0), 1: ("hexagon", 30.0), 2: ("square", 0.0), 3: ("hexagon", 0.0)}
+
+
+def _shape_of_code(code: float, name: str, row_number: int) -> tuple[str, float]:
+    """Aperture kind and rotation (deg) of a mirror-list shape code."""
+    if code != int(code) or int(code) not in _SHAPE_CODES:
+        raise ModelError(f"{name} row {row_number}: unknown mirror shape code {code:g}")
+    return _SHAPE_CODES[int(code)]
+
+
 def _read_facets(table: Table, name: str) -> list[dict[str, Any]]:
     """Facets of a mirror list: centres, diameters and focal lengths in metres.
 
     Columns: ``mirror_x``, ``mirror_y``, ``mirror_diameter``, ``focal_length``, ``mirror_z``
-    (lengths, each with a declared unit), ``shape`` and ``shape_rotation`` (degrees). A focal
+    (lengths, each with a declared unit), ``shape_type`` (geometry code, see `_SHAPE_CODES`) and
+    ``mirror_panel_id`` (the mirror number of the original list: integers, unique). A focal
     length of zero asks for the automatic prescription; a negative one fixes its magnitude but
     asks for a random manufacturing error. A z of zero asks for the automatic height, a positive
     z fixes the height and a negative z gives its magnitude (see `_panel_prescription`).
     """
     lengths = ("mirror_x", "mirror_y", "mirror_diameter", "focal_length", "mirror_z")
-    missing = [c for c in (*lengths, "shape", "shape_rotation") if not table.has_column(c)]
+    missing = [c for c in (*lengths, "shape_type", "mirror_panel_id") if not table.has_column(c)]
     if missing:
         raise ModelError(f"{name} lacks the columns {', '.join(missing)}")
-    if table.unit("shape_rotation") != "deg":
-        raise ModelError(f"{name}: shape_rotation must be in degrees")
     raw = {c: [_number(float(item), name) for item in table.column(c)] for c in lengths}
-    rotations = [_number(float(item), name) for item in table.column("shape_rotation")]
+    codes = [_number(float(item), name) for item in table.column("shape_type")]
+    panel_ids = [int(_number(float(item), name)) for item in table.column("mirror_panel_id")]
+    if len(set(panel_ids)) != len(panel_ids):
+        raise ModelError(f"{name}: mirror_panel_id values must be unique")
     metres = {}
     for c in lengths:
         try:
@@ -1301,9 +1315,10 @@ def _read_facets(table: Table, name: str) -> list[dict[str, Any]]:
         except BundleError as error:
             raise ModelError(f"{name}: every length column needs a declared length unit") from error
     facets: list[dict[str, Any]] = []
-    for row_number, shape_name in enumerate(table.column("shape")):
+    for row_number, code in enumerate(codes):
         where = f"{name} row {row_number}"
-        shape = _aperture(shape_name, rotations[row_number], where)
+        kind, rotation = _shape_of_code(code, name, row_number)
+        shape = _aperture(kind, rotation, where)
         if raw["mirror_diameter"][row_number] <= 0.0:
             raise ModelError(f"{where}: invalid diameter")
         facets.append({

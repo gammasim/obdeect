@@ -405,7 +405,7 @@ def test_mirror_list_lengths_are_converted_from_their_declared_units():
     from telescopes import Asset
 
     table = segmented().assets["telescope.optics.primary.segmented.facets"]
-    header = "mirror_x mirror_y mirror_diameter focal_length shape shape_rotation mirror_z"
+    header = "mirror_x mirror_y mirror_diameter focal_length shape_type mirror_z mirror_panel_id"
     mm_table = table.replace("unit: cm", "unit: mm").replace(
         f"{header}\n0.0 0.0 100.0", f"{header}\n0.0 0.0 1000.0"
     )
@@ -415,12 +415,40 @@ def test_mirror_list_lengths_are_converted_from_their_declared_units():
     assert build(telescope)["optics"]["primary"]["facets"][0]["diameter_m"] == pytest.approx(1.0)
 
 
-def test_facet_shapes_are_circle_square_or_a_hexagon_at_0_or_30_degrees():
+def test_facet_shape_codes_map_to_circle_square_and_hexagons():
     from telescopes import Asset
 
     table = segmented().assets["telescope.optics.primary.segmented.facets"]
-    rows = table.replace("circle 0.0", "hexagon 15.0")
-    with pytest.raises(ModelError, match="rotation 15 is not 0 or 30"):
+    rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", "0.0 0.0 100.0 0.0 1 0.0 1")
+    facets = build(
+        segmented({
+            "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+        })
+    )["optics"]["primary"]["facets"]
+    assert facets[0]["shape"] == "hexagon_flat_x"
+    assert facets[1]["shape"] == "circle"
+
+
+@pytest.mark.parametrize("code", ["4", "-1", "0.5"])
+def test_unknown_facet_shape_codes_are_rejected(code):
+    from telescopes import Asset
+
+    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", f"0.0 0.0 100.0 0.0 {code} 0.0 1")
+    with pytest.raises(ModelError, match="unknown mirror shape code"):
+        build(
+            segmented({
+                "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+            })
+        )
+
+
+def test_facet_panel_ids_must_be_unique():
+    from telescopes import Asset
+
+    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    rows = table.replace("125.0 0.0 100.0 0.0 0 0.0 2", "125.0 0.0 100.0 0.0 0 0.0 1")
+    with pytest.raises(ModelError, match="mirror_panel_id values must be unique"):
         build(
             segmented({
                 "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
@@ -448,3 +476,54 @@ def test_unknown_bundle_format_and_assets_outside_the_bundle_are_rejected(tmp_pa
     (root / "model.json").write_text(json.dumps(document))
     with pytest.raises(ModelError, match="not a bundle asset"):
         compile_telescope_bundle(root, configuration_seed=1, propagation_group_index=1.0)
+
+
+@pytest.mark.parametrize(("unit", "scale"), [("km", 1.0), ("m", 1000.0)])
+def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scale):
+    import json
+
+    from obdeect.ray_tracing.importers import bundle as bundle_module
+    from obdeect.ray_tracing.propagation import ambient_group_index
+    from obdeect.stream.model_bundle import ModelBundle
+
+    altitudes_km = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0]
+    refractivity = [2.9e-4 * math.exp(-h / 8.4) for h in altitudes_km]
+    profile_path = "conditions.atmosphere.profile"
+    table_name = "profile-1.0.0.ecsv"
+    relative = f"assets/OBS-North/{profile_path}/{table_name}"
+    rows = "".join(
+        f"{h * scale:.10g} {n:.10g}\n" for h, n in zip(altitudes_km, refractivity, strict=True)
+    )
+    table = (
+        "# %ECSV 1.0\n# ---\n# datatype:\n"
+        f"# - {{name: altitude, unit: {unit}, datatype: float64}}\n"
+        "# - {name: refractive_index, datatype: float64}\n# schema: astropy-2.0\n"
+        f"altitude refractive_index\n{rows}"
+    )
+    (tmp_path / relative).parent.mkdir(parents=True)
+    (tmp_path / relative).write_text(table)
+    document = {
+        "format": "ctao.simulation-model.resolved",
+        "format_version": "1.0.0",
+        "model_version": "9.9.9",
+        "instrument": "OBS-North",
+        "design": "OBS-North",
+        "absent": [],
+        "parameters": {
+            profile_path: {
+                "owner": "OBS-North",
+                "parameter_version": "1.0.0",
+                "schema_version": "1.0.0",
+                "value": {"table": relative},
+            },
+            "array.location": {
+                "owner": "OBS-North",
+                "parameter_version": "1.0.0",
+                "schema_version": "1.0.0",
+                "value": {"observation_level": {"value": 2200.0, "unit": "m"}},
+            },
+        },
+    }
+    (tmp_path / "model.json").write_text(json.dumps(document))
+    expected = ambient_group_index(altitudes_km, refractivity, 2200.0)
+    assert bundle_module._site_group_index(ModelBundle(tmp_path)) == pytest.approx(expected)

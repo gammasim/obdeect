@@ -47,12 +47,17 @@ def _scalar(bundle, path, unit, required=True):
     return None if node is None else bundle.quantity(node, unit)
 
 
+def _integer(value, name):
+    """Return value as an int; a non-integer (or non-finite) number is an error, never truncated."""
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer():
+        raise ValueError(f"{name} must be an integer count, found {value}")
+    return int(number)
+
+
 def _count(bundle, path):
     """Return an integer count stored in a {"value"} node."""
-    value = float(_node(bundle, path)["value"])
-    if not value.is_integer():
-        raise ValueError(f"{path} must be an integer count, found {value}")
-    return int(value)
+    return _integer(_node(bundle, path)["value"], path)
 
 
 def _table(bundle, path, *keys):
@@ -204,7 +209,7 @@ def _pixels_section(bundle, mirrored, nsb_factor):
         raise ValueError("Pixel normal components exceed unit length in the pixel layout")
     enabled = [int(value != 0) for value in layout.integers("enabled")]
     offaxis = _offaxis_factors(bundle, x, y)
-    rates = _pixel_rates(bundle, len(ids))
+    rates = _pixel_rates(bundle, ids)
     degradation = _degradation_factor(bundle, mirrored) * nsb_factor
     pixels = {
         "shape": shape,
@@ -295,18 +300,24 @@ def _module_placement(bundle, layout, x, y):
     return nx, ny, z
 
 
-def _pixel_rates(bundle, count):
-    """Return the intrinsic night-sky rate per pixel (GHz)."""
-    node = _node(bundle, "telescope.camera.night_sky.pixel_rate")
-    rates = np.asarray(node["value"], dtype=float)
-    rates = convert(rates, node.get("unit"), "GHz")
-    if rates.ndim == 0:
-        return np.full(count, float(rates))
-    if rates.shape != (count,):
+def _pixel_rates(bundle, pixel_ids):
+    """Return the intrinsic night-sky rate (GHz) of each pixel id, in the order given.
+
+    The rates are a table (``pixel_id``, ``pixel_rate`` with the unit in its header); rows are
+    matched by pixel id, and the table must cover the layout pixels exactly.
+    """
+    path = "telescope.camera.night_sky.pixel_rate"
+    table = _table(bundle, path)
+    table_ids = table.integers("pixel_id")
+    if len(set(table_ids)) != len(table_ids):
+        raise ValueError(f"{path} contains duplicate pixel_id values")
+    if set(table_ids) != set(pixel_ids):
         raise ValueError(
-            f"telescope.camera.night_sky.pixel_rate has {rates.size} values, expected {count}"
+            f"{path} has {len(table_ids)} pixel ids; the pixel layout has {len(pixel_ids)} "
+            "pixels with different ids"
         )
-    return rates
+    rates = dict(zip(table_ids, table.values("pixel_rate", "GHz"), strict=True))
+    return np.asarray([rates[pixel_id] for pixel_id in pixel_ids], dtype=float)
 
 
 def _degradation_factor(bundle, mirrored):
@@ -547,33 +558,66 @@ def _trigger_kind(bundle):
 
 
 def _member_rows(members):
-    """Return {group_id: {member_id: [rows]}}; the first row of a member is its head."""
+    """Return {group_id: {member_order: [rows]}}, rows sorted by pixel_order.
+
+    As sim_telarray and simtools (simtel_file_writer): a member is the rows of one member_order;
+    pixel_order 0 is its head, pixel_order 1.. are the pixels pre-summed into it, and only the head
+    may be required.
+    """
     grouped = {}
-    for group_id, member_id, role, pixel_id, required in zip(
+    for group_id, member_order, pixel_order, pixel_id, required in zip(
         members.integers("group_id"),
-        members.integers("member_id"),
-        members.column("role"),
+        members.integers("member_order"),
+        members.integers("pixel_order"),
         members.integers("pixel_id"),
-        members.booleans("required"),
+        members.integers("required"),
+        strict=True,
     ):
-        if role not in ("head", "presummed"):
-            raise ValueError(f"Trigger member role {role!r} is not head or presummed")
-        rows = grouped.setdefault(group_id, {}).setdefault(member_id, [])
-        rows.append({"role": role, "pixel_id": pixel_id, "required": required})
+        if required not in (0, 1):
+            raise ValueError(f"Trigger member required flag must be 0 or 1, found {required}")
+        row = {
+            "role": "head" if pixel_order == 0 else "presummed",
+            "pixel_id": pixel_id,
+            "pixel_order": pixel_order,
+            "required": bool(required),
+        }
+        grouped.setdefault(group_id, {}).setdefault(member_order, []).append(row)
     for by_member in grouped.values():
         for rows in by_member.values():
-            if rows[0]["role"] != "head" or any(row["role"] == "head" for row in rows[1:]):
-                raise ValueError("Each trigger member needs exactly one head, listed first")
+            rows.sort(key=lambda row: row["pixel_order"])
+            if [row["pixel_order"] for row in rows] != list(range(len(rows))):
+                raise ValueError("Trigger member pixel orders must be contiguous from 0")
+            if any(row["required"] for row in rows[1:]):
+                raise ValueError("Only the head of a trigger member may be required")
     return grouped
 
 
+def _default_multiplicity(bundle):
+    """Return telescope.camera.trigger.group.default_multiplicity (used by use_default groups)."""
+    return _count(bundle, "telescope.camera.trigger.group.default_multiplicity")
+
+
 def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
-    """Return the trigger groups: head pixel ids, required flags and presummation (pixel ids)."""
+    """Return the trigger groups: head pixel ids, required flags and presummation (pixel ids).
+
+    A group with use_default_multiplicity set takes the telescope default multiplicity; otherwise
+    its own multiplicity (at least 1) is used.
+    """
     members = _member_rows(_table(bundle, "telescope.camera.trigger.group.members"))
     result = []
-    for group_id, multiplicity in sorted(
-        zip(groups.integers("group_id"), groups.integers("multiplicity"))
+    for group_id, use_default, own_multiplicity in sorted(
+        zip(
+            groups.integers("group_id"),
+            groups.integers("use_default_multiplicity"),
+            groups.integers("multiplicity"),
+            strict=True,
+        )
     ):
+        if use_default not in (0, 1):
+            raise ValueError(f"Trigger group {group_id}: use_default_multiplicity must be 0 or 1")
+        multiplicity = _default_multiplicity(bundle) if use_default else own_multiplicity
+        if multiplicity < 1:
+            raise ValueError(f"Trigger group {group_id} has multiplicity {multiplicity} (< 1)")
         heads, required, presum = [], [], []
         for rows in members.get(group_id, {}).values():
             head, summed = rows[0], rows[1:]
@@ -640,10 +684,14 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
         active["telescope.camera.readout.long_event_threshold"] = True
     if _scalar(bundle, "telescope.camera.trigger.pixel.time_step", "ns") > 0:
         active["telescope.camera.trigger.pixel.time_step"] = True
-    # Absent for single-gain cameras (no correlation between gains).
-    if (
-        _scalar(bundle, "telescope.camera.signal_chain.gain_correlation", "1", required=False) or 0
-    ) != 0:
+    # Absent for single-gain cameras (no correlation between gains); a missing value for two
+    # gains is an error, not a zero correlation.
+    correlation = _scalar(
+        bundle, "telescope.camera.signal_chain.gain_correlation", "1", required=False
+    )
+    if correlation is None and num_gains == 2:
+        raise ValueError("telescope.camera.signal_chain.gain_correlation is required for two gains")
+    if correlation is not None and correlation != 0:
         active["telescope.camera.signal_chain.gain_correlation"] = True
     if _field(bundle, "telescope.camera.photodetector.timing", "calibration_error", "ns") != 0:
         active["telescope.camera.photodetector.timing.calibration_error"] = True
@@ -822,15 +870,24 @@ def camera_model_from_bundle(
 
 
 def _has_presummed(bundle):
-    """Return True when a trigger member is pre-summed into a head (role presummed)."""
+    """Return True when a trigger member is pre-summed into its head (pixel_order above 0)."""
     members = _table(bundle, "telescope.camera.trigger.group.members")
-    return "presummed" in members.column("role")
+    return any(order != 0 for order in members.integers("pixel_order"))
 
 
-def _pm_gain(bundle):
-    """Return the photomultiplier gain (1 for a SiPM, which has no gain value)."""
-    gain = _node(bundle, "telescope.camera.photodetector.gain")
-    return 1.0 if "value" not in gain else convert(float(gain["value"]), gain.get("unit"), "1")
+def _pm_gain(bundle, detector):
+    """Return the gain of the photodetector in units of 1.
+
+    A SiPM has no gain value: the gain is not applicable there and the neutral value 1 is used.
+    For any other detector a missing gain value is an error.
+    """
+    path = "telescope.camera.photodetector.gain"
+    gain = _node(bundle, path)
+    if gain.get("value") is None:
+        if detector == "sipm":
+            return 1.0
+        raise ValueError(f"{path} has no value for the {detector} photodetector")
+    return convert(float(gain["value"]), gain.get("unit"), "1")
 
 
 def _light_guide_section(bundle, pixel_types):
@@ -879,13 +936,19 @@ def _photodetector_section(bundle, detector):
     collection = _scalar(
         bundle, "telescope.camera.photodetector.collection_efficiency", "1", required=False
     )
+    if collection is None:
+        if detector != "sipm":
+            raise ValueError(
+                f"telescope.camera.photodetector.collection_efficiency is required for {detector}"
+            )
+        # Not applicable to a SiPM: the neutral efficiency 1.
+        collection = 1.0
     return {
         "type": detector,
         "detection_efficiency": _quantum_efficiency(bundle),
-        # Absent for SiPM cameras: the neutral efficiency 1.
-        "collection_efficiency": collection or 1.0,
+        "collection_efficiency": collection,
         "gain": {
-            "value": _pm_gain(bundle),
+            "value": _pm_gain(bundle, detector),
             "relative_sigma": _variations(gain_node.get("variations"), "channel", relative=True),
         },
         "sipm": {"cell_count": _count(bundle, "telescope.camera.photodetector.sipm.cell_count")}
@@ -940,11 +1003,11 @@ def _sampling_sections(bundle, algorithm, steps):
     sampling_rate = _scalar(bundle, "telescope.camera.digitiser.sampling_rate", "GHz")
     trace_bins = _count(bundle, "software.sim_telarray.simulated_samples")
     window = _node(bundle, "software.sim_telarray.trigger_simulation_window")
-    trigger_samples = int(float(window["samples"]["value"]))
-    trigger_start = int(float(window["start"]["value"]))
+    trigger_samples = _integer(window["samples"]["value"], "trigger window samples")
+    trigger_start = _integer(window["start"]["value"], "trigger window start")
     readout = _node(bundle, "telescope.camera.readout.window")
-    readout_bins = int(float(readout["bins"]["value"]))
-    readout_offset = int(float(readout["offset"]["value"]))
+    readout_bins = _integer(readout["bins"]["value"], "readout window bins")
+    readout_offset = _integer(readout["offset"]["value"], "readout window offset")
     if readout_bins > trace_bins:
         raise ValueError(
             f"The readout window ({readout_bins} bins) exceeds the {trace_bins} samples"
@@ -1029,12 +1092,6 @@ def _sector_output(bundle):
         "minimum_time": _field(bundle, SECTOR_PATH, "minimum_time", "ns"),
         "minimum_signal_sum": _field(bundle, SECTOR_PATH, "minimum_signal_sum", "mV ns"),
     }
-
-
-def _integer(value, name):
-    if not float(value).is_integer():
-        raise ValueError(f"{name} must be an integer count, found {value}")
-    return int(value)
 
 
 def _analog_sum_trigger(bundle):

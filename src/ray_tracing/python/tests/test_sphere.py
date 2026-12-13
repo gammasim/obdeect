@@ -13,6 +13,7 @@ from obdeect.ray_tracing.stream import (
     ground_to_telescope_rotation,
     trace_stream,
 )
+from telescopes import compile_telescope, segmented, traced_window
 from test_stream import (
     RUN,
     SEED,
@@ -266,6 +267,17 @@ def test_enclosure_rejects_a_sphere_that_does_not_enclose_the_optics(
     small = {**RUN, "ground_representation": "sphere", "telescope_r_m": np.array([0.5])}
     with pytest.raises(ModelError, match="must enclose the optical model"):
         _trace(model, tmp_path, obdeect_stream, sphere, small, "small")
+
+
+def test_enclosure_includes_the_camera_window(tmp_path, obdeect_stream):
+    # Current fixture geometry: the traced sphere window (3.5 m radius) lies inside the camera
+    # front (8.521 m from the origin), so the enclosure radius is set by the camera front, not by
+    # the window. A sphere of 8.40 m does not enclose the optical model, including the window.
+    windowed = compile_telescope(segmented(traced_window("sphere")), propagation_group_index=1.0)
+    _, sphere = plane_and_sphere_photons(windowed, 10)
+    small = {**RUN, "ground_representation": "sphere", "telescope_r_m": np.array([8.40])}
+    with pytest.raises(ModelError, match="must enclose the optical model"):
+        _trace(windowed, tmp_path, obdeect_stream, sphere, small, "small")
 
 
 def test_sphere_rows_need_their_columns_and_a_radius(model, tmp_path, obdeect_stream):
