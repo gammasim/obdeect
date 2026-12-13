@@ -10,7 +10,9 @@ from obdeect.stream import cli
 OBDEECT = [sys.executable, "-m", "obdeect.stream.cli"]
 
 
-@pytest.mark.parametrize("command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu"])
+@pytest.mark.parametrize(
+    "command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu", "to-photons"]
+)
 def test_native_programs_are_installed(command):
     path = cli.program_path("obdeect.stream", f"obdeect-stream-{command}")
     result = subprocess.run([path, "--version"], capture_output=True, text=True, check=True)

@@ -216,6 +216,7 @@ def test_optional_trigger_keys(model):
             lambda m: m["camera"]["trigger"]["majority"].update(threshold_scaling=0.0),
             "threshold_scale",
         ),
+        (lambda m: m["run"].update(store_photoelectrons=-2), "store_photoelectrons"),
     ],
 )
 def test_trigger_value_errors(model, change, message):

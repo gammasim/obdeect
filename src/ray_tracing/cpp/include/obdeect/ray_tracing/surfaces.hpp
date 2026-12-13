@@ -159,10 +159,14 @@ struct Facet {
   // Radius of the circle around the vertex that encloses the aperture, and the
   // sag of the cap at that radius. reach == 0 (unset) disables the plane pre-test.
   double reach{}, sag{};
+  // figure_error_bound() computed by prepare() (negative: not prepared, compute on demand).
+  // Call prepare() again after changing the shape, half_width, figure_error_m or residual_map.
+  double figure_bound_cache{-1.0};
 
   void prepare() {
     reach = circumradius(shape, half_width);
     sag = radius > 0.0 ? radius - std::sqrt(std::max(0.0, radius * radius - reach * reach)) : 0.0;
+    figure_bound_cache = compute_figure_error_bound();
   }
 
   // Figure-error sag and its local derivatives at a point relative to the vertex.
@@ -212,6 +216,10 @@ struct Facet {
   }
 
   [[nodiscard]] double figure_error_bound() const {
+    return figure_bound_cache >= 0.0 ? figure_bound_cache : compute_figure_error_bound();
+  }
+
+  [[nodiscard]] double compute_figure_error_bound() const {
     // Bound each polynomial on the aperture's enclosing circle, including square corners.
     const double s = circumradius(shape, half_width) / half_width;
     const double r2 = 2.0 * s * s, r4 = r2 * r2;

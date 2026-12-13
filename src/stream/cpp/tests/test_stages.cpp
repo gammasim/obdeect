@@ -13,7 +13,8 @@ int main() {
     CHECK(obdeect::stream::stage_camera == 0x444C0004U);
     CHECK(obdeect::stream::stage_shower == 0x444C0005U);
     CHECK(obdeect::stream::stage_atmosphere == 0x444C5546U);
-    CHECK(obdeect::stream::stage_ids.size() == 6);
+    CHECK(obdeect::stream::stage_unit_photons == 0x444C0006U);
+    CHECK(obdeect::stream::stage_ids.size() == 7);
     CHECK(obdeect::stream::detail::all_distinct(obdeect::stream::stage_ids));
     CHECK(!obdeect::stream::detail::all_distinct(std::array<std::uint32_t, 2>{7U, 7U}));
   });

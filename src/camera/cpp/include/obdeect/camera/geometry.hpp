@@ -163,6 +163,7 @@ private:
   std::vector<double> normal_x_;
   std::vector<double> normal_y_;
   std::vector<double> normal_z_;
+  bool flat_{};                      // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
@@ -181,6 +182,10 @@ inline PixelIndex::PixelIndex(const CameraModel &m)
   normal_x_ = m.pixels.nx;
   normal_y_ = m.pixels.ny;
   normal_z_ = m.pixels.nz;
+  flat_ = std::all_of(normal_x_.begin(), normal_x_.end(), [](double v) { return v == 0.0; }) &&
+          std::all_of(normal_y_.begin(), normal_y_.end(), [](double v) { return v == 0.0; }) &&
+          std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) &&
+          std::all_of(z_.begin(), z_.end(), [](double v) { return v == 0.0; });
 
   // The padding (1e-9 m) is far above rounding and far below any pixel, so the cell ranges of a
   // pixel always cover every point the pixel contains.
@@ -274,6 +279,7 @@ inline std::int32_t PixelIndex::nearest(double x, double y) const {
   std::int32_t best = -1;
   double best_d2 = std::numeric_limits<double>::infinity();
   const std::ptrdiff_t rmax = std::max(nxl, nyl);
+  constexpr double index_margin = 5e-10; // half of the index padding of the constructor
   // Ring r holds the cells at Chebyshev distance r from the cell of (xc, yc). A pixel listed in a
   // cell of ring r + 1 or further has its centre at least r * cell - radius from the point, so the
   // search stops once the best centre is closer than that.
@@ -300,7 +306,11 @@ inline std::int32_t PixelIndex::nearest(double x, double y) const {
         }
       }
     }
-    if (best >= 0 && std::sqrt(best_d2) <= static_cast<double>(r) * cell_ - radius_) {
+    // Ring 0: a pixel that is not listed in the cell of the point has a bounding box (centre +-
+    // radius_) that does not reach the cell, so its centre is farther than radius_ from the point.
+    // The margin keeps the stop inside the index padding.
+    const double reach = r == 0 ? radius_ - index_margin : static_cast<double>(r) * cell_ - radius_;
+    if (best >= 0 && std::sqrt(best_d2) <= reach) {
       break;
     }
   }
@@ -317,6 +327,22 @@ inline PixelLanding PixelIndex::locate(double x, double y, double z, double cx, 
   const double ux = cx / length;
   const double uy = cy / length;
   const double uz = cz / length;
+  // Flat camera and a photon on the camera plane: the crossing is (x, y) itself (path 0), so a
+  // point outside the grid, or in a grid cell that lists no pixel, is in no pixel. This is the
+  // result of the search below without the nearest-centre search, which is expensive for a point
+  // far outside the camera (it clamps the point onto the grid and visits rings of empty cells).
+  if (flat_ && z == 0.0) {
+    const double fx = detail::cell_coord(x, origin_x_, cell_);
+    const double fy = detail::cell_coord(y, origin_y_, cell_);
+    if (!(fx >= 0.0) || !(fy >= 0.0) || fx >= static_cast<double>(nx_) ||
+        fy >= static_cast<double>(ny_)) {
+      return {};
+    }
+    const std::size_t k = static_cast<std::size_t>(fy) * nx_ + static_cast<std::size_t>(fx);
+    if (offsets_[k] == offsets_[k + 1]) {
+      return {};
+    }
+  }
   std::int32_t candidate = nearest(x, y);
   for (int step = 0; step < max_locate_steps && candidate >= 0; ++step) {
     const auto i = static_cast<std::size_t>(candidate);

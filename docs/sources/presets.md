@@ -187,7 +187,9 @@ obdeect propagation run --site-altitude 2000 --seed 7 --mode weighted --pathlen 
 
 The check reports 128 candidates and about 1.787e15 physical photons per pulse. The output
 contains the propagated primaries and telescope-directed scattered photons; their `w` values are
-physical photon weights. Weighted mode accommodates the large primary weights. Increase `--rows`
+physical photon weights. Weighted mode accommodates the large primary weights. With more than one
+telescope, every telescope block holds the same pulse: add `--scattering-primaries 1` to
+`obdeect propagation run`, otherwise it refuses the run. Increase `--rows`
 and `--scattering-points` to study sampling and discretisation convergence.
 
 The two files under `src/propagation/cpp/tests/data/` are illustrative test tables, not a measured

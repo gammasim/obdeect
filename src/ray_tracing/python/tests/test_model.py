@@ -22,6 +22,7 @@ from telescopes import (
     m,
     number,
     segmented,
+    traced_window,
     with_structure,
     write_bundle,
 )
@@ -191,6 +192,58 @@ def _unpolarised_transmission(cos_in, n_in, n_out):
     rs = (n_in * cos_in - n_out * cos_t) / (n_in * cos_in + n_out * cos_t)
     rp = (n_out * cos_in - n_in * cos_t) / (n_out * cos_in + n_in * cos_t)
     return 1.0 - 0.5 * (rs * rs + rp * rp)
+
+
+def _small_aperture_windows():
+    """The same traced window with an opaque and with a transparent rim (aperture radius 1 cm,
+    so that part of the focused light crosses the rim)."""
+    return tuple(
+        model_of(segmented(traced_window("sphere", aperture_diameter=m(0.02), opaque_rim=rim)))
+        for rim in (True, False)
+    )
+
+
+def test_camera_window_rim_opacity_survives_compilation_and_changes_tracing():
+    opaque, transparent = _small_aperture_windows()
+    photons = opaque.star_photons(20000, seed=6)
+    blocked = opaque.trace(photons, seed=6, apply_responses=True)
+    transmitted = transparent.trace(photons, seed=6, apply_responses=True)
+    rim_hits = blocked["status"] == STATUS_NAMES.index("blocked_camera_window")
+    recovered = rim_hits & (transmitted["status"] == DETECTED)
+    assert np.count_nonzero(recovered) > 100
+    assert np.all((transmitted["weight"][recovered] > 0) & (transmitted["weight"][recovered] < 1))
+
+
+def test_optional_window_diagnostics_report_rim_losses_and_preserve_defaults():
+    opaque, transparent = _small_aperture_windows()
+    photons = opaque.star_photons(20000, seed=6)
+    default = opaque.trace(photons, seed=6)
+    assert "window_transmission" not in default
+    assert "window_incident_weight" not in default
+
+    columns = ["status", "window_incident_weight", "window_transmission"]
+    blocked = opaque.trace(photons, seed=6, outputs=columns)
+    passed = transparent.trace(photons, seed=6, outputs=columns)
+    rim_hits = blocked["status"] == STATUS_NAMES.index("blocked_camera_window")
+    assert np.count_nonzero(rim_hits) > 100
+    assert np.all(blocked["window_transmission"][rim_hits] == 0.0)
+    assert np.all(np.isfinite(blocked["window_incident_weight"][rim_hits]))
+    assert np.all(passed["window_transmission"][rim_hits] > 0.0)
+
+    diagnostic = opaque.trace(photons, seed=6, apply_responses=False, outputs=columns)
+    geometry = opaque.trace(photons, seed=6, apply_responses=False, outputs=["status"])
+    assert np.array_equal(geometry["status"], diagnostic["status"])
+    np.testing.assert_array_equal(diagnostic["window_transmission"], blocked["window_transmission"])
+
+    detected = opaque.trace(photons, seed=6, outputs=columns + ["index"], detected_only=True)
+    mask = default["status"] == DETECTED
+    assert np.array_equal(detected["index"], np.flatnonzero(mask))
+    assert np.array_equal(detected["window_transmission"], blocked["window_transmission"][mask])
+
+    bare = model_of(segmented())
+    no_window = bare.trace(photons, seed=6, outputs=columns[1:])
+    assert np.all(np.isnan(no_window["window_incident_weight"]))
+    assert np.all(np.isnan(no_window["window_transmission"]))
 
 
 def test_results_do_not_depend_on_threads_or_order():
@@ -818,3 +871,29 @@ def test_emitter_frame_must_be_known():
                 1.0, seed=1, position_m=(0, 0, 0), intensity=([0, 90], [1, 1]), frame="sky"
             )
         )
+
+
+def test_emitter_gaussian_spectrum():
+    model = model_of(segmented())
+    options = dict(
+        seed=7,
+        position_m=(0.0, 0.0, -10.0),
+        intensity=([0.0, 90.0], [1.0, 1.0]),
+        wavelength_nm=365.0,
+        wavelength_fwhm_nm=10.0,
+    )
+    photons = model.emitter_photons(5_000_000, **options)["wavelength_nm"]
+    assert abs(np.mean(photons) - 365.0) < 0.2
+    assert abs(np.std(photons) - 10.0 / 2.35482) < 0.2
+    with pytest.raises(ValueError, match="FWHM"):
+        model.emitter_photons(1, **(options | {"wavelength_fwhm_nm": -1.0}))
+    spectrum = ([350.0, 380.0], [1.0, 1.0])
+    with pytest.raises(ValueError, match="cannot be combined"):
+        model.emitter_photons(1, **(options | {"spectrum": spectrum}))
+    with pytest.raises(ValueError, match="cannot be combined"):
+        next(model.trace_emitter_blocks(1, **(options | {"spectrum": spectrum})))
+    blocks = list(
+        model.trace_emitter_blocks(1_000, block_size=250, **(options | {"wavelength_fwhm_nm": 0.0}))
+    )
+    assert len(blocks) >= 1
+    assert all("wavelength_nm" in block for block in blocks)

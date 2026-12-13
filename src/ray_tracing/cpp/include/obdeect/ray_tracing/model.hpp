@@ -111,6 +111,7 @@ struct Window {
   // Internal transmittance (no Fresnel loss) at normal incidence of the full `thickness`; a
   // path L through the glass transmits internal_transmittance^(L / thickness).
   Response internal_transmittance;
+  bool opaque_rim{true};
 };
 
 struct OpticalModel {

@@ -74,7 +74,7 @@ if(OBDEECT_SHOWER_BUILD_PYTHON_API)
                   OUTPUT_VARIABLE nanobind_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
                   COMMAND_ERROR_IS_FATAL ANY)
   find_package(nanobind CONFIG REQUIRED)
-  nanobind_add_module(_shower NB_STATIC cpp/bindings/core.cpp)
+  nanobind_add_module(_shower NB_STATIC NOMINSIZE cpp/bindings/core.cpp)
   target_link_libraries(_shower PRIVATE obdeect_shower_core)
   obdeect_shower_enable_warnings(_shower)
   install(TARGETS _shower LIBRARY DESTINATION obdeect/shower)

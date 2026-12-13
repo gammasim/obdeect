@@ -159,6 +159,7 @@ const char *const header_text = "* HEADF  <-- Start of header flag\n"
                                 "* Primary zenith [deg]: 90\n"
                                 "* Primary azimuth [deg, CORSIKA]: 0\n"
                                 "* Observation height [m]: 2200\n"
+                                "PTYPE: 14\n"
                                 "* DATAF  <-- end of header flag\n";
 
 void transform_round_trips() {
@@ -395,6 +396,68 @@ void error_cases() {
 
 } // namespace
 
+// A stream without a shower (a light source) has no primary keys: the options supply them, a key
+// of the stream wins, and without them the conversion is rejected as before.
+void light_source_options() {
+  std::vector<Record> records = stream_records();
+  for (Record &record : records) {
+    if (record.type == RecordType::event) {
+      record.metadata = Metadata{{"event_number", std::int64_t{1}}};
+    }
+  }
+  GrisuOptions plain;
+  plain.producer = "test-tool";
+  CHECK(throws_with<std::runtime_error>([&] { convert(records, plain); }, "energy_gev"));
+
+  GrisuOptions options = plain;
+  options.primary_id = 1;
+  options.energy_gev = 1.0;
+  options.telescope_zenith_deg = 15.0;
+  options.telescope_azimuth_deg = 270.0;
+  options.first_interaction_m = 0.0;
+  const std::string text = convert(records, options);
+  CHECK(text.find("* Primary id: 1\n") != std::string::npos);
+  CHECK(text.find("* Primary zenith [deg]: 15\n") != std::string::npos);
+  CHECK(text.find("* Primary azimuth [deg, CORSIKA]: 270\n") != std::string::npos);
+  CHECK(text.find("PTYPE: 1\n* DATAF") != std::string::npos);
+  // Zenith 15 deg, CORSIKA azimuth 270 deg: GrISU direction cosines (sin 15 deg, 0).
+  CHECK(text.find("S 0.001 ") != std::string::npos);
+  CHECK(text.find(" 0.258819045 0 0 -1 -1 -1\n") != std::string::npos);
+
+  // Telescope azimuth 90 (east) is shower azimuth 90 (CORSIKA): the light travels
+  options.telescope_azimuth_deg = 90.0;
+  CHECK(convert(records, options).find("* Primary azimuth [deg, CORSIKA]: 90\n") !=
+        std::string::npos);
+  options.telescope_azimuth_deg = 270.0;
+
+  // A key in the stream wins over the option.
+  const std::string with_keys = convert(stream_records(), options);
+  CHECK(with_keys.find("PTYPE: 14\n") != std::string::npos);
+  CHECK(with_keys.find("S 1 -50 -100 0 -1 25000") != std::string::npos);
+
+  GrisuOptions bad = plain;
+  bad.telescope_zenith_deg = 120.0;
+  CHECK(throws_with([&] { convert(records, bad); }, "zenith"));
+  bad = plain;
+  bad.energy_gev = -1.0;
+  CHECK(throws_with([&] { convert(records, bad); }, "energy"));
+}
+
+// R line: --qe, else the run key photon_fraction (obdeect stream to-photons), else 1.
+void r_line_from_photon_fraction() {
+  std::vector<Record> records = stream_records();
+  GrisuOptions options;
+  CHECK(convert(records, options).find("\nR 1\n") != std::string::npos);
+  for (Record &record : records) {
+    if (record.type == RecordType::run) {
+      record.metadata["photon_fraction"] = 0.5;
+    }
+  }
+  CHECK(convert(records, options).find("\nR 0.5\n") != std::string::npos);
+  options.qe = 0.25;
+  CHECK(convert(records, options).find("\nR 0.25\n") != std::string::npos);
+}
+
 int main() {
   return run_checks([] {
     transform_round_trips();
@@ -407,5 +470,7 @@ int main() {
     g9_fields_match_printf();
     tlloc_matching();
     error_cases();
+    light_source_options();
+    r_line_from_photon_fraction();
   });
 }

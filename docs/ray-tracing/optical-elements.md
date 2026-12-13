@@ -34,15 +34,21 @@ surface, and counts reflected photons as lost. Bulk transmittance is
 at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
 flight time through the window uses its dispersive group index. Both window tables are
 wavelength-only: a table with an incidence-angle column is rejected rather than ignored.
-The rim and flange absorb photons, recorded with `blocked_camera_window`; total internal
-reflection has the `camera_window_total_reflection` status.
+With `opaque_rim` true (the default), rays between the aperture and outer radius are
+absorbed and recorded as `blocked_camera_window`. With it false, the flat or spherical
+surface extends to the outer radius; this approximates any differently shaped transition
+or flange. Total internal reflection has the `camera_window_total_reflection` status.
 
 An optional constant `camera_transmission` is applied separately to every photon.
 
 A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
 
 The window comes from the telescope bundle (`telescope.camera.entrance.window`, see
-[Optical models](optical-models.md)) and is traced when `window.type` selects `traced`:
+[Optical models](optical-models.md)) and is traced when `window.type` selects `traced`. The
+refractive-index table may have a single row, which means a constant index at all wavelengths;
+the internal-transmittance table needs at least two. The optional boolean `opaque_rim` of the
+geometry (absent: opaque) states whether the rim between the clear aperture and the outer
+diameter blocks photons; with `false` photons are traced through the rim:
 
 - `shape` `flat`: a plane plate, traced with refraction at both surfaces.
 - `shape` `sphere`: a spherical shell convex towards the mirror, with the radius of curvature

@@ -279,5 +279,37 @@ int main() {
     CHECK(PixelIndex(hex).nearest(std::numeric_limits<double>::quiet_NaN(), 0.0) == -1);
     CHECK(PixelIndex(hex).nearest(0.0, 1.0e3) >=
           0); // outside the grid: nearest to the clamped point
+
+    // locate() of a photon on the plane of a flat camera: a point that no pixel contains (inside
+    // the grid or far outside it) is a gap, and a hex tiling gives the pixel of find().
+    {
+      std::uint64_t lstate = 0x5eed1234abcdULL;
+      const auto luniform = [&lstate]() {
+        lstate = lstate * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(lstate >> 11) * (1.0 / 9007199254740992.0);
+      };
+      std::size_t locate_mismatch = 0;
+      std::size_t locate_hits = 0;
+      for (const CameraModel *m : {&hex, &sq_rot, &circ}) {
+        const PixelIndex index(*m);
+        for (std::size_t k = 0; k < 20000; ++k) {
+          const double x = 0.5 * (2.0 * luniform() - 1.0);
+          const double y = 0.5 * (2.0 * luniform() - 1.0);
+          const double cx = 0.1 * (2.0 * luniform() - 1.0);
+          const double cy = 0.1 * (2.0 * luniform() - 1.0);
+          const PixelLanding hit = index.locate(x, y, 0.0, cx, cy, 0.99);
+          const std::int32_t found = index.find(x, y);
+          locate_hits += hit.pixel >= 0 ? 1 : 0;
+          if ((found < 0) != (hit.pixel < 0) || (found >= 0 && m == &hex && hit.pixel != found)) {
+            ++locate_mismatch;
+          }
+          if (hit.pixel < 0) {
+            CHECK(hit.path == 0.0);
+          }
+        }
+      }
+      CHECK(locate_mismatch == 0);
+      CHECK(locate_hits > 0);
+    }
   });
 }

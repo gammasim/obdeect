@@ -9,7 +9,15 @@ import math
 
 import pytest
 from obdeect.ray_tracing.errors import ModelError
-from telescopes import compile_telescope, dual, filter_window, m, segmented, traced_window
+from telescopes import (
+    Asset,
+    compile_telescope,
+    dual,
+    filter_window,
+    m,
+    segmented,
+    traced_window,
+)
 
 
 def build(telescope, **options):
@@ -99,3 +107,48 @@ def test_window_without_selector_is_rejected():
 def test_invalid_traced_geometry_is_rejected(changes, message):
     with pytest.raises(ModelError, match=message):
         build(segmented(changes))
+
+
+def _single_row(column: str, value: float) -> Asset:
+    text = (
+        "# %ECSV 1.0\n# ---\n# datatype:\n"
+        "# - {name: wavelength, unit: nm, datatype: float64}\n"
+        f"# - {{name: {column}, datatype: float64}}\n# schema: astropy-2.0\n"
+        f"wavelength {column}\n589.3 {value}\n"
+    )
+    return Asset(text, f"{column}-1.0.0.ecsv")
+
+
+def test_single_row_refractive_index_is_constant():
+    changes = traced_window("sphere")
+    changes["telescope.camera.entrance.window.traced.refractive_index"] = _single_row(
+        "refractive_index", 1.49
+    )
+    index = build(segmented(changes))["optics"]["camera_window"]["refractive_index"]
+    assert len(index["values"]) >= 2
+    assert all(row == [pytest.approx(1.49)] for row in index["values"])
+    first = index["wavelength_min_nm"]
+    last = first + index["wavelength_step_nm"] * (len(index["values"]) - 1)
+    assert first <= 589.3 <= last
+
+
+def test_single_row_internal_transmittance_is_rejected():
+    changes = traced_window("sphere")
+    changes["telescope.camera.entrance.window.traced.internal_transmittance"] = _single_row(
+        "transmittance", 0.95
+    )
+    with pytest.raises(ModelError, match="two wavelengths"):
+        build(segmented(changes))
+
+
+def test_window_rim_opacity_is_compiled_when_given():
+    assert "opaque_rim" not in build(segmented(traced_window("sphere")))["optics"]["camera_window"]
+    for value in (True, False):
+        window = build(segmented(traced_window("sphere", opaque_rim=value)))["optics"]
+        assert window["camera_window"]["opaque_rim"] is value
+
+
+@pytest.mark.parametrize("value", [0, 1, "false"])
+def test_window_rim_opacity_must_be_boolean(value):
+    with pytest.raises(ModelError, match="opaque_rim must be a boolean"):
+        build(segmented(traced_window("sphere", opaque_rim=value)))

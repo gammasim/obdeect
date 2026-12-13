@@ -1,0 +1,1 @@
+A traced camera window of a bundle may set the optional boolean `opaque_rim` in `telescope.camera.entrance.window.traced.geometry` (false traces photons through the rim between the clear aperture and the outer diameter), and its refractive-index table may have a single row, which means a constant index at all wavelengths.

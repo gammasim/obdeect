@@ -1020,10 +1020,7 @@ def _sampling_sections(bundle, algorithm, steps):
         "analog_step": steps["analog_step_ns"],
         "trace_start": steps["trace_start_ns"],
         "trace_length": trace_bins / sampling_rate,
-        # Telescope skip cuts: the canonical software.sim_telarray.minimum_* are sim_telarray
-        # controls, not read here; 0 (off) as in the legacy export.
-        "min_photons": 0.0,
-        "min_photoelectrons": 0,
+        **_skip_cuts(bundle),
     }
     if algorithm != "digital_sum":
         # The discriminator window starts trigger_start FADC samples before the trace.
@@ -1033,6 +1030,31 @@ def _sampling_sections(bundle, algorithm, steps):
         "readout": {"window": {"bins": readout_bins, "offset": -readout_offset / sampling_rate}},
         "run": run,
     }
+
+
+def _skip_cuts(bundle):
+    """Return the telescope skip cuts and the photoelectron list selection of the run.
+
+    They are sim_telarray simulation settings (``software.sim_telarray.minimum_photons``,
+    ``minimum_photoelectrons`` and ``store_photoelectrons``), applied by the camera so that it
+    skips and stores the telescope events that sim_telarray skips and stores. Negative minima are
+    off (0); an absent setting is off. ``store_photoelectrons`` below 0 (or absent) is off and not
+    written.
+    """
+    cuts = {}
+    for key, path, cast in (
+        ("min_photons", "software.sim_telarray.minimum_photons", float),
+        ("min_photoelectrons", "software.sim_telarray.minimum_photoelectrons", int),
+    ):
+        node = _node(bundle, path, required=False)
+        value = 0 if node is None else max(_integer(node["value"], path), 0)
+        cuts[key] = cast(value)
+    node = _node(bundle, "software.sim_telarray.store_photoelectrons", required=False)
+    if node is not None:
+        store = _integer(node["value"], "software.sim_telarray.store_photoelectrons")
+        if store >= 0:
+            cuts["store_photoelectrons"] = store
+    return cuts
 
 
 def _airmass_scaling(site, nsb_factor, nsb_autoscale):

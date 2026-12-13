@@ -44,9 +44,21 @@ struct GrisuTelescope {
 };
 
 struct GrisuOptions {
-  double qe{1.0};        // global QE factor written on the `R` line, not applied
+  // Global QE factor written on the `R` line, not applied. None: the run key `photon_fraction`
+  // (obdeect stream to-photons), or 1.
+  std::optional<double> qe;
   bool expand_bunches{}; // write round(w) copies of a bunch with w > 1
   bool event_details{};  // write a `C` line after each `S` line
+  // Event keys for a stream without a shower (for example a light source): used for the keys the
+  // event record lacks; a key in the stream wins. The telescope zenith and azimuth [deg] are
+  // those of the sources presets (astronomical azimuth, clockwise from north; the direction the
+  // telescope points to). The primary travels the opposite way: shower zenith = telescope
+  // zenith, CORSIKA azimuth = 180 deg - telescope azimuth.
+  std::optional<std::int64_t> primary_id;
+  std::optional<double> energy_gev;
+  std::optional<double> telescope_zenith_deg;
+  std::optional<double> telescope_azimuth_deg;
+  std::optional<double> first_interaction_m;
   std::string producer{"obdeect stream to-grisu"};       // name and version for the header
   std::optional<std::vector<GrisuTelescope>> telescopes; // TLLOC map; none: id = stream id
   std::ostream *warnings{};
@@ -166,8 +178,24 @@ inline std::vector<GrisuTelescope> read_tlloc(std::istream &in) {
 class PsToGrisu {
 public:
   PsToGrisu(std::ostream &out, GrisuOptions options) : out_{out}, options_{std::move(options)} {
-    if (!std::isfinite(options_.qe)) {
+    if (options_.qe && !std::isfinite(*options_.qe)) {
       throw std::invalid_argument("the QE factor must be finite");
+    }
+    for (const auto &value : {options_.energy_gev, options_.telescope_zenith_deg,
+                              options_.telescope_azimuth_deg, options_.first_interaction_m}) {
+      if (value && !std::isfinite(*value)) {
+        throw std::invalid_argument("the event options must be finite");
+      }
+    }
+    if (options_.energy_gev && !(*options_.energy_gev > 0.0)) {
+      throw std::invalid_argument("the event energy must be positive");
+    }
+    if (options_.telescope_zenith_deg &&
+        (*options_.telescope_zenith_deg < 0.0 || *options_.telescope_zenith_deg > 90.0)) {
+      throw std::invalid_argument("the pointing zenith must be between 0 and 90 degrees");
+    }
+    if (options_.primary_id && *options_.primary_id < 0) {
+      throw std::invalid_argument("the primary id must not be negative");
     }
   }
 
@@ -305,8 +333,22 @@ private:
     line("Primary azimuth [deg, CORSIKA]",
          event != nullptr ? optional_number(*event, "azimuth_rad") : std::nullopt, degrees);
     line("Observation height [m]", height);
+    // GrOptics reads the particle type from a header line containing `PTYPE: `.
+    if (event != nullptr) {
+      if (const auto id = optional_number(*event, "primary_id")) {
+        char buffer[64];
+        std::snprintf(buffer, sizeof buffer, "%.0f", *id);
+        out_ << "PTYPE: " << buffer << "\n";
+      }
+    }
     out_ << "* DATAF  <-- end of header flag\n";
-    put("R %.9g\n", options_.qe);
+    double qe = 1.0;
+    if (options_.qe) {
+      qe = *options_.qe;
+    } else if (const auto fraction = optional_number(run_metadata_, "photon_fraction")) {
+      qe = *fraction;
+    }
+    put("R %.9g\n", qe);
     put("H %.9g\n", height);
   }
 
@@ -314,15 +356,37 @@ private:
     if (!run_open_) {
       throw std::runtime_error("obdeect stream to-grisu: event record outside a run");
     }
-    write_header(&metadata);
-    event_ = metadata;
+    event_ = with_event_options(metadata);
+    write_header(&event_);
     event_open_ = true;
     last_array_ = -1;
-    event_energy_tev_ = metadata_number(metadata, "energy_gev") * 1e-3;
-    event_zenith_ = metadata_number(metadata, "zenith_rad");
-    event_azimuth_ = metadata_number(metadata, "azimuth_rad");
-    event_first_interaction_ = metadata_number(metadata, "first_interaction_m");
-    event_number_ = static_cast<std::int64_t>(metadata_number(metadata, "event_number"));
+    event_energy_tev_ = metadata_number(event_, "energy_gev") * 1e-3;
+    event_zenith_ = metadata_number(event_, "zenith_rad");
+    event_azimuth_ = metadata_number(event_, "azimuth_rad");
+    event_first_interaction_ = metadata_number(event_, "first_interaction_m");
+    event_number_ = static_cast<std::int64_t>(metadata_number(event_, "event_number"));
+  }
+
+  // The event record with the option values for the keys it lacks.
+  Metadata with_event_options(Metadata metadata) const {
+    const auto add = [&](const char *key, const auto &value) {
+      if (value && metadata.find(key) == metadata.end()) {
+        metadata.emplace(key, *value);
+      }
+    };
+    add("primary_id", options_.primary_id);
+    add("energy_gev", options_.energy_gev);
+    add("first_interaction_m", options_.first_interaction_m);
+    const double radians = std::numbers::pi / 180.0;
+    const auto to_rad = [&](const std::optional<double> &deg) {
+      return deg ? std::optional<double>(*deg * radians) : std::nullopt;
+    };
+    add("zenith_rad", to_rad(options_.telescope_zenith_deg));
+    if (options_.telescope_azimuth_deg) {
+      add("azimuth_rad", std::optional<double>(grisu_detail::wrap_two_pi(
+                             (180.0 - *options_.telescope_azimuth_deg) * radians)));
+    }
+    return metadata;
   }
 
   void begin_telescope(const Metadata &metadata) {

@@ -67,7 +67,9 @@ function(obdeect_add_python_module component core_target)
                   OUTPUT_VARIABLE nanobind_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
                   COMMAND_ERROR_IS_FATAL ANY)
   find_package(nanobind CONFIG REQUIRED)
-  nanobind_add_module(_core NB_STATIC cpp/bindings/core.cpp)
+  # NOMINSIZE: nanobind compiles non-debug modules with -Os by default; the camera and the other
+  # cores run their hot loops inside the module, where -Os costs about a factor two.
+  nanobind_add_module(_core NB_STATIC NOMINSIZE cpp/bindings/core.cpp)
   target_link_libraries(_core PRIVATE ${core_target})
   obdeect_enable_warnings(_core)
   install(TARGETS _core LIBRARY DESTINATION obdeect/${component})

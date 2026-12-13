@@ -50,6 +50,7 @@ distinct. The values are fixed: changing one changes the random numbers.
 | `stage_camera` | `0x444C0004` | obdeect camera: photoelectrons, electronics and noise |
 | `stage_shower` | `0x444C0005` | obdeect showers and first-interaction draws |
 | `stage_atmosphere` | `0x444C5546` | obdeect propagation: atmosphere |
+| `stage_unit_photons` | `0x444C0006` | `obdeect stream to-photons`: photon counts of weighted rows |
 
 Presets draw their random choices with numpy's Philox generator, keyed on (run seed,
 `0x444C0002`), not with the generator above. Photon draws never use this stage.

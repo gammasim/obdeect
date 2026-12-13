@@ -3,6 +3,10 @@
 import copy
 import json
 import math
+import os
+import re
+import struct
+import subprocess
 from threading import Event
 from types import SimpleNamespace
 
@@ -10,7 +14,8 @@ import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
 from obdeect.camera import cli, eventio, simulate
-from obdeect.stream.cli import main
+from obdeect.camera.cli import run
+from obdeect.stream.cli import find_program
 
 
 def test_check(tmp_path, model, capsys):
@@ -78,9 +83,7 @@ def test_run_writes_npz(tmp_path, model, model_file):
     output = tmp_path / "out.npz"
     _write_stream(stream)
     assert (
-        main([
-            "camera",
-            "run",
+        run([
             str(model_file),
             str(stream),
             "--seed",
@@ -289,8 +292,8 @@ def _run_grid(tmp_path, model, *, run_number=7, options=()):
     stream = tmp_path / "grid.pst"
     output = tmp_path / "grid.npz"
     _grid_stream(stream, model, run_number=run_number)
-    args = ["camera", "run", str(model_path), str(stream), "--seed", "3", "--output", str(output)]
-    return main(args + list(options)), output
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    return run(args + list(options)), output
 
 
 def test_run_realizes_per_pixel_qe_spread(tmp_path, model):
@@ -334,6 +337,7 @@ _EVTH = {
     "first_interaction_m": 9000.0,
     "core_x_m": np.array([3.0]),
     "core_y_m": np.array([-4.0]),
+    "array_rotation_rad": 0.0,
 }
 
 
@@ -380,6 +384,60 @@ def _write_array_stream(path, with_evth=False):
         writer.write("event_end", {})
         writer.write("run_end", {})
     return written
+
+
+def _write_reuse_stream(path, event_2_reuses=3):
+    """Shower 1 with three reuses (array index 0 to 2): telescope 1 sees light in reuse 0 and 2.
+    Shower 2 has three reuses and no telescope event at all (no photons reach a telescope)."""
+    evth = {
+        **_EVTH,
+        "zenith_rad": math.radians(20.0),
+        "azimuth_rad": 0.5,
+        "core_x_m": np.array([3.0, 4.0, 5.0]),
+        "core_y_m": np.array([-4.0, -5.0, -6.0]),
+    }
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, **evth})
+        for reuse in (0, 2):
+            writer.write(
+                "telescope",
+                {
+                    "telescope_id": 1,
+                    "frame": "camera",
+                    "array_index": reuse,
+                    "x_m": 0.0,
+                    "y_m": 0.0,
+                    "z_m": 0.0,
+                },
+            )
+            writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+            writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write(
+            "event",
+            {
+                "event_number": 2,
+                **evth,
+                "core_x_m": evth["core_x_m"][:event_2_reuses],
+                "core_y_m": evth["core_y_m"][:event_2_reuses],
+            },
+        )
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _mc_blocks(path):
+    """(type, identifier) of the MC shower (2020) and MC event (2021) blocks of an EventIO file."""
+    from eventio import EventIOFile
+
+    with EventIOFile(str(path)) as f:
+        return [(o.header.type, o.header.id) for o in f if o.header.type in (2020, 2021)]
 
 
 def _qe_table(model, wavelength):
@@ -571,7 +629,8 @@ def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
     data = eventio.read(simtel)
     assert data["skipped"] == {}
     assert data["unsupported"] == {}
-    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    # Event numbers 100 * shower + array index: shower 1 (index 0) and shower 2 (index 0).
+    assert [event["event_id"] for event in data["events"]] == [100, 200]
     with np.load(output) as npz:
         samples = npz["samples"]
         readout = npz["readout_index"]
@@ -1435,8 +1494,9 @@ def test_run_eventio_writes_mc_truth_from_event_records(
     data = eventio.read(simtel)
     with np.load(output) as npz:
         primary = dict(zip(zip(npz["event"], npz["telescope"]), npz["photoelectrons_primary"]))
-    for event_id in (1, 2):
-        mc = data["events"][event_id - 1]["mc"]
+    # Stream event numbers 1 and 2 are the array events 100 and 200 (100 * shower + index).
+    for event_id, event in zip((1, 2), data["events"], strict=True):
+        mc = event["mc"]
         assert mc is not None
         for index, telescope in enumerate((1, 2)):
             # a telescope without a read-out event has no primary photo-electrons
@@ -1510,6 +1570,7 @@ def test_mc_truth_core_is_the_core_of_the_reuse():
         energy_gev=2.5,
         zenith_rad=0.3,
         azimuth_rad=0.5,
+        array_rotation_rad=0.0,
         first_interaction_m=9000.0,
         core_x_m=np.array([3.0, 5.0]),
         core_y_m=np.array([-4.0, 6.0]),
@@ -1519,13 +1580,26 @@ def test_mc_truth_core_is_the_core_of_the_reuse():
         telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=1
     )
     truth = cli._mc_truth(1, [reuse_1], events)
-    assert truth["shower"]["core_x_cm"] == pytest.approx(500.0)
-    assert truth["shower"]["core_y_cm"] == pytest.approx(600.0)
+    # hessio core: -TELOFF in m (the stream holds TELOFF / 100 m).
+    assert truth["shower"]["core_x_m"] == pytest.approx(-5.0)
+    assert truth["shower"]["core_y_m"] == pytest.approx(-6.0)
     reuse_2 = SimpleNamespace(
         telescope=1, photoelectrons_primary=0, weight_in=0.0, weight_qe=0.0, reuse=2
     )
     with pytest.raises(ValueError, match="array index 2 has no core_x_m"):
         cli._mc_truth(1, [reuse_2], events)
+
+
+def test_sim_telarray_event_number_is_100_shower_plus_index():
+    """Array event numbers as sim_telarray writes them: 100 * shower + array index."""
+    assert cli._sim_telarray_event_number(3, 2) == 302
+    assert cli._sim_telarray_event_number(1, 0) == 100
+    assert cli._sim_telarray_event_number(0, 99) == 99
+    assert cli._sim_telarray_event_number(21474836, 47) == 2**31 - 1
+    with pytest.raises(ValueError, match="not below 100"):
+        cli._sim_telarray_event_number(3, 100)
+    with pytest.raises(ValueError, match="exceeds 2"):
+        cli._sim_telarray_event_number(21474836, 48)
 
 
 def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file):
@@ -1548,7 +1622,8 @@ def test_run_eventio_writes_each_reused_shower_array_event(tmp_path, model_file)
         == 0
     )
     data = eventio.read(simtel)
-    assert [event["event_id"] for event in data["events"]] == [1, 2]
+    # Shower 1 with array index 0 is event 100 and its reuse (index 1) is event 101.
+    assert [event["event_id"] for event in data["events"]] == [100, 101]
     for event in data["events"]:
         assert event["mc"] is not None
 
@@ -1579,8 +1654,564 @@ def test_run_eventio_writes_mc_run_header_and_tev_energies(tmp_path, model_file)
         run_header = sf.mc_run_headers[0]
         energies = [event["mc_shower"]["energy"] for event in sf]
     assert run_header["n_showers"] == 2
+    assert run_header["n_use"] == 1  # one core position per event record
     assert run_header["E_range"] == pytest.approx([0.0025, 0.0025], rel=1e-6)
     assert energies == pytest.approx([0.0025, 0.0025], rel=1e-6)
+
+
+def test_run_eventio_writes_metadata_as_history(tmp_path, model_file):
+    """--metadata is written as sim_telarray history: global values (identifier -1) first, then
+    the telescope values of each telescope id; null values are left out."""
+    pytest.importorskip("eventio")
+    from eventio import EventIOFile
+    from eventio.simtel import HistoryMeta
+
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps({
+            "global": {
+                "array_config_name": "CTAO-North-Alpha",
+                "nsb_integrated_flux": 1.5,
+                "not_set": None,
+            },
+            "telescopes": {"1": {"optics_config_variant": "LSTN-01"}},
+        }),
+        encoding="utf-8",
+    )
+    simtel = tmp_path / "out.simtel"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--eventio",
+            str(simtel),
+            "--focal-length",
+            "28",
+            "--metadata",
+            str(metadata),
+        ])
+        == 0
+    )
+    with EventIOFile(str(simtel)) as f:
+        history = [(o.header.id, o.parse()) for o in f if isinstance(o, HistoryMeta)]
+    assert [ident for ident, _ in history] == [-1, 1]
+    assert history[0][1] == {
+        b"array_config_name": b"CTAO-North-Alpha",
+        b"nsb_integrated_flux": b"1.5",
+    }
+    assert history[1][1] == {b"optics_config_variant": b"LSTN-01"}
+
+
+def test_run_eventio_writes_an_mc_event_for_every_reuse(tmp_path, model_file):
+    """As sim_telarray, every reuse of every shower has an MC event (event 100 x shower + array
+    index) after the MC shower of its shower, also reuses and showers without telescope events;
+    the readers of the file (simtools) take the core of each reuse from them."""
+    pytest.importorskip("eventio")
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--focal-length", "28"]
+    assert cli.run([*args, "--eventio", str(simtel)]) == 0
+    blocks = _mc_blocks(simtel)
+    assert [b for b in blocks if b[0] == 2020] == [(2020, 1), (2020, 2)]
+    assert sorted(b[1] for b in blocks if b[0] == 2021) == [100, 101, 102, 200, 201, 202]
+    # Each MC event follows the MC shower of its shower, before the next shower.
+    shower_of = None
+    for kind, identifier in blocks:
+        if kind == 2020:
+            shower_of = identifier
+        else:
+            assert identifier // 100 == shower_of
+    from eventio import SimTelFile
+
+    with SimTelFile(str(simtel), skip_non_triggered=False) as sim_file:
+        run_header = sim_file.mc_run_headers[0]
+    # The reuse factor of the header is the number of MC events of each shower.
+    assert (run_header["n_showers"], run_header["n_use"]) == (2, 3)
+    native = tmp_path / "native.simtel"
+    done = subprocess.run(
+        [_native_run(), *args, "--eventio", str(native)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native.read_bytes() == simtel.read_bytes()
+
+
+def test_run_eventio_rejects_showers_with_different_numbers_of_reuses(tmp_path, model_file):
+    """The MC run header has one reuse factor n_use: showers with different numbers of core
+    positions cannot be written consistently (Python and native)."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream, event_2_reuses=2)
+    args = [str(model_file), str(stream), "--seed", "5", "--focal-length", "28"]
+    message = "different numbers of core positions"
+    assert cli.run([*args, "--eventio", str(tmp_path / "python.simtel")]) == 1
+    done = subprocess.run(
+        [_native_run(), *args, "--eventio", str(tmp_path / "native.simtel")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert message in done.stderr
+
+
+def _array_config_stream(tmp_path, model_file, multiplicity):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    config = _write_config(tmp_path, _array_config(multiplicity=multiplicity))
+    return stream, config
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2])
+def test_native_run_frees_unwritten_data_without_changing_the_output(
+    tmp_path, model_file, multiplicity
+):
+    """Without --output the native run frees what the EventIO output does not read while it runs
+    (telescopes that the array decision does not read out: multiplicity 2 leaves the lone
+    telescope events unread). The EventIO file and the report are those of --keep-all-events and
+    of the Python reference; --output (the npz) keeps all measurements as before."""
+    stream, config = _array_config_stream(tmp_path, model_file, multiplicity)
+    args = ["--seed", "5", "--focal-length", "28", "--array-config", str(config)]
+    python_simtel = tmp_path / "python.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+
+    def native(name, *extra):
+        out = tmp_path / name
+        done = subprocess.run(
+            [_native_run(), str(model_file), str(stream), *args, "--eventio", str(out), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        return out.read_bytes(), done.stdout.replace(str(out), "OUT")
+
+    freed, freed_text = native("freed.simtel")
+    kept, kept_text = native("kept.simtel", "--keep-all-events")
+    assert freed == kept == python_simtel.read_bytes()
+    assert freed_text == kept_text
+    # With --output every measurement stays: the npz is that of the Python run.
+    npz = tmp_path / "native.npz"
+    both, _ = native("both.simtel", "--output", str(npz))
+    assert both == freed
+    python_npz = tmp_path / "python.npz"
+    assert cli.run([str(model_file), str(stream), *args, "--output", str(python_npz)]) == 0
+    with np.load(python_npz) as expected, np.load(npz) as actual:
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+def _write_returning_stream(path):
+    """Shower 1, shower 2, then shower 1 again (another telescope)."""
+    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    run_record = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run_record)
+        for event, telescope in ((1, 1), (2, 1), (1, 2)):
+            writer.write("event", {"event_number": event, **zenith})
+            writer.write(
+                "telescope",
+                {"telescope_id": telescope, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+            )
+            writer.write_photons(telescope, "camera", 0, _columns(4, w=2000.0))
+            writer.write("telescope_end", {"telescope_id": telescope, "photons": 8000.0})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _write_updated_shower_stream(path):
+    """Showers 1 and 2 with telescope events, then another event record of shower 1."""
+    run_record = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": math.radians(20.0),
+        "telescope_pointing_azimuth_rad": 1.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run_record)
+        for event, azimuth, with_telescope in ((1, 0.5, True), (2, 0.5, True), (1, 0.6, False)):
+            writer.write(
+                "event",
+                {"event_number": event, "zenith_rad": math.radians(20.0), "azimuth_rad": azimuth},
+            )
+            if with_telescope:
+                writer.write(
+                    "telescope",
+                    {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+                )
+                writer.write_photons(1, "camera", 0, _columns(4, w=2000.0))
+                writer.write("telescope_end", {"telescope_id": 1, "photons": 8000.0})
+            writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def test_native_run_needs_buffered_for_an_updated_shower(tmp_path, model_file):
+    """A second event record of a shower with other metadata, after the shower was written, is
+    an error in the streaming run (its MC blocks would carry the old metadata, the run header the
+    new one); --buffered takes the last record for both, as the Python run does."""
+    stream = tmp_path / "updated.pst"
+    _write_updated_shower_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    failed = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "failed.simtel")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode != 0
+    assert "a second event record with other metadata; run with --buffered" in failed.stderr
+    assert not (tmp_path / "failed.simtel").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    buffered = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "buffered.simtel"), "--buffered"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert buffered.returncode == 0, buffered.stderr
+    assert cli.run([*args[1:], "--eventio", str(tmp_path / "python.simtel")]) == 0
+    assert (tmp_path / "buffered.simtel").read_bytes() == (tmp_path / "python.simtel").read_bytes()
+
+
+def test_native_run_needs_buffered_for_a_shower_that_returns(tmp_path, model_file):
+    """The native run with --array-config decides each shower when the next one starts: telescope
+    events of one shower must follow each other. --buffered (the path that holds all telescope
+    events, as the Python run does) takes a stream where a shower comes back."""
+    stream = tmp_path / "returns.pst"
+    _write_returning_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    for extra in ([], ["--keep-all-events"]):
+        failed = subprocess.run(
+            [*args, "--eventio", str(tmp_path / "failed.simtel"), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert failed.returncode != 0
+        assert "not contiguous in the stream; run with --buffered" in failed.stderr
+    assert not (tmp_path / "failed.simtel").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    buffered = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "buffered.simtel"), "--buffered"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert buffered.returncode == 0, buffered.stderr
+    assert (
+        cli.run(
+            [*args[1:], "--eventio", str(tmp_path / "python.simtel")],
+        )
+        == 0
+    )
+    assert (tmp_path / "buffered.simtel").read_bytes() == (tmp_path / "python.simtel").read_bytes()
+
+
+def _native_files(tmp_path, model_file, stream, args, name, *extra):
+    simtel, npz = tmp_path / f"{name}.simtel", tmp_path / f"{name}.npz"
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, *extra],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TMPDIR": str(tmp_path / "scratch")},
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.replace(str(simtel), "SIMTEL").replace(str(npz), "NPZ")
+
+
+def test_native_streaming_output_is_the_buffered_output(tmp_path, model_file):
+    """With --array-config the native run writes each shower as it is complete and spools the npz
+    columns; the files are those of --buffered and of the Python run. The stream has showers
+    without telescope events (an MC shower and an MC event for every reuse remain), a reuse
+    without a telescope event, and pedestal events (npz rows without array fields)."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    (tmp_path / "scratch").mkdir()
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    base = ["--seed", "5", "--focal-length", "28", "--array-config", str(config)]
+    base += ["--pedestal-events", "2", "--telescope", "1"]
+    outs = {}
+    for name, extra in (
+        ("stream", []),
+        ("buffered", ["--buffered"]),
+        ("keep", ["--keep-all-events"]),
+    ):
+        simtel, npz = tmp_path / f"{name}.simtel", tmp_path / f"{name}.npz"
+        text = _native_files(
+            tmp_path,
+            model_file,
+            stream,
+            base,
+            name,
+            "--eventio",
+            str(simtel),
+            "--output",
+            str(npz),
+            *extra,
+        )
+        outs[name] = (simtel.read_bytes(), npz.read_bytes(), text.replace(name, "X"))
+    assert outs["stream"] == outs["buffered"] == outs["keep"]
+    python_simtel, python_npz = tmp_path / "python.simtel", tmp_path / "python.npz"
+    assert (
+        cli.run([
+            str(model_file),
+            str(stream),
+            *base,
+            "--eventio",
+            str(python_simtel),
+            "--output",
+            str(python_npz),
+        ])
+        == 0
+    )
+    assert outs["stream"][0] == python_simtel.read_bytes()
+    with np.load(python_npz) as expected, np.load(tmp_path / "stream.npz") as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+    # No temporary files are left, and --tmpdir is where they are made.
+    assert list((tmp_path / "scratch").iterdir()) == []
+    pytest.importorskip("eventio")
+    blocks = _mc_blocks(tmp_path / "stream.simtel")
+    assert sorted(b[1] for b in blocks if b[0] == 2021) == [100, 101, 102, 200, 201, 202]
+
+
+def test_native_streaming_writes_to_a_pipe_and_removes_temporary_files(tmp_path, model_file):
+    """The output is written in one sequential pass at the end, so a named pipe works. A bad
+    --tmpdir is an error; the failed run leaves no file."""
+    stream = tmp_path / "reuse.pst"
+    _write_reuse_stream(stream)
+    config = _write_config(tmp_path, _array_config(multiplicity=1))
+    args = [
+        _native_run(),
+        str(model_file),
+        str(stream),
+        *("--seed", "5", "--focal-length", "28", "--array-config", str(config)),
+    ]
+    expected = tmp_path / "expected.simtel"
+    assert (
+        subprocess.run(
+            [*args, "--eventio", str(expected)], check=False, capture_output=True
+        ).returncode
+        == 0
+    )
+    fifo = tmp_path / "pipe.simtel"
+    os.mkfifo(fifo)
+    with subprocess.Popen([*args, "--eventio", str(fifo)], stdout=subprocess.DEVNULL) as writer:
+        data = fifo.read_bytes()
+    assert writer.returncode == 0
+    assert data == expected.read_bytes()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".obdeect")]
+    bad = subprocess.run(
+        [*args, "--eventio", str(tmp_path / "x.simtel"), "--tmpdir", str(tmp_path / "missing")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "cannot create a temporary directory" in bad.stderr
+    assert not (tmp_path / "x.simtel").exists()
+
+
+def test_native_run_keep_all_events_conflicts_with_trigger_only(tmp_path, model_file):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    args = [str(model_file), str(stream), "--seed", "5", "--trigger-only", "--keep-all-events"]
+    assert cli.run(args) == 1
+    done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+    assert done.returncode != 0
+    assert "--keep-all-events conflicts with --trigger-only" in done.stderr
+
+
+def test_native_run_has_the_options_of_the_python_run(capsys, monkeypatch):
+    """`obdeect camera run` starts the native program, so every option of the Python reference
+    `run` must exist there and the other way round (an option only in Python is rejected by the
+    installed command: "unknown option")."""
+    monkeypatch.setenv("COLUMNS", "1000")  # no wrapping inside an option name
+    with pytest.raises(SystemExit):
+        cli.run(["--help"])
+    python_options = set(re.findall(r"--[a-z][a-z-]*", capsys.readouterr().out))
+    done = subprocess.run([_native_run(), "--help"], capture_output=True, text=True, check=False)
+    native_options = set(re.findall(r"--[a-z][a-z-]*", done.stderr + done.stdout))
+    ignored = {"--help", "--version"}
+    assert python_options - ignored == native_options - ignored
+
+
+def test_native_run_writes_metadata_like_python(tmp_path, model_file):
+    """`obdeect camera run` is the native program: --metadata gives the same EventIO bytes as the
+    Python reference (values as Python str(): 2.0, 1.5, 3, True; null left out)."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        json.dumps({
+            "global": {
+                "name": "CTAO-North-Alpha",
+                "flux": 1.5,
+                "whole": 2.0,
+                "n": 3,
+                "on": True,
+                "not_set": None,
+            },
+            "telescopes": {"12": {"variant": "MSTN-01"}, "1": {"variant": "LSTN-01"}},
+        }),
+        encoding="utf-8",
+    )
+    args = ["--seed", "5", "--focal-length", "28", "--metadata", str(metadata)]
+    python_simtel, native_simtel = tmp_path / "python.simtel", tmp_path / "native.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, "--eventio", str(native_simtel)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native_simtel.read_bytes() == python_simtel.read_bytes()
+    assert b"CTAO-North-Alpha" in native_simtel.read_bytes()
+
+
+def test_native_run_writes_numbers_and_telescope_ids_like_python(tmp_path, model_file):
+    """Number text follows Python str(): float repr at the notation boundaries, -0.0, integers
+    above 2^53 exactly; telescope ids are read as Python int() does ("+1", " 12 ", "1_0")."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(
+        '{"global": {"a": 1000000000000000.0, "b": 1e16, "c": -0.0, "d": 1e-5, "e": 0.0001,'
+        ' "f": 123456789012345678, "g": -9007199254740993, "h": 0.1, "i": 1.5e300,'
+        ' "j": 12345678.5, "k": 1E2, "l": -0},'
+        ' "telescopes": {"+1": {"v": "A"}, " 12 ": {"v": "B"}, "1_0": {"v": "C"}}}',
+        encoding="utf-8",
+    )
+    args = ["--seed", "5", "--focal-length", "28", "--metadata", str(metadata)]
+    python_simtel, native_simtel = tmp_path / "python.simtel", tmp_path / "native.simtel"
+    assert cli.run([str(model_file), str(stream), *args, "--eventio", str(python_simtel)]) == 0
+    done = subprocess.run(
+        [_native_run(), str(model_file), str(stream), *args, "--eventio", str(native_simtel)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert native_simtel.read_bytes() == python_simtel.read_bytes()
+    assert b"-9007199254740993" in native_simtel.read_bytes()
+    assert b"1e+16" in native_simtel.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("document", "extra", "message"),
+    [
+        ({"global": {}, "telescopes": {}}, [], "--metadata needs --eventio"),
+        ({"global": {}}, ["--eventio", "out.simtel"], "exactly the keys 'global' and 'telescopes'"),
+        (
+            {"global": {"a": [1]}, "telescopes": {}},
+            ["--eventio", "out.simtel"],
+            "must be a scalar",
+        ),
+        (
+            {"global": {}, "telescopes": {"32768": {}}},
+            ["--eventio", "out.simtel"],
+            "outside 0 to 32767",
+        ),
+        (
+            {"global": {}, "telescopes": {"x": {}}},
+            ["--eventio", "out.simtel"],
+            "is not an integer",
+        ),
+    ],
+)
+def test_native_run_rejects_bad_metadata(tmp_path, model_file, document, extra, message):
+    """The native program checks --metadata as the Python command does, before the simulation."""
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream, with_evth=True)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps(document), encoding="utf-8")
+    extra = [str(tmp_path / a) if a == "out.simtel" else a for a in extra]
+    done = subprocess.run(
+        [
+            _native_run(),
+            str(model_file),
+            str(stream),
+            "--seed",
+            "5",
+            "--focal-length",
+            "28",
+            "--metadata",
+            str(metadata),
+            *extra,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert message in done.stderr
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {},
+        {"global": {}},
+        {"telescopes": {}},
+        {"global": {}, "telescopes": {}, "other": {}},
+        [],
+    ],
+)
+def test_read_history_requires_both_sections(tmp_path, document):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly the keys 'global' and 'telescopes'"):
+        cli._read_history(path)
+
+
+def test_read_history_rejects_non_scalar_values(tmp_path):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps({"global": {"a": [1, 2]}, "telescopes": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a scalar"):
+        cli._read_history(path)
+
+
+@pytest.mark.parametrize("telescope", ["-1", "32768", "4294967295", "x"])
+def test_read_history_rejects_telescope_ids_outside_small_ids(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {telescope: {"a": "1"}}}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        cli._read_history(path)
+
+
+@pytest.mark.parametrize("telescope", [0, 1, 1000, 32767])
+def test_read_history_accepts_telescope_ids_in_range(tmp_path, telescope):
+    path = tmp_path / "metadata.json"
+    path.write_text(
+        json.dumps({"global": {}, "telescopes": {str(telescope): {"a": "1"}}}), encoding="utf-8"
+    )
+    assert cli._read_history(path)["telescopes"] == {telescope: {"a": "1"}}
 
 
 def test_run_mixed_array_uses_each_telescopes_model(tmp_path, model, model_file):
@@ -1637,3 +2268,550 @@ def test_run_mixed_array_npz_output_is_refused(tmp_path, model_file, model, caps
     )
     assert "one camera model" in capsys.readouterr().err
     assert not output.exists()
+
+
+def _native_run():
+    """Path of the native `obdeect-camera-run`.
+
+    Missing: skipped, or failed with OBDEECT_REQUIRE_TOOLS=1.
+    """
+    exe = find_program("obdeect.camera", "obdeect-camera-run")
+    if exe is None:
+        message = "obdeect-camera-run not installed"
+        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    return exe
+
+
+@pytest.mark.parametrize("input_form", ["positional", "option"])
+def test_native_run_matches_python(tmp_path, model, input_form):
+    """The native program gives the same arrays as the Python reference `run`.
+
+    The positional form (MODEL INPUT) is the one `obdeect camera run` passes on.
+    """
+    grid = _grid_model(model, sigma=0.1)
+    model_path = tmp_path / "grid.json"
+    model_path.write_text(json.dumps(grid), encoding="utf-8")
+    stream = tmp_path / "grid.pst"
+    _grid_stream(stream, grid, run_number=7)
+    python_out, native_out = tmp_path / "python.npz", tmp_path / "native.npz"
+    assert run([str(model_path), str(stream), "--seed", "3", "--output", str(python_out)]) == 0
+    if input_form == "positional":
+        inputs = [str(model_path), str(stream)]
+    else:
+        inputs = [str(model_path), "-i", str(stream)]
+    native_cmd = [_native_run(), *inputs, "--seed", "3"]
+    done = subprocess.run(
+        [*native_cmd, "--output", str(native_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    with np.load(python_out) as expected, np.load(native_out) as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            assert expected[key].dtype == actual[key].dtype, key
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+def _trigger_only_inputs(tmp_path, model):
+    grid = _grid_model(model, sigma=0.1)
+    model_path = tmp_path / "grid.json"
+    model_path.write_text(json.dumps(grid), encoding="utf-8")
+    stream = tmp_path / "grid.pst"
+    _grid_stream(stream, grid, run_number=7)
+    return model_path, stream
+
+
+def _assert_trigger_only(full, reduced):
+    """The trigger-only npz has the trigger results of the full npz, without the readout data."""
+    assert not {"pe_pixel", "pe_nsb_pixel", "pe_first_time"} & set(reduced.files)
+    assert set(reduced.files) | {"pe_pixel", "pe_nsb_pixel", "pe_first_time"} == set(full.files)
+    for key in reduced.files:
+        if key in ("samples", "readout_index", "readout_start", "readout_forced"):
+            continue
+        np.testing.assert_array_equal(full[key], reduced[key], err_msg=key)
+    assert reduced["samples"].shape[0] == 0
+    assert reduced["samples"].shape[1:] == full["samples"].shape[1:]
+    assert np.all(reduced["readout_index"] == -1)
+    assert np.all(np.isnan(reduced["readout_start"]))
+    assert not reduced["readout_forced"].any()
+
+
+def test_run_trigger_only_keeps_the_trigger_results(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    full_out, reduced_out = tmp_path / "full.npz", tmp_path / "trigger_only.npz"
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb"]
+    assert run([*base, "--output", str(full_out)]) == 0
+    assert run([*base, "--trigger-only", "--output", str(reduced_out)]) == 0
+    with np.load(full_out) as full, np.load(reduced_out) as reduced:
+        assert full["triggered"].any(), "the test needs triggered events"
+        assert full["samples"].shape[0] > 0
+        _assert_trigger_only(full, reduced)
+
+
+def test_run_trigger_only_with_workers_is_the_same(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    one, many = tmp_path / "one.npz", tmp_path / "many.npz"
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb", "--trigger-only"]
+    assert run([*base, "--output", str(one)]) == 0
+    assert run([*base, "--workers", "3", "--output", str(many)]) == 0
+    with np.load(one) as expected, np.load(many) as actual:
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        (["--readout-all"], "--readout-all"),
+        (["--pedestal-events", "2", "--telescope", "1"], "--pedestal-events"),
+        (["--eventio", "out.simtel"], "--eventio"),
+        (["--array-config", "array.json"], "--array-config"),
+    ],
+)
+def test_run_trigger_only_conflicts(tmp_path, model, capsys, extra, message):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    argv = [str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra]
+    assert run(argv) == 1
+    error = capsys.readouterr().err
+    assert "--trigger-only conflicts" in error and message in error
+
+
+def test_native_run_trigger_only_matches_python(tmp_path, model):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    python_out, native_out, full_out = (tmp_path / f"{n}.npz" for n in ("py", "native", "full"))
+    base = [str(model_path), str(stream), "--seed", "3", "--nsb"]
+    assert run([*base, "--trigger-only", "--output", str(python_out)]) == 0
+    done = subprocess.run(
+        [_native_run(), *base, "--trigger-only", "--output", str(native_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "0 read out" in done.stdout
+    assert run([*base, "--output", str(full_out)]) == 0
+    with (
+        np.load(python_out) as expected,
+        np.load(native_out) as actual,
+        np.load(full_out) as full,
+    ):
+        assert set(expected.files) == set(actual.files)
+        for key in expected.files:
+            assert expected[key].dtype == actual[key].dtype, key
+            np.testing.assert_array_equal(expected[key], actual[key], err_msg=key)
+        _assert_trigger_only(full, actual)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--readout-all"],
+        ["--pedestal-events", "2", "--telescope", "1"],
+        ["--eventio", "x.simtel"],
+        ["--array-config", "array.json"],
+    ],
+)
+def test_native_run_trigger_only_conflicts(tmp_path, model, extra):
+    model_path, stream = _trigger_only_inputs(tmp_path, model)
+    done = subprocess.run(
+        [_native_run(), str(model_path), str(stream), "--seed", "3", "--trigger-only", *extra],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "--trigger-only conflicts" in done.stderr
+
+
+def _write_fiducial_stream(path):
+    """One event, three telescopes of photons of weight 2 (weight sums 10, 10 and 20).
+
+    Telescope 1 has photons_fiducial 25 (kept at min_photons 20, though its weight sum is 10).
+    Telescope 2 has no key: its weight sum 10 decides (skipped). Telescope 3 has weight sum 20 and
+    photons_fiducial 10 (skipped although the weight sum reaches the minimum).
+    """
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+        writer.write_photons(1, "camera", 0, _columns(5, w=2.0))
+        writer.write(
+            "telescope_end", {"telescope_id": 1, "photons": 10.0, "photons_fiducial": 25.0}
+        )
+        writer.write("telescope", {"telescope_id": 2, "frame": "camera"})
+        writer.write_photons(2, "camera", 0, _columns(5, w=2.0))
+        writer.write("telescope_end", {"telescope_id": 2, "photons": 10.0})
+        writer.write("telescope", {"telescope_id": 3, "frame": "camera"})
+        writer.write_photons(3, "camera", 0, _columns(10, w=2.0))
+        writer.write(
+            "telescope_end", {"telescope_id": 3, "photons": 20.0, "photons_fiducial": 10.0}
+        )
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_photons_fiducial_sets_the_skip_cut(tmp_path, model, model_file, engine):
+    model["run"]["min_photons"] = 20.0
+    model_path = tmp_path / "fiducial.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    stream = tmp_path / "fiducial.pst"
+    _write_fiducial_stream(stream)
+    output = tmp_path / f"{engine}.npz"
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    if engine == "python":
+        assert run(args) == 0
+    else:
+        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+    with np.load(output) as npz:
+        np.testing.assert_array_equal(npz["telescope"], [1, 2, 3])
+        np.testing.assert_array_equal(npz["skipped"], [False, True, True])
+        np.testing.assert_allclose(npz["weight_in"], [10.0, 10.0, 20.0])
+        np.testing.assert_allclose(npz["photons_fiducial"][[0, 2]], [25.0, 10.0])
+        assert math.isnan(npz["photons_fiducial"][1])
+
+
+def test_run_without_photons_fiducial_writes_no_such_array(tmp_path, model_file):
+    stream = tmp_path / "plain.pst"
+    _write_stream(stream)
+    output = tmp_path / "plain.npz"
+    assert run([str(model_file), str(stream), "--seed", "9", "--output", str(output)]) == 0
+    with np.load(output) as npz:
+        assert "photons_fiducial" not in npz.files
+
+
+@pytest.mark.parametrize("value", [-5.0, "many"])
+def test_run_rejects_bad_photons_fiducial(tmp_path, model_file, capsys, value):
+    stream = tmp_path / "bad.pst"
+    with obdeect_stream.Writer(str(stream), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "camera"})
+        writer.write_photons(1, "camera", 0, _columns(2))
+        writer.write("telescope_end", {"telescope_id": 1, "photons_fiducial": value})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    output = tmp_path / "bad.npz"
+    assert run([str(model_file), str(stream), "--seed", "1", "--output", str(output)]) == 1
+    assert "photons_fiducial" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def _eventio_block(eventio_type, version, ident, body):
+    """A top-level EventIO block: sync tag, item header, body (a multiple of 4 bytes)."""
+    assert len(body) % 4 == 0
+    header = struct.pack("<III", eventio_type | (version << 20), ident, len(body))
+    return struct.pack("<I", 0xD41F8A37) + header + body
+
+
+def _top_level_blocks(data):
+    """(eventio_type, raw block) of the top-level blocks of an EventIO file (no extended length)."""
+    blocks = []
+    pos = 0
+    while pos < len(data):
+        assert data[pos : pos + 4] == struct.pack("<I", 0xD41F8A37)
+        type_version, _, length = struct.unpack_from("<III", data, pos + 4)
+        end = pos + 16 + length
+        blocks.append((type_version & 0xFFFF, data[pos:end]))
+        pos = end
+    return blocks
+
+
+def test_run_eventio_writes_input_blocks_verbatim(tmp_path, model_file):
+    """Blob records 1212 (InputCard) and 1216 (AtmosphericProfile) of the stream are written
+    verbatim after the run header, InputCard first; other blobs are not written."""
+    card = _eventio_block(1212, 0, 0, b"USER HOST: test run\x00")
+    profile = _eventio_block(1216, 1, 1, bytes(range(16)) * 2)
+    other = _eventio_block(1204, 0, 0, b"\x00" * 8)
+    stream = tmp_path / "in.pst"
+    with obdeect_stream.Writer(str(stream), "pytest") as writer:
+        writer.write(
+            "run",
+            {
+                "run_number": 1,
+                "telescope_pointing_zenith_rad": 0.1,
+                "telescope_pointing_azimuth_rad": 0.2,
+            },
+        )
+        writer.write_blob(1216, 1, profile)
+        writer.write_blob(1204, 0, other)
+        writer.write_blob(1212, 0, card)
+        writer.write("event", {"event_number": 1})
+        writer.write(
+            "telescope",
+            {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
+        )
+        writer.write_photons(1, "camera", 0, _columns(2))
+        writer.write("telescope_end", {"telescope_id": 1, "photons": 4000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--eventio", str(simtel)]
+    assert run([*args, "--focal-length", "28"]) == 0
+    data = simtel.read_bytes()
+    blocks = _top_level_blocks(data)
+    assert [eventio_type for eventio_type, _ in blocks[:3]] == [2000, 1212, 1216]
+    assert blocks[1][1] == card
+    assert blocks[2][1] == profile
+    assert other not in data
+
+
+def test_run_eventio_without_input_blocks_writes_none(tmp_path, model_file):
+    stream = tmp_path / "in.pst"
+    _write_array_stream(stream)
+    simtel = tmp_path / "out.simtel"
+    args = [str(model_file), str(stream), "--seed", "5", "--eventio", str(simtel)]
+    assert run([*args, "--focal-length", "28"]) == 0
+    types = [eventio_type for eventio_type, _ in _top_level_blocks(simtel.read_bytes())]
+    assert not set(types) & {1212, 1216}
+
+
+QE_HALF = ("envelope", [300.0, 600.0], [0.5, 0.5])
+FILTER_BOUND = ("envelope", [300.0, 600.0], [0.5, 0.5])
+
+
+def _write_thinned_stream(path, status, telescopes=((3.0, 5), (2.0, 5)), wavelength=400.0):
+    """One event; per telescope (weight, rows) of photons at ``wavelength`` nm.
+
+    ``status`` is the efficiency status of the run (None: unthinned stream).
+    """
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 7})
+        if status is not None:
+            writer.write("efficiency_status", status)
+        writer.write("event", {"event_number": 1})
+        for telescope, (weight, rows) in enumerate(telescopes, start=1):
+            writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
+            writer.write_photons(
+                telescope, "camera", 0, _columns(rows, w=weight, wavelength=wavelength)
+            )
+            writer.write("telescope_end", {"telescope_id": telescope})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _skip_cut_model(tmp_path, model, min_photons=20.0, camera_filter=None):
+    model = copy.deepcopy(model)
+    model["run"]["min_photons"] = min_photons
+    if camera_filter is not None:
+        model["camera"]["entrance"]["window"] = {
+            "type": "filter",
+            "filter": {**camera_filter, "angle": "pixel_normal"},
+        }
+    model_path = tmp_path / "thinned.json"
+    model_path.write_text(json.dumps(model), encoding="utf-8")
+    return model_path
+
+
+def _run_engine(engine, args):
+    """Run ``obdeect camera run`` with the Python or the native engine; returns (ok, stderr)."""
+    if engine == "python":
+        return run(args) == 0, ""
+    done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+    return done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+@pytest.mark.parametrize(
+    ("status", "with_filter", "telescopes", "skipped"),
+    [
+        # unthinned: the weight sums 15 and 10 are below 20
+        (None, False, ((3.0, 5), (2.0, 5)), [True, True]),
+        # QE bound 0.6: 15 / 0.6 = 25 is kept, 10 / 0.6 = 16.7 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND),
+            False,
+            ((3.0, 5), (2.0, 5)),
+            [False, True],
+        ),
+        # strict minimum at the boundary, QE bound 0.5: 10 / 0.5 = 20 is kept, 9 / 0.5 = 18 is not
+        (_status(atmosphere=ATMOSPHERE[1], qe=QE_HALF), False, ((2.0, 5), (1.8, 5)), [False, True]),
+        # filter bound alone, 0.5: 15 / 0.5 = 30 is kept, 9 / 0.5 = 18 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], camera_filter=FILTER_BOUND),
+            True,
+            ((3.0, 5), (1.8, 5)),
+            [False, True],
+        ),
+        # QE 0.6 x filter 0.5 = 0.3: 7 / 0.3 = 23.3 is kept, 5 / 0.3 = 16.7 is not
+        (
+            _status(atmosphere=ATMOSPHERE[1], qe=QE_BOUND, camera_filter=FILTER_BOUND),
+            True,
+            ((1.4, 5), (1.0, 5)),
+            [False, True],
+        ),
+    ],
+)
+def test_run_skip_cut_counts_photons_before_thinning(
+    tmp_path, model, camera_filter, engine, status, with_filter, telescopes, skipped
+):
+    model_path = _skip_cut_model(
+        tmp_path, model, camera_filter=camera_filter if with_filter else None
+    )
+    stream = tmp_path / "thinned.pst"
+    _write_thinned_stream(stream, status, telescopes)
+    output = tmp_path / "out.npz"
+    # Efficiency-corrected (fractional) weights need --allow-weighted.
+    args = [
+        str(model_path),
+        str(stream),
+        "--seed",
+        "3",
+        "--allow-weighted",
+        "--output",
+        str(output),
+    ]
+    ok, err = _run_engine(engine, args)
+    assert ok, err
+    with np.load(output) as npz:
+        np.testing.assert_array_equal(npz["telescope"], [1, 2])
+        np.testing.assert_array_equal(npz["skipped"], skipped)
+        # The weight sum of the rows is reported as it is, not the corrected photon count.
+        np.testing.assert_allclose(
+            npz["weight_in"], [weight * rows for weight, rows in telescopes], rtol=1e-6
+        )
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_skip_cut_never_skips_calibration_events(tmp_path, model, engine):
+    """Pedestal (calibration) events are read out whatever their count; the telescope events
+    below the cut are skipped."""
+    model_path = _skip_cut_model(tmp_path, model, min_photons=1e9)
+    stream = tmp_path / "unthinned.pst"
+    _write_thinned_stream(stream, None)
+    output = tmp_path / "out.npz"
+    args = [
+        str(model_path),
+        str(stream),
+        "--seed",
+        "3",
+        "--telescope",
+        "1",
+        "--pedestal-events",
+        "2",
+        "--output",
+        str(output),
+    ]
+    ok, err = _run_engine(engine, args)
+    assert ok, err
+    with np.load(output) as npz:
+        pedestal = npz["pedestal"]
+        assert pedestal.sum() == 2
+        assert npz["skipped"][~pedestal].all()
+        assert not npz["skipped"][pedestal].any()
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_skip_cut_rejects_photons_outside_efficiency_bound(tmp_path, model, capsys, engine):
+    """Photons at 400 nm outside the wavelength range of the QE bound (300 to 350 nm) are an
+    error, not a silent count."""
+    narrow = ("envelope", [300.0, 350.0], [0.5, 0.5])
+    model_path = _skip_cut_model(tmp_path, model)
+    stream = tmp_path / "narrow.pst"
+    _write_thinned_stream(stream, _status(atmosphere=ATMOSPHERE[1], qe=narrow))
+    output = tmp_path / "out.npz"
+    args = [str(model_path), str(stream), "--seed", "3", "--output", str(output)]
+    if engine == "python":
+        assert run(args) == 1
+        err = capsys.readouterr().err
+    else:
+        ok, err = _run_engine(engine, args)
+        assert not ok
+    assert "outside the envelope of qe" in err
+    assert not output.exists()
+
+
+MANY_TELESCOPES = 34  # more than the 32 bits of the trigger and data patterns
+
+
+def _write_many_telescope_stream(path, n_telescopes, dark):
+    """One event; telescope ids 1 to n on a line 100 m apart. Each sees light that triggers it,
+    except the telescopes in ``dark`` (no photons)."""
+    run = {
+        "run_number": 7,
+        "telescope_pointing_zenith_rad": 0.0,
+        "telescope_pointing_azimuth_rad": 0.0,
+    }
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", run)
+        writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0})
+        for telescope in range(1, n_telescopes + 1):
+            writer.write(
+                "telescope",
+                {
+                    "telescope_id": telescope,
+                    "frame": "camera",
+                    "x_m": 100.0 * telescope,
+                    "y_m": 0.0,
+                    "z_m": 0.0,
+                },
+            )
+            if telescope in dark:
+                writer.write("telescope_end", {"telescope_id": telescope, "photons": 0.0})
+            else:
+                writer.write_photons(telescope, "camera", 0, _columns(4, w=2000.0))
+                writer.write("telescope_end", {"telescope_id": telescope, "photons": 8000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+@pytest.mark.parametrize("engine", ["python", "native"])
+def test_run_eventio_array_of_more_than_32_telescopes(tmp_path, model_file, engine):
+    """The patterns of the central event cover the first 32 telescopes; the lists and the
+    telescope events of all of them are written."""
+    dark = {3, 34}
+    stream = tmp_path / "many.pst"
+    _write_many_telescope_stream(stream, MANY_TELESCOPES, dark)
+    config = _array_config(multiplicity=2, window=1000.0)
+    config["telescopes"] = [
+        {"telescope": t, "name": f"T{t}", "x": 100.0 * t, "y": 0.0, "z": 0.0, "delay": 0.0}
+        for t in range(1, MANY_TELESCOPES + 1)
+    ]
+    config["groups"][0]["telescopes"] = list(range(1, MANY_TELESCOPES + 1))
+    config_path = _write_config(tmp_path, config)
+    simtel = tmp_path / "many.simtel"
+    output = tmp_path / "many.npz"
+    args = [
+        str(model_file),
+        str(stream),
+        "--seed",
+        "5",
+        "--output",
+        str(output),
+        "--array-config",
+        str(config_path),
+        "--eventio",
+        str(simtel),
+        "--focal-length",
+        "28",
+    ]
+    if engine == "python":
+        assert run(args) == 0
+    else:
+        done = subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+
+    lit = [t for t in range(1, MANY_TELESCOPES + 1) if t not in dark]
+    with np.load(output) as npz:
+        assert len(npz["telescope"]) == MANY_TELESCOPES
+        assert bool(npz["array_accepted"].all())
+        np.testing.assert_array_equal(npz["array_readout"], [t in lit for t in npz["telescope"]])
+    data = eventio.read(simtel)
+    assert len(data["events"]) == 1
+    event = data["events"][0]
+    central = event["central"]
+    pattern = sum(1 << (t - 1) for t in lit if t <= 32)
+    assert central["trigger_pattern"] == pattern
+    assert central["data_pattern"] == pattern
+    assert list(central["triggered_telescopes"]) == lit
+    assert list(central["telescopes_with_data"]) == lit
+    assert len(central["trigger_times"]) == len(lit)
+    assert sorted(event["telescopes"]) == lit
+    # The pointing of every telescope of the array is written, lit or not.
+    assert sorted(event["tracking"]) == list(range(1, MANY_TELESCOPES + 1))

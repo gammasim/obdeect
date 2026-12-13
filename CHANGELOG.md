@@ -4,6 +4,103 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.17.1] - 2026-12-11
+
+### Maintenance
+
+- Camera: tests for the skip cut of a thinned stream (minimum photon count with efficiency bounds) and for EventIO array events of more than 32 telescopes. No change of results. (#138)
+- The camera skips the nearest-pixel search for a photon on the plane of a flat camera that lies outside the pixel grid or in a grid cell without pixels. A wide flasher, with most photons outside the camera, runs about 7 times faster (30 to 4 CPU s for 20 events of 1e6 photons); the output is unchanged. (#139)
+- The release wheel build runs one job per wheel (Python version and platform tag) instead of building the wheels of a platform in sequence, and runs the wheel test suites in parallel with pytest-xdist. All wheels are still built and fully tested. (#140)
+
+
+## [v0.17.0] - 2026-12-10
+
+### Added
+
+- The native `obdeect camera run` with `--array-config` decides and writes each shower as soon as it is complete (EventIO events and npz columns go to temporary files, the output is written at the end), so the memory of the telescope events no longer grows with the number of showers (a few MB of per-shower bookkeeping still do); the EventIO and npz files are unchanged. New options: `--keep-all-events` (keep every measurement of every telescope event; `--output` does too), `--buffered` (hold all telescope events and write after the run; needed for streams whose telescope events of a shower are not contiguous or that repeat an event record with other metadata, and used without `--array-config`) and `--tmpdir DIR` (temporary files, default `$TMPDIR`, else the directory of the output). Without them the native run also frees the per-pixel truth and the per-group trigger arrays of every telescope event and the samples of events that are not triggered. (#136)
+
+### API Changes
+
+- Configure camera-window bulk attenuation with `camera_window_transmittance`, the
+  material transmittance through the nominal window thickness. A single
+  refractive-index sample specifies a constant index across wavelengths.
+  Traces can report the incident weight and window-only throughput. C++ callers
+  of `trace_photon` can request throughput with `TraceOptions::window_transmission`. Set
+  `opaque_rim` to false in the window parameters to trace through the rim. (#135)
+
+
+## [v0.16.2] - 2026-12-10
+
+### Fixed
+
+- `obdeect camera run --eventio` writes the reuse factor `n_use` of the MC run header (the array reuses of a shower, from the core positions of the stream) instead of the number of showers, and an MC shower and MC event for every reuse of every shower, also for reuses (and showers) without a telescope event, as sim_telarray does. Readers that expect `n_use` MC events per shower (the reduced event lists of simtools) found showers with unset core positions. (#133)
+
+
+## [v0.16.1] - 2026-12-10
+
+### Fixed
+
+- The native `obdeect camera run` (the program behind the `obdeect camera run` command) accepts `--metadata FILE.json` and writes it as sim_telarray history, as the Python `run` does. In v0.16.0 the option existed only in the Python reference, so the installed command rejected it ("unknown option"). A test now requires the same options in both implementations. (#131) (#131)
+
+
+## [v0.16.0] - 2026-12-10
+
+### Added
+
+- `obdeect camera run --metadata FILE.json` writes the simulation metadata (global values and values per telescope) into the EventIO file as sim_telarray history (object 75, `HistoryMeta`), so that readers of sim_telarray files find the configuration of the simulation in obdeect output too. The Python `EventioWriter.write_history` writes the same blocks. (#129)
+
+
+## [v0.15.2] - 2026-12-09
+
+### Fixed
+
+- Write the weight sum of the photons entering the camera as `photons` of the sim_telarray EventIO MC truth when the stream has no `photons_fiducial` (as for artificial light sources), instead of zero. (#127)
+
+
+## [v0.15.1] - 2026-12-09
+
+### Added
+
+- `obdeect camera run --trigger-only` keeps only the trigger results of each event: the samples and the per-pixel photoelectron arrays are dropped as soon as the event is simulated, so memory stays small for runs where most events trigger (trigger-rate and bias-curve scans). It conflicts with `--readout-all`, `--pedestal-events`, `--array-config` and `--eventio`. (#122)
+
+### API Changes
+
+- Photo-electron list times (`pe_time`, `TelescopeResult.photoelectrons`) are absolute arrival times at the photosensor in the photon frame, as in sim_telarray, instead of times relative to the event time origin. (#123)
+
+
+## [v0.15.0] - 2026-12-09
+
+### Added
+
+- `obdeect camera run` is a native C++ program (`obdeect-camera-run`) that reads the camera model JSON itself; the command starts it. It writes the same results (EventIO bit-identical, npz arrays equal) in about a third of the time, with the npz file uncompressed. (#116)
+- Camera EventIO output follows the sim_telarray file content: `ArrayEvent`, `TriggerInformation` and `MCPhotoelectronSum` are written only for events in which a telescope triggered, `TrackingPosition` for every telescope of the array, `MCPhotoelectronSum` carries the photon and photo-electron counts, and the photo-electron list is stored for events selected by `store_photoelectrons`. (#119)
+
+### Fixed
+
+- Build the Python extension modules without nanobind's size optimization (`-Os`): the camera simulation, whose loops run inside the extension, is about 2 times faster. Results are unchanged. (#116)
+- Camera: the `min_photons` cut uses the photon sum in the fiducial sphere (`photons_fiducial`, written by `from-corsika` before propagation), as sim_telarray does, instead of the weight sum after thinning and mirror reflection. (#119)
+
+### Maintenance
+
+- Camera: the trigger discriminator input evaluates the pulse shape only where it is non-zero, and the pulse-shape curves find their interval by walking forward over increasing times instead of bisecting. Results are bit-identical. (#116)
+- The JSON reader of the optical models is shared by the components as `obdeect/stream/json.hpp`; `obdeect/ray_tracing/json.hpp` keeps the old name. (#116)
+- Camera: the pulse shapes are tabulated once per event on the grids that pulse times are snapped to, the analog-sum trigger shapes each pixel once per event, the pixel lookup stops after the first ring, the single-photoelectron sampler uses a bucket index, and the readout reuses the trigger-path samples of a digital-sum camera. Results are unchanged (the tabulated shapes differ from direct evaluation by rounding, below 1e-12 relative). (#116)
+- Ray tracing: the per-wavelength efficiency bound of a mirror collects its distinct reflectivity tables once, the figure-error bound of a facet is computed once in `prepare()`, and propagation looks up the envelope table through a bucket index. Results are bit-identical. (#116)
+- Add tests that obdeect output can be read from ctapipe. (#117)
+
+
+## [v0.14.0] - 2026-12-07
+
+### Added
+
+- Model run-level pedestal calibration errors in camera digital-sum triggers without changing raw ADC samples. (#112)
+- Add Gaussian wavelength spectra to ray-tracing emitters using a peak wavelength and full width at half maximum. (#113)
+
+### Fixed
+
+- Rotate tilted camera pixel apertures with their module to match the sim_telarray edge convention. (#111)
+
+
 ## [v0.13.1] - 2026-12-06
 
 ### Maintenance

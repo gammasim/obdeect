@@ -1,9 +1,16 @@
 """Shared fixtures: a labelled synthetic camera model with seven hexagonal pixels."""
 
 import math
+import os
 
 import pytest
 from obdeect.camera import model as camera_model
+
+# The ctapipe test needs ctapipe, which only its own CI step installs: it is not collected
+# in the normal runs, only when OBDEECT_REQUIRE_CTAPIPE=1.
+collect_ignore = []
+if os.environ.get("OBDEECT_REQUIRE_CTAPIPE") != "1":
+    collect_ignore.append("test_eventio_ctapipe.py")
 
 
 def _pulse():
@@ -94,6 +101,31 @@ def hex7() -> dict:
         "run": {"analog_step": 0.25, "trace_start": -20.0, "trace_length": 120.0},
         "provenance": {"model_version": "test", "telescope": "TEST-01", "parameters": {}},
     }
+
+
+def use_majority(model: dict, threshold: float, multiplicity: int | None = None) -> dict:
+    """Switch the model (in place) to a majority trigger with the given threshold (mV); the
+    gate is 4 ns, the other majority settings are inactive. ``multiplicity`` replaces that of
+    every group."""
+    trigger = model["camera"]["trigger"]
+    trigger["algorithm"] = "majority"
+    trigger["analog_sum"] = None
+    trigger["majority"] = {
+        "threshold": threshold,
+        "threshold_scaling": 1.0,
+        "gate_length": 4.0,
+        "gate_strict": False,
+        "hysteresis": 0.0,
+        "signal_integral_threshold": 0.0,
+        "output_amplitude": 0.0,
+        "rise_time": 0.0,
+        "fall_time": 0.0,
+        "time_over_threshold": 0.0,
+    }
+    if multiplicity is not None:
+        for group in trigger["groups"]:
+            group["multiplicity"] = multiplicity
+    return model
 
 
 @pytest.fixture

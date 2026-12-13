@@ -618,12 +618,16 @@ def response_grid(
     """Resample a response table onto a 1 nm wavelength grid, within ``value_range``.
 
     Tables are linear in wavelength and bilinear in incidence angle (1-D tables clamp at their
-    ends, as the tracer requires).
+    ends, as the tracer requires). A 1-D table with a single row is constant at all wavelengths.
     """
     x, y, values = table["x"], table["y"], table["values"]
     start, stop = math.floor(x[0]), math.ceil(x[-1])
+    # A one-row table is a constant; two grid nodes keep the grid valid for the tracer.
+    stop = max(stop, start + 1)
     grid = [float(w) for w in range(start, stop + 1)]
-    if not y:
+    if not y and len(x) == 1:
+        rows = [[factor * values[0]] for _ in grid]
+    elif not y:
         rows = [[factor * interpolate_linear(x, values, w)] for w in grid]
     else:
         ny = len(y)
@@ -884,8 +888,11 @@ def _traced_window(
 
     The geometry is a flat plate or a sphere (convex towards the mirror; radius of curvature of
     its outer surface), of uniform thickness, with a clear aperture and an outer diameter; the
-    flange lies ``flange_offset`` in front of the focal plane. The tables are read at normal
-    incidence only. Lengths are metres in the canonical model.
+    flange lies ``flange_offset`` in front of the focal plane. The optional boolean
+    ``opaque_rim`` states whether the rim between the aperture and the outer diameter blocks
+    photons (absent: the tracer's opaque rim). The tables are read at normal incidence only; the
+    refractive index may have a single row (a constant index), the internal transmittance needs
+    at least two wavelengths. Lengths are metres in the canonical model.
     """
     name = PATH["window_geometry"]
     geometry = b.value(PATH["window_geometry"])
@@ -894,8 +901,11 @@ def _traced_window(
         raise ModelError(f"{name}: shape {shape!r} is not 'flat' or 'sphere'")
     required = {"shape", "thickness", "aperture_diameter", "outer_diameter", "flange_offset"}
     allowed = required | ({"radius_of_curvature"} if shape == "sphere" else set())
-    if set(geometry) != allowed:
-        raise ModelError(f"{name}: a {shape} window needs exactly {', '.join(sorted(allowed))}")
+    if set(geometry) - {"opaque_rim"} != allowed:
+        raise ModelError(
+            f"{name}: a {shape} window needs exactly {', '.join(sorted(allowed))}"
+            " (and optionally opaque_rim)"
+        )
     thickness_m = _length(geometry["thickness"], f"{name} thickness")
     aperture_radius_m = 0.5 * _length(geometry["aperture_diameter"], f"{name} aperture_diameter")
     outer_radius_m = 0.5 * _length(geometry["outer_diameter"], f"{name} outer_diameter")
@@ -910,6 +920,10 @@ def _traced_window(
         "aperture_radius_m": aperture_radius_m,
         "outer_radius_m": outer_radius_m,
     }
+    if "opaque_rim" in geometry:
+        if not isinstance(geometry["opaque_rim"], bool):
+            raise ModelError(f"{name}: opaque_rim must be a boolean")
+        window["opaque_rim"] = geometry["opaque_rim"]
     sag_m = 0.0
     inner_sag_m = 0.0
     if shape == "sphere":
@@ -932,7 +946,7 @@ def _traced_window(
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)
     # Refractive index: 1-D, values in (1, 3] (the tracer requires n >= 1); transmittance in [0, 1].
     refractive = _wavelength_table(
-        b, PATH["window_refractive_index"], "refractive_index", (1.0, 3.0)
+        b, PATH["window_refractive_index"], "refractive_index", (1.0, 3.0), allow_constant=True
     )
     transmittance = _wavelength_table(b, PATH["window_transmittance"], "transmittance", (0.0, 1.0))
     window["refractive_index"] = response_grid(refractive, value_range=(1.0, 3.0))
@@ -941,10 +955,17 @@ def _traced_window(
 
 
 def _wavelength_table(
-    b: Bundle, path: str, column: str, value_range: tuple[float, float]
+    b: Bundle,
+    path: str,
+    column: str,
+    value_range: tuple[float, float],
+    *,
+    allow_constant: bool = False,
 ) -> dict[str, Any]:
-    """A response table versus wavelength only (an incidence-angle column is rejected)."""
-    table = _response(b.table(path), path, column, value_range)
+    """A response table versus wavelength only (an incidence-angle column is rejected).
+
+    With ``allow_constant`` a single row is accepted: a constant value at all wavelengths."""
+    table = _response(b.table(path), path, column, value_range, allow_constant=allow_constant)
     if table["y"]:
         raise ModelError(f"{path} must not vary with incidence angle")
     return table
@@ -1342,11 +1363,14 @@ def _response(
     name: str,
     value_column: str,
     value_range: tuple[float, float] = (0.0, 1.0),
+    *,
+    allow_constant: bool = False,
 ) -> dict[str, Any]:
     """A response table versus wavelength (nm), optionally versus incidence angle (deg).
 
     Values must lie in ``value_range`` (fractions by default). Repeated measurements of one
-    wavelength are averaged.
+    wavelength are averaged. With ``allow_constant`` a wavelength-only table with a single
+    wavelength is accepted (a constant response); otherwise two wavelengths are required.
     """
     if not table.has_column("wavelength") or not table.has_column(value_column):
         raise ModelError(f"{name} lacks the columns wavelength and {value_column}")
@@ -1371,6 +1395,8 @@ def _response(
         raise ModelError(f"{name} requires a complete wavelength-angle grid")
     values = [sum(samples[xx, yy]) / len(samples[xx, yy]) for xx in x for yy in (y or [0.0])]
     low, high = value_range
-    if len(x) < 2 or any(not low <= v <= high for v in values):
-        raise ModelError(f"{name} needs at least two wavelengths and values in [{low:g}, {high:g}]")
+    minimum_rows = 1 if allow_constant and not y else 2
+    if len(x) < minimum_rows or any(not low <= v <= high for v in values):
+        wavelengths = "one wavelength" if minimum_rows == 1 else "two wavelengths"
+        raise ModelError(f"{name} needs at least {wavelengths} and values in [{low:g}, {high:g}]")
     return {"x": x, "y": y, "values": values}

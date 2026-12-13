@@ -10,6 +10,7 @@ name: Release
 #     released files, the tag and the citation metadata agree.
 # Close the pull request without merging to abandon the release; delete the tag then.
 # Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+# Pushing a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`
 
 on:
   push:

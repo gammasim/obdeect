@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -56,6 +57,29 @@ struct Curve {
     const double f = (v - x[lo]) / (x[hi] - x[lo]);
     return y[lo] + f * (y[hi] - y[lo]);
   }
+
+  // The interval of v for a sequence of increasing arguments: `lo` is the index of at()'s interval
+  // (the largest index below size - 1 with x[lo] <= v) of the previous argument, or 0. Returns
+  // at(v) with the same operations as at(), but walks forward instead of bisecting. Needs at least
+  // two nodes; an argument outside the nodes gives 0 and leaves `lo`.
+  [[nodiscard]] double at_from(double v, std::size_t &lo) const {
+    if (x.empty() || !(v >= x.front()) || !(v <= x.back())) {
+      return 0.0;
+    }
+    if (x.size() == 1) {
+      return y.front();
+    }
+    if (x[lo] > v) {
+      lo = 0;
+    }
+    const std::size_t last = x.size() - 2;
+    while (lo < last && x[lo + 1] <= v) {
+      ++lo;
+    }
+    const std::size_t hi = lo + 1;
+    const double f = (v - x[lo]) / (x[hi] - x[lo]);
+    return y[lo] + f * (y[hi] - y[lo]);
+  }
 };
 
 // Clamped cubic spline through the nodes of a Curve (zero slope at both ends), C2 across the
@@ -69,6 +93,11 @@ struct SplineCurve {
   std::vector<double> b;
   std::vector<double> c;
   std::vector<double> d;
+  // Lookup of the interval of a value without a search over all nodes: bucket k holds
+  // upper_bound(x, x.front() + k * width), so the scan from one bucket early ends at the same
+  // index as std::upper_bound. Built with the spline; empty below four nodes.
+  std::vector<std::uint32_t> bucket;
+  double inverse_width = 0.0;
 
   SplineCurve() = default;
 
@@ -119,6 +148,14 @@ struct SplineCurve {
       b[j] = (y[j + 1] - y[j]) / h[j] - h[j] * (cc[j + 1] + 2.0 * cc[j]) / 3.0;
       d[j] = (cc[j + 1] - cc[j]) / (3.0 * h[j]);
     }
+    const double width = (x.back() - x.front()) / static_cast<double>(n);
+    inverse_width = 1.0 / width;
+    bucket.resize(n + 1);
+    for (std::size_t k = 0; k < bucket.size(); ++k) {
+      bucket[k] = static_cast<std::uint32_t>(
+          std::upper_bound(x.begin(), x.end(), x.front() + static_cast<double>(k) * width) -
+          x.begin());
+    }
   }
 
   // Integral over the nodes (ns when the abscissa is in ns). Exact for the cubic pieces:
@@ -149,9 +186,38 @@ struct SplineCurve {
       return 0.0;
     }
     // Interval holding v; the last node belongs to the last interval.
-    std::size_t i = static_cast<std::size_t>(std::upper_bound(x.begin(), x.end(), v) - x.begin());
+    // (the first node above v, as std::upper_bound finds it: scan from the bucket one before v's).
+    const double position = (v - x.front()) * inverse_width;
+    std::size_t k = position > 1.0 ? static_cast<std::size_t>(position) - 1 : 0;
+    k = std::min(k, bucket.size() - 1);
+    std::size_t i = bucket[k];
+    while (i < x.size() && x[i] <= v) {
+      ++i;
+    }
     i = i == 0 ? 0 : i - 1;
     i = std::min(i, x.size() - 2);
+    const double r = v - x[i];
+    return ((d[i] * r + c[i]) * r + b[i]) * r + a[i];
+  }
+
+  // at(v) for a sequence of increasing arguments: `interval` is the interval of the previous
+  // argument (or 0), updated by walking forward; the operations are those of at().
+  [[nodiscard]] double at_from(double v, std::size_t &interval) const {
+    const std::vector<double> &x = nodes.x;
+    if (x.size() < 4) {
+      return nodes.at(v);
+    }
+    if (!(v >= x.front()) || !(v <= x.back())) {
+      return 0.0;
+    }
+    if (x[interval] > v) {
+      interval = 0;
+    }
+    const std::size_t last = x.size() - 2;
+    while (interval < last && x[interval + 1] <= v) {
+      ++interval;
+    }
+    const std::size_t i = interval;
     const double r = v - x[i];
     return ((d[i] * r + c[i]) * r + b[i]) * r + a[i];
   }

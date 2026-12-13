@@ -18,15 +18,9 @@ OpticalModel direct_model(double z = 0.0, double thickness = 0.1, double n = 1.5
                           double tau = 0.9) {
   OpticalModel model;
   model.focal_surface = {1, 1.0, std::nullopt};
-  Window window;
-  window.id = 2;
-  window.outer_apex_z = z;
-  window.thickness = thickness;
-  window.aperture_radius = 1.0;
-  window.outer_radius = 2.0;
-  window.refractive_index = constant(n);
-  window.internal_transmittance = constant(tau);
-  model.camera_window = window;
+  // Exercise the positional aggregate initializer that predates opaque_rim.
+  model.camera_window =
+      Window{2, Window::Shape::flat, z, 1, 0.0, thickness, 1.0, 2.0, constant(n), constant(tau)};
   return model;
 }
 
@@ -82,6 +76,18 @@ void flat_plate_shift_and_weight() {
   CHECK_NEAR(normal.weight, t0 * t0 * tau, 1e-12);
   CHECK_NEAR(normal.time_ns - 2.0 / kSpeedOfLightMPerNs,
              (n - 1.0) * thickness / kSpeedOfLightMPerNs, 1e-12);
+
+  const auto diagnostic =
+      trace_photon(with_window, ray, 400, 0, 1, 0, 1,
+                   {.apply_responses = false, .direct = true, .window_transmission = true});
+  const auto geometry_only =
+      trace_photon(with_window, ray, 400, 0, 1, 0, 1, {.apply_responses = false, .direct = true});
+  CHECK(geometry_only.status == Status::detected);
+  CHECK_NEAR(diagnostic.window_transmission, actual.weight, 1e-12);
+  CHECK_NEAR(geometry_only.weight, 1.0, 1e-12);
+  CHECK_NEAR(geometry_only.position.x, actual.position.x, 1e-12);
+  CHECK_NEAR(geometry_only.time_ns, actual.time_ns, 1e-12);
+  CHECK(std::isnan(geometry_only.window_transmission));
 }
 
 void fresnel_at_sixty_degrees_and_total_reflection() {
@@ -171,10 +177,27 @@ void rim_and_concentric_sphere() {
                    1, 0, 1, {.apply_responses = true, .direct = true});
   CHECK(exit_rim.status == Status::blocked_camera_window);
   CHECK(exit_rim.position.x > 1.0);
+  flat.camera_window->opaque_rim = false;
+  const auto transparent = trace_photon(flat, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                        {.apply_responses = true, .direct = true});
+  CHECK(transparent.status == Status::detected);
+  const auto transparent_exit =
+      trace_photon(flat, {{0.99 - std::tan(0.3), 0, -1}, {std::sin(0.3), 0, std::cos(0.3)}}, 400, 0,
+                   1, 0, 1, {.apply_responses = true, .direct = true});
+  CHECK(transparent_exit.status == Status::detected);
 
   auto sphere = direct_model(-0.2, 0.1, 1.5);
   sphere.camera_window->shape = Window::Shape::sphere;
   sphere.camera_window->radius_of_curvature = 3.5;
+  const auto blocked_sphere = trace_photon(sphere, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                           {.apply_responses = true, .direct = true});
+  CHECK(blocked_sphere.status == Status::blocked_camera_window);
+  sphere.camera_window->opaque_rim = false;
+  const auto transparent_sphere = trace_photon(sphere, {{1.5, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
+                                               {.apply_responses = true, .direct = true});
+  CHECK(transparent_sphere.status == Status::detected);
+  CHECK(transparent_sphere.weight > 0.0 && transparent_sphere.weight < 1.0);
+  CHECK(std::abs(transparent_sphere.direction.x) > 0.0);
   const auto radial = trace_photon(sphere, {{0, 0, -1}, {0, 0, 1}}, 400, 0, 1, 0, 1,
                                    {.apply_responses = true, .direct = true});
   CHECK(radial.status == Status::detected);
@@ -305,6 +328,10 @@ void json_window_round_trip() {
   CHECK(model.camera_window.has_value());
   CHECK(model.camera_window->shape == Window::Shape::sphere);
   CHECK(model.camera_window->axis_direction == -1);
+  CHECK(model.camera_window->opaque_rim);
+  auto transparent_doc = doc;
+  transparent_doc.insert(transparent_doc.find("\"outer_radius_m\""), "\"opaque_rim\":false,");
+  CHECK(!load_model(signed_document(transparent_doc)).camera_window->opaque_rim);
   CHECK_NEAR(model.camera_window->radius_of_curvature, 3.5, 1e-15);
   const auto window_pose_rejected = [](const std::string &changed) {
     try {

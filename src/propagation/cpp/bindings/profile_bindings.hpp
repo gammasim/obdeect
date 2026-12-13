@@ -102,12 +102,16 @@ inline void bind_profile(nb::module_ &module) {
           throw std::invalid_argument("refract: all arrays must have the same length");
         std::vector<double> ux = copy_values(cx), uy = copy_values(cy), px = copy_values(x),
                             py = copy_values(y), pt = copy_values(t);
-        std::vector<bool> bent(n);
+        // Byte flags, not std::vector<bool>: GCC 14 reports a false free-nonheap-object warning
+        // (-Werror in the wheel builds) when a byte vector is built from the bits of a
+        // vector<bool>.
+        std::vector<std::uint8_t> flags(n);
         for (std::size_t i = 0; i < n; ++i) {
           const double height = h(i);
-          bent[i] = obdeect::propagation::bend(tables, height, ux[i], uy[i], px[i], py[i], pt[i]);
+          flags[i] = obdeect::propagation::bend(tables, height, ux[i], uy[i], px[i], py[i], pt[i])
+                         ? 1U
+                         : 0U;
         }
-        std::vector<std::uint8_t> flags(bent.begin(), bent.end());
         return nb::make_tuple(to_numpy(std::move(ux)), to_numpy(std::move(uy)),
                               to_numpy(std::move(px)), to_numpy(std::move(py)),
                               to_numpy(std::move(pt)), to_numpy(std::move(flags)));

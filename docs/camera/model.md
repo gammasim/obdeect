@@ -208,10 +208,14 @@ run                 settings of the simulation without a model counterpart
                     trigger times are reported in the discriminator frame (trace time -
                     trigger_path_offset); the readout is anchored to them. See
                     docs/camera/architecture.md, timing conventions. Not allowed for digital sums.
-  min_photons       optional, default 0 = off: telescope skip cut on the photons entering the camera
-                    (sum of the photon weights before detection, see "Telescope skip cut")
+  min_photons       optional, default 0 = off: telescope skip cut on the photons of the event
+                    (before detection, see "Telescope skip cut")
   min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
                     photoelectrons (after detection, before the electronics)
+  store_photoelectrons  optional integer, default -1 = off: keep the primary photoelectron list
+                    (pixel, time) of a telescope event with at least max(min_photoelectrons,
+                    store_photoelectrons) photoelectrons for the EventIO output (see eventio.md);
+                    values below -1 are rejected
 provenance
   model_version     string
   telescope         string
@@ -280,6 +284,15 @@ photoelectron skip, the detected photoelectrons. The comparison is strict: an ev
 the minimum is kept. A minimum of 0 is off. Calibration (pedestal) events are never skipped,
 since they have no photons. The array decision reads a skipped telescope as `skipped`: it is
 neither missing nor in coincidence (`docs/camera/architecture.md`).
+
+The photon count of `min_photons` is the `photons_fiducial` of the event's `telescope_end` record
+when the stream gives it: the sum of the CORSIKA bunch sizes at the telescope's fiducial sphere,
+before mirrors and quantum efficiency, as sim_telarray applies its `min_photons`. Without that key
+the count is the photons entering the camera: the sum of the photon weights, each divided by its
+efficiency bound when the efficiency status gives one (so thinned photons count as the unthinned
+photons they stand for). The count is taken before detection, so an event below `min_photons` is
+skipped without detection, whatever its photoelectrons would be. `weight_in` is the plain weight sum
+in both cases; `photons_fiducial` (npz, when given) holds the key's value.
 
 ### Digital sum
 
@@ -523,9 +536,11 @@ Rules of the mapping:
 - Canonical values with no model counterpart are either zero (majority-only variations for the
   analog and digital sums) or the neutral value of the model (no collection efficiency for SiPMs).
   Analog-sum gate and hysteresis are zero: the analog sum does not use the pixel discriminator.
-- `software.sim_telarray.minimum_photons` and `minimum_photoelectrons` are sim_telarray software
-  controls, not obdeect inputs; they are not read, and the model writes the telescope skip cuts as
-  off (0).
+- `software.sim_telarray.minimum_photons`, `minimum_photoelectrons` and `store_photoelectrons`
+  are sim_telarray settings that the camera applies too, so that it skips and stores the telescope
+  events that sim_telarray skips and stores: they become `run.min_photons`,
+  `run.min_photoelectrons` and `run.store_photoelectrons`. A negative or absent minimum is off (0);
+  a negative or absent `store_photoelectrons` is off and not written.
 - Module placement on a curved focal surface follows sim_telarray module-parallel pixels
   (`camera_setup_inclined_pixels`, `sim_imaging.c`). The height of a module is the unweighted mean,
   over its pixels, of the surface height at each pixel radius, plus the layout offset
@@ -613,6 +628,7 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `run.trigger_path_offset` | 0 ns | inactive |
 | `run.min_photons` | 0 | inactive (no telescope skip cut) |
 | `run.min_photoelectrons` | 0 | inactive (no telescope skip cut) |
+| `run.store_photoelectrons` | -1 | inactive (no photoelectron list in the EventIO output) |
 | `provenance.ignored`, `provenance.applied_upstream` | absent | empty list (no entries) |
 
 ## Limits

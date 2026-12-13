@@ -568,6 +568,31 @@ def test_analog_sum_model_is_valid_and_follows_canonical_records(tmp_path, site)
     assert airmass["extinction_coefficient"] == pytest.approx(0.29)
 
 
+def test_skip_cuts_and_photoelectron_list_follow_the_sim_telarray_settings(tmp_path, site):
+    # Absent settings: no skip cut and no photoelectron list.
+    model = _write_model(tmp_path, make_telescope_bundle(tmp_path / "plain"), site)
+    assert model["run"]["min_photons"] == 0.0
+    assert model["run"]["min_photoelectrons"] == 0
+    assert "store_photoelectrons" not in model["run"]
+    settings = {
+        "software.sim_telarray.minimum_photons": {"value": 300},
+        "software.sim_telarray.minimum_photoelectrons": {"value": 25},
+        "software.sim_telarray.store_photoelectrons": {"value": 20},
+    }
+    telescope = make_telescope_bundle(tmp_path / "cuts", overrides=settings)
+    model = _write_model(tmp_path, telescope, site)
+    _core.validate_model(model)
+    assert model["run"]["min_photons"] == 300.0
+    assert model["run"]["min_photoelectrons"] == 25
+    assert model["run"]["store_photoelectrons"] == 20
+    # Negative values are off, as in sim_telarray.
+    off = {path: {"value": -1} for path in settings}
+    model = _write_model(tmp_path, make_telescope_bundle(tmp_path / "off", overrides=off), site)
+    assert model["run"]["min_photons"] == 0.0
+    assert model["run"]["min_photoelectrons"] == 0
+    assert "store_photoelectrons" not in model["run"]
+
+
 def test_majority_fields_and_output_variation_in_percent(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel", algorithm="majority")
     model = _write_model(tmp_path, telescope, site)

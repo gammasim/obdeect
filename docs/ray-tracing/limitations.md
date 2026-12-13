@@ -27,10 +27,12 @@ see [obdeect-validation](https://github.com/gammasim/obdeect-validation).
 
 A camera window is a transparent plate, flat or curved, in front of the pixels. The optical
 model can trace refraction at both surfaces, Fresnel loss, bulk transmittance and added flight
-time (a traced window, see [Optical models](optical-models.md)). An optional constant `camera_transmission` is applied separately. The rim and flange absorb
-photons. See [Optical elements](optical-elements.md).
+time (a traced window, see [Optical models](optical-models.md)). An optional constant
+`camera_transmission` is applied separately. The flange absorbs photons; the rim between the
+clear aperture and the outer diameter absorbs them unless the window geometry sets `opaque_rim`
+to false. See [Optical elements](optical-elements.md).
 
-**Size of the effects** for a flat plate of thickness t and refractive index n (PMMA n = 1.49
+**Size of the effects** for a flat plate of thickness t and refractive index n (acrylic n = 1.49
 as an example; take each camera window's thickness from the camera documentation):
 
 | t | lateral shift at 10 / 16 / 25 deg incidence | focus shift t(1 - 1/n) | extra delay (n_g - 1) t / c |

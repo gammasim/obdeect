@@ -37,6 +37,50 @@ calibration-like events for the selected telescopes. `--eventio OUT.simtel` addi
 the read-out stream events in EventIO format, subject to the pointing, geometry and other
 constraints described in [EventIO](eventio.md). Run `obdeect camera run --help` for all options.
 
+`--trigger-only` keeps only the trigger results. The samples and the per-pixel photoelectron arrays
+of each event are dropped as soon as the event is simulated, so memory does not grow with the number
+of triggered events (about gains x pixels x samples x 2 bytes per read-out event otherwise, 1 to 2 MB
+for the large cameras). The trigger decisions are the same as without the option. The npz file has no
+`pe_pixel`, `pe_nsb_pixel` or `pe_first_time`; `samples` is empty and no event is read out
+(`readout_index` is -1). The option is for trigger rates and bias curves from many events; it
+conflicts with `--readout-all`, `--pedestal-events`, `--array-config` and `--eventio`, which need the
+samples.
+
+Memory of the native run. With `--array-config` the native program decides and writes each shower
+as soon as it is complete (the array decision, the readout mask, the EventIO events and the npz
+rows of the shower), then frees it, so the memory of the telescope events (the large part) does not
+depend on the number of showers: it is the camera models and buffers plus the telescope events in
+flight (`--workers`) and those of one shower. Small bookkeeping still grows with the run: the
+metadata of each shower, the keys of the telescope events and the shower numbers, measured as a few
+MB over 250 showers (13 telescopes: 70.3 MB at 25 showers, 70.9 MB at 250; LSTN-01: 38.7 to 41.5 MB). The files are those of the buffered path, byte for byte. The streaming output is written
+in two steps: the events (EventIO) and the columns (npz) go to temporary files, and the output file
+is written at the end, because its head (the MC run header with the number of showers and the
+energy range, the CORSIKA input cards, which may follow the first event) and the number of npz rows
+are known only then. The output is therefore written sequentially, once (a named pipe works), and
+the temporary files need disk space of the size of the output. They are in `--tmpdir DIR`, else
+`$TMPDIR`, else the directory of the output file, in a directory of their own that is removed at
+the end and after an error.
+
+Every shower and every reuse of it has an MC shower and an MC event in the EventIO file, also
+without a telescope event. `--output OUT.npz` and `--keep-all-events` keep every measurement of
+every telescope event, also of events that are not triggered, as the Python reference does; they do
+not hold them in memory with `--array-config`. Without them the native program also drops, while a
+shower is simulated, what the EventIO file does not read: the per-pixel truth and the per-group
+trigger arrays, the samples of events that are not triggered; it conflicts with `--trigger-only`.
+
+Without `--array-config` the array of the stream (all its telescopes and positions) is known only
+at the end, and with `--buffered` the native program holds all telescope events and writes after the
+run, as the Python reference does. Use `--buffered` also for a stream whose telescope events of one
+shower do not follow each other (the streaming output stops with an error that says so). The
+memory of the buffered run grows with the number of telescope events (about gains x pixels x samples
+x 2 bytes per read-out event). The Python reference accepts `--keep-all-events`, `--buffered` and
+`--tmpdir` and always holds everything.
+
+`obdeect camera run` starts the native program `obdeect-camera-run` (installed in the package's `bin`
+folder), which reads the camera model JSON itself and needs no Python. It can be called directly
+(`obdeect-camera-run MODEL.json -i INPUT.pst ...`) with the same options. Its npz file is written
+uncompressed.
+
 Run-level channel variations (the `variations` section of the model and the pixel current limit)
 are realized for each telescope with `realize_run`. The key is `--seed`, the `run_number` of the
 stream's run record and the telescope id, so one telescope keeps its camera for all events of a
@@ -59,6 +103,7 @@ out (pixel order as in the model):
 | `triggered`, `trigger_time`, `first_group` | bool, float64 ns, int64 (N) | local trigger; NaN time if not triggered |
 | `group_fired`, `group_time` | bool, float64 ns (N, G) | per trigger group; NaN time where not fired |
 | `rows`, `weight_in`, `weight_gap`, `weight_masked`, `weight_back` | int64, float64 (N) | photon rows and weight by loss reason |
+| `photons_fiducial` | float64 (N), only if the stream gives it | `telescope_end` `photons_fiducial` (skip-cut count); NaN where absent |
 | `photoelectrons_primary`, `photoelectrons_nsb` | int64 (N) | photoelectron counts |
 | `pe_pixel`, `pe_nsb_pixel` | uint32 (N, pixels) | primary and NSB photoelectrons per pixel; row sums equal the counts above |
 | `pe_first_time` | float32 ns (N, pixels) | earliest primary photoelectron per pixel after jitter; NaN where none |
