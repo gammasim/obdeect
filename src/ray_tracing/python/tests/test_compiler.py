@@ -57,7 +57,7 @@ def test_segmented_telescope_without_mirror_offset_has_no_offset():
 def test_random_errors_follow_the_seed():
     errors = {
         "telescope.optics.primary.segmented.facet_orientation": {
-            "frame": "primary_mirror",
+            "frame": "primary_mirror_frame",
             "horizontal": {
                 "sigma": deg(0.01),
                 "reference_zenith_angle": deg(20.0),
