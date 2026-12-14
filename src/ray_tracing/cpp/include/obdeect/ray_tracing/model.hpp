@@ -112,10 +112,11 @@ struct Window {
   // path L through the glass transmits internal_transmittance^(L / thickness).
   Response internal_transmittance;
   bool opaque_rim{true};
-  // Sphere only. The ring between aperture_radius and outer_radius is a flat plate of the same
-  // thickness, perpendicular to the axis, at the outer sphere's height at aperture_radius (no
-  // step at the cap edge; the transition between cap and flange is not modelled). The ring
-  // is transparent: opaque_rim has no effect.
+  // Sphere only. The ring between aperture_radius and outer_radius is a flat plate perpendicular
+  // to the axis. Both of its faces meet the cap's faces at the aperture radius (no step), so
+  // it is slightly thicker than the window (5.31 mm for 5 mm glass in the LST window). The
+  // fillet between cap and flange is not modelled. The ring is transparent: opaque_rim has no
+  // effect. A photon that leaves the glass through its edge at outer_radius is blocked.
   bool flat_rim{false};
 };
 

@@ -279,12 +279,16 @@ def _sampling(p: _Parameters, optics: dict[str, Any]) -> dict[str, float]:
             heights.append(window["outer_apex_z_m"] + direction * window["thickness_m"])
         else:
             radius = window["radius_of_curvature_m"]
-            outer_radius = window["outer_radius_m"]
+            # With a flat rim the spherical shell ends at the aperture; the flat ring lies at
+            # the height of the cap edge.
+            edge_radius = (
+                window["aperture_radius_m"] if window.get("flat_rim") else window["outer_radius_m"]
+            )
             direction = 1 if window.get("axis_direction", "positive_z") == "positive_z" else -1
             centre_z = window["outer_apex_z_m"] + direction * radius
-            heights.append(centre_z - direction * math.sqrt(radius**2 - outer_radius**2))
+            heights.append(centre_z - direction * math.sqrt(radius**2 - edge_radius**2))
             inner_radius = radius - window["thickness_m"]
-            heights.append(centre_z - direction * math.sqrt(inner_radius**2 - outer_radius**2))
+            heights.append(centre_z - direction * math.sqrt(inner_radius**2 - edge_radius**2))
     for obscurer in optics["obscurers"]:
         for key in ("start_m", "end_m", "centre_m"):
             if key in obscurer:
@@ -510,8 +514,6 @@ def _camera_window(
     distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m
     if sag_m >= distance_budget_m:
         raise ModelError(f"{name}: sag must be less than the available distance budget")
-    if flat_rim and flange_offset_m <= thickness_m:
-        raise ModelError(f"{name}: the flat rim would cross the focal surface")
     if flange_offset_m + sag_m <= thickness_m + inner_sag_m:
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)

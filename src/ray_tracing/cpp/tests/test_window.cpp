@@ -252,11 +252,14 @@ void flat_rim_is_a_transparent_plate() {
   window.flat_rim = true;
   const auto options = TraceOptions{.apply_responses = true, .direct = true};
   // Normal incidence in the ring: undeflected; two Fresnel losses (n = 1.5: T = 0.96 each).
-  const auto ring = trace_photon(model, {{1.2, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1,
-                                 options);
+  const auto ring =
+      trace_photon(model, {{1.2, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
   CHECK(ring.status == Status::detected);
   CHECK_NEAR(ring.position.x, 1.2, 1e-12);
-  CHECK_NEAR(ring.weight, 0.96 * 0.96 * 0.9, 1e-9); // Fresnel x tau = 0.9 (5 mm path)
+  // Fresnel x tau^(path / thickness) for the ring's axial thickness (5.31 mm).
+  const double ring_thickness = flat_rim_inner_depth(window) - flat_rim_depth(window);
+  CHECK_NEAR(ring_thickness, 0.005309, 2e-6);
+  CHECK_NEAR(ring.weight, 0.96 * 0.96 * std::pow(0.9, ring_thickness / 0.005), 1e-9);
   // Oblique incidence: a parallel plate leaves the direction unchanged.
   const double s = std::sin(0.3), c = std::cos(0.3);
   const auto oblique = trace_photon(model, {{1.2 - 0.98 * std::tan(0.3), 0.0, 27.0}, {s, 0.0, c}},
@@ -265,26 +268,65 @@ void flat_rim_is_a_transparent_plate() {
   CHECK_NEAR(oblique.direction.x, s, 1e-12);
   CHECK_NEAR(oblique.direction.z, c, 1e-12);
   // Cap: refracts through the sphere (a radial photon at r = 1.0 is bent).
-  const auto cap = trace_photon(model, {{1.0, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1,
-                                options);
+  const auto cap =
+      trace_photon(model, {{1.0, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
   CHECK(cap.status == Status::detected);
   CHECK(std::abs(cap.direction.x) > 1e-4);
   // Outside the outer radius: air, no loss.
-  const auto outside = trace_photon(model, {{1.3, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0,
-                                    1, options);
+  const auto outside =
+      trace_photon(model, {{1.3, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
   CHECK_NEAR(outside.weight, 1.0, 1e-12);
   // The ring is at the cap-edge height: continuous with the cap there.
-  const auto at_edge = trace_photon(model, {{1.17574, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0,
-                                    0, 1, options);
-  const auto past_edge = trace_photon(model, {{1.17576, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0,
-                                      1.0, 0, 1, options);
+  const auto at_edge =
+      trace_photon(model, {{1.17574, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
+  const auto past_edge =
+      trace_photon(model, {{1.17576, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
   CHECK(at_edge.status == Status::detected && past_edge.status == Status::detected);
   CHECK_NEAR(at_edge.weight, past_edge.weight, 5e-3);
   // A flat rim that the user also marks opaque is ignored by the tracer (transparent ring).
   window.opaque_rim = true;
-  const auto still_open = trace_photon(model, {{1.2, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0,
-                                       0, 1, options);
+  const auto still_open =
+      trace_photon(model, {{1.2, 0.0, 27.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0, 1, options);
   CHECK(still_open.status == Status::detected);
+}
+
+// The flat-rim window is transparent everywhere: no photon that enters the window is blocked,
+// lost at the cap/ring seam or reported as missing the focal surface, except one that leaves
+// through the glass edge at the outer radius (reported as blocked_camera_window).
+void flat_rim_window_is_transparent_everywhere() {
+  auto model = lst_like_model();
+  model.camera_window->opaque_rim = false;
+  model.camera_window->flat_rim = true;
+  const double aperture = model.camera_window->aperture_radius;
+  const double outer = model.camera_window->outer_radius;
+  const auto options = TraceOptions{.apply_responses = true, .direct = true};
+  // The flat ring's outer face is at z = 27.98 and the window starts below it.
+  const auto trace_at = [&](double r, double theta) {
+    const double s = std::sin(theta), c = std::cos(theta);
+    const Ray ray{{r - 0.98 * std::tan(theta), 0.0, 27.0}, {s, 0.0, c}};
+    return trace_photon(model, ray, 400.0, 0.0, 1.0, 0, 1, options);
+  };
+  // Whole window, both oblique directions and normal incidence, up to 3 mm inside the outer edge.
+  for (double r = 0.0; r < outer - 0.003; r += 0.0025)
+    for (const double theta : {-0.25, 0.0, 0.25}) {
+      const auto result = trace_at(r, theta);
+      CHECK(result.status == Status::detected);
+      CHECK(result.weight > 0.5 && result.weight < 1.0);
+    }
+  // Dense scan across the seam between the cap and the ring: the inner faces meet there.
+  for (double r = aperture - 0.004; r < aperture + 0.004; r += 1e-5)
+    for (const double theta : {-0.3, -0.1, 0.1, 0.3}) {
+      const auto result = trace_at(r, theta);
+      CHECK(result.status == Status::detected);
+    }
+  // Entering just inside the outer radius and leaving through the glass edge is a window loss.
+  const auto edge = trace_at(outer - 0.001, 0.3);
+  CHECK(edge.status == Status::blocked_camera_window);
+  CHECK(edge.terminal_surface == model.camera_window->id);
+  // Outside the outer radius there is no glass.
+  const auto air = trace_at(outer + 0.05, 0.0);
+  CHECK(air.status == Status::detected);
+  CHECK_NEAR(air.weight, 1.0, 1e-12);
 }
 
 // Flat plate: a parallel plate keeps the direction and shifts the axial crossing of the
@@ -487,6 +529,7 @@ int main() {
     rim_and_concentric_sphere();
     photon_behind_window_is_not_refracted();
     flat_rim_is_a_transparent_plate();
+    flat_rim_window_is_transparent_everywhere();
     flat_plate_focus_shift();
     curved_shell_focus_shift_lst_geometry();
     json_window_round_trip();

@@ -112,6 +112,15 @@ def test_camera_window_compiles_flat_rim():
     assert window["outer_apex_z_m"] != plain["outer_apex_z_m"]
 
 
+def test_camera_window_flat_rim_keeps_the_sampling_height():
+    # The flat ring lies at the cap edge; the start height must not follow the outer radius.
+    records, files = window_records()
+    untraced = build((records, files), camera_window="flat")["sampling"]
+    records["camera_window_parameters"]["value"]["flat_rim"] = True
+    traced = build((records, files), camera_window="sphere")["sampling"]
+    assert traced == untraced
+
+
 def test_camera_window_flat_rim_excludes_opaque_rim():
     records, files = window_records()
     records["camera_window_parameters"]["value"].update(flat_rim=True, opaque_rim=True)
