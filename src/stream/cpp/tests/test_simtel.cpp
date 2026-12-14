@@ -308,11 +308,12 @@ void test_invalid_camera_map() {
 // Hand-computed, input
 // (x, y) = (0.5, 0.2) m, (cx, cy) = (0.1, -0.2), camera rotation 30 deg:
 //   single mirror: y -> -y, cy -> -cy                 -> (0.5, -0.2), (0.1, 0.2)
-//   dual mirror:   the C frame is rotated 180 deg about x, so y and cy are negated first
-//                  (yi = -0.2, cyi = 0.2), then x' = x cos r + yi sin r = 0.3330127019
-//                  y' = yi cos r - x sin r = -0.4232050808
-//                  cx' = cx cos r + cyi sin r = 0.1866025404
-//                  cy' = cyi cos r - cx sin r = 0.1232050808
+//   dual mirror:   the input is the T-aligned camera frame: the photons of the dual-mirror input
+//                  are (x, y) = (0.5, -0.2), (cx, cy) = (0.1, 0.2) (y and cy negated, the old
+//                  180 deg convention), then x' = x cos r + y sin r = 0.3330127019
+//                  y' = y cos r - x sin r = -0.4232050808
+//                  cx' = cx cos r + cy sin r = 0.1866025404
+//                  cy' = cy cos r - cx sin r = 0.1232050808
 void test_camera_conversion() {
   PhotonChunk single = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
   camera_to_bypass_convention(single, CameraTelescope{.mirror_class = 1, .rotation_deg = 30.0}, 1);
@@ -321,15 +322,15 @@ void test_camera_conversion() {
   CHECK_NEAR(single[Column::cx][0], 0.1, 1e-6);
   CHECK_NEAR(single[Column::cy][0], 0.2, 1e-6);
 
-  PhotonChunk dual = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  PhotonChunk dual = chunk_of(2, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
   camera_to_bypass_convention(dual, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}, 2);
   CHECK_NEAR(dual[Column::x][0], 0.3330127019, 1e-6);
   CHECK_NEAR(dual[Column::y][0], -0.4232050808, 1e-6);
   CHECK_NEAR(dual[Column::cx][0], 0.1866025404, 1e-6);
   CHECK_NEAR(dual[Column::cy][0], 0.1232050808, 1e-6);
 
-  // Dual mirror with no rotation: only the 180 deg flip is undone (y -> -y, cy -> -cy).
-  PhotonChunk identity = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  // Dual mirror with no rotation: the output is the input (y = -0.2 and cy = 0.2 in the T frame).
+  PhotonChunk identity = chunk_of(2, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
   camera_to_bypass_convention(identity, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}, 2);
   CHECK_NEAR(identity[Column::x][0], 0.5, 1e-6);
   CHECK_NEAR(identity[Column::y][0], -0.2, 1e-6);
@@ -345,7 +346,7 @@ void test_camera_frame_through_adapter() {
       record_of(RecordType::event, Metadata{{"event_number", std::int64_t{1}}}),
       record_of(RecordType::telescope,
                 Metadata{{"telescope_id", std::int64_t{2}}, {"array_index", std::int64_t{0}}}),
-      photons_of(chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2})),
+      photons_of(chunk_of(2, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2})),
       record_of(RecordType::telescope_end, Metadata{{"telescope_id", std::int64_t{2}}}),
       record_of(RecordType::event_end),
       record_of(RecordType::run_end),
@@ -361,7 +362,7 @@ void test_camera_frame_through_adapter() {
       CHECK(p.tel == 1);
       CHECK(p.bunches.size() == 1);
       if (p.bunches.size() == 1) {
-        // The C-frame y and cy of a dual mirror are negated before the rotation (see above).
+        // The camera-frame input of a dual mirror is the T-aligned frame (see above).
         CHECK_NEAR(p.bunches[0].x, 33.30127, 1e-3);
         CHECK_NEAR(p.bunches[0].y, -42.320507, 1e-3);
         CHECK_NEAR(p.bunches[0].cx, 0.1866025404, 1e-6);
@@ -754,12 +755,13 @@ void test_non_downward_cz_rejected() {
   down_ground[Column::cz] = {-0.9539F};
   CHECK(!throws_error([&] { run_adapter(telescope_frame_records(1, down_ground), {}); }));
 
-  // Camera frame: photons are at the camera entrance; the sign of cz is not checked (ray-traced
-  // photons after a single mirror move +z into the camera).
-  PhotonChunk up_camera = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  // Camera frame: photons are at the camera entrance. The sign of cz follows the mirror class of
+  // the telescope (dual mirror: cz < 0, the natural direction in the T-aligned frame), so a
+  // dual-mirror camera photon with cz > 0 is rejected, and the natural one is accepted.
+  PhotonChunk up_camera = chunk_of(2, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
   up_camera[Column::cz] = {0.9539F};
-  CHECK(!throws_error([&] { run_adapter(telescope_frame_records(2, up_camera), camera); }));
-  PhotonChunk down_camera = chunk_of(2, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  CHECK(rejected_with(telescope_frame_records(2, up_camera), camera, "cz < 0"));
+  PhotonChunk down_camera = chunk_of(2, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
   down_camera[Column::cz] = {-0.9539F};
   CHECK(!throws_error([&] { run_adapter(telescope_frame_records(2, down_camera), camera); }));
 }
@@ -1769,6 +1771,15 @@ std::vector<Record> camera_records(std::uint32_t telescope) {
   };
 }
 
+// camera_records with the T-aligned input of a dual mirror: y and cy negated (the same photons).
+std::vector<Record> t_aligned_camera_records(std::uint32_t telescope) {
+  std::vector<Record> records = camera_records(telescope);
+  PhotonChunk &chunk = records[4].chunk;
+  chunk[Column::y] = {-0.2F};
+  chunk[Column::cy] = {0.2F};
+  return records;
+}
+
 // Heights in cm (as in TELPOS) of the first TELPOS block of an adapter output.
 std::vector<double> telpos_z(const std::string &bytes) {
   for (const EventioBlock &block : read_blocks(bytes)) {
@@ -1846,8 +1857,9 @@ void test_bypass_optics_modes() {
   CHECK(throws_error([&] { convert(camera, single, 0); }));
   CHECK(throws_error([&] { convert(camera, single, 4); }));
 
-  // Mode 3 uses the single-mirror camera convention even for a dual-mirror map.
-  const auto mode3_bunches = first_bunches(convert(camera, dual, 3));
+  // Mode 3 with a dual-mirror map gives the bunches of the single-mirror convention for the
+  // previous (180 deg rotated) frame; the input is the T-aligned frame of the same photons.
+  const auto mode3_bunches = first_bunches(convert(t_aligned_camera_records(1), dual, 3));
   const auto mode1_bunches = first_bunches(convert(camera, single, 1));
   CHECK(mode3_bunches.size() == mode1_bunches.size());
   if (!mode3_bunches.empty() && mode1_bunches.size() == mode3_bunches.size()) {
@@ -1869,10 +1881,13 @@ void test_curved_camera_rebased_to_vertex_plane() {
   auto records = camera_records(1);
   records[3].metadata["camera_focal_surface_group_index"] = 1.0003;
   auto &chunk = records[4].chunk;
-  chunk[Column::z] = {0.016F};
+  // T-aligned dual-mirror photon: z, cy and cz have the opposite sign of the old (180 deg rotated)
+  // values z = 0.016, cy = -0.48, cz = 0.8, and y = 0.2 becomes -0.2 (the step is unchanged).
+  chunk[Column::y] = {-0.2F};
+  chunk[Column::z] = {-0.016F};
   chunk[Column::cx] = {0.36F};
-  chunk[Column::cy] = {-0.48F};
-  chunk[Column::cz] = {0.8F};
+  chunk[Column::cy] = {0.48F};
+  chunk[Column::cz] = {-0.8F};
   chunk[Column::t] = {3.0F};
 
   SimtelOptions options;
@@ -1882,7 +1897,7 @@ void test_curved_camera_rebased_to_vertex_plane() {
     const auto bunches = first_bunches(run_adapter_with(records, options));
     CHECK(bunches.size() == 1);
     if (!bunches.empty()) {
-      // The signed step is -0.02 m. Convert metres to cm and apply the bypass y flip.
+      // The signed step is -0.02 m. Convert metres to cm; the bypass y is the old one.
       CHECK_NEAR(bunches[0].x, 49.28, 1e-5);
       CHECK_NEAR(bunches[0].y, -20.96, 1e-5);
       CHECK_NEAR(bunches[0].ctime, 3.0 - 0.02 * 1.0003 / speed_of_light_m_per_ns, 1e-6);
@@ -1892,14 +1907,143 @@ void test_curved_camera_rebased_to_vertex_plane() {
   CHECK(throws_error([&] { run_adapter_with(records, options); }));
 }
 
+// Golden baseline of the sim_telarray bunch conversion (values recorded from the current code,
+// not derived by hand). Five camera-frame photons at off-axis positions, converted for a single
+// mirror (mode 1: y and cy negated, the camera rotation is not used) and for a dual mirror (mode 2:
+// rotated by 37.5 deg). The dual-mirror input is the T-aligned camera frame: y and cy are the
+// negated values of the single-mirror input (the previous 180 deg rotated frame), and the expected
+// dual output is unchanged, so the sim_telarray input is bitwise the same. Three telescope-frame
+// photons (plane bunches at z = 0 of T, observation level 2200 m, no zem column, cz computed from
+// cx and cy). Every value is compared exactly: the stored values are float32 and the expected
+// literals are their shortest round-trip decimal form. A change in these numbers is a change of the
+// sim_telarray input.
+void test_golden_bunch_conversion() {
+  const std::vector<double> x{1.7, -2.4, 0.05, -0.8, 4.2};
+  const std::vector<double> y{-0.9, 3.1, 0.6, -1.9, 2.6};
+  const std::vector<double> cx{0.11, -0.2, 0.02, 0.15, -0.09};
+  const std::vector<double> cy{-0.07, 0.05, 0.31, 0.12, -0.27};
+
+  PhotonChunk single = chunk_of(2, Frame::camera, x, y, cx, cy);
+  camera_to_bypass_convention(single, CameraTelescope{.mirror_class = 1, .rotation_deg = 37.5}, 1);
+  const float single_expected[5][4] = {
+      {1.70000005F, 0.899999976F, 0.109999999F, 0.0700000003F},
+      {-2.4000001F, -3.0999999F, -0.200000003F, -0.0500000007F},
+      {0.0500000007F, -0.600000024F, 0.0199999996F, -0.310000002F},
+      {-0.800000012F, 1.89999998F, 0.150000006F, -0.119999997F},
+      {4.19999981F, -2.5999999F, -0.0900000036F, 0.270000011F},
+  };
+  CHECK(single.rows() == 5);
+  for (std::size_t i = 0; i < 5; ++i) {
+    CHECK(single[Column::x][i] == single_expected[i][0]);
+    CHECK(single[Column::y][i] == single_expected[i][1]);
+    CHECK(single[Column::cx][i] == single_expected[i][2]);
+    CHECK(single[Column::cy][i] == single_expected[i][3]);
+  }
+
+  std::vector<double> dual_y = y;
+  std::vector<double> dual_cy = cy;
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    dual_y[i] = -y[i];
+    dual_cy[i] = -cy[i];
+  }
+  PhotonChunk dual = chunk_of(2, Frame::camera, x, dual_y, cx, dual_cy);
+  camera_to_bypass_convention(dual, CameraTelescope{.mirror_class = 2, .rotation_deg = 37.5}, 2);
+  const float dual_expected[5][4] = {
+      {1.89658594F, -0.320876479F, 0.129882172F, -0.011429023F},
+      {-3.79120851F, -0.998367786F, -0.189108744F, 0.0820846185F},
+      {-0.32558921F, -0.506450117F, -0.172848985F, -0.258114755F},
+      {0.521964014F, 1.99438047F, 0.0459516346F, -0.186516613F},
+      {1.74930418F, -4.61951637F, 0.0929637924F, 0.268993944F},
+  };
+  CHECK(dual.rows() == 5);
+  for (std::size_t i = 0; i < 5; ++i) {
+    CHECK(dual[Column::x][i] == dual_expected[i][0]);
+    CHECK(dual[Column::y][i] == dual_expected[i][1]);
+    CHECK(dual[Column::cx][i] == dual_expected[i][2]);
+    CHECK(dual[Column::cy][i] == dual_expected[i][3]);
+  }
+
+  // Telescope frame: z is the height above the plane z = 0 of T; the crossing point, the time and
+  // zem = observation level + z are the outputs.
+  const std::vector<double> tx{0.6, -1.3, 2.1};
+  const std::vector<double> ty{-0.4, 0.9, 1.7};
+  const std::vector<double> tz{0.8, 1.6, 2.5};
+  const std::vector<double> tcx{0.1, -0.15, 0.22};
+  const std::vector<double> tcy{0.05, 0.2, -0.1};
+  PhotonChunk plane;
+  plane.telescope_id = 3;
+  plane.frame = Frame::telescope;
+  plane.resize(tx.size(),
+               required_columns | column_bit(Column::z) | column_bit(Column::wavelength));
+  for (std::size_t i = 0; i < tx.size(); ++i) {
+    plane[Column::x][i] = static_cast<float>(tx[i]);
+    plane[Column::y][i] = static_cast<float>(ty[i]);
+    plane[Column::z][i] = static_cast<float>(tz[i]);
+    plane[Column::cx][i] = static_cast<float>(tcx[i]);
+    plane[Column::cy][i] = static_cast<float>(tcy[i]);
+    plane[Column::t][i] = static_cast<float>(10.0 + static_cast<double>(i));
+    plane[Column::w][i] = 1.0F;
+    plane[Column::wavelength][i] = 400.0F;
+  }
+  telescope_to_bypass_convention(plane, 2200.0);
+  const float plane_expected[3][6] = {
+      // x, y, cx, cy, t, zem
+      {0.680504739F, -0.359747648F, 0.100000001F, 0.0500000007F, 12.6853495F, 2200.80005F},
+      {-1.54787087F, 1.23049462F, -0.150000006F, 0.200000003F, 16.5120564F, 2201.6001F},
+      {2.66679931F, 1.44236386F, 0.219999999F, -0.100000001F, 20.5938168F, 2202.5F},
+  };
+  CHECK(plane.rows() == 3);
+  for (std::size_t i = 0; i < 3; ++i) {
+    CHECK(plane[Column::x][i] == plane_expected[i][0]);
+    CHECK(plane[Column::y][i] == plane_expected[i][1]);
+    CHECK(plane[Column::cx][i] == plane_expected[i][2]);
+    CHECK(plane[Column::cy][i] == plane_expected[i][3]);
+    CHECK(plane[Column::t][i] == plane_expected[i][4]);
+    CHECK(plane[Column::zem][i] == plane_expected[i][5]);
+  }
+}
+
+// The camera-frame direction follows the mirror class: dual mirror cz < 0, single mirror cz > 0.
+// A wrong sign is an error for the conversion and for curved camera photons
+// (camera_to_vertex_plane).
+void test_camera_direction_by_mirror_class() {
+  const CameraMap dual{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}}};
+  const CameraMap single{{1, CameraTelescope{.mirror_class = 1, .rotation_deg = 0.0}}};
+  PhotonChunk toward = chunk_of(1, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
+  toward[Column::cz] = {0.9539F};
+  CHECK(throws_error([&] {
+    camera_to_bypass_convention(toward, CameraTelescope{.mirror_class = 2, .rotation_deg = 0.0}, 2);
+  }));
+  CHECK(rejected_with(telescope_frame_records(1, toward), dual, "mirror class 2 must have cz < 0"));
+  PhotonChunk away = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  away[Column::cz] = {-0.9539F};
+  CHECK(rejected_with(telescope_frame_records(1, away), single, "mirror class 1 must have cz > 0"));
+  PhotonChunk horizontal = chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2});
+  horizontal[Column::cz] = {0.0F};
+  CHECK(rejected_with(telescope_frame_records(1, horizontal), dual, "cz < 0"));
+  PhotonChunk not_finite = chunk_of(1, Frame::camera, {0.5}, {-0.2}, {0.1}, {0.2});
+  not_finite[Column::cz] = {std::numeric_limits<float>::quiet_NaN()};
+  CHECK(rejected_with(telescope_frame_records(1, not_finite), dual, "cz < 0"));
+
+  // Curved camera (camera_focal_surface_group_index): the photons must move towards the focal
+  // surface, cz < 0, for the vertex-plane step.
+  auto curved = camera_records(1);
+  curved[3].metadata["camera_focal_surface_group_index"] = 1.0003;
+  curved[4].chunk[Column::z] = {0.016F};
+  curved[4].chunk[Column::cz] = {0.8F};
+  CHECK(rejected_with(curved, dual, "cz < 0"));
+}
+
 int main() {
   return run_checks([] {
+    test_golden_bunch_conversion();
     test_missing_wavelength_rejected();
     test_efficiency_checked_in_every_event();
     test_camera_map_parsing();
     test_invalid_camera_map();
     test_camera_conversion();
     test_camera_frame_through_adapter();
+    test_camera_direction_by_mirror_class();
     test_camera_zem_added();
     test_telescope_zem_kept();
     test_telpos_zeroed_for_camera_only();

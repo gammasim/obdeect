@@ -256,11 +256,11 @@ inline Keys concat(std::initializer_list<Keys> parts) {
 inline constexpr std::string_view kSchema = "obdeect.camera.model";
 inline constexpr std::string_view kSchemaVersion = "0.1.0";
 
-inline const Keys kTop{"schema",     "schema_version", "name",    "pixel_shape",
-                       "pixel_size", "pixel_rotation", "pixels",  "detection",
-                       "spe",        "electronics",    "trigger", "provenance",
-                       "variations", "optics"};
-inline const Keys kTopOptional{"variations", "optics"};
+inline const Keys kTop{"schema",     "schema_version", "name",        "pixel_shape",
+                       "pixel_size", "pixel_rotation", "pixel_frame", "mirror_class",
+                       "pixels",     "detection",      "spe",         "electronics",
+                       "trigger",    "provenance",     "variations",  "optics"};
+inline const Keys kTopOptional{"variations", "optics", "pixel_frame", "mirror_class"};
 inline const Keys kCurve{"x", "y"};
 inline const Keys kTable{"u", "v", "values"};
 inline const Keys kPixelColumns{"x",          "y",        "z",          "nx",      "ny",

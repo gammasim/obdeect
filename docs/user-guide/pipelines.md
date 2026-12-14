@@ -64,7 +64,8 @@ requirements, array triggering and scientific limitations.
 ## Dish flasher in front of the camera
 
 The dish flasher writes camera-frame photons (`--position` in the camera frame, z < 0, pointing at
-the telescope and towards the camera plane; see [](../stream/format.md#camera-frame-convention)):
+the telescope and towards the camera plane, cz > 0; for a single-mirror telescope, see
+[](../stream/format.md#camera-frame-convention)):
 
 ```console
 $ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \

@@ -71,7 +71,7 @@ Do not pass the CORSIKA shower azimuth (EVTH PHIP); it is a different quantity.
 | --- | --- | --- |
 | `x`, `y` | m | Position on the focal surface in the C frame |
 | `z` | m | For a curved dual-mirror focal surface, signed height relative to its vertex in the C frame |
-| `cx`, `cy`, `cz` | 1 | Direction; reflected photons have cz > 0 (towards the camera). Dual mirror: y, cy and cz are those of the telescope frame times -1 (the camera frame, rotated 180 deg about x) |
+| `cx`, `cy`, `cz` | 1 | Direction, as in the telescope frame; reflected photons travel towards the camera plane: cz > 0 for a single mirror, cz < 0 for a dual mirror |
 | `t` | ns | Arrival time |
 | `w` | photons | Weight (1 per survivor, or the weight corrected for the efficiency bound) |
 | `wavelength` | nm | Wavelength |

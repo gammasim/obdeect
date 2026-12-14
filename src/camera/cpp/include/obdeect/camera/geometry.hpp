@@ -133,9 +133,10 @@ public:
   // point (the search start of locate()), not the exact nearest centre.
   [[nodiscard]] std::int32_t nearest(double x, double y) const;
 
-  // Pixel reached by the photon at (x, y, z) with direction (cx, cy, cz), cz > 0 (any length). The
-  // pixel planes are followed from the nearest pixel: the photon is intersected with the plane of
-  // the current pixel; if the crossing lies inside that pixel's shape (in the plane) the photon is
+  // Pixel reached by the photon at (x, y, z) with direction (cx, cy, cz) (any length; cz > 0, or
+  // cz < 0 for a dual-mirror camera with pixel_frame T and normals towards -z). The pixel planes
+  // are followed from the nearest pixel: the photon is intersected with the plane of the current
+  // pixel; if the crossing lies inside that pixel's shape (in the plane) the photon is
   // detected there, otherwise the crossing is looked up again and the search repeats until it
   // settles or max_locate_steps is reached. Pixel rotation and shape apply in the pixel plane. For
   // flat pixels (normal along z, centre on z = 0) and a photon on z = 0 the crossing is (x, y)
@@ -163,7 +164,7 @@ private:
   std::vector<double> normal_x_;
   std::vector<double> normal_y_;
   std::vector<double> normal_z_;
-  bool flat_{};                      // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
+  bool flat_{}; // every pixel has normal (0, 0, 1), or every pixel (0, 0, -1), and centre z = 0
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
@@ -184,7 +185,8 @@ inline PixelIndex::PixelIndex(const CameraModel &m)
   normal_z_ = m.pixels.nz;
   flat_ = std::all_of(normal_x_.begin(), normal_x_.end(), [](double v) { return v == 0.0; }) &&
           std::all_of(normal_y_.begin(), normal_y_.end(), [](double v) { return v == 0.0; }) &&
-          std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) &&
+          (std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) ||
+           std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == -1.0; })) &&
           std::all_of(z_.begin(), z_.end(), [](double v) { return v == 0.0; });
 
   // The padding (1e-9 m) is far above rounding and far below any pixel, so the cell ranges of a
@@ -360,28 +362,22 @@ inline PixelLanding PixelIndex::locate(double x, double y, double z, double cx, 
     const double lz = z + path * uz;
     // Rotate the camera axes with the pixel normal, as for a tilted module. The
     // tilt axis is (-ny, nx, 0), so there is no additional roll about the normal.
-    // The correction is the transverse outer product divided by 1 + nz.
-    double xx = 0.0, xy = 0.0, yy = 0.0;
-    if (nz >= 0.0) {
-      const double scale = 1.0 / (1.0 + nz);
-      xx = nx * nx * scale;
-      xy = nx * ny * scale;
-      yy = ny * ny * scale;
-    } else {
-      // Use the axis direction instead near the antiparallel normal to avoid
-      // cancellation in 1 + nz. At exactly -z choose a half turn about x.
-      const double transverse = std::hypot(nx, ny);
-      const double tx = transverse > 0.0 ? nx / transverse : 0.0;
-      const double ty = transverse > 0.0 ? ny / transverse : 1.0;
-      xx = (1.0 - nz) * tx * tx;
-      xy = (1.0 - nz) * tx * ty;
-      yy = (1.0 - nz) * ty * ty;
-    }
+    // The correction is the transverse outer product divided by 1 + nz. A normal with
+    // nz < 0 (a pixel facing -z, as for a dual-mirror camera in the T orientation) uses the
+    // frame of its opposite normal -n, so that a flat pixel has the plain (dx, dy) frame and
+    // no cancellation occurs in 1 + nz. For nz >= 0 the arithmetic is unchanged.
+    const double sign = nz >= 0.0 ? 1.0 : -1.0;
+    const double fx = sign * nx;
+    const double fy = sign * ny;
+    const double scale = 1.0 / (1.0 + sign * nz);
+    const double xx = fx * fx * scale;
+    const double xy = fx * fy * scale;
+    const double yy = fy * fy * scale;
     const double dx = lx - x_[i];
     const double dy = ly - y_[i];
     const double dz = lz - z_[i];
-    const double u = (1.0 - xx) * dx - xy * dy - nx * dz;
-    const double v = (1.0 - yy) * dy - xy * dx - ny * dz;
+    const double u = (1.0 - xx) * dx - xy * dy - fx * dz;
+    const double v = (1.0 - yy) * dy - xy * dx - fy * dz;
     if (detail::contains_frame(shape_, size_, 0.0, 0.0, cos_, sin_, u, v)) {
       return {candidate, path};
     }

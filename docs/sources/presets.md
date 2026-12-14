@@ -50,6 +50,8 @@ Camera flasher, with `--type`:
 
 - `dish` (default): one point emission at `--position` in the camera frame, on the optical side
   of the camera plane (z < 0), aimed at the telescope and emitting towards the camera (cz > 0).
+  It is for single-mirror telescopes: `obdeect stream to-simtel` rejects its photons (cz > 0) for a
+  dual-mirror telescope.
   Frame `camera`, target `auto` with the sphere of `--camera-radius`. The camera-frame convention
   is in [](../stream/format.md#camera-frame-convention). `--emission-altitude M` (m a.s.l.) writes
   the emission altitude as `zem` of every photon; to-simtel then uses it. Without the option the
@@ -73,19 +75,21 @@ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 
 ## led
 
 LEDs in front of selected camera pixels. Frame `camera`. Each lit pixel is one point emission
-at the pixel position, parallel along +z (towards the camera, cz = 1), with target `auto` (sphere of
-`--camera-radius`). `--distance-to-camera M` (default 0) puts the LEDs M metres in front of the
-camera plane (z = -M), for LEDs on the shutter: the light then crosses the air gap to the pixel,
-as for the `dish` flasher. With 0 the emission is at the pixel itself, without that path; see [](../stream/format.md#camera-frame-convention).
+at the pixel position, with target `auto` (sphere of `--camera-radius`); the direction and the
+side of the LED depend on the mirror class (below). `--distance-to-camera M` (default 0) puts the
+LEDs M metres in front of the camera plane, for LEDs on the shutter: the light then crosses the air
+gap to the pixel, as for the `dish` flasher. With 0 the emission is at the pixel itself, without
+that path; see [](../stream/format.md#camera-frame-convention).
 The pixels come from `--camera-file`, a sim_telarray camera definition with `Pixel` and
 `Trigger` lines. Choose the pixels with one of `--use LIST`, `--use-trg-rand N` or
 `--use-trg-all`.
 
-`--mirror-class 1|2` is the mirror class of the telescope (required). Class 1 (single mirror):
-the camera-file frame is the camera frame. Class 2 (dual mirror): the camera frame is the
-camera-file frame rotated 180 deg about x, so a pixel at (x, y) is emitted from (x, -y, 0). In
-both classes the light enters the camera along +z ([](../stream/format.md#camera-frame-convention)). `to-simtel`
-undoes the rotation for mode 2, so sim_telarray sees the camera-file pixel.
+`--mirror-class 1|2` is the mirror class of the telescope (required). The camera frame is the
+camera-file frame translated along z, so a pixel is at its camera-file position (x, y) in both
+classes ([](../stream/format.md#camera-frame-convention)). Class 1 (single mirror): the LED is at
+z = -M and the light goes along +z (cz = 1). Class 2 (dual mirror): the LED is at z = +M and the
+light goes along -z (cz = -1), the natural direction of a dual-mirror photon. `obdeect stream
+to-simtel` rejects photons with cz > 0 for a dual-mirror telescope.
 
 Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
 `--spectrum`.

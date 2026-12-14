@@ -243,6 +243,69 @@ def test_optics_value_errors(model, focal, effective):
         _core.validate_model(model)
 
 
+def test_pixel_frame_and_mirror_class_are_optional_and_accepted(model):
+    assert camera_model.check(model) is model
+    assert _core.validate_model(model) == 7
+    model.update(pixel_frame="sim_telarray")
+    assert camera_model.check(model) is model
+    assert _core.validate_model(model) == 7
+    model.update(pixel_frame="T", mirror_class=1)
+    assert camera_model.check(model) is model
+    assert _core.validate_model(model) == 7
+    # A dual-mirror camera in the T frame has its pixel normals along -z.
+    model["mirror_class"] = 2
+    model["pixels"]["nz"] = [-v for v in model["pixels"]["nz"]]
+    assert camera_model.check(model) is model
+    assert _core.validate_model(model) == 7
+
+
+@pytest.mark.parametrize(("mirror_class", "sign"), [(2, 1.0), (1, -1.0)])
+def test_t_frame_normals_must_follow_the_mirror_class(model, mirror_class, sign):
+    """Class 2: light along -z, normals with nz < 0; class 1: along +z, nz > 0."""
+    model.update(pixel_frame="T", mirror_class=mirror_class)
+    model["pixels"]["nz"] = [sign * abs(v) for v in model["pixels"]["nz"]]
+    message = f"mirror_class {mirror_class} needs nz [<>] 0"
+    with pytest.raises(camera_model.ModelError, match=message):
+        camera_model.check(model)
+    with pytest.raises(ValueError, match=message):
+        _core.validate_model(model)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda m: m.update(pixel_frame="T"), 'pixel_frame "T" needs mirror_class'),
+        (lambda m: m.update(pixel_frame=None), None),
+        (lambda m: m.update(mirror_class=2), "is given with pixel_frame"),
+        (lambda m: m.update(pixel_frame="sim_telarray", mirror_class=1), "is given with"),
+        (lambda m: m.update(pixel_frame="t", mirror_class=2), "pixel_frame"),
+        (lambda m: m.update(pixel_frame="telescope", mirror_class=2), "pixel_frame"),
+        (lambda m: m.update(pixel_frame="T", mirror_class=0), "1 or 2"),
+        (lambda m: m.update(pixel_frame="T", mirror_class=3), "1 or 2"),
+        (lambda m: m.update(pixel_frame="T", mirror_class=-2), "1 or 2"),
+    ],
+)
+def test_pixel_frame_and_mirror_class_rules(model, change, message):
+    change(model)
+    if message is None:  # null is the same as absent
+        assert camera_model.check(model) is model
+        assert _core.validate_model(model) == 7
+        return
+    with pytest.raises(camera_model.ModelError, match=message):
+        camera_model.check(model)
+    with pytest.raises(ValueError, match=message):
+        _core.validate_model(model)
+
+
+@pytest.mark.parametrize("mirror_class", [2.0, True, "2"])
+def test_mirror_class_must_be_an_integer(model, mirror_class):
+    model.update(pixel_frame="T", mirror_class=mirror_class)
+    with pytest.raises(camera_model.ModelError, match="1 or 2"):
+        camera_model.check(model)
+    with pytest.raises(ValueError):
+        _core.validate_model(model)
+
+
 def test_nsb_spectrum_and_skip_cut_are_optional(model):
     # Absent = the NSB uses amplitude_pdf and no telescope is skipped.
     camera_model.check(model)
