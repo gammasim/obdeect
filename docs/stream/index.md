@@ -70,6 +70,7 @@ Export photons as GrISU photon text.
 :maxdepth: 1
 
 command-line
+corsika8
 format
 efficiency-status
 random-numbers

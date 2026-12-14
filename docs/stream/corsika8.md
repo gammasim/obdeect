@@ -1,0 +1,64 @@
+# CORSIKA 8 Cherenkov output
+
+`obdeect stream from-corsika8 DIRECTORY` converts the `cherenkov` output of a CORSIKA 8 run
+(`light.parquet`, `array_offsets.parquet`, `config.yaml`) to a photon stream. The stream has the
+records of `obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one
+`event` per shower, one `telescope` per telescope and array use, and `telescope_end` records.
+Conversion needs the optional dependencies: `pip install 'obdeect-stream[corsika8]'` (PyArrow and
+PyYAML). The command reads `DIRECTORY` and writes to standard output, or to the file given with
+`-o`.
+
+```console
+$ obdeect stream from-corsika8 out/ > run.pst
+```
+
+## Inputs
+
+- `cherenkov/light.parquet`: columns `shower`, `obsId`, `hitX`, `hitY`, `dirX`, `dirY`,
+  `emissionAlt`, `wavelength`, `time`, `weight` (`int32`, `int32`, then `float32`). Rows are grouped
+  by ascending `shower`.
+- `cherenkov/array_offsets.parquet`: `shower`, `useId`, `xOffset`, `yOffset`, `areaWeight`. Every
+  shower needs one row per use of the array.
+- `cherenkov/config.yaml`: the Cherenkov configuration (`time_offset`, `n_use`, `n_tel`,
+  `wavelength_min`, `wavelength_max`, `wavelength_mode`, `observers`) and a `run` section with the
+  keys `run_number`, `observation_level_m`, `earth_radius_m`, `primary_id`, `energy_gev`,
+  `zenith_rad`, `azimuth_rad` and `refraction_applied`. A missing key, column or observer is an
+  error.
+
+## Mapping
+
+| C8 | Stream | Note |
+|---|---|---|
+| `shower` | event `event_number` | the shower index is kept |
+| `obsId` = use x `n_tel` + telescope | `telescope_id` = telescope + 1, `array_index` = use | photons of one telescope continue their `first_index` across uses |
+| observer position, radius | telescope `x_m`, `y_m`, `z_m`, `r_m` | `z_m` = observer z minus (`earth_radius_m` + `observation_level_m`) |
+| `hitX`, `hitY` | photon `x`, `y` | relative to the observer centre; the observer plane is the G plane |
+| `dirX`, `dirY` | `cx`, `cy` | `cz` is implied downwards: `-sqrt(1 - cx^2 - cy^2)` |
+| `time` | `t` | already corrected by `time_offset` |
+| `emissionAlt` | `zem` | altitude a.s.l. |
+| `weight` | `w` | |
+| `wavelength` | `wavelength` | nm; 0 (`wavelength_mode` none) = band integrated |
+| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | one entry per use, copied as the C7 TELOFF values |
+| `time_offset` | event `time_offset_ns` | one entry per use |
+
+Frames. The C8 observer plane is the horizontal plane through the observer centre, so the stream
+records the photons in the ground (G) plane representation (no `ground_representation` key). The
+horizontal axes are used without rotation: `c8_air_shower.cpp` defines the shower direction as
+`(sin θ cos φ, sin θ sin φ, -cos θ)` (lines 674-676), the same direction cosines as CORSIKA 7
+`PRMPAR(3:4)` (`corsika7/src/corsika.F`, lines 9890-9891), that is x north, y west, z up. This
+identity is inferred from the code, not checked against a CORSIKA 7 run. The C8 Cherenkov
+module emits downward photons only (`dirZ = -cos`, `Cherenkov.inl`), so `cz` is implied.
+
+Not in the C8 output, so not written: the event key `first_interaction_m`, and the run keys
+`atmosphere_id` and `spectral_index`. The producer keys `area_weight` (event) and
+`cherenkov_wavelength_mode` (run) are written; readers keep unknown keys. The run has a single
+energy. The `photons` and `photons_fiducial` of `telescope_end` are both the sum of the stored
+weights, since the C8 output holds only the photons that reach an observer.
+
+## Open points
+
+- The core offsets are copied as they are. C8 moves the observers by `+offset` (`setOffset`), which
+  places the core at `-offset` relative to the array centre. The sign convention of the C7 TELOFF
+  values must be checked against a CORSIKA 7 run before the stream is compared with C7 core positions.
+- The current C8 `cherenkov/config.yaml` has no `run` section. The run metadata must be written by
+  the producer, or supplied by the caller, before the conversion can run.

@@ -142,6 +142,13 @@ def _main(argv: list[str]) -> int:
     return run_command(group, name, group.commands[argv[1]], argv[2:])
 
 
+def _from_corsika8(argv: list[str]) -> int:
+    # Imported on use: PyArrow and PyYAML are optional, and the other commands stay light.
+    from obdeect.stream.corsika8 import main
+
+    return main(argv)
+
+
 group = Group(
     package="obdeect.stream",
     help="photon streams: inspect, copy, convert from CORSIKA and to sim_telarray or GrISU",
@@ -150,6 +157,10 @@ group = Group(
         "tee": Command("copy a stream to stdout and to files", program="obdeect-stream-tee"),
         "from-corsika": Command(
             "convert CORSIKA IACT output to a photon stream", program="obdeect-stream-from-corsika"
+        ),
+        "from-corsika8": Command(
+            "convert CORSIKA 8 Cherenkov Parquet output to a photon stream",
+            function=_from_corsika8,
         ),
         "to-simtel": Command(
             "convert a photon stream to CORSIKA IACT input for sim_telarray",
