@@ -14,7 +14,7 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 ### Fixed
 
 - The camera pixel lookup uses the in-plane frame of the opposite normal for pixels with `nz < 0`, so a dual-mirror camera in the telescope-aligned orientation finds the same pixels as in the sim_telarray orientation (the previous branch gave wrong pixels for a rotated or tilted camera). Pixels with `nz >= 0` are unchanged.
-  `obdeect stream to-grisu --telescope-config` matches stream telescopes to TLLOC lines in the GrOptics ground frame (x east, y north). It used the `P`-line frame (y south), so a telescope north or south of the array centre was not found or was matched to its mirror image across the east-west line (for example, VERITAS telescopes 2 and 4 swapped). (#118)
+- `obdeect stream to-grisu --telescope-config` matches stream telescopes to TLLOC lines in the GrOptics ground frame (x east, y north). It used the `P`-line frame (y south), so a telescope north or south of the array centre was not found or was matched to its mirror image across the east-west line (for example, VERITAS telescopes 2 and 4 swapped). (#118)
 - Sources runs with more than one telescope write `telescope_photons_identical = 1`, and `obdeect propagation run --scattering` rejects such a run without `--scattering-primaries`. Before, the same pulse was scattered once per telescope, so the scattered signal was n times too large. (#142)
 
 ### Maintenance
