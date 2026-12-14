@@ -29,20 +29,32 @@ An optional camera window can be traced as a flat plate or spherical shell. The 
 refracts rays at both surfaces with Snell's law, applies Fresnel transmission at each
 surface, and counts reflected photons as lost. Bulk transmittance is
 `tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness
-(`thickness_cm`); `tau` is `camera_window_internal_transmittance`, the internal transmittance
+(`thickness_cm`); `tau` is `camera_window_transmittance`, the transmittance
 at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
 flight time through the window uses its dispersive group index. Both window tables are
 wavelength-only: a table with an incidence-angle column is rejected rather than ignored.
-The rim and flange absorb photons, recorded with `blocked_camera_window`; total internal
-reflection has the `camera_window_total_reflection` status.
+With `opaque_rim` true (the default), rays between the aperture and outer radius are
+absorbed and recorded as `blocked_camera_window`. With it false, the flat or spherical
+surface extends to the outer radius; this approximates any differently shaped transition
+or flange. With `flat_rim` true (sphere only), the ring between the aperture and outer radius is instead a
+transparent flat plate perpendicular to the axis. Its faces meet the faces of the spherical cap
+at the aperture radius, so the window is closed without a step; the ring is therefore
+thicker than `thickness_cm` by the difference of the sags of the two spheres (5.31 mm for the
+5 mm LST window). It refracts and absorbs like the cap. The fillet between cap and flange is
+not modelled (the surface turns from the cap slope to flat at the aperture radius), and
+`opaque_rim` must not be set. A photon that enters the ring and leaves through the glass edge at
+the outer radius is lost as `blocked_camera_window`; light outside the outer radius is
+unaffected. Total internal reflection has the `camera_window_total_reflection` status.
 
 An optional constant `camera_transmission` is applied separately to every photon.
 
 A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
 
 Configure the window with `camera_window_parameters`,
-`camera_window_refractive_index` and `camera_window_internal_transmittance`. A model with
-these records must state how the window is treated; there is no default. Choose with
+`camera_window_refractive_index` and `camera_window_transmittance`. A model with
+these records must state how the window is treated; there is no default. The refractive-index
+table may have a single row, which means a constant index at all wavelengths; the
+transmittance table needs at least two. Choose with
 `obdeect ray-tracing compile --camera-window` (`camera_window` in `optical_model_from_records`
 and `optical_model_from_simulation_models`):
 

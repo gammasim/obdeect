@@ -202,14 +202,14 @@ def window_records(**parameter_changes):
         camera_window_refractive_index=record(
             "camera_window_refractive_index", "window-index.ecsv", file=True
         ),
-        camera_window_internal_transmittance=record(
-            "camera_window_internal_transmittance", "window-transmission.ecsv", file=True
+        camera_window_transmittance=record(
+            "camera_window_transmittance", "window-transmission.ecsv", file=True
         ),
     )
     files["camera_window_refractive_index"] = (
         "# %ECSV 1.0\n# ---\nwavelength refractive_index\n400 1.5\n700 1.48\n"
     )
-    files["camera_window_internal_transmittance"] = (
+    files["camera_window_transmittance"] = (
         "# %ECSV 1.0\n# ---\nwavelength transmittance\n400 0.91\n700 0.94\n"
     )
     return records, files

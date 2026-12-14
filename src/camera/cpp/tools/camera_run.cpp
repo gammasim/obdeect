@@ -7,6 +7,7 @@
 #include "obdeect/camera/run.hpp"
 #include "obdeect/camera/run_eventio.hpp"
 #include "obdeect/camera/run_output.hpp"
+#include "obdeect/camera/run_streaming.hpp"
 #include "obdeect/stream/cli.hpp"
 #include "obdeect/stream/stdin_buffer.hpp"
 
@@ -37,10 +38,67 @@ void usage() {
       "                          [--workers N] [--telescope ID]... [--nsb] [--nsb-scale X]\n"
       "                          [--zenith-deg DEG] [--pointing-zenith-deg DEG\n"
       "                          --pointing-azimuth-deg DEG] [--nominal] [--allow-weighted]\n"
-      "                          [--readout-all] [--forced-readout-time NS]\n"
+      "                          [--readout-all] [--forced-readout-time NS] [--trigger-only]\n"
       "                          [--pedestal-events N] [--focal-length M]\n"
       "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
-      "                          [--output OUT.npz]\n");
+      "                          [--metadata FILE.json]\n"
+      "                          [--output OUT.npz] [--keep-all-events] [--buffered]\n"
+      "                          [--tmpdir DIR]\n");
+}
+
+// The run with --array-config: each shower is decided and written as soon as it is complete, so the
+// the memory of the telescope events does not grow with the number of showers (run_streaming.hpp;
+// small per-shower bookkeeping does). The files written are those
+// of the buffered path.
+int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options &options,
+                  const cam::run::Models &models, const cam::ArrayConfig &array,
+                  const std::optional<std::string> &eventio_path,
+                  const std::optional<std::string> &output_path,
+                  const std::optional<std::string> &tmpdir, std::optional<double> focal_length,
+                  const obdeect::camera::eventio_output::HistoryMetadata *history,
+                  std::uint64_t seed) {
+  std::optional<cam::run::TempDir> temp;
+  if (eventio_path || output_path) {
+    temp.emplace(
+        cam::run::streaming_detail::temp_base(tmpdir, eventio_path ? *eventio_path : *output_path));
+  }
+  std::optional<cam::run::NpzSpooler> npz;
+  if (output_path) {
+    npz.emplace(*output_path, *temp, models.single(), seed);
+  }
+  std::optional<cam::run::EventioStreamWriter> writer;
+  if (eventio_path) {
+    writer.emplace(*eventio_path, *temp, array, models, focal_length, history);
+  }
+  cam::run::ShowerPipeline pipeline(
+      array, [&run] { return run.pointing(); }, run.info(), writer ? &*writer : nullptr,
+      npz ? &*npz : nullptr);
+  run.simulate_to(
+      in, [&pipeline](cam::run::EventRecord &&record) { pipeline(std::move(record)); },
+      [&pipeline] { pipeline.close_shower(); }, true);
+  if (!options.telescopes.empty() && options.pedestal_events == 0) {
+    for (const std::uint32_t t : options.telescopes) {
+      if (run.stream_telescopes().count(t) == 0) {
+        std::fprintf(stderr, "obdeect camera run: telescope %u is not in the stream\n", t);
+      }
+    }
+  }
+  pipeline.finish();
+  const auto pointing = cam::run::require_pointing(run.pointing(), "the array decision");
+  if (npz) {
+    npz->finish(run.realized(), run.info().run);
+  }
+  std::printf("obdeect camera run: %zu telescope events, %zu triggered, %zu skipped, %zu "
+              "read out, written to %s\n",
+              pipeline.records(), pipeline.triggered(), pipeline.skipped(), pipeline.read_out(),
+              output_path ? output_path->c_str() : "None");
+  if (writer) {
+    const std::size_t events =
+        writer->finish(cam::run::decision_config(array, pointing), run.info());
+    std::printf("obdeect camera run: %zu array events written to %s\n", events,
+                eventio_path->c_str());
+  }
+  return 0;
 }
 
 } // namespace
@@ -53,8 +111,11 @@ int main(int argc, char **argv) {
         std::optional<std::string> model_path;
         std::vector<std::pair<std::uint32_t, std::string>> telescope_models;
         std::optional<std::uint64_t> seed;
+        bool keep_all_events = false, buffered = false;
+        std::optional<std::string> tmpdir;
         std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
-        std::optional<std::string> array_config, eventio_path, output_path, input_path;
+        std::optional<std::string> array_config, eventio_path, output_path, input_path,
+            metadata_path;
         // Positionals: INPUT, or MODEL INPUT (the form `obdeect camera run` passes on).
         std::vector<std::string> positionals;
         {
@@ -108,6 +169,14 @@ int main(int argc, char **argv) {
               options.allow_weighted = true;
             } else if (arg == "--readout-all") {
               options.readout_all = true;
+            } else if (arg == "--trigger-only") {
+              options.trigger_only = true;
+            } else if (arg == "--keep-all-events") {
+              keep_all_events = true;
+            } else if (arg == "--buffered") {
+              buffered = true;
+            } else if (arg == "--tmpdir") {
+              tmpdir = value("--tmpdir");
             } else if (arg == "--forced-readout-time") {
               options.forced_readout_time = number("--forced-readout-time");
             } else if (arg == "--pedestal-events") {
@@ -119,6 +188,8 @@ int main(int argc, char **argv) {
               array_config = value("--array-config");
             } else if (arg == "--eventio") {
               eventio_path = value("--eventio");
+            } else if (arg == "--metadata") {
+              metadata_path = value("--metadata");
             } else if (arg == "--output") {
               output_path = value("--output");
             } else if (arg == "-i" || arg == "--input") {
@@ -155,6 +226,10 @@ int main(int argc, char **argv) {
         }
         options.seed = *seed;
         // Option checks (the same as the Python command).
+        if (metadata_path && !eventio_path) {
+          throw UsageError(
+              "--metadata needs --eventio: the metadata is written to the EventIO file");
+        }
         if (options.nsb_scale && options.zenith_deg) {
           throw UsageError("--nsb-scale and --zenith-deg conflict: give one of them");
         }
@@ -177,6 +252,24 @@ int main(int argc, char **argv) {
         if (options.forced_readout_time && !(options.readout_all || options.pedestal_events > 0)) {
           throw UsageError("--forced-readout-time needs --readout-all or --pedestal-events");
         }
+        if (options.trigger_only) {
+          if (options.readout_all || options.pedestal_events > 0) {
+            throw UsageError("--trigger-only conflicts with --readout-all and --pedestal-events: "
+                             "they need the samples");
+          }
+          if (array_config || eventio_path) {
+            throw UsageError("--trigger-only conflicts with --array-config and --eventio: "
+                             "the readout needs the samples");
+          }
+        }
+        if (keep_all_events && options.trigger_only) {
+          throw UsageError("--keep-all-events conflicts with --trigger-only: the samples and the "
+                           "per-pixel arrays are not kept");
+        }
+        // The npz output holds every measurement of every telescope event, so it keeps them all, as
+        // does --keep-all-events. Without both, what no output reads is freed during the run.
+        options.keep_all_events = keep_all_events || output_path.has_value();
+        options.eventio_output = eventio_path.has_value();
         if (focal_length && !(*focal_length > 0.0)) {
           throw UsageError("--focal-length must be positive");
         }
@@ -235,12 +328,21 @@ int main(int argc, char **argv) {
             throw std::runtime_error("cannot open input stream: " + input);
           }
         }
+        // Read before the simulation, so that a bad metadata file does not cost the run.
+        std::optional<obdeect::camera::eventio_output::HistoryMetadata> history;
+        if (metadata_path) {
+          history = cam::run::load_history(*metadata_path);
+        }
         obdeect::stream::StdinBuffer stdin_buffer;
         std::istream stdin_stream(&stdin_buffer);
         std::istream &in = input == "-" ? stdin_stream : static_cast<std::istream &>(in_file);
 
         const cam::run::Models &models_ref = models;
         cam::run::Run run(options, models);
+        if (array && !buffered) {
+          return run_streaming(run, in, options, models_ref, *array, eventio_path, output_path,
+                               tmpdir, focal_length, history ? &*history : nullptr, *seed);
+        }
         auto records = run.simulate(in);
 
         if (!options.telescopes.empty() && options.pedestal_events == 0) {
@@ -278,7 +380,7 @@ int main(int argc, char **argv) {
         }
         if (output_path) {
           cam::run::write_npz(*output_path, records, models_ref.single(), *seed, run.realized(),
-                              run.info().run, fields ? &*fields : nullptr);
+                              run.info().run, fields ? &*fields : nullptr, options.trigger_only);
         }
         std::printf("obdeect camera run: %zu telescope events, %zu triggered, %zu skipped, %zu "
                     "read out, written to %s\n",
@@ -287,9 +389,9 @@ int main(int argc, char **argv) {
         if (eventio_path) {
           // The EventIO output reads only the telescopes that the decision reads out, so the
           // readout mask above does not change it.
-          const std::size_t events =
-              cam::run::write_eventio(*eventio_path, records, decisions, *array, *decided_pointing,
-                                      run.info(), models_ref, focal_length);
+          const std::size_t events = cam::run::write_eventio(
+              *eventio_path, records, decisions, *array, *decided_pointing, run.info(), models_ref,
+              focal_length, history ? &*history : nullptr);
           std::printf("obdeect camera run: %zu array events written to %s\n", events,
                       eventio_path->c_str());
         }

@@ -1,9 +1,16 @@
 """Shared fixtures: a labelled synthetic camera model with seven hexagonal pixels."""
 
 import math
+import os
 
 import pytest
 from obdeect.camera import model as camera_model
+
+# The ctapipe test needs ctapipe, which only its own CI step installs: it is not collected
+# in the normal runs, only when OBDEECT_REQUIRE_CTAPIPE=1.
+collect_ignore = []
+if os.environ.get("OBDEECT_REQUIRE_CTAPIPE") != "1":
+    collect_ignore.append("test_eventio_ctapipe.py")
 
 
 def _pulse():

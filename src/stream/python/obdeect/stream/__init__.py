@@ -20,6 +20,7 @@ _EXPORTS = {
     "METADATA_RECORDS": "obdeect.stream.stream",
     "REQUIRED_COLUMNS": "obdeect.stream.stream",
     "stream_to_grisu": "obdeect.stream.convert",
+    "stream_to_photons": "obdeect.stream.convert",
     "stream_to_simtel": "obdeect.stream.convert",
     "Reader": "obdeect.stream.stream",
     "Writer": "obdeect.stream.stream",

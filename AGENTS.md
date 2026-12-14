@@ -85,6 +85,12 @@ Root `docs/changes/` is the Towncrier input for all components.
   types, serialized keys, fixture variables and test call sites together.
   Use `docs/ray-tracing/VALIDATION.md` and `docs/ray-tracing/optical-models.md` for architectural
   or scientific changes.
+- CLI commands with a native program: `obdeect <component> <command>` runs the native C++ program
+  (`program=` of the `Command` in `python/obdeect/<c>/cli.py`), not the Python function. A new or
+  changed option goes into the native tool (parser, usage text, validation) and the Python
+  reference together, with a test that runs the native program (`find_program`); a Python-only
+  option is rejected by the installed command. Check with `obdeect <component> <command> --help`
+  on a built tree, not with the Python function alone.
 - `camera`: Configuration is the versioned camera model (`docs/camera/model.md`) written
   by simtools; never fill in camera values in the core. Keep the trigger-path and readout
   samples of one telescope event from one signal and noise realization. Use sim_telarray only as

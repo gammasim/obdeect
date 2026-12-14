@@ -12,10 +12,19 @@ OBDEECT = [sys.executable, "-m", "obdeect.stream.cli"]
 
 def test_stream_group_is_registered():
     group = cli.groups()["stream"]
-    assert set(group.commands) == {"cat", "tee", "from-corsika", "to-simtel", "to-grisu"}
+    assert set(group.commands) == {
+        "cat",
+        "tee",
+        "from-corsika",
+        "to-simtel",
+        "to-grisu",
+        "to-photons",
+    }
 
 
-@pytest.mark.parametrize("command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu"])
+@pytest.mark.parametrize(
+    "command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu", "to-photons"]
+)
 def test_native_programs_are_installed(command):
     path = cli.program_path("obdeect.stream", f"obdeect-stream-{command}")
     result = subprocess.run([path, "--version"], capture_output=True, text=True, check=True)

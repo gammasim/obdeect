@@ -62,6 +62,9 @@ struct Value {
   // True for a number written as an integer literal (no fraction or exponent, as Python's int).
   // The value itself is always a double.
   bool integer_literal{false};
+  // The digits of an integer literal of more than 15 digits (the double may have rounded it);
+  // empty otherwise.
+  std::string integer_text{};
 
   [[nodiscard]] Kind kind() const { return static_cast<Kind>(data.index()); }
   [[nodiscard]] const Value *find(std::string_view key) const {
@@ -224,6 +227,8 @@ private:
       fail("number out of range");
     Value out{result};
     out.integer_literal = integer;
+    if (integer && literal.size() - (literal.front() == '-' ? 1 : 0) > 15)
+      out.integer_text = std::string(literal);
     return out;
   }
   bool digits() {

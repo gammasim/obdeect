@@ -412,6 +412,11 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
   m["refraction_applied"] = std::int64_t{0};
   m["curvature_applied"] = std::int64_t{0};
   m["n_telescopes"] = static_cast<std::int64_t>(run.telescopes.size());
+  // Every telescope block holds the same photons (keyed on telescope 0). A consumer that works per
+  // block, such as single scattering of the primaries, must use one block
+  // (docs/sources/spec/run.md).
+  if (run.telescopes.size() > 1)
+    m["telescope_photons_identical"] = std::int64_t{1};
   std::vector<double> tx, ty, tz, tr;
   for (const auto &t : run.telescopes) {
     tx.push_back(t.position.x);
@@ -516,6 +521,8 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
             write_block(block);
         else
           generate(write_block, drops_sink);
+        // No photons_fiducial: the weight sum is not a count at the fiducial sphere of the
+        // telescope (any frame, any target), so the camera uses its weight-sum fallback.
         writer.write_metadata(
             RecordType::telescope_end,
             {{"telescope_id", static_cast<std::int64_t>(tel.id)}, {"photons", weight}});

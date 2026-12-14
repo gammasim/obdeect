@@ -29,14 +29,24 @@ random numbers depend only on the seed and its id). It returns, per photon:
 | `secondary_point_m`, `secondary_surface`, `secondary_incidence_deg` | reflection on the secondary (NaN for single-mirror telescopes) |
 | `focal_incidence_deg` | angle to the focal-surface normal |
 | `reflections` | number of reflections of the photon (on either mirror) |
+| `window_incident_weight` (optional) | photon weight immediately before the window's outer interface, including upstream responses when `apply_responses=True`; NaN if the window was not reached |
+| `window_transmission` (optional) | window-only throughput, excluding the incident weight and all other surfaces; zero for window-caused losses, NaN if the window was not reached or traversal was interrupted, otherwise the product of both Fresnel transmissions and material transmission |
 
-`trace` returns all 15 arrays by default. Request only what you use:
+`trace` returns the standard arrays by default. Request the optional window diagnostics explicitly when needed:
 
 ```python
 detected = model.trace(
     photons,
     seed=2,
-    outputs=("position_m", "direction", "time_ns", "weight", "index"),
+    outputs=(
+        "position_m",
+        "direction",
+        "time_ns",
+        "weight",
+        "index",
+        "window_incident_weight",
+        "window_transmission",
+    ),
     detected_only=True,
 )
 ```

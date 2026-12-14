@@ -20,6 +20,7 @@ from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -30,12 +31,16 @@ from obdeect.stream.stream import FRAMES, Reader
 
 CAMERA_FRAME = FRAMES["camera"]
 FRAME_NAMES = {number: name for name, number in FRAMES.items()}
+# EventIO blocks of the CORSIKA input kept as blob records: InputCard, AtmosphericProfile.
+INPUT_BLOCK_TYPES = (1212, 1216)
 REQUIRED_COLUMNS = simulate.REQUIRED_PHOTON_COLUMNS
 
 # Event key of the pedestal events (``--pedestal-events``): the event numbers of these events are
 # 0, 1, ... (the npz ``event`` column); their random keys use this offset, so they never share a
 # key with a stream event of the same run.
 PEDESTAL_EVENT_OFFSET = 2**31
+# Telescope ids of the simulation metadata (EventIO small ids; no id reaches the global -1).
+MAX_HISTORY_TELESCOPE_ID = 32767
 
 RUN_EPILOG = """\
 Input: a photon stream (.pst, or - for stdin) with photons in the camera frame (C, frame 3) and
@@ -96,13 +101,16 @@ Readout of untriggered telescopes:
                          telescopes do, also for a telescope without a block in the stream. These
                          rows are marked pedestal = True; their event is 0, 1, ... .
 
-EventIO (--eventio OUT.simtel): run header, camera and telescope
-descriptions of each telescope of the stream, and one array event per stream event with the
-read-out telescopes. Without --array-config the telescope positions (m, ground frame) come from
-the stream, and every triggered telescope is read out. With --array-config the positions, delays
-and groups come from the file. The pointing is the telescope pointing (see above); EventIO needs
-one for the whole run. The stream must have one array index (0) per event. Pedestal events are not
-written to EventIO. --readout-all cannot be combined with --array-config.
+EventIO (--eventio OUT.simtel): run header, MC run header, the input card (1212) and atmospheric
+profile (1216) of the CORSIKA input if the stream has them (verbatim), camera and telescope
+descriptions of each telescope of the stream, and, as sim_telarray, one array event (with its
+trigger information, photo-electron sum and read-out telescope events) per stream event with a
+triggered telescope; MC shower and MC event for every stream event with an MC truth. Tracking
+positions for all telescopes of the array. Without --array-config the telescope positions (m,
+ground frame) come from the stream, and every triggered telescope is read out. With --array-config
+the positions, delays and groups come from the file. The pointing is the telescope pointing (see
+above); EventIO needs one for the whole run. The stream must have one array index (0) per event.
+Pedestal events are not written to EventIO. --readout-all cannot be combined with --array-config.
 
 Output (.npz, compressed; N = telescope events, G = trigger groups of the model, M = read out,
 G and the pixel counts from the model):
@@ -134,6 +142,9 @@ G and the pixel counts from the model):
   weight_in, weight_gap,   float64 (N), photons: total, outside the pixels, in disabled pixels,
   weight_masked,           from behind the pixel surface
   weight_back
+  photons_fiducial         float64 (N), only when the stream gives photons_fiducial (telescope_end):
+                           photons at the fiducial sphere, the count of the skip cut; NaN for
+                           the events without it
   photoelectrons_primary   int64 (N), primary photoelectrons
   photoelectrons_nsb       int64 (N), night-sky background photoelectrons (with --nsb)
   pe_pixel                 uint32 (N, pixels), primary photoelectrons per pixel
@@ -146,6 +157,10 @@ G and the pixel counts from the model):
                            pedestal event)
   readout_index            int64 (N), row of samples for this event, -1 if not read out
   samples                  uint16 (M, gains, pixels, samples), high gain first
+
+With --trigger-only the per-pixel arrays pe_pixel, pe_nsb_pixel and pe_first_time are not written,
+no event is read out (readout_index is -1, readout_start NaN) and samples is empty (M = 0); all
+other arrays are as without the option.
 
 With --array-config the npz has the array decision of each telescope event (stream events; the
 pedestal events have False and NaN):
@@ -361,6 +376,9 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                     info["run_status"].update(_status_entries(record["metadata"]))
                 elif block is not None:
                     block["telescope_status"].update(_status_entries(record["metadata"]))
+            elif kind == "blob":
+                if record["eventio_type"] in INPUT_BLOCK_TYPES:
+                    info.setdefault("input_blocks", []).append(record)
             elif kind == "event":
                 event_index += 1
                 event = int(record["metadata"].get("event_number", event_index))
@@ -380,6 +398,7 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                         "position": _position(metadata),
                         "telescope_status": {},
                         "photons": [],
+                        "photons_fiducial": None,
                     }
                 else:
                     block = None
@@ -396,8 +415,22 @@ def _telescope_blocks(path, selected, info: dict[str, Any]) -> Iterator[dict[str
                 block["photons"].append(record)
             elif kind == "telescope_end" and block is not None:
                 block["status"] = {**info["run_status"], **block.pop("telescope_status")}
+                if "photons_fiducial" in record["metadata"]:
+                    block["photons_fiducial"] = _photons_fiducial(
+                        record["metadata"]["photons_fiducial"], block["telescope"]
+                    )
                 yield block
                 block = None
+
+
+def _photons_fiducial(value, telescope: int) -> float:
+    """The photons_fiducial of a telescope_end record: a finite number >= 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"telescope {telescope}: photons_fiducial must be a number")
+    value = float(value)
+    if not (math.isfinite(value) and value >= 0.0):
+        raise ValueError(f"telescope {telescope}: photons_fiducial must be finite and >= 0")
+    return value
 
 
 def _photon_arrays(telescope: int, records: list) -> tuple[int, dict[str, np.ndarray]]:
@@ -427,7 +460,9 @@ def _photon_arrays(telescope: int, records: list) -> tuple[int, dict[str, np.nda
     return first, arrays
 
 
-def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields=None) -> None:
+def _write_npz(
+    path, results, model, seed, realized, run, pedestal, array_fields=None, trigger_only=False
+) -> None:
     """Write the results of ``obdeect camera run`` (layout in RUN_EPILOG)."""
     n = len(results)
     groups = len(model["trigger"]["groups"])
@@ -466,6 +501,11 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         ),
         "rows": np.array([r.rows for r in results], dtype=np.int64),
         "weight_in": np.array([r.weight_in for r in results], dtype=np.float64),
+        **(
+            {"photons_fiducial": np.array([r.photons_fiducial for r in results], dtype=np.float64)}
+            if any(not math.isnan(r.photons_fiducial) for r in results)
+            else {}
+        ),
         "weight_gap": np.array([r.weight_gap for r in results], dtype=np.float64),
         "weight_masked": np.array([r.weight_masked for r in results], dtype=np.float64),
         "weight_back": np.array([r.weight_back for r in results], dtype=np.float64),
@@ -473,15 +513,6 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
             [r.photoelectrons_primary for r in results], dtype=np.int64
         ),
         "photoelectrons_nsb": np.array([r.photoelectrons_nsb for r in results], dtype=np.int64),
-        "pe_pixel": np.array([r.pixel_photoelectrons for r in results], dtype=np.uint32).reshape(
-            n, n_pixels
-        ),
-        "pe_nsb_pixel": np.array(
-            [r.pixel_nsb_photoelectrons for r in results], dtype=np.uint32
-        ).reshape(n, n_pixels),
-        "pe_first_time": np.array([r.pixel_first_time for r in results], dtype=np.float32).reshape(
-            n, n_pixels
-        ),
         "readout_start": np.array(
             [
                 np.nan if r.readout_start is None else r.readout_start + r.time_origin
@@ -493,6 +524,16 @@ def _write_npz(path, results, model, seed, realized, run, pedestal, array_fields
         "readout_index": readout_index,
         "samples": samples,
     }
+    if not trigger_only:
+        arrays["pe_pixel"] = np.array(
+            [r.pixel_photoelectrons for r in results], dtype=np.uint32
+        ).reshape(n, n_pixels)
+        arrays["pe_nsb_pixel"] = np.array(
+            [r.pixel_nsb_photoelectrons for r in results], dtype=np.uint32
+        ).reshape(n, n_pixels)
+        arrays["pe_first_time"] = np.array(
+            [r.pixel_first_time for r in results], dtype=np.float32
+        ).reshape(n, n_pixels)
     if array_fields is not None:
         arrays.update(array_fields)
     with open(path, "wb") as file:
@@ -608,6 +649,27 @@ def _pointing(explicit, info):
     return explicit if explicit is not None else info["run_pointing"]
 
 
+def _kept(result, trigger_only):
+    """The result, reduced to the trigger results with --trigger-only (no samples, no per-pixel
+    arrays), so that memory does not grow with the number of triggered events."""
+    if not trigger_only:
+        return result
+    empty = np.zeros(0)
+    return dataclasses.replace(
+        result,
+        samples=None,
+        readout_start=None,
+        pixel_photoelectrons=empty,
+        pixel_nsb_photoelectrons=empty,
+        pixel_first_time=empty,
+    )
+
+
+def _simulate_kept(camera, arrays, options, trigger_only):
+    """simulate_telescope, reduced as in ``_kept`` (run in the worker thread)."""
+    return _kept(simulate.simulate_telescope(camera, arrays, **options), trigger_only)
+
+
 def _simulate_stream(args, model, explicit, info):
     """Simulate the telescope blocks of the stream: (results, cameras, positions, pointing,
     selected). ``explicit`` is the telescope pointing given by the command line or the array
@@ -653,6 +715,7 @@ def _simulate_stream(args, model, explicit, info):
                 "telescope": telescope,
                 "reuse": block["reuse"],
                 "first_index": first_index,
+                "photons_fiducial": block["photons_fiducial"],
                 "include_nsb": bool(args.nsb),
                 "allow_weighted": bool(args.allow_weighted),
                 "forced_readout_time": (
@@ -660,9 +723,13 @@ def _simulate_stream(args, model, explicit, info):
                 ),
             }
             if pool is None:
-                results.append(simulate.simulate_telescope(camera, arrays, **options))
+                results.append(
+                    _kept(simulate.simulate_telescope(camera, arrays, **options), args.trigger_only)
+                )
             else:
-                pending.append(pool.submit(simulate.simulate_telescope, camera, arrays, **options))
+                pending.append(
+                    pool.submit(_simulate_kept, camera, arrays, options, args.trigger_only)
+                )
                 if len(pending) == args.workers:
                     results.append(pending.popleft().result())
         # Consume results in stream order, regardless of worker completion order.
@@ -964,6 +1031,7 @@ def _apply_readout_mask(results, n_stream: int, fields: dict) -> list:
 # CORSIKA particle codes of the stream (EVTH) and their hessio primary ids (sim_conv2hess.c);
 # unknown particles are 99 as in sim_telarray; nuclei are 100 A + Z.
 _HESSIO_PRIMARY = {1: 0, 2: -1, 3: 1, 5: -2, 6: 2, 13: 100, 14: 101, 15: -101}
+# The array rotation is optional: streams without it (older producers) use a rotation of 0.
 _EVENT_KEYS = (
     "primary_id",
     "energy_gev",
@@ -981,6 +1049,20 @@ def _hessio_primary(corsika_id: int) -> int:
     return corsika_id if corsika_id >= 100 else 99
 
 
+def _hessio_azimuth(corsika_azimuth: float, array_rotation: float) -> float:
+    """Shower azimuth N->E (rad) in [0, 2 pi) as sim_skeleton.c:809: 180 deg - (azimuth - array
+    rotation). The CORSIKA azimuth (EVTH word 12) is in the array frame."""
+    two_pi = 2.0 * math.pi
+    azimuth = math.pi - (corsika_azimuth - array_rotation)
+    return azimuth - math.floor(azimuth / two_pi) * two_pi
+
+
+def _array_rotation(record) -> float:
+    """Array rotation (rad) of the record; 0 when the stream has no such value."""
+    value = record.get("array_rotation_rad")
+    return 0.0 if value is None else float(value)
+
+
 def _core_at_reuse(record, key, reuse, event) -> float:
     """Shower core coordinate (m) of one reuse: the stream has one value per array index."""
     values = record[key]
@@ -991,42 +1073,81 @@ def _core_at_reuse(record, key, reuse, event) -> float:
     return float(values[reuse])
 
 
-def _mc_truth(event, event_results, events) -> dict | None:
+def _fiducial_photons(result) -> float:
+    """Photons of the MC truth: at the telescope's fiducial sphere (photons_fiducial); without it
+    (NaN, as for the runs of artificial light sources) the weight sum of the photons entering the
+    camera, which is zero for a pedestal event."""
+    value = getattr(result, "photons_fiducial", None)
+    if value is None or math.isnan(value):
+        return float(result.weight_in)
+    return float(value)
+
+
+def _photoelectron_lists(event_results) -> list[dict]:
+    """Photo-electron lists (1208) of the telescope events that kept one (store_photoelectrons):
+    per telescope, its pixels (ascending) with their counts, and the times (float32, ns, pixel
+    after pixel, sorted within each pixel) of the photo-electrons; n_pixels is the camera's pixel
+    count."""
+    lists = []
+    for r in event_results:
+        pe = getattr(r, "photoelectrons", None)
+        if pe is None:
+            continue
+        pixels, counts = np.unique(np.asarray(pe["pixel"], dtype=np.uint32), return_counts=True)
+        lists.append({
+            "telescope": int(r.telescope),
+            "n_pixels": int(len(r.pixel_photoelectrons)),
+            "pixels": [int(p) for p in pixels],
+            "counts": [int(c) for c in counts],
+            "times": np.asarray(pe["time"], dtype=np.float32),
+        })
+    return lists
+
+
+def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
     None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
-    missing or None value counts as absent, as in _write_mc_run_header. The
-    shower takes the record's values, its core at the array index of the reuse of the array event.
+    missing or None value counts as absent, as in _write_mc_run_header. A missing array rotation
+    is 0 (older streams). The
+    shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
+    m, core -TELOFF in m), its core at the array index of the reuse of the array event (``reuse``
+    for a reuse without telescope events, which has no event results).
     A telescope's photo-electrons are its primary (Cherenkov or light-source) photo-electrons,
     without the night-sky background, as sim_telarray's MC truth (sim_conv2hess.c: num_pe =
-    photons_detected). Its photons are the photons reaching the camera, and its photons_atm_qe the
-    photons after the quantum efficiency (sum of w * QE(wavelength))."""
+    photons_detected). Its photons are the photons at the fiducial sphere (the stream's
+    photons_fiducial; the weight sum of its photons when absent), and its photons_atm_qe the
+    efficiency-weighted photon sum (sum of w * QE(wavelength) and the other camera efficiency
+    factors, see DetectionCounts)."""
     record = events.get(event)
     if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
         return None
-    reuse = event_results[0].reuse if event_results else 0
+    if reuse is None:
+        reuse = event_results[0].reuse if event_results else 0
     primary = _hessio_primary(int(record["primary_id"]))
     return {
         "shower": {
             "shower": event,
             "primary_id": primary,
             "energy_gev": float(record["energy_gev"]),
-            "azimuth_rad": float(record["azimuth_rad"]),
+            "azimuth_rad": _hessio_azimuth(float(record["azimuth_rad"]), _array_rotation(record)),
             "altitude_rad": math.pi / 2.0 - float(record["zenith_rad"]),
-            "first_interaction_cm": 100.0 * float(record["first_interaction_m"]),
-            "core_x_cm": 100.0 * _core_at_reuse(record, "core_x_m", reuse, event),
-            "core_y_cm": 100.0 * _core_at_reuse(record, "core_y_m", reuse, event),
+            "first_interaction_m": abs(float(record["first_interaction_m"])),
+            "core_x_m": -_core_at_reuse(record, "core_x_m", reuse, event),
+            "core_y_m": -_core_at_reuse(record, "core_y_m", reuse, event),
         },
         "telescopes": [int(r.telescope) for r in event_results],
         "npe": [int(r.photoelectrons_primary) for r in event_results],
-        "photons": [float(r.weight_in) for r in event_results],
+        "photons": [_fiducial_photons(r) for r in event_results],
         "photons_atm_qe": [float(r.weight_qe) for r in event_results],
+        "photoelectrons": _photoelectron_lists(event_results),
     }
 
 
 def _write_mc_run_header(writer, events) -> None:
-    """Write the MC run header: the simulated showers of the stream (one event record each) and
-    their energy range in TeV, as sim_telarray does. Without the shower energies it is not written.
+    """Write the MC run header: the simulated showers of the stream (one event record each), their
+    energy range in TeV and the reuse factor n_use (array reuses of a shower), as sim_telarray
+    does. Without the shower energies it is not written.
     """
     if not events:
         return
@@ -1034,29 +1155,154 @@ def _write_mc_run_header(writer, events) -> None:
     if any(energy is None for energy in energies):
         return
     tev = [float(energy) / 1000.0 for energy in energies]
-    writer.write_mc_run_header(len(events), min(tev), max(tev))
+    # The reuse factor: the array reuses of a shower (core positions of its record, at least 1).
+    # The header has one value, so all showers must have the same number.
+    counts = {_reuse_count(meta) for meta in events.values() if "core_x_m" in meta}
+    if len(counts) > 1:
+        raise ValueError(
+            "event records have different numbers of core positions (array reuses): "
+            "the MC run header has one reuse factor"
+        )
+    writer.write_mc_run_header(len(events), min(tev), max(tev), max([1, *counts]))
+
+
+def _sim_telarray_event_number(shower, reuse) -> int:
+    """Event number of an array event as sim_telarray writes it (sim_skeleton.c): 100 * shower
+    number + array index (reuse). The array index must be below 100 and the number must fit a
+    signed 32-bit identifier."""
+    if not 0 <= reuse < 100:
+        raise ValueError(
+            f"array index {reuse} of shower {shower} is not below 100 "
+            "(event number = 100 * shower + array index)"
+        )
+    number = 100 * shower + reuse
+    if number > 2**31 - 1:
+        raise ValueError(f"event number of shower {shower} exceeds 2^31 - 1")
+    return number
+
+
+def _read_history(path) -> dict:
+    """Read the simulation metadata of --metadata (JSON, ValueError).
+
+    The file holds ``{"global": {key: value}, "telescopes": {telescope id: {key: value}}}``. Values
+    are written as text (sim_telarray history); null values are left out.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) != {"global", "telescopes"}:
+        raise ValueError("--metadata: expected exactly the keys 'global' and 'telescopes'")
+
+    def values(section, name) -> dict:
+        if not isinstance(section, dict):
+            raise ValueError(f"--metadata: '{name}' must be an object")
+        for key, value in section.items():
+            if isinstance(value, dict | list):
+                raise ValueError(f"--metadata: value of '{key}' must be a scalar")
+        return {str(k): str(v) for k, v in section.items() if v is not None}
+
+    telescopes = data["telescopes"]
+    if not isinstance(telescopes, dict):
+        raise ValueError("--metadata: 'telescopes' must be an object")
+    return {
+        "global": values(data["global"], "global"),
+        "telescopes": {
+            _history_telescope_id(tel): values(v, f"telescope {tel}")
+            for tel, v in telescopes.items()
+        },
+    }
+
+
+def _history_telescope_id(text) -> int:
+    """Return a telescope id of the metadata: 0 to 32767 (the EventIO small-id range)."""
+    telescope = int(text)
+    if not 0 <= telescope <= MAX_HISTORY_TELESCOPE_ID:
+        raise ValueError(
+            f"--metadata: telescope id {text} is outside 0 to {MAX_HISTORY_TELESCOPE_ID}"
+        )
+    return telescope
+
+
+def _reuse_count(record) -> int:
+    """Number of array reuses of a shower: the stream has one core position per array index."""
+    values = None if record is None else record.get("core_x_m")
+    return len(values) if isinstance(values, list | tuple | np.ndarray) else 0
+
+
+def _event_slots(decisions, events):
+    """(event, reuse, entry) of the events to write: per shower, the array events of the stream
+    (entry = indices and decision), then each reuse of the shower without telescope events
+    (entry None; it has MC blocks only). As sim_telarray, which writes the MC event of every
+    reuse of every shower, whether photons reach a telescope or not."""
+    showers = {}
+    for (event, reuse), entry in decisions.items():
+        showers.setdefault(event, {})[reuse] = entry
+    for event in sorted(events or {}):
+        showers.setdefault(event, {})
+    for event, present in showers.items():
+        for reuse, entry in present.items():
+            yield event, reuse, entry
+        for reuse in range(_reuse_count((events or {}).get(event))):
+            if reuse not in present:
+                yield event, reuse, None
 
 
 def _write_eventio(
-    path, args, model, stream_results, run, array, decisions, pointing, events=None
+    path,
+    args,
+    model,
+    stream_results,
+    run,
+    array,
+    decisions,
+    pointing,
+    events=None,
+    input_blocks=None,
+    history=None,
 ) -> int:
-    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of events.
+    """Write the stream events as EventIO (layout in RUN_EPILOG); returns the number of array events
+    written (those with a triggered telescope).
     ``pointing`` is the telescope pointing (zenith, azimuth in rad); ``events`` the event records
-    of the stream (event number -> metadata), for the MC truth."""
+    of the stream (event number -> metadata), for the MC truth; ``input_blocks`` the blob records
+    of the CORSIKA input (InputCard, AtmosphericProfile), written verbatim if given; ``history``
+    the simulation metadata (see _read_history), written first as sim_telarray history."""
     zenith, azimuth = pointing
     telescope_ids = [int(t["telescope"]) for t in array.decide["telescopes"]]
+    written = 0
     writer = _core.EventioWriter(str(path))
     try:
+        if history is not None:
+            writer.write_history(history["global"], history["telescopes"])
         header = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
         writer.write_run(1 if run is None else run, 0, "", "", header)
         _write_mc_run_header(writer, events)
+        # InputCard, then AtmosphericProfile, as in sim_telarray; each block as in the stream.
+        for eventio_type in INPUT_BLOCK_TYPES:
+            for block in input_blocks or []:
+                if block["eventio_type"] == eventio_type:
+                    writer.write_blob(eventio_type, block["eventio_id"], block["data"])
         for telescope in telescope_ids:
             writer.write_telescope(model[telescope], telescope, args.focal_length)
         local_count = {}
         shower_written = set()
         # Each array event (a shower reuse included) has its own event number, as in sim_telarray;
         # the MC shower block of a shower is written with its first array event.
-        for array_event, ((event, _), (indices, decision)) in enumerate(decisions.items(), 1):
+        for event, reuse, entry in _event_slots(decisions, events):
+            array_event = _sim_telarray_event_number(event, reuse)
+            if entry is None:
+                # A reuse without telescope events: its MC shower (with the first block of the
+                # shower) and MC event, as sim_telarray writes them.
+                truth = _mc_truth(event, [], events or {}, reuse)
+                if truth is not None:
+                    writer.write_event(
+                        array_event,
+                        {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth},
+                        [],
+                        [],
+                        truth,
+                        shower_block=event not in shower_written,
+                    )
+                    shower_written.add(event)
+                continue
+            indices, decision = entry
             shower_block = event not in shower_written
             shower_written.add(event)
             event_results = [stream_results[i] for i in indices]
@@ -1085,19 +1331,29 @@ def _write_eventio(
                     "readout_time": float(r.readout_start + r.time_origin),
                     "relative_trigger_time": float(r.time - r.readout_start),
                     "samples": r.samples,
+                    # Trigger pixels (majority trigger) of a triggered telescope: pixel list 2027.
+                    "trigger_pixels": (
+                        [int(p) for p in np.flatnonzero(getattr(r, "pixel_fired", []))]
+                        if r.triggered
+                        else []
+                    ),
                 })
             event_config = {**array.decide, "pointing_zenith": zenith, "pointing_azimuth": azimuth}
+            summaries = _summaries(event_results, array.delays)
+            # The writer writes the array event only when a telescope triggered (as sim_telarray);
+            # its MC shower and MC event are written for every event with an MC truth.
             writer.write_event(
                 array_event,
                 event_config,
-                _summaries(event_results, array.delays),
+                summaries,
                 readouts,
                 _mc_truth(event, event_results, events or {}),
                 shower_block=shower_block,
             )
+            written += any(summary["triggered"] for summary in summaries)
     finally:
         writer.close()
-    return len(decisions)
+    return written
 
 
 def _run(args) -> int:
@@ -1134,7 +1390,17 @@ def _run(args) -> int:
         fields = _array_fields(results, decisions)
         results = _apply_readout_mask(results, len(stream_results), fields)
     if args.output:
-        _write_npz(args.output, results, model.single(), args.seed, realized, run, pedestal, fields)
+        _write_npz(
+            args.output,
+            results,
+            model.single(),
+            args.seed,
+            realized,
+            run,
+            pedestal,
+            fields,
+            args.trigger_only,
+        )
     triggered = sum(result.triggered for result in results)
     skipped = sum(result.skipped for result in results)
     read_out = sum(result.samples is not None for result in results)
@@ -1153,6 +1419,8 @@ def _run(args) -> int:
             decisions,
             pointing,
             info.get("events"),
+            info.get("input_blocks"),
+            history=_read_history(args.metadata) if args.metadata else None,
         )
         print(f"obdeect camera run: {events} array events written to {args.eventio}")
     return 0
@@ -1162,6 +1430,8 @@ def _validate_options(args) -> None:
     """Check run options (ValueError)."""
     if args.workers < 1:
         raise ValueError("--workers must be at least 1")
+    if args.metadata and not args.eventio:
+        raise ValueError("--metadata needs --eventio: the metadata is written to the EventIO file")
     if args.nsb_scale is not None and args.zenith_deg is not None:
         raise ValueError("--nsb-scale and --zenith-deg conflict: give one of them")
     if args.zenith_deg is not None and not (0.0 <= args.zenith_deg <= 90.0):
@@ -1180,6 +1450,22 @@ def _validate_options(args) -> None:
         raise ValueError("--forced-readout-time needs --readout-all or --pedestal-events")
     if args.focal_length is not None and not (args.focal_length > 0):
         raise ValueError("--focal-length must be positive")
+    if args.keep_all_events and args.trigger_only:
+        raise ValueError(
+            "--keep-all-events conflicts with --trigger-only: the samples and the per-pixel "
+            "arrays are not kept"
+        )
+    if args.trigger_only:
+        if args.readout_all or args.pedestal_events:
+            raise ValueError(
+                "--trigger-only conflicts with --readout-all and --pedestal-events: "
+                "they need the samples"
+            )
+        if args.array_config or args.eventio:
+            raise ValueError(
+                "--trigger-only conflicts with --array-config and --eventio: "
+                "the readout needs the samples"
+            )
     if args.array_config and args.readout_all:
         raise ValueError(
             "--array-config conflicts with --readout-all: the array decision reads out triggered "
@@ -1281,6 +1567,38 @@ def run(argv: list[str]) -> int:
         help="read out every telescope event: untriggered telescopes at --forced-readout-time",
     )
     parser.add_argument(
+        "--trigger-only",
+        action="store_true",
+        help="keep only the trigger results: no samples and no per-pixel photoelectron arrays "
+        "(pe_pixel, pe_nsb_pixel, pe_first_time are not written), so memory does not grow with "
+        "the number of triggered events; conflicts with --readout-all, --pedestal-events, "
+        "--array-config and --eventio",
+    )
+    parser.add_argument(
+        "--keep-all-events",
+        action="store_true",
+        help="keep every measurement of every telescope event, also of the events that no output "
+        "needs. The Python run always does; the native run frees what the EventIO output does "
+        "not read while it runs, unless --output is given or this option; conflicts with "
+        "--trigger-only",
+    )
+    parser.add_argument(
+        "--buffered",
+        action="store_true",
+        help="hold all telescope events in memory and write the output after the run. The Python "
+        "run always does; the native run with --array-config decides and writes each shower as "
+        "it is complete (the memory of the telescope events does not grow with the number of "
+        "showers) unless this option is given; needed for streams whose telescope events of a "
+        "shower do not follow each other",
+    )
+    parser.add_argument(
+        "--tmpdir",
+        default=None,
+        metavar="DIR",
+        help="directory of the temporary files of the native streaming output (default: $TMPDIR, "
+        "else the directory of the output file); the Python run writes none",
+    )
+    parser.add_argument(
         "--forced-readout-time",
         type=float,
         default=None,
@@ -1299,6 +1617,12 @@ def run(argv: list[str]) -> int:
         "--eventio",
         metavar="OUT.simtel",
         help="also write the read-out telescope events as EventIO in the hessio layout",
+    )
+    parser.add_argument(
+        "--metadata",
+        metavar="FILE.json",
+        help="simulation metadata written as sim_telarray history with --eventio: "
+        '{"global": {key: value}, "telescopes": {telescope id: {key: value}}}',
     )
     parser.add_argument(
         "--focal-length",

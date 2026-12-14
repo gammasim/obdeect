@@ -163,6 +163,7 @@ private:
   std::vector<double> normal_x_;
   std::vector<double> normal_y_;
   std::vector<double> normal_z_;
+  bool flat_{};                      // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
@@ -181,6 +182,10 @@ inline PixelIndex::PixelIndex(const CameraModel &m)
   normal_x_ = m.pixels.nx;
   normal_y_ = m.pixels.ny;
   normal_z_ = m.pixels.nz;
+  flat_ = std::all_of(normal_x_.begin(), normal_x_.end(), [](double v) { return v == 0.0; }) &&
+          std::all_of(normal_y_.begin(), normal_y_.end(), [](double v) { return v == 0.0; }) &&
+          std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) &&
+          std::all_of(z_.begin(), z_.end(), [](double v) { return v == 0.0; });
 
   // The padding (1e-9 m) is far above rounding and far below any pixel, so the cell ranges of a
   // pixel always cover every point the pixel contains.
@@ -322,6 +327,22 @@ inline PixelLanding PixelIndex::locate(double x, double y, double z, double cx, 
   const double ux = cx / length;
   const double uy = cy / length;
   const double uz = cz / length;
+  // Flat camera and a photon on the camera plane: the crossing is (x, y) itself (path 0), so a
+  // point outside the grid, or in a grid cell that lists no pixel, is in no pixel. This is the
+  // result of the search below without the nearest-centre search, which is expensive for a point
+  // far outside the camera (it clamps the point onto the grid and visits rings of empty cells).
+  if (flat_ && z == 0.0) {
+    const double fx = detail::cell_coord(x, origin_x_, cell_);
+    const double fy = detail::cell_coord(y, origin_y_, cell_);
+    if (!(fx >= 0.0) || !(fy >= 0.0) || fx >= static_cast<double>(nx_) ||
+        fy >= static_cast<double>(ny_)) {
+      return {};
+    }
+    const std::size_t k = static_cast<std::size_t>(fy) * nx_ + static_cast<std::size_t>(fx);
+    if (offsets_[k] == offsets_[k + 1]) {
+      return {};
+    }
+  }
   std::int32_t candidate = nearest(x, y);
   for (int step = 0; step < max_locate_steps && candidate >= 0; ++step) {
     const auto i = static_cast<std::size_t>(candidate);

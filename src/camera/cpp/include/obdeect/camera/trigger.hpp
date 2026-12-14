@@ -45,6 +45,9 @@ struct TriggerResult {
   std::uint32_t first_group{};
   std::vector<std::uint8_t> group_fired; // per group
   std::vector<double> group_time;        // per group (ns, delay included), NaN if not fired
+  // Majority only: per pixel, 1 if its discriminator fired (the trigger pixels of the telescope);
+  // empty for the other trigger kinds and for a skipped event.
+  std::vector<std::uint8_t> pixel_fired;
 };
 
 struct TriggerInput {
@@ -616,6 +619,7 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
   out.first_group = 0;
   out.group_fired.assign(n_groups, 0);
   out.group_time.assign(n_groups, std::numeric_limits<double>::quiet_NaN());
+  out.pixel_fired.clear();
 
   detail::MajoritySteps steps;
   detail::MajorityPixels pixels;
@@ -678,6 +682,7 @@ inline void evaluate_trigger(const CameraModel &m, const TriggerInput &in, Trigg
                              pixels.out.data() + p * n_steps);
       }
     }
+    out.pixel_fired = pixels.fired;
   }
 
   std::vector<std::int64_t> dsum;

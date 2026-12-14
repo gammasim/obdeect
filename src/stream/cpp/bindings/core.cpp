@@ -13,6 +13,7 @@
 #include "obdeect/stream/simtel.hpp"
 #include "obdeect/stream/stdin_buffer.hpp"
 #include "obdeect/stream/stream.hpp"
+#include "obdeect/stream/unit_photons.hpp"
 #include "obdeect/stream/version.hpp"
 
 #include <algorithm>
@@ -415,9 +416,17 @@ NB_MODULE(_core, module) {
   module.def(
       "stream_to_grisu",
       [](const std::string &input, const std::string &output, const std::string &telescope_config,
-         double qe, bool expand_bunches, bool event_details) {
+         std::optional<double> qe, bool expand_bunches, bool event_details,
+         std::optional<std::int64_t> primary_id, std::optional<double> energy_gev,
+         std::optional<double> telescope_zenith_deg, std::optional<double> telescope_azimuth_deg,
+         std::optional<double> first_interaction_m) {
         obdeect::stream::GrisuOptions options;
         options.qe = qe;
+        options.primary_id = primary_id;
+        options.energy_gev = energy_gev;
+        options.telescope_zenith_deg = telescope_zenith_deg;
+        options.telescope_azimuth_deg = telescope_azimuth_deg;
+        options.first_interaction_m = first_interaction_m;
         options.expand_bunches = expand_bunches;
         options.event_details = event_details;
         options.producer = producer_name("obdeect stream to-grisu");
@@ -442,8 +451,39 @@ NB_MODULE(_core, module) {
         }
         return warnings.str();
       },
-      nb::arg("input_path"), nb::arg("output_path"), nb::arg("telescope_config"), nb::arg("qe"),
-      nb::arg("expand_bunches"), nb::arg("event_details"));
+      nb::arg("input_path"), nb::arg("output_path"), nb::arg("telescope_config"),
+      nb::arg("qe").none(), nb::arg("expand_bunches"), nb::arg("event_details"),
+      nb::arg("primary_id").none(), nb::arg("energy_gev").none(),
+      nb::arg("telescope_zenith_deg").none(), nb::arg("telescope_azimuth_deg").none(),
+      nb::arg("first_interaction_m").none());
+  module.def(
+      "stream_to_unit_photons",
+      [](const std::string &input, const std::string &output, double keep,
+         std::optional<double> fov_radius_deg, std::optional<double> telescope_zenith_deg,
+         std::optional<double> telescope_azimuth_deg, std::uint64_t seed, double max_photons) {
+        obdeect::stream::UnitPhotonOptions options;
+        options.keep = keep;
+        options.fov_radius_deg = fov_radius_deg;
+        options.telescope_zenith_deg = telescope_zenith_deg;
+        options.telescope_azimuth_deg = telescope_azimuth_deg;
+        options.seed = seed;
+        options.max_photons = max_photons;
+        options.producer = producer_name("obdeect stream to-photons");
+        InputStream in{input};
+        std::ofstream out(output, std::ios::binary);
+        if (!out) {
+          throw nb::value_error(("cannot open " + output + " for writing").c_str());
+        }
+        const double n = obdeect::stream::stream_to_unit_photons(in.get(), out, std::move(options));
+        out.close();
+        if (out.fail()) {
+          throw std::runtime_error("failed to write " + output);
+        }
+        return static_cast<std::uint64_t>(n);
+      },
+      nb::arg("input_path"), nb::arg("output_path"), nb::arg("keep"),
+      nb::arg("fov_radius_deg").none(), nb::arg("telescope_zenith_deg").none(),
+      nb::arg("telescope_azimuth_deg").none(), nb::arg("seed"), nb::arg("max_photons"));
   module.def(
       "parse_camera_map",
       [](const std::string &text) {

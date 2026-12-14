@@ -1,10 +1,13 @@
 #include "camera_fixtures.hpp"
 #include "check.hpp"
 
+#include "obdeect/camera/simulate.hpp"
 #include "obdeect/camera/telescope.hpp"
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <vector>
 
 using namespace obdeect::camera;
@@ -598,6 +601,210 @@ int main() {
       const Trigger off;
       CHECK(!below_min_photons(off, 0.0));
       CHECK(!below_min_photoelectrons(off, 0));
+    }
+
+    // Skip cut on the fiducial photon count (telescope_end photons_fiducial) when it is given;
+    // without it the photons entering the camera (the weight sum). Unit-weight photons: n photons
+    // sum to n.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      m.trigger.min_photons = 100.0;
+      const CompiledCamera cut(m);
+      const auto event = [&](std::size_t n, std::optional<double> fiducial,
+                             bool calibration = false) {
+        const PhotonChunk c = photons(n, 0.0, 0.0, 10.0, 0);
+        PhotonColumns cols;
+        cols.rows = n;
+        for (const Column column : {Column::x, Column::y, Column::cx, Column::cy, Column::cz,
+                                    Column::t, Column::w, Column::wavelength}) {
+          cols.arrays.push_back({column, c[column].data()});
+        }
+        EventOptions options;
+        options.seed = 11;
+        options.event = 3;
+        options.telescope = 1;
+        options.photons_fiducial = fiducial;
+        options.calibration = calibration;
+        if (calibration) {
+          options.forced_readout_time = 0.0;
+        }
+        return simulate_event(cut, cols, options);
+      };
+      const double nan = std::numeric_limits<double>::quiet_NaN();
+
+      // 50 photons in the camera, 150 at the fiducial sphere: simulated, the photons are counted.
+      const EventResult kept = event(50, 150.0);
+      CHECK(!kept.skipped);
+      CHECK(kept.counts.rows == 50);
+      CHECK_NEAR(kept.counts.weight_in, 50.0, 1e-9);
+      CHECK_NEAR(kept.photons_fiducial, 150.0, 1e-12);
+
+      // 150 photons in the camera, 50 at the fiducial sphere: skipped, weight_in is still the sum.
+      const EventResult skipped = event(150, 50.0);
+      CHECK(skipped.skipped);
+      CHECK(skipped.counts.rows == 150);
+      CHECK_NEAR(skipped.counts.weight_in, 150.0, 1e-9);
+      CHECK_NEAR(skipped.photons_fiducial, 50.0, 1e-12);
+      CHECK(!skipped.read);
+
+      // The minimum is strict: exactly 100 at the fiducial sphere is kept.
+      CHECK(!event(10, 100.0).skipped);
+      CHECK(event(10, 99.999).skipped);
+
+      // Fallback without the key: the weight sum decides, and photons_fiducial is NaN.
+      const EventResult fallback_below = event(50, std::nullopt);
+      CHECK(fallback_below.skipped);
+      CHECK(std::isnan(fallback_below.photons_fiducial));
+      const EventResult fallback_above = event(150, std::nullopt);
+      CHECK(!fallback_above.skipped);
+      CHECK(std::isnan(fallback_above.photons_fiducial));
+
+      // Calibration events are never skipped, whatever the count.
+      CHECK(!event(50, 0.0, true).skipped);
+
+      // A count that is not finite or negative is rejected.
+      CHECK(throws_with([&] { event(10, -1.0); }, "photons_fiducial"));
+      CHECK(throws_with([&] { event(10, nan); }, "photons_fiducial"));
+      CHECK(throws_with([&] { event(10, std::numeric_limits<double>::infinity()); },
+                        "photons_fiducial"));
+    }
+
+    // Skip cut of a thinned stream (no photons_fiducial): a stream thinned with efficiency bounds
+    // keeps a photon with the probability bound_qe x bound_filter, so each kept photon stands for
+    // 1 / (bound_qe x bound_filter) photons of the unthinned stream, and the minimum refers to
+    // that count. Without bounds the weight sum decides (tested above).
+    {
+      const auto event = [&](const CameraModel &m, std::size_t n, float weight,
+                             bool calibration = false) {
+        const CompiledCamera cut(m);
+        PhotonChunk c = photons(n, 0.0, 0.0, 10.0, 0);
+        for (std::size_t i = 0; i < n; ++i) {
+          c[Column::w][i] = weight;
+        }
+        PhotonColumns cols;
+        cols.rows = n;
+        for (const Column column : {Column::x, Column::y, Column::cx, Column::cy, Column::cz,
+                                    Column::t, Column::w, Column::wavelength}) {
+          cols.arrays.push_back({column, c[column].data()});
+        }
+        EventOptions options;
+        options.seed = 11;
+        options.event = 3;
+        options.telescope = 1;
+        options.allow_weighted = true;
+        options.calibration = calibration;
+        if (calibration) {
+          options.forced_readout_time = 0.0;
+        }
+        return simulate_event(cut, cols, options);
+      };
+      const auto bounded = [](double qe_bound, double filter_bound) {
+        CameraModel m = camera_fixtures::hex7();
+        m.trigger.min_photons = 100.0;
+        if (qe_bound > 0.0) {
+          m.detection.quantum_efficiency_bound =
+              Curve{.x = {300.0, 600.0}, .y = {qe_bound, qe_bound}};
+        }
+        if (filter_bound > 0.0) {
+          m.detection.filter_bound = Curve{.x = {300.0, 600.0}, .y = {filter_bound, filter_bound}};
+        }
+        return m;
+      };
+
+      // Unbounded reference: 60 photons are below the minimum of 100.
+      CHECK(event(bounded(0.0, 0.0), 60, 1.0F).skipped);
+
+      // QE bound 0.5: 60 kept photons stand for 120 (kept), 49 for 98 (skipped), 50 for exactly
+      // 100 (kept, the minimum is strict).
+      CHECK(!event(bounded(0.5, 0.0), 60, 1.0F).skipped);
+      CHECK(event(bounded(0.5, 0.0), 49, 1.0F).skipped);
+      CHECK(!event(bounded(0.5, 0.0), 50, 1.0F).skipped);
+
+      // Filter bound alone, and both bounds multiplied (0.5 x 0.25 = 0.125: 13 photons are 104).
+      CHECK(!event(bounded(0.0, 0.5), 50, 1.0F).skipped);
+      CHECK(event(bounded(0.0, 0.5), 49, 1.0F).skipped);
+      CHECK(!event(bounded(0.5, 0.25), 13, 1.0F).skipped);
+      CHECK(event(bounded(0.5, 0.25), 12, 1.0F).skipped);
+
+      // The photon weights enter: 25 photons of weight 2 are 50 kept photons.
+      CHECK(!event(bounded(0.5, 0.0), 25, 2.0F).skipped);
+      CHECK(event(bounded(0.5, 0.0), 24, 2.0F).skipped);
+
+      // A skipped event still reports the raw weight sum (not the corrected count), and no readout.
+      const EventResult skipped = event(bounded(0.5, 0.0), 24, 2.0F);
+      CHECK(skipped.skipped && !skipped.read);
+      CHECK(skipped.counts.rows == 24);
+      CHECK_NEAR(skipped.counts.weight_in, 48.0, 1e-9);
+      CHECK(std::isnan(skipped.photons_fiducial));
+
+      // Calibration events are never skipped.
+      CHECK(!event(bounded(0.5, 0.0), 10, 1.0F, true).skipped);
+
+      // A photon outside the wavelength range of a bound is an error, not a silent count.
+      CameraModel narrow = bounded(0.5, 0.0);
+      narrow.detection.quantum_efficiency_bound = Curve{.x = {300.0, 350.0}, .y = {0.5, 0.5}};
+      CHECK(throws_with<std::out_of_range>([&] { (void)event(narrow, 10, 1.0F); },
+                                           "outside the efficiency bound"));
+    }
+
+    // Photo-electron list (store_photoelectrons): kept for an event with at least
+    // max(min_photoelectrons, store_photoelectrons) primary photo-electrons, sorted by pixel then
+    // time; photon-skipped events have none; no list when store_photoelectrons is -1 (default).
+    {
+      const auto run = [](const CompiledCamera &cam, std::size_t n, std::optional<double> fiducial,
+                          double t) {
+        const PhotonChunk c = photons(n, 0.0, 0.0, t, 0);
+        PhotonColumns cols;
+        cols.rows = n;
+        for (const Column column : {Column::x, Column::y, Column::cx, Column::cy, Column::cz,
+                                    Column::t, Column::w, Column::wavelength}) {
+          cols.arrays.push_back({column, c[column].data()});
+        }
+        EventOptions options;
+        options.seed = 11;
+        options.event = 3;
+        options.telescope = 1;
+        options.photons_fiducial = fiducial;
+        return simulate_event(cam, cols, options);
+      };
+      CameraModel off = camera_fixtures::hex7();
+      const CompiledCamera off_cam(off);
+      CHECK(!run(off_cam, 50, std::nullopt, 10.0).pe_list);
+
+      CameraModel store = camera_fixtures::hex7();
+      store.trigger.store_photoelectrons = 0;
+      const CompiledCamera store_cam(store);
+      const EventResult kept = run(store_cam, 50, std::nullopt, 10.0);
+      CHECK(kept.pe_list);
+      CHECK(kept.pe_pixel.size() == kept.local.primary_photoelectrons);
+      CHECK(kept.pe_pixel.size() == kept.pe_time.size());
+      bool sorted = true;
+      for (std::size_t i = 1; i < kept.pe_pixel.size(); ++i) {
+        sorted =
+            sorted &&
+            (kept.pe_pixel[i - 1] < kept.pe_pixel[i] ||
+             (kept.pe_pixel[i - 1] == kept.pe_pixel[i] && kept.pe_time[i - 1] <= kept.pe_time[i]));
+      }
+      CHECK(sorted);
+      // Times are absolute arrival times (as sim_telarray's): photons at 1000 ns give list times
+      // of at least 1000 ns, not times relative to the event's time origin.
+      const EventResult late = run(store_cam, 50, std::nullopt, 1000.0);
+      CHECK(late.pe_list);
+      CHECK(!late.pe_time.empty());
+      for (const float t : late.pe_time) {
+        CHECK(t >= 1000.0F);
+      }
+
+      // A minimum above the primary photo-electrons: no list.
+      CameraModel high = camera_fixtures::hex7();
+      high.trigger.store_photoelectrons = 1000;
+      CHECK(!run(CompiledCamera(high), 50, std::nullopt, 10.0).pe_list);
+
+      // A photon-skipped event (below min_photons) has no photo-electrons, hence no list.
+      CameraModel skip = camera_fixtures::hex7();
+      skip.trigger.store_photoelectrons = 0;
+      skip.trigger.min_photons = 100.0;
+      CHECK(!run(CompiledCamera(skip), 50, 50.0, 10.0).pe_list);
     }
   });
 }

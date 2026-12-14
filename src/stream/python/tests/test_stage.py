@@ -34,7 +34,7 @@ def _write(path, *, efficiency_status=None):
         writer.write_photons(4, "ground", 0, _chunk(6))
         writer.write_photons(4, "ground", 6, _chunk(2))
         writer.write_blob(1204, 1, b"\x01\x02")
-        writer.write("telescope_end", {"photons": 8.0})
+        writer.write("telescope_end", {"photons": 8.0, "photons_fiducial": 8.5})
         writer.write("event_end", {})
         writer.write("run_end", {})
 
@@ -74,7 +74,8 @@ def test_transform(tmp_path):
     np.testing.assert_array_equal(records[2]["metadata"]["qe.value"], [0.1, 0.2])
     assert records[4]["metadata"]["frame"] == obdeect_stream.FRAMES["camera"]
     assert records[7]["data"] == b"\x01\x02"
-    assert records[8]["metadata"] == {"photons": 52.0}
+    # photons is the output sum; photons_fiducial is passed through unchanged.
+    assert records[8]["metadata"] == {"photons": 52.0, "photons_fiducial": 8.5}
     for record, first, rows in ((records[5], 0, 3), (records[6], 3, 1)):
         assert record["frame"] == obdeect_stream.FRAMES["camera"]
         assert record["first_index"] == first

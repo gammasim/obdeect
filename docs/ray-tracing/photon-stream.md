@@ -125,7 +125,8 @@ telescope_transmission.state = applied
 ...
 ```
 
-`telescope_end` records get the sum of the output weights of their telescope.
+`telescope_end` records get the sum of the output weights of their telescope. Other input keys,
+such as `photons_fiducial`, are copied unchanged.
 
 ## Telescope transmission
 

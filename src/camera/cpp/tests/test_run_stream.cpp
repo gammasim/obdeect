@@ -1,12 +1,14 @@
 #include "check.hpp"
 
 #include "obdeect/camera/run_stream.hpp"
+#include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/stream.hpp"
 
 #include <cstdint>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace obdeect::stream;
 namespace run = obdeect::camera::run;
@@ -78,6 +80,30 @@ int main() {
       CHECK(throws_with(
           [&] { read_events(stream_text(Value{std::int64_t{1}}, true) + "trailing", info); },
           "data after stream_end"));
+    }
+
+    // Blob records of types 1212 (InputCard) and 1216 (AtmosphericProfile) are kept verbatim;
+    // other blobs are not.
+    {
+      const std::vector<std::uint8_t> card = make_block(1212, 0, 0, {1, 2, 3, 4, 5, 6, 7, 8}).raw();
+      const std::vector<std::uint8_t> profile =
+          make_block(1216, 1, 1, {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}).raw();
+      const std::vector<std::uint8_t> other = make_block(1204, 0, 0, {0, 0, 0, 0}).raw();
+      std::ostringstream out;
+      Writer writer(out, "obdeect test");
+      writer.write_metadata(RecordType::run, {});
+      writer.write_blob(1212, 0, card);
+      writer.write_blob(1204, 0, other);
+      writer.write_blob(1216, 1, profile);
+      writer.write_metadata(RecordType::run_end, {});
+      writer.finish();
+      run::RunInfo info;
+      std::istringstream in(out.str());
+      run::read_blocks(in, {}, info, [](run::Block &&) {});
+      CHECK(info.input_cards.size() == 1);
+      CHECK(info.input_cards.at(0) == card);
+      CHECK(info.atmospheric_profiles.size() == 1);
+      CHECK(info.atmospheric_profiles.at(0) == profile);
     }
   });
 }

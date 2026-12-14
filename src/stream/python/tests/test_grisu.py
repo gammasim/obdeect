@@ -8,7 +8,7 @@ import pytest
 from obdeect.stream.cli import find_program
 
 
-def _write_stream(path, weight=1.0, atmosphere="applied", wavelength=400.0):
+def _write_stream(path, weight=1.0, atmosphere="applied", wavelength=400.0, shower=True):
     efficiency_status = {
         "factors": "atmosphere",
         "atmosphere.state": atmosphere,
@@ -35,10 +35,9 @@ def _write_stream(path, weight=1.0, atmosphere="applied", wavelength=400.0):
             },
         )
         writer.write("efficiency_status", efficiency_status)
-        writer.write(
-            "event",
-            {
-                "event_number": 1,
+        event = {"event_number": 1}
+        if shower:
+            event.update({
                 "primary_id": 14,
                 "energy_gev": 1000.0,
                 "zenith_rad": np.pi / 2,
@@ -46,8 +45,8 @@ def _write_stream(path, weight=1.0, atmosphere="applied", wavelength=400.0):
                 "first_interaction_m": 25000.0,
                 "core_x_m": np.array([100.0]),
                 "core_y_m": np.array([50.0]),
-            },
-        )
+            })
+        writer.write("event", event)
         writer.write("telescope", {"telescope_id": 1, "frame": "ground", "array_index": 0})
         writer.write_photons(1, "ground", 0, columns)
         writer.write("telescope_end", {"telescope_id": 1})
@@ -138,3 +137,37 @@ def test_cli_matches_python(tmp_path):
     )
     assert failure.returncode == 1
     assert "cannot open telescope config" in failure.stderr
+
+
+def test_light_source_options_supply_the_event_keys(tmp_path):
+    stream = tmp_path / "run.pst"
+    _write_stream(stream, shower=False)
+    config = tmp_path / "TLLOC.dat"
+    config.write_text("* TLLOC 4 -20.1 -10.0 0 0 0 0\n")
+    out = tmp_path / "run.grisu"
+    with pytest.raises(RuntimeError, match="energy_gev"):
+        obdeect_stream.stream_to_grisu(stream, out, config)
+    obdeect_stream.stream_to_grisu(
+        stream,
+        out,
+        config,
+        primary_id=1,
+        energy_gev=1.0,
+        telescope_zenith_deg=15.0,
+        telescope_azimuth_deg=270.0,
+        first_interaction_m=0.0,
+    )
+    text = out.read_text()
+    assert "PTYPE: 1\n* DATAF" in text
+    assert "* Primary zenith [deg]: 15\n" in text
+    assert _body(text).splitlines()[2] == "S 0.001 0 0 0.258819045 0 0 -1 -1 -1"
+
+
+@pytest.mark.parametrize("value", ["1.5", "-1", "9223372036854775808"])
+def test_cli_rejects_invalid_primary_id(value):
+    program = find_program("obdeect.stream", "obdeect-stream-to-grisu")
+    if program is None:
+        pytest.skip("obdeect stream to-grisu is not installed")
+    result = subprocess.run([program, "--primary-id", value], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "--primary-id" in result.stderr

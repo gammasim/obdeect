@@ -1278,9 +1278,14 @@ struct Block {
 
 // One event with the blocks in the given order. Block i has vertical beams at x = 200 m (i - 1),
 // in chunks of chunk_rows.
-std::string scatter3_stream(const std::vector<Block> &blocks, std::size_t chunk_rows) {
+std::string scatter3_stream(const std::vector<Block> &blocks, std::size_t chunk_rows,
+                            bool identical_photons = false) {
   return make_stream([&](obdeect::stream::Writer &writer) {
-    writer.write_metadata(RecordType::run, scatter3_run_keys());
+    auto run_keys_3 = scatter3_run_keys();
+    if (identical_photons) {
+      run_keys_3["telescope_photons_identical"] = i64(1); // as written by obdeect sources
+    }
+    writer.write_metadata(RecordType::run, run_keys_3);
     writer.write_metadata(RecordType::event, event_keys());
     for (const Block &block : blocks) {
       auto keys = telescope_keys(block.id, Frame::sky);
@@ -1422,6 +1427,37 @@ void test_scattering_array_index() {
   const std::string message =
       message_of([&] { propagate(scatter3_stream({{1, n, 0}, {2, n, 1}}, n), config); });
   CHECK(message.find("single scattering needs one array_index per event") != std::string::npos);
+}
+
+// A run whose blocks hold the same photons (telescope_photons_identical, written by the sources
+// for more than one telescope) is not scattered without naming the primaries: all blocks would
+// count each photon once per telescope. With one primary the scattered photons are the same as
+// for a single block.
+void test_scattering_identical_blocks() {
+  const auto table = real_table();
+  const std::size_t n = 100;
+  const std::string input = scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n, true);
+  const std::string message = message_of([&] { propagate(input, scattering_config(table, true)); });
+  CHECK(message.find("telescope_photons_identical") != std::string::npos);
+  CHECK(message.find("--scattering-primaries") != std::string::npos);
+
+  auto config = scattering_config(table, true);
+  config.scattering_primaries = std::vector<std::uint32_t>{1};
+  CHECK(accepts([&] { propagate(input, config); }));
+  config.scattering_primaries = std::vector<std::uint32_t>{1, 2};
+  CHECK(throws_with([&] { propagate(input, config); }, "exactly one"));
+  CHECK(accepts(
+      [&] { propagate(scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n), config); }));
+
+  // The key is only a marker: without scattering, and with the key absent, nothing changes.
+  auto no_scattering = scattering_config(table, true);
+  no_scattering.scattering = obdeect::propagation::ScatteringConfig{};
+  no_scattering.scattering_table.reset();
+  CHECK(accepts([&] { propagate(input, no_scattering); }));
+  CHECK(accepts([&] {
+    propagate(scatter3_stream({{1, n, -1}, {2, n, -1}, {3, n, -1}}, n),
+              scattering_config(table, true));
+  }));
 }
 
 // Invalid ids and combinations are rejected: id 0, an id the run does not have, an empty list,
@@ -2023,6 +2059,99 @@ void test_row_pool() {
   CHECK(total == rows);
 }
 
+// telescope_end photons_fiducial passes through unchanged (123.5 for an input with photons 99.0);
+// photons keeps its meaning (sum of w of the output). Without the key the output has none, also
+// for a telescope with scattered photons but no input block.
+void test_telescope_end_fiducial() {
+  const std::size_t n = 300;
+  // Vertical photons at the centre of telescope 1 (x = 100 m).
+  const auto write_block = [&](obdeect::stream::Writer &writer, bool with_key) {
+    writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
+    writer.write_chunk(make_chunk(Frame::sky, 1, 0, n, [](std::size_t) {
+      return Row{.x = 100.0,
+                 .y = 0.0,
+                 .z = 10000.0,
+                 .cx = 0.0,
+                 .cy = 0.0,
+                 .cz = -1.0,
+                 .t = 5.0,
+                 .zem = 0.0,
+                 .w = 1.0};
+    }));
+    obdeect::stream::Metadata end;
+    end["telescope_id"] = i64(1);
+    end["photons"] = 99.0; // not the sum of the output
+    if (with_key) {
+      end["photons_fiducial"] = 123.5;
+    }
+    writer.write_metadata(RecordType::telescope_end, end);
+  };
+  for (const bool with_key : {true, false}) {
+    const auto input = make_stream([&](obdeect::stream::Writer &writer) {
+      writer.write_metadata(RecordType::run, run_keys(0));
+      writer.write_metadata(RecordType::event, event_keys());
+      write_block(writer, with_key);
+      writer.write_metadata(RecordType::event_end, {});
+      writer.write_metadata(RecordType::run_end, {});
+    });
+    const auto records = records_of(propagate(input, config_for(zero_table())).bytes);
+    const obdeect::stream::Metadata *end = nullptr;
+    for (const auto &record : records) {
+      if (record.type == RecordType::telescope_end) {
+        end = &record.metadata;
+      }
+    }
+    CHECK(end != nullptr);
+    if (end == nullptr) {
+      continue;
+    }
+    double sum_w = 0.0;
+    for (float w : photon_column(records, 1, Column::w)) {
+      sum_w += static_cast<double>(w);
+    }
+    CHECK(sum_w > 0.0);
+    CHECK(std::abs(std::get<double>(end->at("photons")) - sum_w) < 1e-6 * sum_w);
+    CHECK(sum_w != 99.0);
+    if (with_key) {
+      CHECK(std::get<double>(end->at("photons_fiducial")) == 123.5);
+    } else {
+      CHECK(end->count("photons_fiducial") == 0);
+    }
+  }
+
+  // Scattered photons of telescopes 2 and 3 (no input block): their telescope_end has no key.
+  // Telescope 1 keeps its photons_fiducial.
+  const auto scattered = make_stream([&](obdeect::stream::Writer &writer) {
+    writer.write_metadata(RecordType::run, scatter3_run_keys());
+    writer.write_metadata(RecordType::event, event_keys());
+    writer.write_metadata(RecordType::telescope, telescope_keys(1, Frame::sky));
+    writer.write_chunk(beam_chunk(1, 0, n, 0.0));
+    obdeect::stream::Metadata end = telescope_end_keys(1);
+    end["photons_fiducial"] = 123.5;
+    writer.write_metadata(RecordType::telescope_end, end);
+    writer.write_metadata(RecordType::event_end, {});
+    writer.write_metadata(RecordType::run_end, {});
+  });
+  auto config = scattering_config(real_table(), true);
+  config.scattering_primaries = std::vector<std::uint32_t>{1};
+  const auto records = records_of(propagate(scattered, config).bytes);
+  std::size_t ends = 0;
+  for (const auto &record : records) {
+    if (record.type != RecordType::telescope_end) {
+      continue;
+    }
+    ++ends;
+    const auto id = std::get<std::int64_t>(record.metadata.at("telescope_id"));
+    if (id == 1) {
+      CHECK(std::get<double>(record.metadata.at("photons_fiducial")) == 123.5);
+    } else {
+      CHECK(record.metadata.count("photons_fiducial") == 0);
+      CHECK(photon_rows(records, static_cast<std::uint32_t>(id)) > 0);
+    }
+  }
+  CHECK(ends == 3);
+}
+
 int main() {
   return run_checks([] {
     test_output_index_continues_across_array_reuses();
@@ -2058,10 +2187,12 @@ int main() {
     test_scattering_telescope_selection();
     test_scattering_array_index();
     test_scattering_primaries_rejects();
+    test_scattering_identical_blocks();
     test_first_index_must_not_repeat();
     test_scattering_rejects_repeated_block();
     test_propagator_not_copyable();
     test_thinned_summary_closes();
     test_row_pool();
+    test_telescope_end_fiducial();
   });
 }

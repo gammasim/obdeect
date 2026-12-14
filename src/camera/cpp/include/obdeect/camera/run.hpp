@@ -12,8 +12,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <future>
 #include <istream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -44,6 +46,21 @@ struct Options {
   bool readout_all{false};
   std::optional<double> forced_readout_time;
   std::uint32_t pedestal_events{0};
+  // Keep only the trigger results of every event: the samples and the per-pixel photoelectron
+  // arrays are dropped as soon as the event is simulated, so memory does not grow with the
+  // number of triggered events (--trigger-only).
+  bool trigger_only{false};
+  // The memory of a run grows with the telescope events it keeps. true (the default; the npz output
+  // and --keep-all-events): every measurement of every telescope event is kept. false: what no
+  // output reads is freed as soon as it is known (see release_unwritten and Run::simulate): the
+  // per-pixel truth and the per-group trigger arrays of every event, the samples of an event that
+  // is not triggered, and, once its array event is decided, the readout of a telescope that the
+  // decision does not read out.
+  bool keep_all_events{true};
+  // With keep_all_events false: the EventIO output is written, so the readout, the trigger pixels
+  // and the photoelectron list of the events stay until the array decision (without it, nothing
+  // reads them and they are freed with the rest).
+  bool eventio_output{false};
 };
 
 // The camera model of each telescope: --telescope-model ID=FILE, else the default. Each model
@@ -96,6 +113,35 @@ private:
 };
 
 // A compiled camera with what the output needs to know of its compilation.
+// Removes what --trigger-only does not keep: the readout (samples, readout start) and the
+// per-pixel photoelectron arrays. The trigger decision and the counts stay.
+inline void drop_readout_data(EventResult &e) {
+  e.read = false;
+  e.readout_start = std::numeric_limits<double>::quiet_NaN();
+  std::vector<std::uint16_t>().swap(e.samples);
+  e.truth = PixelTruth{};
+}
+
+// Frees what the EventIO output and the counts of the run do not read, as the event is simulated
+// (keep_all_events false). The EventIO writer and the array decision read: the trigger decision
+// and times, the counts, the photoelectron list (pe_list) and, of the telescopes that the decision
+// reads out (triggered telescopes only), the samples and the trigger pixels. The `read` flag and
+// readout_start stay (the run reports the number of events read out).
+inline void release_unwritten(EventResult &e, bool eventio_output) {
+  e.truth = PixelTruth{};
+  std::vector<std::uint8_t>().swap(e.local.trigger.group_fired);
+  std::vector<double>().swap(e.local.trigger.group_time);
+  if (!eventio_output || !e.local.trigger.triggered) {
+    std::vector<std::uint16_t>().swap(e.samples);
+    std::vector<std::uint8_t>().swap(e.local.trigger.pixel_fired);
+  }
+  if (!eventio_output) {
+    e.pe_list = false;
+    std::vector<std::uint32_t>().swap(e.pe_pixel);
+    std::vector<float>().swap(e.pe_time);
+  }
+}
+
 struct Camera {
   std::shared_ptr<const CompiledCamera> compiled;
   double nsb_scale{1.0};
@@ -116,14 +162,32 @@ class Run {
 public:
   Run(Options options, Models models) : options_(std::move(options)), models_(std::move(models)) {}
 
+  // Receives the telescope events in stream order (pedestal events follow, if asked).
+  using RecordSink = std::function<void(EventRecord &&)>;
+
   // Simulates the stream; returns the records in stream order (pedestal events follow, if asked).
   std::vector<EventRecord> simulate(std::istream &in) {
     std::vector<EventRecord> records;
+    simulate_to(in, [&records](EventRecord &&record) { records.push_back(std::move(record)); });
+    return records;
+  }
+
+  // Simulates the stream and passes each telescope event to `sink`, in stream order, without
+  // keeping it. `stream_done` (optional) is called after the last stream event, before the
+  // pedestal events. `strict_events`: see RunInfo.
+  void simulate_to(std::istream &in, const RecordSink &sink,
+                   const std::function<void()> &stream_done = {}, bool strict_events = false) {
+    info_.strict_events = strict_events;
+    std::size_t emitted = 0;
+    const auto append = [&](EventRecord &&record) {
+      ++emitted;
+      sink(std::move(record));
+    };
     std::deque<std::future<EventRecord>> pending;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> seen;
     const auto drain = [&](std::size_t keep) {
       while (pending.size() > keep) {
-        records.push_back(pending.front().get());
+        append(pending.front().get());
         pending.pop_front();
       }
     };
@@ -152,31 +216,41 @@ public:
       eo.first_index = block.first_index;
       eo.include_nsb = options_.nsb;
       eo.allow_weighted = options_.allow_weighted;
+      eo.photons_fiducial = block.photons_fiducial;
       if (options_.readout_all) {
         eo.forced_readout_time = forced_readout_time(models_.at(block.telescope));
       }
-      auto task = [camera, eo, block = std::make_shared<Block>(std::move(block))]() {
+      auto task = [camera, eo, trigger_only = options_.trigger_only,
+                   keep_all = options_.keep_all_events, eventio = options_.eventio_output,
+                   block = std::make_shared<Block>(std::move(block))]() {
         EventRecord record;
         record.event = eo.event;
         record.telescope = eo.telescope;
         record.reuse = eo.reuse;
         record.nsb_scale = camera.nsb_scale;
         record.result = simulate_event(*camera.compiled, block->photons, eo);
+        if (trigger_only) {
+          drop_readout_data(record.result);
+        } else if (!keep_all) {
+          release_unwritten(record.result, eventio);
+        }
         return record;
       };
       if (options_.workers > 1) {
         pending.push_back(std::async(std::launch::async, std::move(task)));
         drain(options_.workers - 1);
       } else {
-        records.push_back(task());
+        append(task());
       }
     });
     drain(0);
-    stream_records_ = records.size();
-    if (options_.pedestal_events > 0) {
-      simulate_pedestals(records);
+    stream_records_ = emitted;
+    if (stream_done) {
+      stream_done();
     }
-    return records;
+    if (options_.pedestal_events > 0) {
+      simulate_pedestals(sink);
+    }
   }
 
   [[nodiscard]] const RunInfo &info() const { return info_; }
@@ -250,7 +324,7 @@ private:
   }
 
   // Pedestal events of the telescopes in --telescope: no photons, read out at the forced time.
-  void simulate_pedestals(std::vector<EventRecord> &records) {
+  void simulate_pedestals(const RecordSink &sink) {
     const auto pointing = this->pointing();
     const std::optional<double> zenith =
         pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
@@ -282,7 +356,7 @@ private:
         record.nsb_scale = camera.nsb_scale;
         record.pedestal = true;
         record.result = simulate_event(*camera.compiled, none, eo);
-        records.push_back(std::move(record));
+        sink(std::move(record));
       }
     }
   }

@@ -7,8 +7,11 @@
 #include "obdeect/stream/eventio.hpp"
 #include "obdeect/stream/photons.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <sstream>
@@ -94,19 +97,6 @@ Simulated simulate(const CompiledCamera &camera, std::uint32_t telescope, std::u
   return s;
 }
 
-// ADC sums of a readout computed from its samples: per gain and pixel, over all samples.
-std::vector<std::int64_t> sums_of(const TelescopeReadout &r) {
-  std::vector<std::int64_t> sums;
-  for (std::size_t array = 0; array < std::size_t{r.n_gains} * r.n_pixels; ++array) {
-    std::int64_t sum = 0;
-    for (std::size_t k = 0; k < r.n_samples; ++k) {
-      sum += r.samples[array * r.n_samples + k];
-    }
-    sums.push_back(sum);
-  }
-  return sums;
-}
-
 // True when the call throws std::invalid_argument.
 template <class F> bool rejected(F call) {
   try {
@@ -130,6 +120,73 @@ std::string bytes_of(const std::vector<EventioBlock> &blocks) {
 
 int main() {
   return run_checks([&] {
+    // Simulation history (object 75): global block (identifier -1) first, then one block per
+    // telescope; payload = item count, then key and value as variable-length strings.
+    {
+      out::HistoryMetadata history;
+      history.global = {{"array_config_name", "CTAO-North-Alpha"}, {"nsb_integrated_flux", "1.5"}};
+      history.telescopes[7] = {{"optics_config_variant", "LSTN-07"}};
+      std::stringstream stream;
+      out::write_history(stream, history);
+
+      obdeect::stream::EventioReader reader(stream);
+      std::vector<std::map<std::string, std::string>> items;
+      std::vector<std::uint32_t> identifiers;
+      EventioBlock block;
+      while (reader.next(block)) {
+        CHECK(block.type == out::history_meta_type);
+        CHECK(block.version == out::history_meta_version);
+        identifiers.push_back(block.ident);
+        obdeect::stream::ByteReader in{block.body};
+        const std::uint64_t n = eventio_input::detail::read_uvarint(in);
+        std::map<std::string, std::string> values;
+        const auto read_string = [&in]() {
+          const std::uint64_t length = eventio_input::detail::read_uvarint(in);
+          std::string s;
+          for (std::uint64_t i = 0; i < length; ++i) {
+            s.push_back(static_cast<char>(in.take(1)));
+          }
+          return s;
+        };
+        for (std::uint64_t i = 0; i < n; ++i) {
+          const std::string key = read_string();
+          values[key] = read_string();
+        }
+        items.push_back(values);
+      }
+      CHECK(identifiers.size() == 2);
+      CHECK(identifiers[0] == static_cast<std::uint32_t>(out::history_global_identifier));
+      CHECK(identifiers[1] == 7U);
+      CHECK(items.size() == 2);
+      CHECK((items[0] == history.global));
+      CHECK((items[1] == history.telescopes[7]));
+    }
+    // Telescope ids are small ids (0 to 32767): larger ids, including the unsigned value that
+    // narrows to the global identifier -1, are rejected instead of written.
+    for (const std::uint32_t telescope : {32768U, 4294967295U}) {
+      out::HistoryMetadata bad;
+      bad.telescopes[telescope] = {{"optics_config_variant", "LSTN-01"}};
+      std::stringstream stream;
+      bool rejected = false;
+      try {
+        out::write_history(stream, bad);
+      } catch (const std::invalid_argument &) {
+        rejected = true;
+      }
+      CHECK(rejected);
+    }
+    {
+      out::HistoryMetadata edge;
+      edge.telescopes[32767] = {{"a", "b"}};
+      std::stringstream stream;
+      out::write_history(stream, edge);
+      obdeect::stream::EventioReader reader(stream);
+      EventioBlock block;
+      CHECK(reader.next(block)); // global block first
+      CHECK(reader.next(block));
+      CHECK(block.ident == 32767U);
+    }
+
     // Variable-length integers: values at the length boundaries, unsigned and signed.
     {
       const std::uint64_t values[] = {0,          1,          63,        64,       127,
@@ -278,6 +335,25 @@ int main() {
       CHECK(p.setup_id == 0 && p.trigger_mode == 0 && p.min_pixel_multiplicity == 0);
       CHECK(p.hv_dac.size() == n_pixels && p.time_slice == 1.0F);
       CHECK(p.sum_bins == static_cast<std::int32_t>(n_samples));
+      // Reference pulse shapes: one per gain, 0 to 8 ns at 0.1 ns, peak 1 at 2 ns, sum offset 0.
+      CHECK(p.ref_shapes == 2 && p.ref_shape_length == 81 && p.ref_step == 0.1F);
+      CHECK(p.ref_shape.size() == 2 * 81 && p.sum_offset == 0);
+      CHECK(std::fabs(p.ref_shape[20] - 1.0F) < 1e-3F);
+      CHECK(std::fabs(p.ref_shape[0] - 0.1353F) < 1e-3F);
+
+      // Monitoring: pedestal sums of 400 counts over the 40 samples, zero noise; laser calibration
+      // with one factor per gain and pixel and the neutral time calibration and flat-fielding.
+      const CameraMonitoring &mon = *d.monitoring;
+      CHECK(mon.n_pixels == 7 && mon.n_gains == 2);
+      CHECK(mon.n_ped_slices == static_cast<std::int32_t>(n_samples));
+      CHECK(mon.pedestal.size() == 14 && mon.noise.size() == 14);
+      CHECK(mon.pedestal.front() == 400.0F * static_cast<float>(n_samples));
+      CHECK(mon.noise.back() == 0.0F);
+      const LaserCalibration &cal = *d.laser_calibration;
+      CHECK(cal.n_pixels == 7 && cal.n_gains == 2 && cal.calib.size() == 14);
+      CHECK(cal.tm_calib.size() == 14 && cal.flat_fielding.size() == 14);
+      CHECK(cal.max_int_frac.size() == 2 && cal.max_pixtm_frac.size() == 2);
+      CHECK(cal.calib.front() > 0.0F && cal.flat_fielding.front() == 1.0F);
 
       CHECK(d.disabled_pixels->trigger_disabled.empty() && d.disabled_pixels->hv_disabled.empty());
       CHECK(d.software_settings == SoftwareSettings{});
@@ -326,7 +402,7 @@ int main() {
         const TelescopeEvent &t = e.telescopes[i];
         const TelescopeReadout &r = readouts1[i];
         CHECK(t.telescope == r.telescope);
-        CHECK(t.header.has_value() && t.adc_sums.has_value() && t.adc_samples.has_value());
+        CHECK(t.header.has_value() && !t.adc_sums.has_value() && t.adc_samples.has_value());
         if (t.header) {
           const TelescopeHeader &h = *t.header;
           CHECK(h.local_count == 1 && h.global_count == 1);
@@ -340,11 +416,8 @@ int main() {
           CHECK(a.n_gains == 2 && a.n_pixels == n_pixels && a.n_samples == n_samples);
           CHECK(a.samples == r.samples); // every sample, both gains, all pixels
         }
-        if (t.adc_sums) {
-          const AdcSums &s = *t.adc_sums;
-          CHECK(s.n_gains == 2 && s.n_pixels == n_pixels);
-          CHECK(s.sums == sums_of(r)); // pedestal included
-        }
+        // ADC sums are not written (no sum-mode camera), and the readout has no trigger pixels.
+        CHECK(!t.adc_sums.has_value());
       }
       // The pedestal of the fixture is 400 counts in every pixel but pixel 0 (the pulse).
       if (!e.telescopes.empty() && e.telescopes[0].adc_samples) {
@@ -362,7 +435,8 @@ int main() {
       }
     }
 
-    // Event 2: no trigger, so an empty central event and no telescope events or positions.
+    // Event 2: no trigger, so an empty central event and no telescope events; the tracking position
+    // of every telescope of the array is still written.
     {
       const ArrayEvent &e = file.events[1];
       CHECK(e.event_id == 2);
@@ -372,7 +446,7 @@ int main() {
         CHECK(e.central->triggered_telescopes.empty() && e.central->trigger_times.empty());
         CHECK(e.central->telescopes_with_data.empty() && e.central->teltrg_type_mask.empty());
       }
-      CHECK(e.telescopes.empty() && e.tracking.empty());
+      CHECK(e.telescopes.empty() && e.tracking.size() == 2);
     }
 
     // A masked pixel is listed as HV disabled (no trigger-only list is written).
@@ -880,11 +954,10 @@ int main() {
           const TelescopeEvent &t = c.event.telescopes[i];
           const TelescopeReadout &r = readouts1[i];
           CHECK(t.telescope == r.telescope);
-          CHECK(t.adc_samples.has_value() && t.adc_sums.has_value());
-          if (t.adc_samples && t.adc_sums) {
+          CHECK(t.adc_samples.has_value() && !t.adc_sums.has_value());
+          if (t.adc_samples) {
             CHECK(t.adc_samples->samples == r.samples);
             CHECK(t.adc_samples->n_gains == r.n_gains && t.adc_samples->n_pixels == r.n_pixels);
-            CHECK(t.adc_sums->sums == sums_of(r));
           }
         }
       }
@@ -944,6 +1017,232 @@ int main() {
       const InstrumentFile skipped_file = read_instrument(skip_in, skip);
       CHECK(skipped_file.calibration_events.empty());
       CHECK(skipped_file.unsupported.at({2028U, 1U}) == 1);
+    }
+
+    // MC blocks of an event without a triggered telescope: the shower and the MC event are written,
+    // the photo-electron sum only with pe_sum (sim_telarray writes it with the array event).
+    {
+      TelescopeSummary untriggered;
+      untriggered.telescope = 1;
+      TelescopeSummary fired = untriggered;
+      fired.triggered = true;
+      CHECK(!any_triggered({untriggered}) && any_triggered({untriggered, fired}));
+
+      McShower shower;
+      shower.shower = 9;
+      shower.primary_id = 0;
+      shower.energy_gev = 2000.0;
+      shower.altitude_rad = 1.0;
+      const std::vector<McPeSum> sums = {McPeSum{3, 12.5, 4.0}, McPeSum{}};
+      for (const bool pe_sum : {false, true}) {
+        std::ostringstream mc_out;
+        write_mc_event(mc_out, 9, shower, sums, true, pe_sum);
+        std::istringstream mc_in(mc_out.str());
+        const InstrumentFile m = read_instrument(mc_in);
+        // The reader counts the shower (2020) and the MC event (2021) as skipped; the
+        // photo-electron sum (2026) is MC truth without an array event.
+        CHECK(m.unsupported.empty() && m.events.empty());
+        CHECK(m.skipped.count(2020) == 1 && m.skipped.count(2021) == 1);
+        CHECK(m.mc_without_event.count(9) == (pe_sum ? 1U : 0U));
+        if (m.mc_without_event.count(9) == 1) {
+          const McEvent &mc = m.mc_without_event.at(9);
+          CHECK(mc.pe_sum.has_value());
+          if (pe_sum && mc.pe_sum) {
+            CHECK(mc.pe_sum->num_pe == std::vector<std::int32_t>({3, 0}));
+            CHECK(mc.pe_sum->photons == std::vector<float>({12.5F, 0.0F}));
+            CHECK(mc.pe_sum->photons_atm == std::vector<float>({0.0F, 0.0F}));
+            CHECK(mc.pe_sum->photons_atm_qe == std::vector<float>({4.0F, 0.0F}));
+          }
+        }
+      }
+    }
+
+    // Pixel list (2027, code 0) of a triggered telescope, and photo-electron lists (1208 in 1204)
+    // of an MC event without an array event (the reader keeps its lists with the MC truth).
+    {
+      const EventioBlock pl = encoding::make_pixel_list_block(7, {3, 9, 300});
+      CHECK(pl.type == 2027 && pl.version == 0 && pl.ident == 7);
+      // 1 + 1 pixel count and ids as int16: count 3, then 3, 9, 300.
+      CHECK((pl.body == std::vector<std::uint8_t>{3, 0, 3, 0, 9, 0, 44, 1}));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(7, {9, 3}); }));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(7, {3, 3}); }));
+      CHECK(rejected([&] { (void)encoding::make_pixel_list_block(1000000, {3}); }));
+
+      TelescopeReadout r;
+      r.telescope = 7;
+      r.n_gains = 1;
+      r.n_pixels = 4;
+      r.n_samples = 2;
+      r.samples.assign(8, 400);
+      r.trigger_pixels = {1, 3};
+      std::vector<std::uint32_t> types;
+      for (const EventioBlock &child :
+           obdeect::stream::subblocks(encoding::make_telescope_event(5, r, true))) {
+        types.push_back(child.type);
+      }
+      CHECK((types == std::vector<std::uint32_t>{2011, 2013, 2027}));
+      types.clear();
+      for (const EventioBlock &child :
+           obdeect::stream::subblocks(encoding::make_telescope_event(5, r, false))) {
+        types.push_back(child.type);
+      }
+      CHECK((types == std::vector<std::uint32_t>{2011, 2013}));
+
+      // Photo-electron list of telescope index 1 (telescope 2 with the usual numbering): pixels 1
+      // and 299 with 2 and 1 photo-electrons.
+      PhotoelectronRecord pe;
+      pe.index = 1;
+      pe.n_pixels = 300;
+      pe.npe = 3;
+      pe.pixels = {1, 299};
+      pe.counts = {2, 1};
+      pe.times = {1.5F, 2.5F, 4.0F};
+      McShower shower;
+      shower.shower = 11;
+      shower.primary_id = 0;
+      shower.energy_gev = 500.0;
+      shower.altitude_rad = 1.0;
+      std::ostringstream pe_out;
+      write_mc_event(pe_out, 11, shower, {McPeSum{3, 0.0, 0.0}, McPeSum{}}, true, false, {pe});
+      std::istringstream pe_in(pe_out.str());
+      const InstrumentFile pm = read_instrument(pe_in);
+      CHECK(pm.mc_without_event.count(11) == 1);
+      if (pm.mc_without_event.count(11) == 1) {
+        const McEvent &mc = pm.mc_without_event.at(11);
+        CHECK(mc.photoelectrons.size() == 1);
+        if (mc.photoelectrons.size() == 1) {
+          const PhotoElectronList &a = mc.photoelectrons[0];
+          CHECK(a.array == 0 && a.telescope == 2 && a.npe == 3 && a.n_pixels == 300);
+          CHECK((a.pixels == std::vector<std::uint32_t>{1, 299}));
+          CHECK((a.counts == std::vector<std::uint32_t>{2, 1}));
+          CHECK((a.times == std::vector<float>{1.5F, 2.5F, 4.0F}));
+        }
+      }
+      // Without a list the MC event has no photo-electron lists.
+      std::ostringstream none_out;
+      write_mc_event(none_out, 12, shower, {McPeSum{}, McPeSum{}}, true, true, {});
+      std::istringstream none_in(none_out.str());
+      const InstrumentFile nm = read_instrument(none_in);
+      CHECK(nm.mc_without_event.count(12) == 1 &&
+            nm.mc_without_event.at(12).photoelectrons.empty());
+    }
+
+    // MC truth in hessio units (io_hess.h): azimuth N->E in rad, first interaction height (m,
+    // absolute value), core position (m). The bodies are read back as little-endian float32 values.
+    {
+      auto f32_at = [](const std::vector<std::uint8_t> &body, std::size_t offset) {
+        std::uint32_t u = 0;
+        for (std::size_t b = 0; b < 4; ++b) {
+          u |= static_cast<std::uint32_t>(body[offset + b]) << (8 * b);
+        }
+        float f = 0.0F;
+        std::memcpy(&f, &u, sizeof f);
+        return f;
+      };
+      // sim_skeleton.c:809 with the array rotation equal to the CORSIKA azimuth: 180 deg = pi.
+      CHECK(std::abs(hessio_azimuth(-0.0753F, -0.0753F) - std::numbers::pi) < 1e-6);
+      CHECK(std::abs(hessio_azimuth(1.2, 0.25) - (std::numbers::pi - 0.95)) < 1e-12);
+      CHECK(hessio_azimuth(0.0, 0.0) >= 0.0 && hessio_azimuth(0.0, 0.0) < 2.0 * std::numbers::pi);
+      CHECK(std::abs(hessio_azimuth(0.0, 0.0) - std::numbers::pi) < 1e-12);
+
+      McShower s;
+      s.shower = 3;
+      s.primary_id = 0;
+      s.energy_gev = 2000.0;
+      s.azimuth_rad = std::numbers::pi;
+      s.altitude_rad = 1.0;
+      s.first_interaction_m = 17836.63;
+      s.core_x_m = 17.26;
+      s.core_y_m = -124.05;
+      const auto shower_body = make_mc_shower_block(s).body;
+      CHECK(f32_at(shower_body, 4) == 2.0F);                                 // energy, TeV
+      CHECK(f32_at(shower_body, 8) == static_cast<float>(std::numbers::pi)); // azimuth, rad
+      CHECK(f32_at(shower_body, 20) == 17836.63F);                           // first interaction, m
+      const auto event_body = make_mc_event_block(7, s).body;
+      CHECK(f32_at(event_body, 4) == 17.26F);   // core x, m
+      CHECK(f32_at(event_body, 8) == -124.05F); // core y, m
+    }
+
+    // An array of more than 32 telescopes: the trigger and data patterns of the central event have
+    // 32 bits (bit i is the i-th telescope of the configuration; later telescopes appear in the
+    // lists only), and the lists and the telescope events are complete.
+    {
+      const CompiledCamera many(camera_fixtures::hex7());
+      constexpr std::size_t n_array = 40;
+      constexpr std::uint32_t first_id = 100;
+      const std::vector<std::size_t> dark = {5, 35}; // no light: neither trigger nor readout
+      ArrayTriggerConfig big;
+      std::vector<std::uint32_t> ids;
+      for (std::size_t i = 0; i < n_array; ++i) {
+        const auto id = first_id + static_cast<std::uint32_t>(i);
+        ids.push_back(id);
+        big.telescopes.push_back(ArrayTelescope{
+            .telescope = id, .x = 10.0 * static_cast<double>(i), .y = 0.0, .z = 0.0});
+      }
+      big.groups = {CoincidenceGroup{
+          .telescopes = ids, .multiplicity = 2, .window = 50.0, .hard_stereo = false}};
+      big.pointing_azimuth = 0.0;
+      big.pointing_zenith = 0.0;
+
+      const std::vector<PhotonChunk> light = {photons(200, 0.0, 0.0, 10.0)};
+      std::vector<TelescopeSummary> summaries;
+      std::vector<TelescopeReadout> readouts;
+      std::vector<std::uint32_t> lit_ids;
+      std::uint32_t pattern = 0;
+      for (std::size_t i = 0; i < n_array; ++i) {
+        const bool is_dark = std::find(dark.begin(), dark.end(), i) != dark.end();
+        const Simulated s =
+            simulate(many, ids[i], 1, is_dark ? std::vector<PhotonChunk>{} : light, 1);
+        CHECK(s.triggered == !is_dark);
+        summaries.push_back(s.summary);
+        if (s.triggered) {
+          readouts.push_back(s.readout);
+          lit_ids.push_back(ids[i]);
+          if (i < 32) {
+            pattern |= 1U << i;
+          }
+        }
+      }
+      CHECK(lit_ids.size() == n_array - dark.size());
+      CHECK(pattern == 0xFFFFFFDFU); // all of the first 32 telescopes but the dark telescope 5
+
+      const ArrayDecision decision = decide(big, summaries);
+      CHECK(decision.accepted);
+      std::size_t read_out = 0;
+      for (const auto flag : decision.readout) {
+        read_out += flag != 0 ? 1 : 0;
+      }
+      CHECK(read_out == lit_ids.size());
+
+      std::ostringstream out_stream;
+      write_array_event(out_stream, 9, big, decision, summaries, readouts);
+      std::istringstream in(out_stream.str());
+      const InstrumentFile file = read_instrument(in);
+      CHECK(file.skipped.empty() && file.unsupported.empty());
+      CHECK(file.events.size() == 1);
+      if (file.events.size() == 1) {
+        const ArrayEvent &e = file.events[0];
+        CHECK(e.central.has_value());
+        if (e.central) {
+          const CentralEvent &c = *e.central;
+          CHECK(c.trigger_pattern == pattern && c.data_pattern == pattern);
+          CHECK(c.triggered_telescopes == lit_ids);
+          CHECK(c.telescopes_with_data == lit_ids);
+          CHECK(c.trigger_times.size() == lit_ids.size());
+          CHECK(c.teltrg_type_mask.size() == lit_ids.size());
+        }
+        // Telescope events of the telescopes from 32 on are written like the others.
+        CHECK(e.telescopes.size() == lit_ids.size());
+        std::vector<std::uint32_t> written;
+        for (const TelescopeEvent &t : e.telescopes) {
+          written.push_back(t.telescope);
+        }
+        CHECK(written == lit_ids);
+      }
+
+      // The writer rejects an array without telescopes, not one with more than 32.
+      CHECK(rejected(
+          [&] { (void)make_array_event(1, ArrayTriggerConfig{}, ArrayDecision{}, {}, {}); }));
     }
   });
 }

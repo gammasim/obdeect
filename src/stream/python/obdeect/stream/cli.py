@@ -158,6 +158,10 @@ group = Group(
         "to-grisu": Command(
             "convert a photon stream to GrISU photon text", program="obdeect-stream-to-grisu"
         ),
+        "to-photons": Command(
+            "weighted photon stream to unit-weight photons in a field of view",
+            program="obdeect-stream-to-photons",
+        ),
     },
 )
 

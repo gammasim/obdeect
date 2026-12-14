@@ -10,6 +10,7 @@ standard input (`-`) and write to standard output, so they combine with pipes.
 | `from-corsika` | convert CORSIKA IACT EventIO output to a stream |
 | `to-simtel` | convert a stream to sim_telarray input |
 | `to-grisu` | convert a stream to GrOptics photon text ([](grisu.md)) |
+| `to-photons` | weighted rows to unit-weight photons in a field of view ([](grisu.md)) |
 
 ```console
 $ obdeect stream cat run1.pst run2.pst > all.pst
