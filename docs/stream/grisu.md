@@ -101,12 +101,13 @@ $ obdeect stream to-photons --keep 0.5 --fov-radius 1.79 \
 In Python: `obdeect.stream.stream_to_photons(weighted.pst, photons.pst, keep=0.5,
 fov_radius_deg=1.79, telescope_zenith_deg=15, telescope_azimuth_deg=270, seed=5)`.
 
-Frames and angles are summarised in [](frames.md). The CORSIKA ground frame (x north, y west) maps to GrISU by `x_g = -y_c`, `y_g = -x_c`.
+Frames and angles are summarised in [](frames.md). The CORSIKA ground frame (x north, y west) maps to the GrISU `P` and `S` lines (x east, y south, z down) by `x_g = -y_c`, `y_g = -x_c`, and to
+TLLOC telescope positions (x east, y north, z up) by `x_t = -y_c`, `y_t = x_c`.
 Azimuths map by `az_g = (3 pi / 2 - az_c) mod 2 pi`, with `az_c = atan2(cy, cx)` for photons; the
 written direction cosines are `sin(ze) cos(az_g)` and `sin(ze) sin(az_g)`, with
 `sin(ze) = sqrt(cx^2 + cy^2)`. The primary uses the event zenith and azimuth the same way.
 
-`--telescope-config FILE` reads `* TLLOC id x y z offset px py` lines (x east, y north [m]; other
+`--telescope-config FILE` reads `* TLLOC id x y z offset px py` lines (x east, y north [m], the GrOptics ground frame; other
 lines are comments). A stream telescope gets the `id` of the closest line within 0.5 m of its
 position (transformed as above). Other telescopes are skipped and reported on stderr. Without the
 file, `tel` is the stream telescope id.

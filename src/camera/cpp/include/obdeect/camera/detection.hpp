@@ -292,9 +292,9 @@ inline void check_photons(const obdeect::stream::PhotonChunk &chunk, bool negati
 // Photon chunk in the C frame -> primary photoelectrons appended to `out`; loss accounting added
 // to `counts`. Throws std::invalid_argument for a chunk outside the camera frame, a chunk without
 // the wavelength column (when rows > 0), a photon with the wrong sign of cz (see check_photons), a
-// negative weight, a detection
-// probability below 0 or above 1, or a mean above max_photoelectron_mean. Input checks run before
-// any output is written, so `out` and `counts` change only for valid chunks.
+// negative weight, a detection probability below 0 or above 1, or a mean above
+// max_photoelectron_mean. Input checks run before any output is written, so `out` and `counts`
+// change only for valid chunks.
 //
 // All PEs of one photon share its arrival time: t + path / c + time_offset[pixel], with the path
 // (PixelLanding::path) from the photon's start point along its direction to the sensitive surface

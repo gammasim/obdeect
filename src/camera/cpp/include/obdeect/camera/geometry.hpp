@@ -133,9 +133,10 @@ public:
   // point (the search start of locate()), not the exact nearest centre.
   [[nodiscard]] std::int32_t nearest(double x, double y) const;
 
-  // Pixel reached by the photon at (x, y, z) with direction (cx, cy, cz), cz > 0 (any length). The
-  // pixel planes are followed from the nearest pixel: the photon is intersected with the plane of
-  // the current pixel; if the crossing lies inside that pixel's shape (in the plane) the photon is
+  // Pixel reached by the photon at (x, y, z) with direction (cx, cy, cz) (any length; cz > 0, or
+  // cz < 0 for a dual-mirror camera with pixel_frame T and normals towards -z). The pixel planes
+  // are followed from the nearest pixel: the photon is intersected with the plane of the current
+  // pixel; if the crossing lies inside that pixel's shape (in the plane) the photon is
   // detected there, otherwise the crossing is looked up again and the search repeats until it
   // settles or max_locate_steps is reached. Pixel rotation and shape apply in the pixel plane. For
   // flat pixels (normal along z, centre on z = 0) and a photon on z = 0 the crossing is (x, y)
@@ -163,7 +164,7 @@ private:
   std::vector<double> normal_x_;
   std::vector<double> normal_y_;
   std::vector<double> normal_z_;
-  bool flat_{};                      // every pixel has normal (0, 0, 1) and centre z = 0 (exactly)
+  bool flat_{}; // every pixel has normal (0, 0, 1), or every pixel (0, 0, -1), and centre z = 0
   std::vector<std::size_t> offsets_; // nx_ * ny_ + 1 entries
   std::vector<std::uint32_t> indices_;
 };
@@ -184,7 +185,8 @@ inline PixelIndex::PixelIndex(const CameraModel &m)
   normal_z_ = m.pixels.nz;
   flat_ = std::all_of(normal_x_.begin(), normal_x_.end(), [](double v) { return v == 0.0; }) &&
           std::all_of(normal_y_.begin(), normal_y_.end(), [](double v) { return v == 0.0; }) &&
-          std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) &&
+          (std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == 1.0; }) ||
+           std::all_of(normal_z_.begin(), normal_z_.end(), [](double v) { return v == -1.0; })) &&
           std::all_of(z_.begin(), z_.end(), [](double v) { return v == 0.0; });
 
   // The padding (1e-9 m) is far above rounding and far below any pixel, so the cell ranges of a

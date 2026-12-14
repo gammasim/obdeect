@@ -30,10 +30,10 @@ enum class PixelShape : std::uint8_t { circle = 0, hexagon = 1, square = 2 };
 // Pixels as columns (SoA): x, y of the pixel centre on the focal surface of the optical model
 // (the surface on which the stream gives photon x, y and t: a plane or an asphere), z the axial
 // offset of the pixel's sensitive surface from that focal surface (0 when the pixels sit on it),
-// and the unit normal of the sensitive surface (nz > 0 for a flat camera). The normal points along
-// the travel direction of the detected light, as photon directions in the C frame (cz > 0 towards
-// the camera), so cos(incidence) = d . n. `id` and `module` are preserved identifiers; `enabled` =
-// 0 masks a pixel.
+// and the unit normal of the sensitive surface. The normal points along the travel direction of
+// the detected light, as photon directions in the C frame, so cos(incidence) = d . n: nz > 0 for
+// a flat camera with photons cz > 0, nz < 0 for a dual-mirror camera with pixel_frame T (photons
+// cz < 0). `id` and `module` are preserved identifiers; `enabled` = 0 masks a pixel.
 struct Pixels {
   std::vector<double> x, y, z;
   std::vector<double> nx, ny, nz;
@@ -62,8 +62,7 @@ struct Pixels {
 // Angle at which the detection filter table is evaluated. pixel_normal: the angle between the
 // photon and the pixel normal (cos = d . n). camera_axis: the angle between the photon and the
 // camera axis, atan2(sqrt(cx^2 + cy^2), |cz|) (camera_filter_angle_axis), for a camera filter that
-// is
-// a function of the angle to the camera axis. Light guides always use the pixel normal.
+// is a function of the angle to the camera axis. Light guides always use the pixel normal.
 enum class FilterAngle : std::uint8_t { pixel_normal = 0, camera_axis = 1 };
 
 // Photon detection from the focal reference to a primary photoelectron.
@@ -289,8 +288,10 @@ struct Optics {
 
 // Orientation of the pixel positions, normals and pixel_rotation in the model file. sim_telarray
 // (the absent key): the orientation sim_telarray uses. T: the telescope-aligned orientation, in
-// which a dual-mirror camera differs from sim_telarray by y, z, nx and pixel_rotation negated.
-// The EventIO writer converts T with mirror class 2 back to sim_telarray before writing.
+// which a dual-mirror camera is the sim_telarray orientation rotated by 180 deg about x: y, z, ny,
+// nz and pixel_rotation negated, nx unchanged (the T normal points to -z). A single-mirror camera
+// is the same in both. The EventIO writer converts T with mirror class 2 back to sim_telarray
+// before writing.
 enum class PixelFrame : std::uint8_t { sim_telarray = 0, T = 1 };
 
 struct CameraModel {

@@ -311,5 +311,34 @@ int main() {
       CHECK(locate_mismatch == 0);
       CHECK(locate_hits > 0);
     }
+    // The same flat cameras with every normal along -z (a dual-mirror camera with pixel_frame T)
+    // and photons with cz < 0 land on the same pixels as with normals along +z and cz > 0, inside
+    // and far outside the grid (the flat-camera shortcut applies to both).
+    {
+      std::uint64_t lstate = 0x7a11c0ffee11ULL;
+      const auto luniform = [&lstate]() {
+        lstate = lstate * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(lstate >> 11) * (1.0 / 9007199254740992.0);
+      };
+      std::size_t mismatch = 0;
+      for (const CameraModel *m : {&hex, &circ}) {
+        CameraModel facing_down = *m;
+        std::fill(facing_down.pixels.nz.begin(), facing_down.pixels.nz.end(), -1.0);
+        const PixelIndex up(*m);
+        const PixelIndex down(facing_down);
+        for (std::size_t k = 0; k < 20000; ++k) {
+          const double x = 2.0 * (2.0 * luniform() - 1.0);
+          const double y = 2.0 * (2.0 * luniform() - 1.0);
+          const double cx = 0.1 * (2.0 * luniform() - 1.0);
+          const double cy = 0.1 * (2.0 * luniform() - 1.0);
+          const PixelLanding a = up.locate(x, y, 0.0, cx, cy, 0.99);
+          const PixelLanding b = down.locate(x, y, 0.0, cx, cy, -0.99);
+          if (a.pixel != b.pixel || a.path != b.path) {
+            ++mismatch;
+          }
+        }
+      }
+      CHECK(mismatch == 0);
+    }
   });
 }
