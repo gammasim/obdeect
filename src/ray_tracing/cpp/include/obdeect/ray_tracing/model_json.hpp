@@ -642,7 +642,7 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     if (shape == "sphere")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "radius_of_curvature_m",
                       "thickness_m", "aperture_radius_m", "outer_radius_m", "refractive_index",
-                      "internal_transmittance", "opaque_rim"});
+                      "internal_transmittance", "opaque_rim", "flat_rim"});
     else if (shape == "flat")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "thickness_m",
                       "aperture_radius_m", "outer_radius_m", "refractive_index",
@@ -663,6 +663,15 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     window.thickness = w["thickness_m"].positive();
     if (w.has("opaque_rim"))
       window.opaque_rim = w["opaque_rim"].boolean();
+    if (w.has("flat_rim")) {
+      window.flat_rim = w["flat_rim"].boolean();
+      if (window.flat_rim && shape != "sphere")
+        w["flat_rim"].fail("is only valid for a sphere");
+      if (window.flat_rim && !w.has("opaque_rim"))
+        window.opaque_rim = false;
+      if (window.flat_rim && window.opaque_rim)
+        w["flat_rim"].fail("excludes opaque_rim (the flat rim is transparent)");
+    }
     window.aperture_radius = w["aperture_radius_m"].positive();
     window.outer_radius = w["outer_radius_m"].positive();
     if (window.outer_radius < window.aperture_radius)

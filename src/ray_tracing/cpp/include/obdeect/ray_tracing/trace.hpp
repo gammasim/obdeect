@@ -539,7 +539,7 @@ struct TraceOptions {
     out.window_incident_weight = out.weight;
     out.window_transmission = 1.0;
     path += outer->t;
-    if (window.opaque_rim && radius > window.aperture_radius) {
+    if (window.opaque_rim && !window.flat_rim && radius > window.aperture_radius) {
       out.window_transmission = 0.0;
       return finish(Status::blocked_camera_window, outer->point, window.id);
     }
@@ -590,7 +590,7 @@ struct TraceOptions {
     // An opaque rim blocks rays leaving outside the aperture.
     const double inner_radius = std::hypot(inner->point.x, inner->point.y);
     if (inner_radius > window.outer_radius ||
-        (window.opaque_rim && inner_radius > window.aperture_radius)) {
+        (window.opaque_rim && !window.flat_rim && inner_radius > window.aperture_radius)) {
       out.window_transmission = 0.0;
       return finish(Status::blocked_camera_window, inner->point, window.id);
     }

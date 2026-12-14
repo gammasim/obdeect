@@ -100,6 +100,31 @@ def test_camera_window_compiles_transparent_rim():
     )
 
 
+def test_camera_window_compiles_flat_rim():
+    records, files = window_records()
+    plain = build((records, files), camera_window="sphere")["optics"]["camera_window"]
+    records["camera_window_parameters"]["value"]["flat_rim"] = True
+    window = build((records, files), camera_window="sphere")["optics"]["camera_window"]
+    assert window["flat_rim"] is True
+    assert window["opaque_rim"] is False
+    # The flange plane is the cap-edge height, so the apex sits further from the focal plane
+    # by the sag at the aperture radius instead of the outer radius.
+    assert window["outer_apex_z_m"] != plain["outer_apex_z_m"]
+
+
+def test_camera_window_flat_rim_excludes_opaque_rim():
+    records, files = window_records()
+    records["camera_window_parameters"]["value"].update(flat_rim=True, opaque_rim=True)
+    with pytest.raises(ModelError, match="flat_rim excludes opaque_rim"):
+        build((records, files), camera_window="sphere")
+
+
+def test_camera_window_flat_rim_requires_sphere():
+    records, files = window_records(shape="flat", flat_rim=True)
+    with pytest.raises(ModelError, match="flat_rim requires shape 'sphere'"):
+        build((records, files), camera_window="sphere")
+
+
 @pytest.mark.parametrize("value", [None, 0, 1, "false"])
 def test_camera_window_rejects_nonboolean_opaque_rim(value):
     records, files = window_records()

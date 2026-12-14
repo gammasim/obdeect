@@ -463,9 +463,18 @@ def _camera_window(
     if aperture_diameter_m > outer_diameter_m:
         raise ModelError(f"{name}: aperture diameter exceeds outer diameter")
 
-    opaque_rim = parameters.get("opaque_rim", True)
+    flat_rim = parameters.get("flat_rim", False)
+    if not isinstance(flat_rim, bool):
+        raise ModelError(f"{name}.flat_rim must be a boolean")
+    if flat_rim and shape != "sphere":
+        raise ModelError(f"{name}.flat_rim requires shape 'sphere'")
+    # A flat rim is a transparent plate, so the rim is not opaque unless stated (and then it
+    # is an error).
+    opaque_rim = parameters.get("opaque_rim", not flat_rim)
     if not isinstance(opaque_rim, bool):
         raise ModelError(f"{name}.opaque_rim must be a boolean")
+    if flat_rim and opaque_rim:
+        raise ModelError(f"{name}: flat_rim excludes opaque_rim")
 
     window: dict[str, Any] = {
         "opaque_rim": opaque_rim,
@@ -476,6 +485,8 @@ def _camera_window(
         "aperture_radius_m": aperture_radius_m,
         "outer_radius_m": outer_radius_m,
     }
+    if flat_rim:
+        window["flat_rim"] = True
     sag_m = 0.0
     inner_sag_m = 0.0
     if shape == "sphere":
@@ -487,15 +498,20 @@ def _camera_window(
             raise ModelError(f"{name}: invalid radius of curvature")
         if outer_radius_m > radius_m - thickness_m:
             raise ModelError(f"{name}: outer diameter exceeds the inner surface radius")
-        sag_m = radius_m - math.sqrt(radius_m * radius_m - outer_radius_m * outer_radius_m)
+        # The flange plane is the sphere's height at the aperture edge for a flat rim, at the
+        # outer radius otherwise.
+        edge_radius_m = aperture_radius_m if flat_rim else outer_radius_m
+        sag_m = radius_m - math.sqrt(radius_m * radius_m - edge_radius_m * edge_radius_m)
         inner_radius_m = radius_m - thickness_m
         inner_sag_m = inner_radius_m - math.sqrt(
-            inner_radius_m * inner_radius_m - outer_radius_m * outer_radius_m
+            inner_radius_m * inner_radius_m - edge_radius_m * edge_radius_m
         )
         window["radius_of_curvature_m"] = radius_m
     distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m
     if sag_m >= distance_budget_m:
         raise ModelError(f"{name}: sag must be less than the available distance budget")
+    if flat_rim and flange_offset_m <= thickness_m:
+        raise ModelError(f"{name}: the flat rim would cross the focal surface")
     if flange_offset_m + sag_m <= thickness_m + inner_sag_m:
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)

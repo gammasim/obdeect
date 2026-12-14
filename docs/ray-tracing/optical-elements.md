@@ -36,7 +36,11 @@ wavelength-only: a table with an incidence-angle column is rejected rather than 
 With `opaque_rim` true (the default), rays between the aperture and outer radius are
 absorbed and recorded as `blocked_camera_window`. With it false, the flat or spherical
 surface extends to the outer radius; this approximates any differently shaped transition
-or flange. Total internal reflection has the `camera_window_total_reflection` status.
+or flange. With `flat_rim` true (sphere only), the ring between the aperture and outer radius
+is instead a transparent flat plate of the window thickness, perpendicular to the axis, at the
+height of the spherical cap's edge. It refracts and absorbs like the cap. The fillet between
+cap and flange is not modelled (the ring is flat from the aperture radius), and `opaque_rim`
+must not be set. Total internal reflection has the `camera_window_total_reflection` status.
 
 An optional constant `camera_transmission` is applied separately to every photon.
 

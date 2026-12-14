@@ -112,6 +112,11 @@ struct Window {
   // path L through the glass transmits internal_transmittance^(L / thickness).
   Response internal_transmittance;
   bool opaque_rim{true};
+  // Sphere only. The ring between aperture_radius and outer_radius is a flat plate of the same
+  // thickness, perpendicular to the axis, at the outer sphere's height at aperture_radius (no
+  // step at the cap edge; the transition between cap and flange is not modelled). The ring
+  // is transparent: opaque_rim has no effect.
+  bool flat_rim{false};
 };
 
 struct OpticalModel {
