@@ -1,12 +1,11 @@
 # CORSIKA 8 Cherenkov output
 
 `obdeect stream from-corsika8 DIRECTORY` converts the `cherenkov` output of a CORSIKA 8 run
-(`light.parquet`, `array_offsets.parquet`, `config.yaml`) to a photon stream. The stream has the
-records of `obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one
-`event` per shower, one `telescope` per telescope and array use, and `telescope_end` records.
-Conversion needs the optional dependencies: `pip install 'obdeect-stream[corsika8]'` (PyArrow and
-PyYAML). The command reads `DIRECTORY` and writes to standard output, or to the file given with
-`-o`.
+(`light.parquet`, `array_offsets.parquet`) to a photon stream. The stream has the records of
+`obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one `event` per
+shower, one `telescope` per telescope and array use, and `telescope_end` records. Conversion needs
+the optional PyArrow dependency: `pip install 'obdeect-stream[corsika8]'`. The command reads
+`DIRECTORY` and writes to standard output, or to the file given with `-o`.
 
 ```console
 $ obdeect stream from-corsika8 out/ > run.pst
@@ -15,15 +14,18 @@ $ obdeect stream from-corsika8 out/ > run.pst
 ## Inputs
 
 - `cherenkov/light.parquet`: columns `shower`, `obsId`, `hitX`, `hitY`, `dirX`, `dirY`,
-  `emissionAlt`, `wavelength`, `time`, `weight` (`int32`, `int32`, then `float32`). Rows are grouped
-  by ascending `shower`.
-- `cherenkov/array_offsets.parquet`: `shower`, `useId`, `xOffset`, `yOffset`, `areaWeight`. Every
-  shower needs one row per use of the array.
-- `cherenkov/config.yaml`: the Cherenkov configuration (`time_offset`, `n_use`, `n_tel`,
-  `wavelength_min`, `wavelength_max`, `wavelength_mode`, `observers`) and a `run` section with the
-  keys `run_number`, `observation_level_m`, `earth_radius_m`, `primary_id`, `energy_gev`,
-  `zenith_rad`, `azimuth_rad` and `refraction_applied`. A missing key, column or observer is an
-  error.
+  `emissionAlt`, `wavelength`, `time`, `weight` (`uint32`, `uint32`, then `float32`). Rows are
+  grouped by ascending `shower`.
+- `cherenkov/array_offsets.parquet`: `shower`, `useId` (`uint32`), `xOffset`, `yOffset`,
+  `areaWeight` (`float64`). Every shower needs one row per use of the array.
+- The configuration is the footer key-value metadata of `cherenkov/light.parquet`, under the key
+  `corsika8.config`, as a compact JSON object. It holds the Cherenkov configuration (`type`
+  `Cherenkov`, `time_offset`, `n_use`, `n_tel`, `wavelength_min`, `wavelength_max`,
+  `wavelength_mode`, `observers`) and a `run` section with the keys `run_number`,
+  `observation_level_m`, `earth_radius_m`, `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`
+  and `refraction_applied`. A missing metadata key, invalid JSON, missing key, column or observer
+  is an error. The C8 run also writes `cherenkov/config.yaml` with the same content; it is not
+  read.
 
 ## Mapping
 
@@ -60,5 +62,3 @@ weights, since the C8 output holds only the photons that reach an observer.
 - The core offsets are copied as they are. C8 moves the observers by `+offset` (`setOffset`), which
   places the core at `-offset` relative to the array centre. The sign convention of the C7 TELOFF
   values must be checked against a CORSIKA 7 run before the stream is compared with C7 core positions.
-- The current C8 `cherenkov/config.yaml` has no `run` section. The run metadata must be written by
-  the producer, or supplied by the caller, before the conversion can run.

@@ -2,13 +2,16 @@
 
 Input is the ``cherenkov`` directory of a CORSIKA 8 run (``corsika/detail/modules/light_emission``):
 
-- ``light.parquet``: one row per bunch that reaches an observer. Columns ``shower`` (int32, the
-  shower index, written first), ``obsId`` (int32), ``hitX``, ``hitY``, ``dirX``, ``dirY``,
+- ``light.parquet``: one row per bunch that reaches an observer. Columns ``shower`` (uint32, the
+  shower index, written first), ``obsId`` (uint32), ``hitX``, ``hitY``, ``dirX``, ``dirY``,
   ``emissionAlt``, ``wavelength``, ``time``, ``weight`` (float32). Rows are grouped by shower.
-- ``array_offsets.parquet``: ``shower``, ``useId`` (int32), ``xOffset``, ``yOffset``, ``areaWeight``
-  (float64): the core offset (m) and area weight of each use of the array (shower reuse).
-- ``config.yaml``: the Cherenkov configuration (observers, time offset, wavelength range and mode)
-  and a ``run`` section with the run metadata that the stream needs (see ``REQUIRED_RUN_KEYS``).
+- ``array_offsets.parquet``: ``shower``, ``useId`` (uint32), ``xOffset``, ``yOffset``,
+  ``areaWeight`` (float64): the core offset (m) and area weight of each use of the array
+  (shower reuse).
+- ``light.parquet`` footer metadata, key ``corsika8.config``: the Cherenkov configuration as a
+  compact JSON object (observers, time offset, wavelength range and mode) with a ``run`` section
+  holding the run metadata that the stream needs (see ``REQUIRED_RUN_KEYS``). The C8 run also
+  writes ``config.yaml`` with the same content; it is not read.
 
 The output has the records of ``obdeect stream from-corsika`` for a CORSIKA 1205 run (a plane
 ground-frame run, no ``ground_representation`` key). Units and frames (docs/stream/corsika8.md):
@@ -34,12 +37,13 @@ Not in the C8 output, so not written: ``first_interaction_m`` (event) and ``atmo
 ``spectral_index`` (run). ``area_weight`` (event) and ``cherenkov_wavelength_mode`` (run) are
 written as producer keys (unknown keys are kept by readers).
 
-PyArrow and PyYAML are optional: ``pip install 'obdeect-stream[corsika8]'``.
+PyArrow is optional: ``pip install 'obdeect-stream[corsika8]'``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -50,7 +54,9 @@ import numpy as np
 from obdeect.stream import _core
 from obdeect.stream.stream import FRAMES, Writer
 
-#: Run keys of ``cherenkov/config.yaml`` (section ``run``) that the stream needs.
+#: Footer key-value metadata key of ``light.parquet`` that holds the Cherenkov configuration (JSON).
+CONFIG_METADATA_KEY = "corsika8.config"
+#: Run keys of the configuration (section ``run``) that the stream needs.
 REQUIRED_RUN_KEYS = (
     "run_number",
     "observation_level_m",
@@ -74,8 +80,8 @@ REQUIRED_CHERENKOV_KEYS = (
 )
 #: Columns of light.parquet (the shower index is written first by the C8 streamer).
 LIGHT_TYPES = {
-    "shower": "int32",
-    "obsId": "int32",
+    "shower": "uint32",
+    "obsId": "uint32",
     "hitX": "float32",
     "hitY": "float32",
     "dirX": "float32",
@@ -86,8 +92,8 @@ LIGHT_TYPES = {
     "weight": "float32",
 }
 OFFSET_TYPES = {
-    "shower": "int32",
-    "useId": "int32",
+    "shower": "uint32",
+    "useId": "uint32",
     "xOffset": "float64",
     "yOffset": "float64",
     "areaWeight": "float64",
@@ -104,16 +110,14 @@ PRODUCER_RUN_KEYS = ("cherenkov_wavelength_mode",)
 
 
 def _import_optional():
-    """Import PyArrow and PyYAML, or raise an ImportError that names the install command."""
+    """Import PyArrow, or raise an ImportError that names the install command."""
     try:
         import pyarrow  # noqa: PLC0415
-        import yaml  # noqa: PLC0415
     except ImportError as error:
         raise ImportError(
-            "obdeect stream from-corsika8 needs PyArrow and PyYAML: "
-            "pip install 'obdeect-stream[corsika8]'"
+            "obdeect stream from-corsika8 needs PyArrow: pip install 'obdeect-stream[corsika8]'"
         ) from error
-    return pyarrow, yaml
+    return pyarrow
 
 
 def _check_schema(pa, schema, types: Mapping[str, str], what: str) -> None:
@@ -165,26 +169,48 @@ class _Configuration:
         self.telescopes = observers  # (x_m, y_m, z_m, r_m) per telescope, use 0
 
     @classmethod
-    def read(cls, directory: Path, yaml) -> _Configuration:
-        path = directory / "cherenkov" / "config.yaml"
-        if not path.is_file():
-            raise FileNotFoundError(f"{path} not found (not a CORSIKA 8 Cherenkov output?)")
-        config = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), str(path))
+    def read(cls, light) -> _Configuration:
+        """Read the configuration from the footer metadata of ``light.parquet``.
+
+        ``light`` is the path of ``light.parquet`` or an open ``pyarrow.parquet.ParquetFile``.
+        """
+        import pyarrow.parquet as pq  # noqa: PLC0415
+
+        if isinstance(light, pq.ParquetFile):
+            source = "light.parquet"
+        else:
+            path = Path(light)
+            if not path.is_file():
+                raise FileNotFoundError(f"{path} not found (not a CORSIKA 8 Cherenkov output?)")
+            source = str(path)
+            light = pq.ParquetFile(str(path))
+        metadata = light.schema_arrow.metadata or {}
+        if CONFIG_METADATA_KEY.encode() not in metadata:
+            raise ValueError(f"{source} has no '{CONFIG_METADATA_KEY}' metadata key")
+        try:
+            text = metadata[CONFIG_METADATA_KEY.encode()].decode("utf-8")
+            config = json.loads(text)
+        except ValueError as error:
+            raise ValueError(
+                f"{source}: {CONFIG_METADATA_KEY} is not valid JSON: {error}"
+            ) from error
+        source = f"{source} ({CONFIG_METADATA_KEY})"
+        config = _mapping(config, source)
         missing = [key for key in REQUIRED_CHERENKOV_KEYS if key not in config]
         if missing:
-            raise ValueError(f"{path} lacks required keys: {', '.join(missing)}")
+            raise ValueError(f"{source} lacks required keys: {', '.join(missing)}")
         if config["type"] != "Cherenkov":
-            raise ValueError(f"{path}: type is {config['type']!r}, expected 'Cherenkov'")
+            raise ValueError(f"{source}: type is {config['type']!r}, expected 'Cherenkov'")
         run = config.get("run")
         if run is None:
             raise ValueError(
-                f"{path} has no 'run' section; the stream needs the run metadata "
+                f"{source} has no 'run' section; the stream needs the run metadata "
                 f"({', '.join(REQUIRED_RUN_KEYS)})"
             )
-        run = _mapping(run, f"{path}: run")
+        run = _mapping(run, f"{source}: run")
         missing = [key for key in REQUIRED_RUN_KEYS if key not in run]
         if missing:
-            raise ValueError(f"{path}: run section lacks required keys: {', '.join(missing)}")
+            raise ValueError(f"{source}: run section lacks required keys: {', '.join(missing)}")
         n_use = _integer(config["n_use"], "n_use")
         n_tel = _integer(config["n_tel"], "n_tel")
         observers = _observers(config["observers"], n_use, n_tel, run)
@@ -409,21 +435,21 @@ def _write_shower(
 def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathLike) -> None:
     """Convert the ``cherenkov`` output of a CORSIKA 8 run in ``directory`` to a photon stream file.
 
-    Raises ImportError without PyArrow and PyYAML, FileNotFoundError for missing files and
-    ValueError for missing or inconsistent metadata and invalid values.
+    Raises ImportError without PyArrow, FileNotFoundError for missing files and ValueError for
+    missing or inconsistent metadata and invalid values.
     """
-    pa, yaml = _import_optional()
+    pa = _import_optional()
     import pyarrow.parquet as pq  # noqa: PLC0415
 
     root = Path(directory)
     cherenkov = root / "cherenkov"
-    config = _Configuration.read(root, yaml)
     light_path = cherenkov / "light.parquet"
     offsets_path = cherenkov / "array_offsets.parquet"
     for path in (light_path, offsets_path):
         if not path.is_file():
             raise FileNotFoundError(f"{path} not found")
     light = pq.ParquetFile(str(light_path))
+    config = _Configuration.read(light)
     _check_schema(pa, light.schema_arrow, LIGHT_TYPES, str(light_path))
     offsets_table = pq.read_table(str(offsets_path))
     _check_schema(pa, offsets_table.schema, OFFSET_TYPES, str(offsets_path))

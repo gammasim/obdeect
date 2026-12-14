@@ -143,7 +143,7 @@ def _main(argv: list[str]) -> int:
 
 
 def _from_corsika8(argv: list[str]) -> int:
-    # Imported on use: PyArrow and PyYAML are optional, and the other commands stay light.
+    # Imported on use: PyArrow is optional, and the other commands stay light.
     from obdeect.stream.corsika8 import main
 
     return main(argv)

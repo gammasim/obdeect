@@ -2,11 +2,12 @@
 
 The C7 side is a CORSIKA IACT EventIO file with 1205 (plane) photon blocks, written here with the
 layouts of cpp/include/obdeect/stream/eventio.hpp and corsika.hpp. The C8 side is the
-cherenkov directory of the C8 Cherenkov module (light.parquet, array_offsets.parquet,
-config.yaml). Both carry the same truth, with dyadic values that are exact in float32 and in the
-unit conversions (cm <-> m, ns, nm), so that the two streams must be identical.
+cherenkov directory of the C8 Cherenkov module (light.parquet with the corsika8.config footer
+metadata, array_offsets.parquet). Both carry the same truth, with dyadic values that are exact in
+float32 and in the unit conversions (cm <-> m, ns, nm), so that the two streams must be identical.
 """
 
+import json
 import struct
 import sys
 
@@ -18,7 +19,6 @@ from obdeect.stream import cli, corsika8
 pa = pytest.importorskip("pyarrow")
 pc = pytest.importorskip("pyarrow.compute")
 pq = pytest.importorskip("pyarrow.parquet")
-yaml = pytest.importorskip("yaml")
 
 EARTH_RADIUS_M = 6371000.0
 OBSERVATION_LEVEL_M = 2200.0
@@ -64,7 +64,7 @@ def _truth(n_shower, n_use, n_tel, wavelength_mode, seed=3):
             count = 0 if (shower, obs) in {(1, 2)} else int(rng.integers(3, 30))
             if shower == 0 and obs == 0:
                 count = 70000  # more than one chunk (2^16 rows)
-            tel_obs = np.full(count, obs, dtype=np.int32)
+            tel_obs = np.full(count, obs, dtype=np.uint32)
             obs_ids.append(tel_obs)
             columns["hitX"].append((rng.integers(-400, 401, count) / 4).astype(np.float32))
             columns["hitY"].append((rng.integers(-400, 401, count) / 4).astype(np.float32))
@@ -82,7 +82,7 @@ def _truth(n_shower, n_use, n_tel, wavelength_mode, seed=3):
             columns["weight"].append((rng.integers(1, 17, count) / 4).astype(np.float32))
         hits = {k: np.concatenate(v) for k, v in columns.items()}
         hits["obsId"] = np.concatenate(obs_ids)
-        hits["shower"] = np.full(hits["obsId"].size, shower, dtype=np.int32)
+        hits["shower"] = np.full(hits["obsId"].size, shower, dtype=np.uint32)
         showers.append(hits)
     offsets = []
     for shower in range(n_shower):
@@ -99,8 +99,8 @@ def _write_c8(directory, n_shower, n_use, n_tel, wavelength_mode, run=None, drop
     cherenkov.mkdir(parents=True)
     showers, offsets = _truth(n_shower, n_use, n_tel, wavelength_mode)
     light_schema = pa.schema([
-        ("shower", pa.int32()),
-        ("obsId", pa.int32()),
+        ("shower", pa.uint32()),
+        ("obsId", pa.uint32()),
         *[
             (name, pa.float32())
             for name in (
@@ -116,12 +116,10 @@ def _write_c8(directory, n_shower, n_use, n_tel, wavelength_mode, run=None, drop
         ],
     ])
     light = {k: np.concatenate([s[k] for s in showers]) for k in light_schema.names}
-    if "light" not in drop:
-        pq.write_table(pa.table(light, schema=light_schema), cherenkov / "light.parquet")
     rows = [(s, u, x, y, a) for s, per in enumerate(offsets) for u, (x, y, a) in enumerate(per)]
     offsets_table = pa.table({
-        "shower": pa.array([r[0] for r in rows], pa.int32()),
-        "useId": pa.array([r[1] for r in rows], pa.int32()),
+        "shower": pa.array([r[0] for r in rows], pa.uint32()),
+        "useId": pa.array([r[1] for r in rows], pa.uint32()),
         "xOffset": pa.array([r[2] for r in rows], pa.float64()),
         "yOffset": pa.array([r[3] for r in rows], pa.float64()),
         "areaWeight": pa.array([r[4] for r in rows], pa.float64()),
@@ -163,8 +161,19 @@ def _write_c8(directory, n_shower, n_use, n_tel, wavelength_mode, run=None, drop
         }
     if run is not False:
         config["run"] = run
-    (cherenkov / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    if "light" not in drop:
+        table = pa.table(light, schema=light_schema)
+        table = table.replace_schema_metadata({"corsika8.config": json.dumps(config)})
+        pq.write_table(table, cherenkov / "light.parquet")
     return directory
+
+
+def _set_config(directory, config):
+    """Replace the corsika8.config metadata of light.parquet (test-only mutation)."""
+    path = directory / "cherenkov" / "light.parquet"
+    table = pq.read_table(path)
+    table = table.replace_schema_metadata({"corsika8.config": json.dumps(config)})
+    pq.write_table(table, path)
 
 
 # --- C7 side: EventIO writer for the layouts of eventio.hpp -------------------------------------
@@ -423,6 +432,14 @@ def test_missing_run_section_rejected(tmp_path):
         corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")
 
 
+def test_missing_config_metadata_rejected(tmp_path):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none")
+    table = pq.read_table(c8 / "cherenkov" / "light.parquet")
+    pq.write_table(table.replace_schema_metadata(None), c8 / "cherenkov" / "light.parquet")
+    with pytest.raises(ValueError, match="corsika8.config"):
+        corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")
+
+
 def test_missing_light_file_rejected(tmp_path):
     c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none", drop=("light",))
     with pytest.raises(FileNotFoundError):
@@ -465,9 +482,10 @@ def test_rejects_direction_outside_unit_disc(tmp_path):
 
 def test_rejects_wrong_observer_count(tmp_path):
     c8 = _write_c8(tmp_path / "c8", 1, 2, 2, "none")
-    config = yaml.safe_load((c8 / "cherenkov" / "config.yaml").read_text())
+    metadata = pq.read_schema(c8 / "cherenkov" / "light.parquet").metadata
+    config = json.loads(metadata[b"corsika8.config"])
     del config["observers"]["obs3"]
-    (c8 / "cherenkov" / "config.yaml").write_text(yaml.safe_dump(config))
+    _set_config(c8, config)
     with pytest.raises(ValueError, match="observers must have ids"):
         corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")
 
