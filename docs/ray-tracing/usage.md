@@ -1,7 +1,6 @@
 # Command line
 
-Compile an optical model from resolved model bundles (written by simtools or the
-simulation-models bundle exporter), then reuse it to trace and plot.
+Compile an optical model from resolved model bundles (written by simtools), then reuse it to trace and plot.
 
 ```sh
 # Compile an optical model from the telescope bundle and its site bundle.
