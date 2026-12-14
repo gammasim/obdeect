@@ -30,10 +30,10 @@ enum class PixelShape : std::uint8_t { circle = 0, hexagon = 1, square = 2 };
 // Pixels as columns (SoA): x, y of the pixel centre on the focal surface of the optical model
 // (the surface on which the stream gives photon x, y and t: a plane or an asphere), z the axial
 // offset of the pixel's sensitive surface from that focal surface (0 when the pixels sit on it),
-// and the unit normal of the sensitive surface (nz > 0 for a flat camera). The normal points along
-// the travel direction of the detected light, as photon directions in the C frame (cz > 0 towards
-// the camera), so cos(incidence) = d . n. `id` and `module` are preserved identifiers; `enabled` =
-// 0 masks a pixel.
+// and the unit normal of the sensitive surface. The normal points along the travel direction of
+// the detected light, as photon directions in the C frame, so cos(incidence) = d . n: nz > 0 for
+// a flat camera with photons cz > 0, nz < 0 for a dual-mirror camera with pixel_frame T (photons
+// cz < 0). `id` and `module` are preserved identifiers; `enabled` = 0 masks a pixel.
 struct Pixels {
   std::vector<double> x, y, z;
   std::vector<double> nx, ny, nz;
@@ -61,8 +61,8 @@ struct Pixels {
 
 // Angle at which the detection filter table is evaluated. pixel_normal: the angle between the
 // photon and the pixel normal (cos = d . n). camera_axis: the angle between the photon and the
-// camera axis, atan(sqrt(cx^2 + cy^2) / cz) (camera_filter_angle_axis), for a camera filter that is
-// a function of the angle to the camera axis. Light guides always use the pixel normal.
+// camera axis, atan2(sqrt(cx^2 + cy^2), |cz|) (camera_filter_angle_axis), for a camera filter that
+// is a function of the angle to the camera axis. Light guides always use the pixel normal.
 enum class FilterAngle : std::uint8_t { pixel_normal = 0, camera_axis = 1 };
 
 // Photon detection from the focal reference to a primary photoelectron.
@@ -299,11 +299,24 @@ struct Optics {
   double effective_focal_length{};
 };
 
+// Orientation of the pixel positions, normals and pixel_rotation in the model file. sim_telarray
+// (the absent key): the orientation sim_telarray uses. T: the telescope-aligned orientation, in
+// which a dual-mirror camera is the sim_telarray orientation rotated by 180 deg about x: y, z, ny,
+// nz and pixel_rotation negated, nx unchanged (the T normal points to -z). A single-mirror camera
+// is the same in both. The EventIO writer converts T with mirror class 2 back to sim_telarray
+// before writing.
+enum class PixelFrame : std::uint8_t { sim_telarray = 0, T = 1 };
+
 struct CameraModel {
   std::string name;
   PixelShape pixel_shape{PixelShape::hexagon};
   double pixel_size{};
   double pixel_rotation{};
+  // Absent in the file = sim_telarray.
+  PixelFrame pixel_frame{PixelFrame::sim_telarray};
+  // Mirror class of the telescope (1 single, 2 dual mirror). Required if and only if pixel_frame
+  // is T; absent (nullopt) otherwise.
+  std::optional<std::uint8_t> mirror_class;
   Pixels pixels;
   Detection detection;
   SinglePe spe;
@@ -357,6 +370,28 @@ inline void CameraModel::validate() const {
   }
   if (!(pixel_size > 0.0) || !std::isfinite(pixel_rotation)) {
     fail("pixel_size must be > 0 and pixel_rotation finite");
+  }
+  if (pixel_frame == PixelFrame::T && !mirror_class) {
+    fail("pixel_frame \"T\" needs mirror_class (1 or 2)");
+  }
+  if (pixel_frame == PixelFrame::sim_telarray && mirror_class) {
+    fail("mirror_class is given with pixel_frame \"sim_telarray\" (it is only used with \"T\")");
+  }
+  if (mirror_class && *mirror_class != 1 && *mirror_class != 2) {
+    fail("mirror_class expected 1 or 2, not " + std::to_string(*mirror_class));
+  }
+  // In the T frame the light travels along +z (mirror class 1) or -z (mirror class 2), and a pixel
+  // normal points along the light (cos(incidence) = d . n). A normal with the other sign of nz
+  // would count every photon as a back-side hit, so it is rejected.
+  if (pixel_frame == PixelFrame::T && mirror_class) {
+    const bool dual = *mirror_class == 2;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (dual ? !(pixels.nz[i] < 0.0) : !(pixels.nz[i] > 0.0)) {
+        fail("pixel " + std::to_string(i) + ": pixel_frame \"T\" with mirror_class " +
+             std::to_string(*mirror_class) + " needs nz " +
+             (dual ? "< 0 (light travels along -z)" : "> 0 (light travels along +z)"));
+      }
+    }
   }
   detection.quantum_efficiency.validate("detection.quantum_efficiency");
   if (!detection.filter.u.empty()) {

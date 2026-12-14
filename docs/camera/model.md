@@ -11,7 +11,8 @@ Schema `obdeect.camera.model`, version `1.0.0`. Readers reject other major versi
 Lengths in m, times in ns, wavelengths in nm, angles in rad, rates in GHz (photoelectrons per
 ns). Analog trigger amplitudes and thresholds use the trigger-path unit (mV); digital sums use
 FADC counts. A photon starts at (x, y, z) in the C frame with direction (cx, cy, cz), `cz > 0`
-towards the camera, and time t at that point. The optional z column is the hit height on a curved
+towards the camera (`cz < 0` for a dual-mirror model with `camera.pixels.frame` "T", see
+[](#pixel-frame)), and time t at that point. The optional z column is the hit height on a curved
 focal surface; without it z = 0 (a hit on the camera plane). Pixel x, y, z are the pixel centres
 (telescope axes, z the height of the centre above the camera plane). Each pixel's sensitive surface
 is the plane through its centre with the unit normal (nx, ny, nz), so `cos(incidence) = d · n`.
@@ -39,6 +40,28 @@ diameter of a circle. At `pixel_rotation = 0` a hexagon has two vertices on the 
 square has sides parallel to the axes. `pixel_rotation` turns all pixel shapes
 counter-clockwise.
 
+(pixel-frame)=
+### Pixel frame and mirror class
+
+`camera.pixels.frame` says in which orientation the pixel data are given. Absent (or null) means
+`"sim_telarray"`, the orientation sim_telarray uses, and is the behaviour of models without the
+key. `"T"` is the telescope-aligned orientation. For a dual-mirror camera (mirror class 2) the pixel
+positions are the camera-file positions with no flip, the pixel normals point to -z (nz < 0), and
+`camera.pixels.rotation` has the camera-file sign. The EventIO writer converts such a model to the
+sim_telarray orientation before it writes the camera settings, by negating y, z, ny, nz and
+`camera.pixels.rotation` (nx is not negated), so the EventIO bytes are the same as for the sim_telarray
+model. A single-mirror camera (mirror class 1) is the same in both orientations.
+With `camera.pixels.frame` absent or "sim_telarray" the camera requires cz > 0, as before.
+
+`camera.pixels.mirror_class` (integer 1 for a single mirror, 2 for a dual mirror) is required if and only if
+`frame` is `"T"`. Other values of `camera.pixels.frame`, other values of `camera.pixels.mirror_class`, and a
+`camera.pixels.mirror_class` with `camera.pixels.frame` absent or `"sim_telarray"` are errors. With `"T"` every pixel
+normal must point the way the light travels: nz > 0 for mirror class 1 and nz < 0 for mirror class
+2; a normal with the other sign would count every photon as a back-side hit, so the model is
+rejected. A model with either key
+is rejected by a reader that does not know the keys (the key check rejects unknown keys), so an
+older obdeect does not orient a T-frame model wrongly.
+
 ## Layout
 
 The sections mirror the canonical simulation-model paths (`telescope.camera.pixels` is
@@ -56,6 +79,8 @@ camera
     shape               "hexagon" | "square" | "circle"
     size                m
     rotation            rad
+    frame               optional: "sim_telarray" (absent) | "T", see the pixel frame section
+    mirror_class        optional: 1 | 2, required with frame "T" and not given otherwise
     layout              columns, one value per pixel:
       id                integer, unique pixel identifier; trigger groups refer to pixels by id
       module            integer, module of the pixel
@@ -381,9 +406,10 @@ monochromatic line by the change of the cover over the bin offset: about half a 
 filter slope of 1 % per nm and an offset of 0.5 nm. Broadband spectra average out the difference.
 
 Angle reference: `window.filter.angle` selects the angle in `q`. `pixel_normal` (default) uses the angle
-between the photon and the pixel normal. `camera_axis` uses `atan2(sqrt(cx^2 + cy^2), cz)` of the
-photon direction in the C frame, which equals `ti` for `cz > 0`. Light guides keep the pixel-normal
-angle. A photon behind the pixel surface (`d . n <= 0`) is still counted as back-side
+between the photon and the pixel normal. `camera_axis` uses `atan2(sqrt(cx^2 + cy^2), |cz|)` of
+the photon direction in the C frame, the angle from the camera axis for either sign of cz (for
+`cz > 0` it equals `ti`). Light guides keep the pixel-normal angle. A photon behind the pixel
+surface (`d . n <= 0`) is still counted as back-side
 (`weight_back`) in both cases.
 
 Outside its range the filter table takes its edge values; other curves are zero outside their range.
@@ -625,6 +651,8 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `camera.trigger.group.definition[].presum_from` | absent | inactive (no pre-summation) |
 | `conditions.night_sky.airmass_scaling` | null | inactive (no zenith scaling) |
 | `optics` | absent | the caller gives the focal length |
+| `camera.pixels.frame` | "sim_telarray" | identity (the orientation of models without the key) |
+| `camera.pixels.mirror_class` | absent | inactive (required with frame "T" only) |
 | `run.trigger_path_offset` | 0 ns | inactive |
 | `run.min_photons` | 0 | inactive (no telescope skip cut) |
 | `run.min_photoelectrons` | 0 | inactive (no telescope skip cut) |

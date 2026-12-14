@@ -267,8 +267,9 @@ inline const Keys kTop{"schema", "schema_version", "name", "camera", "conditions
 inline const Keys kTopOptional{"optics"};
 inline const Keys kCamera{"pixels",    "entrance", "photodetector", "signal_chain",
                           "digitiser", "readout",  "trigger"};
-inline const Keys kPixels{"shape", "size", "rotation", "layout", "light_guide"};
-inline const Keys kPixelsOptional{"light_guide"};
+inline const Keys kPixels{"shape",        "size",   "rotation",   "frame",
+                          "mirror_class", "layout", "light_guide"};
+inline const Keys kPixelsOptional{"light_guide", "frame", "mirror_class"};
 inline const Keys kEntrance{"window", "transmission"};
 inline const Keys kEntranceOptional{"transmission"};
 inline const Keys kPhotodetector{

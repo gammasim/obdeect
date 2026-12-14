@@ -16,6 +16,8 @@ SCHEMA = "obdeect.camera.model"
 SCHEMA_VERSION = "1.0.0"
 
 PIXEL_SHAPES = ("circle", "hexagon", "square")
+PIXEL_FRAMES = ("sim_telarray", "T")
+MIRROR_CLASSES = (1, 2)
 TRIGGER_KINDS = ("analog_sum", "majority", "digital_sum")
 FILTER_ANGLES = ("pixel_normal", "camera_axis")
 ZERO_CLIPPING = ("none", "after_shaping", "after_presummation")
@@ -43,8 +45,8 @@ _LAYOUT_REQUIRED = {
 _TOP = {"schema", "schema_version", "name", "camera", "conditions", "run", "provenance"}
 _TOP_OPTIONAL = frozenset({"optics"})
 _CAMERA = {"pixels", "entrance", "photodetector", "signal_chain", "digitiser", "readout", "trigger"}
-_PIXELS = {"shape", "size", "rotation", "layout", "light_guide"}
-_PIXELS_OPTIONAL = frozenset({"light_guide"})
+_PIXELS = {"shape", "size", "rotation", "frame", "mirror_class", "layout", "light_guide"}
+_PIXELS_OPTIONAL = frozenset({"light_guide", "frame", "mirror_class"})
 _ENTRANCE = {"window", "transmission"}
 _ENTRANCE_OPTIONAL = frozenset({"transmission"})
 _PHOTODETECTOR = {
@@ -374,6 +376,41 @@ def _optional_airmass(value: Any):
         _keys(value, "model.conditions.night_sky.airmass_scaling", _AIRMASS)
 
 
+def _check_pixel_frame(pixels: dict):
+    """Optional frame (absent or null = sim_telarray) and mirror_class (1 or 2).
+
+    mirror_class is required if and only if frame is "T"; any other combination is an
+    error, as is any other value. With "T" the sign of every pixel nz must follow the mirror class
+    (light along +z for class 1, along -z for class 2; the normal points along the light).
+    Mirrors the rules of CameraModel::validate in the native core.
+    """
+    frame = pixels.get("frame")
+    if frame is not None and frame not in PIXEL_FRAMES:
+        raise ModelError(
+            f"model.camera.pixels.frame: expected one of {', '.join(PIXEL_FRAMES)}, not {frame!r}"
+        )
+    mirror = pixels.get("mirror_class")
+    if frame == "T" and mirror is None:
+        raise ModelError('model.camera.pixels.frame "T" needs mirror_class (1 or 2)')
+    if frame in (None, "sim_telarray") and mirror is not None:
+        raise ModelError(
+            'model.camera.pixels.mirror_class is given with frame "sim_telarray" (only "T")'
+        )
+    if mirror is not None and (
+        not isinstance(mirror, int) or isinstance(mirror, bool) or mirror not in MIRROR_CLASSES
+    ):
+        raise ModelError(f"model.camera.pixels.mirror_class: expected 1 or 2, not {mirror!r}")
+    if frame == "T":
+        dual = mirror == 2
+        for index, nz in enumerate(pixels["layout"]["nz"]):
+            if not (nz < 0.0 if dual else nz > 0.0):
+                raise ModelError(
+                    f"model.camera.pixels.layout.nz[{index}]: frame 'T' with mirror_class "
+                    f"{mirror} needs "
+                    + ("nz < 0 (light travels along -z)" if dual else "nz > 0 (light along +z)")
+                )
+
+
 def check(model: dict) -> dict:
     """Check the structure of a model dictionary; return it unchanged. Raises ModelError."""
     _keys(model, "model", _TOP, _TOP_OPTIONAL)
@@ -389,6 +426,7 @@ def check(model: dict) -> dict:
     if pixels["shape"] not in PIXEL_SHAPES:
         raise ModelError(f"model.camera.pixels.shape: expected one of {', '.join(PIXEL_SHAPES)}")
     _layout(pixels["layout"])
+    _check_pixel_frame(pixels)
     pixel_ids = set(pixels["layout"]["id"])
     if pixels.get("light_guide") is not None:
         _curve(pixels["light_guide"], "model.camera.pixels.light_guide")

@@ -283,8 +283,7 @@ class OpticalModel:
         path = (plane_z - position[:, 2]) / direction[:, 2]
         position = position + path[:, None] * direction
         time_ns = block["time_ns"] + path * self.propagation_group_index / _SPEED_OF_LIGHT_M_PER_NS
-        dual = self._document["optics"].get("secondary") is not None
-        position, direction = _core.camera_frame(position, direction, dual=dual, vertex_z_m=plane_z)
+        position, direction = _core.camera_frame(position, direction, vertex_z_m=plane_z)
         return block | {"position_m": position, "direction": direction, "time_ns": time_ns}
 
     def _emitter(self, position_m, intensity, axis, pulse, wavelength_nm, disk) -> _core.Emitter:

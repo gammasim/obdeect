@@ -890,7 +890,9 @@ def _traced_window(
     its outer surface), of uniform thickness, with a clear aperture and an outer diameter; the
     flange lies ``flange_offset`` in front of the focal plane. The optional boolean
     ``opaque_rim`` states whether the rim between the aperture and the outer diameter blocks
-    photons (absent: the tracer's opaque rim). The tables are read at normal incidence only; the
+    photons (absent: the tracer's opaque rim, or transparent with ``flat_rim``). The optional
+    boolean ``flat_rim`` (sphere only) makes that rim a transparent flat ring, which excludes an
+    opaque rim. The tables are read at normal incidence only; the
     refractive index may have a single row (a constant index), the internal transmittance needs
     at least two wavelengths. Lengths are metres in the canonical model.
     """
@@ -901,10 +903,10 @@ def _traced_window(
         raise ModelError(f"{name}: shape {shape!r} is not 'flat' or 'sphere'")
     required = {"shape", "thickness", "aperture_diameter", "outer_diameter", "flange_offset"}
     allowed = required | ({"radius_of_curvature"} if shape == "sphere" else set())
-    if set(geometry) - {"opaque_rim"} != allowed:
+    if set(geometry) - {"opaque_rim", "flat_rim"} != allowed:
         raise ModelError(
             f"{name}: a {shape} window needs exactly {', '.join(sorted(allowed))}"
-            " (and optionally opaque_rim)"
+            " (and optionally opaque_rim, flat_rim)"
         )
     thickness_m = _length(geometry["thickness"], f"{name} thickness")
     aperture_radius_m = 0.5 * _length(geometry["aperture_diameter"], f"{name} aperture_diameter")
@@ -924,18 +926,33 @@ def _traced_window(
         if not isinstance(geometry["opaque_rim"], bool):
             raise ModelError(f"{name}: opaque_rim must be a boolean")
         window["opaque_rim"] = geometry["opaque_rim"]
+    flat_rim = geometry.get("flat_rim", False)
+    if not isinstance(flat_rim, bool):
+        raise ModelError(f"{name}: flat_rim must be a boolean")
+    if flat_rim:
+        if shape != "sphere":
+            raise ModelError(f"{name}: flat_rim requires shape 'sphere'")
+        # A flat rim is a transparent plate: the rim is not opaque unless stated (an error).
+        if window.get("opaque_rim"):
+            raise ModelError(f"{name}: flat_rim excludes opaque_rim")
+        window["opaque_rim"] = False
+        window["flat_rim"] = True
     sag_m = 0.0
     inner_sag_m = 0.0
     if shape == "sphere":
         radius_m = _length(geometry["radius_of_curvature"], f"{name} radius_of_curvature")
-        if outer_radius_m > radius_m:
+        # The sphere reaches out to the aperture for a flat rim (the ring beyond is a plane),
+        # otherwise out to the outer radius. That edge also sets the flange plane.
+        edge_radius_m = aperture_radius_m if flat_rim else outer_radius_m
+        if edge_radius_m > radius_m:
             raise ModelError(f"{name}: outer diameter exceeds the radius of curvature")
-        if outer_radius_m > radius_m - thickness_m:
-            raise ModelError(f"{name}: outer diameter exceeds the inner surface radius")
-        sag_m = radius_m - math.sqrt(radius_m * radius_m - outer_radius_m * outer_radius_m)
+        if edge_radius_m > radius_m - thickness_m:
+            what = "aperture" if flat_rim else "outer"
+            raise ModelError(f"{name}: {what} diameter exceeds the inner surface radius")
+        sag_m = radius_m - math.sqrt(radius_m * radius_m - edge_radius_m * edge_radius_m)
         inner_radius_m = radius_m - thickness_m
         inner_sag_m = inner_radius_m - math.sqrt(
-            inner_radius_m * inner_radius_m - outer_radius_m * outer_radius_m
+            inner_radius_m * inner_radius_m - edge_radius_m * edge_radius_m
         )
         window["radius_of_curvature_m"] = radius_m
     distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m

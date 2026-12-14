@@ -3,17 +3,16 @@
 Pixels come from a camera definition file: ``Pixel <id> <type> <x> <y>`` lines with positions in
 cm (the file's own unit), and ``Trigger`` lines naming groups of pixels. Pixel lists look like
 ``1 +2 3 [4,5]``: ``+`` marks a required pixel, ``[..]`` lists pre-summed slave pixels, ``%``
-starts a comment. Each lit pixel is one point emission, parallel along +z (towards the camera
-plane, cz > 0), at the pixel position, ``--distance-to-camera`` in front of the camera plane
-(z = -distance; 0, the default, is the pixel in the plane z = 0, without the air path from the
-shutter).
+starts a comment. Each lit pixel is one point emission at the pixel position, at
+``--distance-to-camera`` in front of the camera plane (0, the default, is the pixel in the plane
+z = 0, without the air path from the shutter).
 
-``--mirror-class`` is the mirror class of the telescope the camera belongs to. Class 1 (single
-mirror): the camera-file frame is the camera frame. Class 2 (dual mirror): the camera frame is the
-camera-file frame rotated by 180 deg about x (y -> -y, z -> -z), so a pixel at (x, y) is at
-(x, -y, 0) in the camera frame. The emission direction is +z in both classes: the camera frame
-requires cz > 0 for light heading to the camera plane (docs/stream/format.md, camera-frame
-convention), and the direction is set in that frame, not rotated from the file frame.
+``--mirror-class`` is the mirror class of the telescope the camera belongs to. The camera frame C is
+the telescope frame translated along z (docs/stream/format.md), so the camera-file frame is the
+camera frame for both classes, and the light direction follows the mirror class. Class 1 (single
+mirror): the LED is at z = -distance and emits along +z (cz > 0). Class 2 (dual mirror): the LED is
+at z = +distance, on the side the light comes from, and emits along -z (cz < 0), the natural
+direction of a dual-mirror photon; the pixel positions are not rotated.
 """
 
 import argparse
@@ -73,8 +72,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         required=True,
         choices=(1, 2),
-        help="mirror class of the telescope: 1 single mirror, 2 dual mirror (camera frame "
-        "rotated 180 deg about x, see the module docstring)",
+        help="mirror class of the telescope: 1 single mirror, 2 dual mirror (light travels along "
+        "-z, see the module docstring)",
     )
     _common.add_run_arguments(parser)
     _common.add_profile_arguments(parser, angular=None)
@@ -239,12 +238,15 @@ def camera_point(
 ) -> tuple[list[float], list[float]]:
     """Position [m] and direction of an LED in front of a pixel, in the camera frame.
 
-    Class 1: the camera-file frame. Class 2: the camera-file frame rotated 180 deg about x, so y
-    changes sign (docs/stream/format.md). In both, the light enters the camera along +z. The LED
-    sits `distance_m` in front of the camera plane (z = -distance_m); 0 puts it at the pixel.
+    Class 1 (single mirror): the LED is at z = -distance_m and the light goes along +z. Class 2
+    (dual mirror, camera frame translated along z, docs/stream/format.md): the LED is at
+    z = +distance_m and the light goes along -z. In both, the pixel is at its file position. A
+    distance of 0 puts the LED at the pixel.
     """
-    y_m = y_cm / 100.0 if mirror_class == 1 else -y_cm / 100.0
-    return [x_cm / 100.0, y_m, 0.0 - distance_m], [0.0, 0.0, 1.0]
+    position = [x_cm / 100.0, y_cm / 100.0]
+    if mirror_class == 1:
+        return [*position, -distance_m], [0.0, 0.0, 1.0]
+    return [*position, distance_m], [0.0, 0.0, -1.0]
 
 
 def _event(args, items: list[_Item], pixels: dict, spectrum, pulse, repeat: int) -> dict:

@@ -6,7 +6,7 @@ User-facing units are in [sources](../sources.md#frames-and-units). Here:
 
 - Stream frame codes: sky 0, ground 1, telescope (T) 2, camera (C) 3. Sources emit in sky, T, C
   or G (`ground` runs: positions relative to the one telescope sphere centre, sphere rows).
-- Sky frame: origin at the observation level above the telescope, z up. Sky z values are
+- Sky frame: x and y relative to the array centre, z up from the observation level (as in the [stream format](../../stream/format.md)). Sky z values are
   heights above the observation level; the column `zem` is `observation_level_m + z`.
 - Angular profiles use `u = 1 - cos(theta)`, so `dOmega = 2 pi du`, `u in [0, 2]`.
 - Internally angles are rad; `c = 0.299792458 m/ns`. FWHM to sigma: `sigma = FWHM / 2.35482004503095`.

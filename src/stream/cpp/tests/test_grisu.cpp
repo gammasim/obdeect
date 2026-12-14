@@ -145,8 +145,8 @@ std::string convert(const std::vector<Record> &records, GrisuOptions options,
 std::vector<GrisuTelescope> tlloc_two() {
   std::istringstream in("# comment\n"
                         "* some free text\n"
-                        "* TLLOC 7 -20.2 -10.1 0 0 0 0\n"
-                        "* TLLOC 8 -40.0 30.0 5 0 0 0\n");
+                        "* TLLOC 7 -20.2 10.1 0 0 0 0\n"
+                        "* TLLOC 8 -40.0 -30.0 5 0 0 0\n");
   return read_tlloc(in);
 }
 
@@ -314,12 +314,15 @@ void g9_fields_match_printf() {
 }
 
 void tlloc_matching() {
-  std::istringstream in("* TLLOC 1 -20.4 -10.0 0 0 0 0\n* TLLOC 2 -20.1 -10.0 0 0 0 0\n"
-                        "* TLLOC 3 -40.6 30 0 0 0 0\n");
+  std::istringstream in("* TLLOC 1 -20.4 10.0 0 0 0 0\n* TLLOC 2 -20.1 10.0 0 0 0 0\n"
+                        "* TLLOC 3 -40.6 -30 0 0 0 0\n"
+                        "* TLLOC 4 -20.0 -10.0 0 0 0 0\n");
   GrisuOptions options;
   options.telescopes = read_tlloc(in);
-  // Telescope 1 is at (-20, -10): ids 1 (0.4 m) and 2 (0.1 m) are inside 0.5 m, 2 is closer.
-  // Telescope 2 is at (-40, 30): id 3 is 0.6 m away, so it is skipped.
+  // TLLOC positions are x east, y north. Telescope 1 is at (-20, 10): ids 1 (0.4 m) and 2 (0.1 m)
+  // are inside 0.5 m, 2 is closer; id 4 at (-20, -10) is its mirror image across the east-west line
+  // (the P-line position, y south) and must not match. Telescope 2 is at (-40, -30): id 3 is 0.6 m
+  // away, so it is skipped.
   const std::string text = convert(stream_records(), options);
   CHECK(text.find("-11.5 -0.5 +0 +20000 +12.5 400 3 2\n") != std::string::npos);
   CHECK(text.find(" 500 3 ") == std::string::npos);

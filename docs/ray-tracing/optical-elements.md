@@ -37,7 +37,15 @@ wavelength-only: a table with an incidence-angle column is rejected rather than 
 With `opaque_rim` true (the default), rays between the aperture and outer radius are
 absorbed and recorded as `blocked_camera_window`. With it false, the flat or spherical
 surface extends to the outer radius; this approximates any differently shaped transition
-or flange. Total internal reflection has the `camera_window_total_reflection` status.
+or flange. With `flat_rim` true (sphere only), the ring between the aperture and outer radius is instead a
+transparent flat plate perpendicular to the axis. Its faces meet the faces of the spherical cap
+at the aperture radius, so the window is closed without a step; the ring is therefore
+thicker than `thickness` by the difference of the sags of the two spheres (5.31 mm for the
+5 mm LST window). It refracts and absorbs like the cap. The fillet between cap and flange is
+not modelled (the surface turns from the cap slope to flat at the aperture radius), and
+`opaque_rim` must not be set. A photon that enters the ring and leaves through the glass edge at
+the outer radius is lost as `blocked_camera_window`; light outside the outer radius is
+unaffected. Total internal reflection has the `camera_window_total_reflection` status.
 
 An optional constant `camera_transmission` is applied separately to every photon.
 
@@ -48,7 +56,8 @@ The window comes from the telescope bundle (`telescope.camera.entrance.window`, 
 refractive-index table may have a single row, which means a constant index at all wavelengths;
 the internal-transmittance table needs at least two. The optional boolean `opaque_rim` of the
 geometry (absent: opaque) states whether the rim between the clear aperture and the outer
-diameter blocks photons; with `false` photons are traced through the rim:
+diameter blocks photons; with `false` photons are traced through the rim. The optional boolean
+`flat_rim` (sphere only) makes the rim a transparent flat ring (see above):
 
 - `shape` `flat`: a plane plate, traced with refraction at both surfaces.
 - `shape` `sphere`: a spherical shell convex towards the mirror, with the radius of curvature

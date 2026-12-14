@@ -152,3 +152,28 @@ def test_window_rim_opacity_is_compiled_when_given():
 def test_window_rim_opacity_must_be_boolean(value):
     with pytest.raises(ModelError, match="opaque_rim must be a boolean"):
         build(segmented(traced_window("sphere", opaque_rim=value)))
+
+
+def test_flat_rim_window_is_transparent_and_moves_the_apex():
+    plain = build(segmented(traced_window("sphere")))["optics"]["camera_window"]
+    window = build(segmented(traced_window("sphere", flat_rim=True)))["optics"]["camera_window"]
+    assert window["flat_rim"] is True
+    assert window["opaque_rim"] is False
+    # The sphere ends at the aperture, so the sag (and the apex) differ from the plain window.
+    assert window["outer_apex_z_m"] != plain["outer_apex_z_m"]
+
+
+def test_flat_rim_excludes_opaque_rim():
+    changes = traced_window("sphere", flat_rim=True, opaque_rim=True)
+    with pytest.raises(ModelError, match="flat_rim excludes opaque_rim"):
+        build(segmented(changes))
+
+
+def test_flat_rim_requires_a_sphere():
+    with pytest.raises(ModelError, match="flat_rim requires shape 'sphere'"):
+        build(segmented(traced_window("flat", flat_rim=True)))
+
+
+def test_flat_rim_must_be_boolean():
+    with pytest.raises(ModelError, match="flat_rim must be a boolean"):
+        build(segmented(traced_window("sphere", flat_rim=1)))

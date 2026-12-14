@@ -62,7 +62,7 @@ def test_stream_to_grisu_text(tmp_path):
     stream = tmp_path / "run.pst"
     _write_stream(stream)
     config = tmp_path / "TLLOC.dat"
-    config.write_text("* a comment\n* TLLOC 4 -20.1 -10.0 0 0 0 0\n")
+    config.write_text("* a comment\n* TLLOC 4 -20.1 10.0 0 0 0 0\n")
     out = tmp_path / "run.grisu"
     obdeect_stream.stream_to_grisu(stream, out, config, qe=0.5, event_details=True)
     text = out.read_text()
@@ -143,7 +143,7 @@ def test_light_source_options_supply_the_event_keys(tmp_path):
     stream = tmp_path / "run.pst"
     _write_stream(stream, shower=False)
     config = tmp_path / "TLLOC.dat"
-    config.write_text("* TLLOC 4 -20.1 -10.0 0 0 0 0\n")
+    config.write_text("* TLLOC 4 -20.1 10.0 0 0 0 0\n")
     out = tmp_path / "run.grisu"
     with pytest.raises(RuntimeError, match="energy_gev"):
         obdeect_stream.stream_to_grisu(stream, out, config)

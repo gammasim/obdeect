@@ -8,7 +8,10 @@
 // `atmosphere` in state `applied`). Output: a header block, then per event
 // `S` lines and per photon `P` lines (docs/stream/grisu.md).
 //
-// Frames: x_g = -y_c, y_g = -x_c for positions. Azimuths: az_g = (3 pi / 2 -
+// Frames (GrOptics README/coordinateSystems.txt): `P` and `S` lines are in the GrISU (KASCADE)
+// frame, x east, y south, z down: x_g = -y_c, y_g = -x_c for positions. TLLOC telescope
+// positions are in the GrOptics ground frame, x east, y north, z up: x_t = -y_c, y_t = x_c.
+// Azimuths: az_g = (3 pi / 2 -
 // az_c) mod 2 pi, with az_c = atan2(cy, cx) for photons. The direction cosines
 // written are sin(ze) cos(az_g) and sin(ze) sin(az_g) with sin(ze) =
 // sqrt(cx^2 + cy^2). Values below 1e-8 in magnitude are written as 0.
@@ -36,7 +39,8 @@
 
 namespace obdeect::stream {
 
-// A GrISU telescope location (TLLOC line): id and position [m], x east, y north.
+// A GrISU telescope location (TLLOC line): id and position [m] in the GrOptics ground frame, x
+// east, y north (not the x east, y south of the P and S lines).
 struct GrisuTelescope {
   std::uint32_t id{};
   double x{};
@@ -103,10 +107,16 @@ inline double wrap_two_pi(double angle) {
 
 } // namespace grisu_detail
 
-// CORSIKA ground position (x north, y west) to GrISU (x east, y north). The mapping is its own
-// inverse: GrISU position to the CORSIKA ground frame is the same function.
+// CORSIKA ground position (x north, y west) to GrISU P and S lines (x east, y south). The mapping
+// is its own inverse: GrISU position to the CORSIKA ground frame is the same function.
 [[nodiscard]] inline std::pair<double, double> corsika_to_grisu_position(double x, double y) {
   return {-y, -x};
+}
+
+// CORSIKA ground position (x north, y west) to a TLLOC telescope position of GrOptics (x east,
+// y north). GrOptics reads P lines with y south and flips y to compare them with these positions.
+[[nodiscard]] inline std::pair<double, double> corsika_to_tlloc_position(double x, double y) {
+  return {-y, x};
 }
 
 // GrISU direction cosines (dcx, dcy) from a CORSIKA zenith and azimuth [rad].
@@ -426,7 +436,7 @@ private:
     telescope_y_ = y;
     grisu_id_ = telescope_id_;
     if (options_.telescopes) {
-      const auto [gx, gy] = corsika_to_grisu_position(x, y);
+      const auto [gx, gy] = corsika_to_tlloc_position(x, y);
       double best = grisu_detail::match_distance_m;
       std::optional<std::uint32_t> match;
       for (const GrisuTelescope &candidate : *options_.telescopes) {

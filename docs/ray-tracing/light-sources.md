@@ -86,7 +86,8 @@ the sum of weights estimates their mean number.
 `trace_emitter_blocks` (and `trace_emitter`) return the telescope frame by default. With
 `frame="camera"` they return the camera frame of [](../stream/format.md#camera-frame-convention),
 as trace-stream writes it: each photon is moved along its path to the camera plane
-`z = focal_surface_z_m` (flight time added), and a dual mirror is rotated by 180 deg about x.
+`z = focal_surface_z_m` (flight time added). The camera frame is the telescope frame translated
+along z, so the direction is not rotated for either mirror class.
 The position z is then 0. The rotation is `camera_frame` (`_core`), the function trace-stream
 uses, so both give the same camera-frame photons.
 

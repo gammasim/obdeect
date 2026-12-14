@@ -80,6 +80,49 @@ def test_led_photons_travel_towards_the_camera_plane(tmp_path):
     assert np.all(cols["cx"] == 0.0) and np.all(cols["cy"] == 0.0)
 
 
+def test_led_dual_mirror_photons_travel_along_minus_z_in_the_t_aligned_frame(tmp_path):
+    # Class 2: the camera frame is T translated along z, so the light comes from z > 0 and has
+    # cz < 0 (the natural direction of a dual-mirror photon). The pixel is not rotated.
+    camera = tmp_path / "camera.dat"
+    camera.write_text(CAMERA)
+    description = led.build(
+        _parse(
+            led,
+            ["--camera-file", str(camera), "--use", "1 2", "--events", "1"]
+            + ["--photons", "1e3", "--camera-radius", "1.2", "--mirror-class", "2"],
+        )
+    )
+    output = tmp_path / "led-dual.pst"
+    write(description, output, seed=4)
+    cols = _columns(output)
+    assert cols["cz"].size > 0
+    assert np.all(cols["cz"] == -1.0)
+    assert np.all(cols["cx"] == 0.0) and np.all(cols["cy"] == 0.0)
+    assert np.all(np.isin(np.round(cols["x"], 6), [0.1, 0.0]))
+    assert np.all(np.isin(np.round(cols["y"], 6), [0.0, 0.2]))
+
+
+def test_dish_flasher_photons_are_rejected_for_a_dual_mirror_telescope(tmp_path):
+    # The dish is a single-mirror source (cz = +1). A dual-mirror telescope needs cz < 0 in the
+    # T-aligned camera frame, so to-simtel rejects the stream with an error naming the sign.
+    obdeect_stream = pytest.importorskip("obdeect.stream")
+    description = flasher.build(
+        _parse(
+            flasher,
+            ["--type", "dish", "--photons", "2e3", "--events", "1", "--position", "0,0,-1.6"]
+            + ["--camera-radius", "0.9"],
+        )
+    )
+    stream = tmp_path / "dish-dual.pst"
+    write(description, stream, seed=4)
+    camera_map = tmp_path / "camera-dual.map"
+    camera_map.write_text("1 2 0.0\n")
+    with pytest.raises((RuntimeError, ValueError), match="mirror class 2 must have cz < 0"):
+        obdeect_stream.stream_to_simtel(
+            stream, tmp_path / "dish-dual.simtel", camera_map, bypass_optics=2
+        )
+
+
 def test_dish_emission_altitude_reaches_sim_telarray_as_zem(tmp_path):
     # zem of the photons is the run's emission altitude; to-simtel keeps it (it does not add the
     # observation level). Without the option zem is the observation level + z = 2150 m.

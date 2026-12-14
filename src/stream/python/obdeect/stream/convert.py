@@ -146,10 +146,11 @@ def stream_to_grisu(
     """Convert a ground-frame photon stream file to GrISU/GrOptics photon text input.
 
     ``telescope_config`` is a file with ``* TLLOC id x y z offset px py`` lines (x east, y
-    north, metres): stream telescopes map to the GrISU id of the line within 0.5 m of their
-    position; unmatched telescopes are skipped with a warning. Without it the GrISU id is the
-    stream telescope id. ``qe`` is written as the global QE factor (``R`` line) and not
-    applied; without it the run key ``photon_fraction`` of ``to-photons`` is used, or 1.
+    north, metres, the GrOptics ground frame): stream telescopes map to the GrISU id of the
+    line within 0.5 m of their position; unmatched telescopes are skipped with a warning.
+    Without it the GrISU id is the stream telescope id. ``qe`` is written as the global QE
+    factor (``R`` line) and not applied; without it the run key ``photon_fraction`` of
+    ``to-photons`` is used, or 1.
     Photon bunches with weight above 1 raise ``RuntimeError`` unless
     ``expand_bunches`` writes ``round(w)`` copies. The wavelength must be assigned and the
     efficiency status factor ``atmosphere`` must be ``applied``; otherwise ``RuntimeError``

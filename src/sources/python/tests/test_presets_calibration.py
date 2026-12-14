@@ -225,10 +225,10 @@ def test_led_single_list_all_pixels(camera_file):
     assert_normalizes(d)
 
 
-def test_led_mirror_class_2_rotates_pixels_about_x(camera_file):
-    # Dual mirror: the camera frame is the camera-file frame rotated 180 deg about x, so a pixel
-    # at (x, y) is emitted from (x, -y, 0), and the light enters the camera along +z
-    # (docs/stream/format.md).
+def test_led_mirror_class_2_emits_in_the_t_aligned_camera_frame(camera_file):
+    # Dual mirror: the camera frame is the telescope frame translated along z, so a pixel at (x, y)
+    # is emitted from (x, y, 0) (not rotated) and the light travels along -z (cz < 0), the natural
+    # direction of a dual-mirror photon (docs/stream/format.md).
     d = led.build(
         parse(
             led,
@@ -237,8 +237,8 @@ def test_led_mirror_class_2_rotates_pixels_about_x(camera_file):
         )
     )
     emissions = d["events"][0]["emissions"]
-    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, 0.0], [0.0, -0.2, 0.0]]
-    assert all(em["axis"] == [0.0, 0.0, 1.0] for em in emissions)
+    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, 0.0], [0.0, 0.2, 0.0]]
+    assert all(em["axis"] == [0.0, 0.0, -1.0] for em in emissions)
 
 
 def test_led_distance_to_camera_puts_the_leds_in_front_of_the_camera_plane(camera_file):
@@ -246,8 +246,9 @@ def test_led_distance_to_camera_puts_the_leds_in_front_of_the_camera_plane(camer
     args += ["--photons", "1e3", "--camera-radius", "1.2", "--mirror-class", "2"]
     d = led.build(parse(led, args + ["--distance-to-camera", "0.05"]))
     emissions = d["events"][0]["emissions"]
-    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, -0.05], [0.0, -0.2, -0.05]]
-    assert all(em["axis"] == [0.0, 0.0, 1.0] for em in emissions)
+    # Dual mirror: the LEDs are on the light side (z = +distance) and emit along -z.
+    assert [em["position_m"] for em in emissions] == [[0.1, 0.0, 0.05], [0.0, 0.2, 0.05]]
+    assert all(em["axis"] == [0.0, 0.0, -1.0] for em in emissions)
     for bad in ("-0.1", "nan"):
         with pytest.raises(ValueError, match="distance-to-camera"):
             led.build(parse(led, args + ["--distance-to-camera", bad]))
