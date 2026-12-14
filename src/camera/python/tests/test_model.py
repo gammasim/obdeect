@@ -252,9 +252,23 @@ def test_pixel_frame_and_mirror_class_are_optional_and_accepted(model):
     model.update(pixel_frame="T", mirror_class=1)
     assert camera_model.check(model) is model
     assert _core.validate_model(model) == 7
+    # A dual-mirror camera in the T frame has its pixel normals along -z.
     model["mirror_class"] = 2
+    model["pixels"]["nz"] = [-v for v in model["pixels"]["nz"]]
     assert camera_model.check(model) is model
     assert _core.validate_model(model) == 7
+
+
+@pytest.mark.parametrize(("mirror_class", "sign"), [(2, 1.0), (1, -1.0)])
+def test_t_frame_normals_must_follow_the_mirror_class(model, mirror_class, sign):
+    """Class 2: light along -z, normals with nz < 0; class 1: along +z, nz > 0."""
+    model.update(pixel_frame="T", mirror_class=mirror_class)
+    model["pixels"]["nz"] = [sign * abs(v) for v in model["pixels"]["nz"]]
+    message = f"mirror_class {mirror_class} needs nz [<>] 0"
+    with pytest.raises(camera_model.ModelError, match=message):
+        camera_model.check(model)
+    with pytest.raises(ValueError, match=message):
+        _core.validate_model(model)
 
 
 @pytest.mark.parametrize(

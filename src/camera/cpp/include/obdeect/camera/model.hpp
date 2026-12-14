@@ -367,6 +367,19 @@ inline void CameraModel::validate() const {
   if (mirror_class && *mirror_class != 1 && *mirror_class != 2) {
     fail("mirror_class expected 1 or 2, not " + std::to_string(*mirror_class));
   }
+  // In the T frame the light travels along +z (mirror class 1) or -z (mirror class 2), and a pixel
+  // normal points along the light (cos(incidence) = d . n). A normal with the other sign of nz
+  // would count every photon as a back-side hit, so it is rejected.
+  if (pixel_frame == PixelFrame::T && mirror_class) {
+    const bool dual = *mirror_class == 2;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (dual ? !(pixels.nz[i] < 0.0) : !(pixels.nz[i] > 0.0)) {
+        fail("pixel " + std::to_string(i) + ": pixel_frame \"T\" with mirror_class " +
+             std::to_string(*mirror_class) + " needs nz " +
+             (dual ? "< 0 (light travels along -z)" : "> 0 (light travels along +z)"));
+      }
+    }
+  }
   detection.quantum_efficiency.validate("detection.quantum_efficiency");
   if (!detection.filter.u.empty()) {
     detection.filter.validate("detection.filter");

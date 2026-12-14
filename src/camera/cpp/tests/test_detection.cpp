@@ -7,6 +7,7 @@
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -571,6 +572,7 @@ int main() {
       set_flat_qe(dual_t, 1.0);
       dual_t.pixel_frame = PixelFrame::T;
       dual_t.mirror_class = 2;
+      std::fill(dual_t.pixels.nz.begin(), dual_t.pixels.nz.end(), -1.0);
       dual_t.validate();
       const auto lookup = disc_lookup(dual_t, 0.024);
       PhotoElectrons out;

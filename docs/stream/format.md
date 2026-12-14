@@ -212,9 +212,11 @@ lies below the secondary).
   through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.
   `obdeect stream to-simtel` converts to the sim_telarray convention: single mirror, y and cy change
   sign; dual mirror in mode 2, the camera rotation only (see [](command-line.md)).
-- Consistency: a photon emitted at (x_s, y_s, z_s), z_s < 0, with direction (cx, cy, cz) reaches
-  the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the path -z_s / cz. Sources
-  that move photons to the plane (`to_plane_z0`) apply this rule.
+- Consistency: a photon emitted at (x_s, y_s, z_s) with direction (cx, cy, cz) moves towards the
+  plane z = 0 when z_s cz < 0: z_s < 0 and cz > 0 for a single mirror, z_s > 0 and cz < 0 for a
+  dual mirror. It reaches the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the
+  path -z_s / cz (positive in both cases). Sources that move photons to the plane (`to_plane_z0`)
+  apply this rule.
 - sim_telarray: `obdeect stream to-simtel` moves curved dual-mirror hits with
   `camera_focal_surface_group_index` back to the vertex plane. The move uses a signed path
   `-z/cz`, changes x, y and arrival time, and lets sim_telarray reconstruct the same ray from the

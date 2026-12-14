@@ -558,9 +558,12 @@ GOLDEN_DUAL_NORMAL_X = [0.0, 0.10, 0.0, -0.15, 0.0, 0.05, 0.0]
 GOLDEN_DUAL_NORMAL_Y = [0.0, 0.0, -0.08, 0.0, 0.12, 0.0, 0.0]
 # Pixel heights (m) of the dual-mirror camera: non-zero, so that the heights are written.
 GOLDEN_DUAL_HEIGHT = [0.0, 0.021, -0.034, 0.047, 0.012, -0.008, 0.026]
-# sha256 of the whole EventIO file (run header and one telescope camera settings block).
-GOLDEN_DUAL_SHA256 = "6622009745b927cf4df9db5c4f944a86cef5c6fbbc77a87f3dc8bf0f2c886e6c"
-GOLDEN_SINGLE_SHA256 = "80c1e47162dd3a0a82165f54f0c8c6ea17d3247368a4a6d5c38f0ec96d478352"
+# sha256 of the camera settings block (EventIO type 2002: sync tag, header and body) at focal
+# length FOCAL_LENGTH, recorded with the writer before the T-frame change (obdeect main at
+# 271317b). Only this block depends on the pixel orientation; the other blocks of the file change
+# with unrelated writer updates, so they are not part of the golden value.
+GOLDEN_DUAL_SHA256 = "6cef0068088bb03386d3b3957d0dd58d7e8655d3229460c37c6d7c74c585490e"
+GOLDEN_SINGLE_SHA256 = "8632fd17ec761314577cb2ae6ea84697cff0c516378da2ad14a9041a22eb9c83"
 # Decoded values written for the dual-mirror camera (pixel_x, pixel_y in m) at pixels 1, 3 and 5.
 GOLDEN_DUAL_PIXEL_X = {1: 0.1174667701125145, 3: 0.2088480293750763, 5: -0.19035604596138}
 GOLDEN_DUAL_PIXEL_Y = {1: 0.02831178903579712, 3: -0.1318427175283432, 5: 0.01626570336520672}
@@ -594,8 +597,25 @@ def _write_golden(path, camera):
     return path
 
 
+def _camera_settings_sha256(path):
+    """sha256 of the raw camera settings block (type 2002) of a file with one telescope."""
+    data = path.read_bytes()
+    blocks = []
+    pos = 0
+    while pos < len(data):
+        assert data[pos : pos + 4] == struct.pack("<I", 0xD41F8A37), f"no sync tag at byte {pos}"
+        type_version, _, length = struct.unpack_from("<III", data, pos + 4)
+        assert not length & (1 << 31), "extended length is not expected here"
+        end = pos + 16 + (length & 0x3FFFFFFF)
+        if type_version & 0xFFFF == 2002:
+            blocks.append(data[pos:end])
+        pos = end
+    assert len(blocks) == 1
+    return hashlib.sha256(blocks[0]).hexdigest()
+
+
 def _assert_golden(path, camera_in, expected_sha256):
-    """Decoded values first (a moved pixel is named here), then the hash of the whole file."""
+    """Decoded values first (a moved pixel is named here), then the hash of the camera block."""
     rotation = camera_in["pixel_rotation"]
     camera = eventio.read(path)["telescopes"][1]["camera"]
     x = np.asarray(camera_in["pixels"]["x"])
@@ -607,7 +627,7 @@ def _assert_golden(path, camera_in, expected_sha256):
     assert camera["n_pixels"] == N_PIXELS
     assert np.all(camera["pixel_shape"] == 3)
     assert camera["n_mirrors"] == 0
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == expected_sha256
+    assert _camera_settings_sha256(path) == expected_sha256
 
 
 def test_dual_mirror_camera_eventio_is_golden(tmp_path, model):
@@ -657,14 +677,14 @@ def test_t_frame_twin_of_dual_mirror_camera_is_golden(tmp_path, model):
     assert twin["pixel_rotation"] == -GOLDEN_DUAL_ROTATION
     assert twin["pixels"]["y"][1] == -GOLDEN_Y[1]
     path = _write_golden(tmp_path / "dual_mirror_t.simtel", twin)
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == GOLDEN_DUAL_SHA256
+    assert _camera_settings_sha256(path) == GOLDEN_DUAL_SHA256
 
 
 def test_t_frame_single_mirror_camera_is_golden(tmp_path, model):
     """Mirror class 1 in the T frame is already in the sim_telarray orientation: no change."""
     camera_in = _golden_camera(model, 0.0, [0.0] * N_PIXELS, [0.0] * N_PIXELS)
     path = _write_golden(tmp_path / "single_mirror_t.simtel", _t_frame(camera_in, 1))
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == GOLDEN_SINGLE_SHA256
+    assert _camera_settings_sha256(path) == GOLDEN_SINGLE_SHA256
 
 
 def test_single_mirror_camera_eventio_is_golden(tmp_path, model):

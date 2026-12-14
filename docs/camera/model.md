@@ -55,7 +55,10 @@ With `pixel_frame` absent or "sim_telarray" the camera requires cz > 0, as befor
 
 `mirror_class` (integer 1 for a single mirror, 2 for a dual mirror) is required if and only if
 `pixel_frame` is `"T"`. Other values of `pixel_frame`, other values of `mirror_class`, and a
-`mirror_class` with `pixel_frame` absent or `"sim_telarray"` are errors. A model with either key
+`mirror_class` with `pixel_frame` absent or `"sim_telarray"` are errors. With `"T"` every pixel
+normal must point the way the light travels: nz > 0 for mirror class 1 and nz < 0 for mirror class
+2; a normal with the other sign would count every photon as a back-side hit, so the model is
+rejected. A model with either key
 is rejected by a reader that does not know the keys (the key check rejects unknown keys), so an
 older obdeect does not orient a T-frame model wrongly.
 

@@ -227,7 +227,9 @@ def _check_pixel_frame(model: dict):
     """Optional pixel_frame (absent or null = sim_telarray) and mirror_class (1 or 2).
 
     mirror_class is required if and only if pixel_frame is "T"; any other combination is an
-    error, as is any other value. Mirrors the rules of CameraModel::validate in the native core.
+    error, as is any other value. With "T" the sign of every pixel nz must follow the mirror class
+    (light along +z for class 1, along -z for class 2; the normal points along the light).
+    Mirrors the rules of CameraModel::validate in the native core.
     """
     frame = model.get("pixel_frame")
     if frame is not None and frame not in PIXEL_FRAMES:
@@ -243,6 +245,14 @@ def _check_pixel_frame(model: dict):
         not isinstance(mirror, int) or isinstance(mirror, bool) or mirror not in MIRROR_CLASSES
     ):
         raise ModelError(f"model.mirror_class: expected 1 or 2, not {mirror!r}")
+    if frame == "T":
+        dual = mirror == 2
+        for index, nz in enumerate(model["pixels"]["nz"]):
+            if not (nz < 0.0 if dual else nz > 0.0):
+                raise ModelError(
+                    f'model.pixels.nz[{index}]: pixel_frame "T" with mirror_class {mirror} needs '
+                    + ("nz < 0 (light travels along -z)" if dual else "nz > 0 (light along +z)")
+                )
 
 
 def check(model: dict) -> dict:
@@ -255,8 +265,8 @@ def check(model: dict) -> dict:
         raise ModelError(f"model: unsupported schema_version {version} (reader {SCHEMA_VERSION})")
     if model["pixel_shape"] not in PIXEL_SHAPES:
         raise ModelError(f"model.pixel_shape: expected one of {', '.join(PIXEL_SHAPES)}")
-    _check_pixel_frame(model)
     _keys(model["pixels"], "model.pixels", _PIXEL_COLUMNS)
+    _check_pixel_frame(model)
     detection = model["detection"]
     _keys(detection, "model.detection", _DETECTION, frozenset(_DETECTION_OPTIONAL))
     _curve(detection["quantum_efficiency"], "model.detection.quantum_efficiency")

@@ -238,9 +238,11 @@ int main() {
 
     // Pixel frame and mirror class (optional): mirror_class is required with pixel_frame "T".
     {
-      const CameraModel dual = load_camera_model_json(
-          edit(std::string(kValid), "\"provenance\"",
-               "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2,\n  \"provenance\""));
+      // A dual-mirror camera in the T frame has its pixel normals along -z.
+      const std::string dual_text = edit(
+          edit(std::string(kValid), "\"nz\": [1.0, 1.0]", "\"nz\": [-1.0, -1.0]"), "\"provenance\"",
+          "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2,\n  \"provenance\"");
+      const CameraModel dual = load_camera_model_json(dual_text);
       CHECK(dual.pixel_frame == PixelFrame::T);
       CHECK(dual.mirror_class.has_value() && *dual.mirror_class == 2);
       CHECK(loaded.pixel_frame == PixelFrame::sim_telarray);
@@ -260,6 +262,16 @@ int main() {
       CHECK(rejects(edit(std::string(kValid), "\"provenance\"",
                          "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2.0,\n  \"provenance\""),
                     "model.mirror_class"));
+      // The sign of nz must follow the mirror class: -z for class 2, +z for class 1.
+      CHECK(rejects(edit(std::string(kValid), "\"provenance\"",
+                         "\"pixel_frame\": \"T\",\n  \"mirror_class\": 2,\n  \"provenance\""),
+                    "mirror_class 2 needs nz < 0"));
+      CHECK(rejects(edit(dual_text, "\"mirror_class\": 2", "\"mirror_class\": 1"),
+                    "mirror_class 1 needs nz > 0"));
+      const CameraModel single = load_camera_model_json(
+          edit(std::string(kValid), "\"provenance\"",
+               "\"pixel_frame\": \"T\",\n  \"mirror_class\": 1,\n  \"provenance\""));
+      CHECK(single.mirror_class.has_value() && *single.mirror_class == 1);
     }
 
     // Key errors, as the Python check reports them.
