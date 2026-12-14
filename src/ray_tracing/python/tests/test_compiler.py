@@ -112,6 +112,28 @@ def test_camera_window_compiles_flat_rim():
     assert window["outer_apex_z_m"] != plain["outer_apex_z_m"]
 
 
+def test_camera_window_flat_rim_may_extend_beyond_the_inner_sphere():
+    # The spheres end at the aperture; the planar ring beyond needs no sphere to lie on.
+    changes = {
+        "radius_of_curvature_cm": 135.0,
+        "aperture_diameter_cm": 100.0,
+        "outer_diameter_cm": 269.5,
+        "flange_offset_cm": 2.0,
+    }
+    records, files = window_records(**changes)
+    with pytest.raises(ModelError, match="outer diameter exceeds the inner surface radius"):
+        build((records, files), camera_window="sphere")
+    records, files = window_records(flat_rim=True, **changes)
+    window = build((records, files), camera_window="sphere")["optics"]["camera_window"]
+    assert window["outer_radius_m"] == pytest.approx(1.3475)
+    records, files = window_records(
+        flat_rim=True,
+        **{**changes, "aperture_diameter_cm": 270.0, "outer_diameter_cm": 280.0},
+    )
+    with pytest.raises(ModelError, match="aperture diameter exceeds the inner surface radius"):
+        build((records, files), camera_window="sphere")
+
+
 def test_camera_window_flat_rim_keeps_the_sampling_height():
     # The flat ring lies at the cap edge; the start height must not follow the outer radius.
     records, files = window_records()

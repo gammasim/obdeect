@@ -323,6 +323,10 @@ void flat_rim_window_is_transparent_everywhere() {
   const auto edge = trace_at(outer - 0.001, 0.3);
   CHECK(edge.status == Status::blocked_camera_window);
   CHECK(edge.terminal_surface == model.camera_window->id);
+  // It ends on the cylindrical edge, not on the inner face beyond it.
+  CHECK_NEAR(std::hypot(edge.position.x, edge.position.y), outer, 1e-9);
+  CHECK(edge.position.z <
+        model.camera_window->outer_apex_z + flat_rim_inner_depth(*model.camera_window));
   // Outside the outer radius there is no glass.
   const auto air = trace_at(outer + 0.05, 0.0);
   CHECK(air.status == Status::detected);

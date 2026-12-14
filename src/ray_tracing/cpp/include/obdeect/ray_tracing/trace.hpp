@@ -579,14 +579,36 @@ struct TraceOptions {
       out.window_transmission = 0.0;
       return finish(Status::missed_focal_surface, ray.origin, kNoSurface);
     }
-    if (const auto b = model.obscurers.nearest(ray, leg, inner->t)) {
+    // A ray that reaches the inner face outside the outer radius left the glass through its
+    // cylindrical edge first: it ends there, not on the inner face.
+    double leg_end = inner->t;
+    bool edge_exit = false;
+    if (std::hypot(inner->point.x, inner->point.y) > window.outer_radius) {
+      const double dxy2 = ray.direction.x * ray.direction.x + ray.direction.y * ray.direction.y;
+      const double along = ray.origin.x * ray.direction.x + ray.origin.y * ray.direction.y;
+      const double beyond = ray.origin.x * ray.origin.x + ray.origin.y * ray.origin.y -
+                            window.outer_radius * window.outer_radius;
+      const double disc = along * along - dxy2 * beyond;
+      if (dxy2 > 0.0 && disc >= 0.0) {
+        const double t_edge = (-along + std::sqrt(disc)) / dxy2;
+        if (t_edge > 0.0 && t_edge < leg_end) {
+          leg_end = t_edge;
+          edge_exit = true;
+        }
+      }
+    }
+    if (const auto b = model.obscurers.nearest(ray, leg, leg_end)) {
       path += b->t;
       time_path_extra += b->t * (group_index - model.propagation_group_index);
       out.window_transmission = TraceResult::nan();
       return finish(Status::blocked, ray.at(b->t), b->id);
     }
-    path += inner->t;
-    time_path_extra += inner->t * (group_index - model.propagation_group_index);
+    path += leg_end;
+    time_path_extra += leg_end * (group_index - model.propagation_group_index);
+    if (edge_exit) {
+      out.window_transmission = 0.0;
+      return finish(Status::blocked_camera_window, ray.at(leg_end), window.id);
+    }
     // An opaque rim blocks rays leaving outside the aperture.
     const double inner_radius = std::hypot(inner->point.x, inner->point.y);
     if (inner_radius > window.outer_radius ||

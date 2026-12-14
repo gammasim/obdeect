@@ -680,10 +680,14 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
       window.radius_of_curvature = w["radius_of_curvature_m"].positive();
       if (window.radius_of_curvature <= window.thickness)
         w["radius_of_curvature_m"].fail("must exceed the window thickness");
-      if (window.outer_radius > window.radius_of_curvature)
-        w["outer_radius_m"].fail("must not exceed the spherical radius");
-      if (window.outer_radius > window.radius_of_curvature - window.thickness)
-        w["outer_radius_m"].fail("must not exceed the inner spherical radius");
+      // The spheres reach out to the aperture radius for a flat rim (the ring beyond is a plane),
+      // otherwise out to the outer radius.
+      const double sphere_reach = window.flat_rim ? window.aperture_radius : window.outer_radius;
+      const char *reach_key = window.flat_rim ? "aperture_radius_m" : "outer_radius_m";
+      if (sphere_reach > window.radius_of_curvature)
+        w[reach_key].fail("must not exceed the spherical radius");
+      if (sphere_reach > window.radius_of_curvature - window.thickness)
+        w[reach_key].fail("must not exceed the inner spherical radius");
     }
     // The tracer reads the window tables at normal incidence only: an angular table would be
     // silently ignored, so it is rejected.

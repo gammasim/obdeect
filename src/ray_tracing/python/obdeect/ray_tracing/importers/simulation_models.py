@@ -498,13 +498,14 @@ def _camera_window(
         if radius_cm is None:
             raise ModelError(f"{name}: sphere requires radius_of_curvature_cm")
         radius_m = number(radius_cm, f"{name}.radius_of_curvature_cm") * 0.01
-        if radius_m <= 0.0 or outer_radius_m > radius_m:
-            raise ModelError(f"{name}: invalid radius of curvature")
-        if outer_radius_m > radius_m - thickness_m:
-            raise ModelError(f"{name}: outer diameter exceeds the inner surface radius")
-        # The flange plane is the sphere's height at the aperture edge for a flat rim, at the
-        # outer radius otherwise.
+        # The spheres reach out to the aperture for a flat rim (the ring beyond is a plane),
+        # otherwise out to the outer radius. That edge also sets the flange plane.
         edge_radius_m = aperture_radius_m if flat_rim else outer_radius_m
+        if radius_m <= 0.0 or edge_radius_m > radius_m:
+            raise ModelError(f"{name}: invalid radius of curvature")
+        if edge_radius_m > radius_m - thickness_m:
+            what = "aperture" if flat_rim else "outer"
+            raise ModelError(f"{name}: {what} diameter exceeds the inner surface radius")
         sag_m = radius_m - math.sqrt(radius_m * radius_m - edge_radius_m * edge_radius_m)
         inner_radius_m = radius_m - thickness_m
         inner_sag_m = inner_radius_m - math.sqrt(
@@ -514,6 +515,8 @@ def _camera_window(
     distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m
     if sag_m >= distance_budget_m:
         raise ModelError(f"{name}: sag must be less than the available distance budget")
+    # Both faces of a flat rim meet the cap's faces at the aperture (see flat_rim_inner_depth),
+    # so the inner face of the whole window is at thickness + inner_sag from the apex.
     if flange_offset_m + sag_m <= thickness_m + inner_sag_m:
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)

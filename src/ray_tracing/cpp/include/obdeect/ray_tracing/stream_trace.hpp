@@ -522,13 +522,15 @@ enclosure_distances(const StreamModel &model) {
   // The window spans the axis from its outer apex to the inner edge of its outer radius; the
   // distance of a point on it is at most the radius of the window plus its furthest height.
   if (const auto &window = model.model.camera_window; window) {
+    // The spheres reach out to the aperture for a flat rim (the ring beyond is a plane at the
+    // inner sphere's height there), otherwise out to the outer radius.
+    const double sphere_reach = window->flat_rim ? window->aperture_radius : window->outer_radius;
     const double inner_radius = window->shape == Window::Shape::sphere
                                     ? window->radius_of_curvature - window->thickness
                                     : 0.0;
     const double inner_sag =
         window->shape == Window::Shape::sphere
-            ? inner_radius - std::sqrt(inner_radius * inner_radius -
-                                       window->outer_radius * window->outer_radius)
+            ? inner_radius - std::sqrt(inner_radius * inner_radius - sphere_reach * sphere_reach)
             : 0.0;
     const double edge_z =
         window->outer_apex_z + window->axis_direction * (window->thickness + inner_sag);
