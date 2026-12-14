@@ -167,6 +167,14 @@ def test_quantities_convert_to_the_target_unit(bundle_dir):
         bundle.quantity({"value": 1.0, "unit": "ns"}, "m")
 
 
+def test_integer_column_rejects_fractional_values(tmp_path):
+    table = read_table(
+        b"# %ECSV 1.0\n# ---\n# datatype:\n# - {name: n, datatype: float64}\nn\n1.0\n2.5\n"
+    )
+    with pytest.raises(BundleError, match="not an integer"):
+        table.integers("n")
+
+
 def test_table_reference_at_any_depth_resolves_relative_to_the_bundle(bundle_dir):
     bundle = ModelBundle(bundle_dir)
     shaping = bundle.value("telescope.camera.trigger.digital_sum", "shaping")

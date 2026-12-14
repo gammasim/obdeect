@@ -119,8 +119,14 @@ class Table:
         return np.asarray(convert(raw, self.unit(name), target), dtype=float)
 
     def integers(self, name):
-        """An integer column."""
-        return [int(float(item)) for item in self.column(name)]
+        """An integer column; a non-integer or non-finite value is an error, never truncated."""
+        result = []
+        for item in self.column(name):
+            number = float(item)
+            if not math.isfinite(number) or not number.is_integer():
+                raise BundleError(f"Column {name!r} has a value that is not an integer: {item!r}")
+            result.append(int(number))
+        return result
 
     def booleans(self, name):
         """A boolean column ("True"/"False" as written by the ECSV writer)."""

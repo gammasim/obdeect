@@ -593,6 +593,22 @@ def test_skip_cuts_and_photoelectron_list_follow_the_sim_telarray_settings(tmp_p
     assert "store_photoelectrons" not in model["run"]
 
 
+def test_skip_cuts_keep_fractional_photon_threshold_and_reject_bad_values(tmp_path, site):
+    fractional = {"software.sim_telarray.minimum_photons": {"value": 300.5}}
+    telescope = make_telescope_bundle(tmp_path / "frac", overrides=fractional)
+    model = _write_model(tmp_path, telescope, site)
+    assert model["run"]["min_photons"] == pytest.approx(300.5)
+    for bad in (float("nan"), float("inf")):
+        overrides = {"software.sim_telarray.minimum_photons": {"value": bad}}
+        telescope = make_telescope_bundle(tmp_path / f"bad{bad}", overrides=overrides)
+        with pytest.raises(ValueError, match="must be finite"):
+            _write_model(tmp_path, telescope, site)
+    fractional_count = {"software.sim_telarray.minimum_photoelectrons": {"value": 2.5}}
+    telescope = make_telescope_bundle(tmp_path / "count", overrides=fractional_count)
+    with pytest.raises(ValueError, match="integer count"):
+        _write_model(tmp_path, telescope, site)
+
+
 def test_majority_fields_and_output_variation_in_percent(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel", algorithm="majority")
     model = _write_model(tmp_path, telescope, site)

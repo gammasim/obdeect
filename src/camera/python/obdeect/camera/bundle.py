@@ -207,7 +207,9 @@ def _pixels_section(bundle, mirrored, nsb_factor):
     radicand = 1.0 - nx**2 - ny**2
     if np.any(radicand < 0):
         raise ValueError("Pixel normal components exceed unit length in the pixel layout")
-    enabled = [int(value != 0) for value in layout.integers("enabled")]
+    enabled = layout.integers("enabled")
+    if any(value not in (0, 1) for value in enabled):
+        raise ValueError("Pixel layout column 'enabled' must be 0 or 1")
     offaxis = _offaxis_factors(bundle, x, y)
     rates = _pixel_rates(bundle, ids)
     degradation = _degradation_factor(bundle, mirrored) * nsb_factor
@@ -1047,8 +1049,15 @@ def _skip_cuts(bundle):
         ("min_photoelectrons", "software.sim_telarray.minimum_photoelectrons", int),
     ):
         node = _node(bundle, path, required=False)
-        value = 0 if node is None else max(_integer(node["value"], path), 0)
-        cuts[key] = cast(value)
+        if node is None:
+            cuts[key] = cast(0)
+        elif cast is int:
+            cuts[key] = max(_integer(node["value"], path), 0)
+        else:
+            number = float(node["value"])
+            if not math.isfinite(number):
+                raise ValueError(f"{path} must be finite, found {node['value']}")
+            cuts[key] = max(number, 0.0)
     node = _node(bundle, "software.sim_telarray.store_photoelectrons", required=False)
     if node is not None:
         store = _integer(node["value"], "software.sim_telarray.store_photoelectrons")
