@@ -4,6 +4,30 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.18.0] - 2026-12-14
+
+### Added
+
+- The camera model has two optional keys, `pixel_frame` (`"sim_telarray"`, the default, or `"T"`) and `mirror_class` (1 or 2, required with `"T"`). With `"T"` a dual-mirror camera is given in the telescope-aligned orientation and the EventIO writer converts it to the sim_telarray orientation; the EventIO output is unchanged. Models without the keys behave as before. With `"T"` the sign of every pixel normal must follow the mirror class (nz > 0 for class 1, nz < 0 for class 2, the direction the light travels); other models are rejected. (#118)
+- New command `obdeect stream to-photons`: turns the weighted rows of `obdeect propagation run --mode weighted` into unit-weight photons inside a field of view (Poisson count with mean `weight * keep`), ready for `to-grisu`, GrOptics and CARE. (#142)
+
+### Fixed
+
+- The camera pixel lookup uses the in-plane frame of the opposite normal for pixels with `nz < 0`, so a dual-mirror camera in the telescope-aligned orientation finds the same pixels as in the sim_telarray orientation (the previous branch gave wrong pixels for a rotated or tilted camera). Pixels with `nz >= 0` are unchanged.
+  `obdeect stream to-grisu --telescope-config` matches stream telescopes to TLLOC lines in the GrOptics ground frame (x east, y north). It used the `P`-line frame (y south), so a telescope north or south of the array centre was not found or was matched to its mirror image across the east-west line (for example, VERITAS telescopes 2 and 4 swapped). (#118)
+- Sources runs with more than one telescope write `telescope_photons_identical = 1`, and `obdeect propagation run --scattering` rejects such a run without `--scattering-primaries`. Before, the same pulse was scattered once per telescope, so the scattered signal was n times too large. (#142)
+
+### Maintenance
+
+- The camera frame C is the telescope frame translated along z for both mirror classes. The 180 deg rotation about x of the dual-mirror camera frame, and the matching undo in `to-simtel`, are removed: a dual-mirror photon keeps its direction (`cz < 0`) and the sim_telarray bunches are bit-identical to before. The camera and `to-simtel` check the sign of `cz` against the mirror class and reject other photons, so old dual-mirror camera-frame streams and the dish flasher on a dual-mirror telescope are rejected with an error. The `led` preset of mirror class 2 emits in the new frame. The documentation of the frames is updated. A flat camera with every pixel normal along -z uses the same fast pixel lookup as one with normals along +z. The GrISU frames are documented as in GrOptics: `P` and `S` lines x east, y south, z down; TLLOC telescope positions x east, y north, z up. (#118)
+
+### API Changes
+
+- Add `flat_rim` to the camera-window parameters: the ring between the aperture and outer
+  radius is traced as a transparent flat plate whose faces meet the faces of the spherical cap,
+  without a step. A photon leaving the glass through its edge at the outer radius is blocked. (#146)
+
+
 ## [v0.17.1] - 2026-12-11
 
 ### Maintenance
