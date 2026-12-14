@@ -187,14 +187,19 @@ def write_simulation_models(
             (directory / rec["value"]).write_text(files[name])
 
 
+def quantity(value, unit="cm") -> dict:
+    """Length parameter value as written by simtools: {"value": ..., "unit": ...}."""
+    return {"value": value, "unit": unit}
+
+
 def window_records(**parameter_changes):
     parameters = {
         "shape": "sphere",
-        "radius_of_curvature_cm": 350.0,
-        "thickness_cm": 0.5,
-        "aperture_diameter_cm": 235.15,
-        "outer_diameter_cm": 250.34,
-        "flange_offset_cm": 2.0,
+        "radius_of_curvature": quantity(350.0),
+        "thickness": quantity(0.5),
+        "aperture_diameter": quantity(235.15),
+        "outer_diameter": quantity(250.34),
+        "flange_offset": quantity(2.0),
     }
     parameters.update(parameter_changes)
     records, files = segmented(

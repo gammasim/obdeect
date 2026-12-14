@@ -19,6 +19,7 @@ from obdeect.ray_tracing.repository import read_telescope
 from telescopes import (
     STRUCTURE,
     dual,
+    quantity,
     record,
     segmented,
     window_records,
@@ -227,10 +228,10 @@ def _unpolarised_transmission(cos_in, n_in, n_out):
 
 def test_camera_window_rim_opacity_survives_compilation_and_changes_tracing():
     opaque = model_of(
-        window_records(aperture_diameter_cm=10.0, opaque_rim=True), camera_window="sphere"
+        window_records(aperture_diameter=quantity(10.0), opaque_rim=True), camera_window="sphere"
     )
     transparent = model_of(
-        window_records(aperture_diameter_cm=10.0, opaque_rim=False), camera_window="sphere"
+        window_records(aperture_diameter=quantity(10.0), opaque_rim=False), camera_window="sphere"
     )
     photons = opaque.star_photons(20000, seed=6)
     blocked = opaque.trace(photons, seed=6, apply_responses=True)
@@ -243,10 +244,10 @@ def test_camera_window_rim_opacity_survives_compilation_and_changes_tracing():
 
 def test_optional_window_diagnostics_report_rim_losses_and_preserve_defaults():
     opaque = model_of(
-        window_records(aperture_diameter_cm=10.0, opaque_rim=True), camera_window="sphere"
+        window_records(aperture_diameter=quantity(10.0), opaque_rim=True), camera_window="sphere"
     )
     transparent = model_of(
-        window_records(aperture_diameter_cm=10.0, opaque_rim=False), camera_window="sphere"
+        window_records(aperture_diameter=quantity(10.0), opaque_rim=False), camera_window="sphere"
     )
     photons = opaque.star_photons(20000, seed=6)
     default = opaque.trace(photons, seed=6)

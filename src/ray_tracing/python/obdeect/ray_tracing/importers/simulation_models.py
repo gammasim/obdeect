@@ -450,18 +450,17 @@ def _camera_window(
     if shape not in ("flat", "sphere"):
         raise ModelError(f"{name}: unsupported shape {shape!r}")
 
-    def positive(key: str) -> float:
-        value = number(parameters.get(key), f"{name}.{key}")
-        if value <= 0.0:
-            raise ModelError(f"{name}.{key} must be positive")
-        return value * 0.01  # Input lengths are cm.
+    def length(key: str, *, allow_zero: bool = False) -> float:
+        """Return the length parameter `key`, given as {"value": ..., "unit": ...}, in metres."""
+        record = parameters.get(key)
+        if not isinstance(record, dict) or set(record) != {"value", "unit"}:
+            raise ModelError(f"{name}.{key} requires value and unit")
+        return length_m(record, f"{name}.{key}", allow_zero=allow_zero)
 
-    thickness_m = positive("thickness_cm")
-    aperture_diameter_m = positive("aperture_diameter_cm")
-    outer_diameter_m = positive("outer_diameter_cm")
-    flange_offset_m = number(parameters.get("flange_offset_cm"), f"{name}.flange_offset_cm") * 0.01
-    if flange_offset_m < 0.0:
-        raise ModelError(f"{name}.flange_offset_cm must be non-negative")
+    thickness_m = length("thickness")
+    aperture_diameter_m = length("aperture_diameter")
+    outer_diameter_m = length("outer_diameter")
+    flange_offset_m = length("flange_offset", allow_zero=True)
     aperture_radius_m = aperture_diameter_m / 2.0
     outer_radius_m = outer_diameter_m / 2.0
     if aperture_diameter_m > outer_diameter_m:
@@ -494,14 +493,13 @@ def _camera_window(
     sag_m = 0.0
     inner_sag_m = 0.0
     if shape == "sphere":
-        radius_cm = parameters.get("radius_of_curvature_cm")
-        if radius_cm is None:
-            raise ModelError(f"{name}: sphere requires radius_of_curvature_cm")
-        radius_m = number(radius_cm, f"{name}.radius_of_curvature_cm") * 0.01
+        if parameters.get("radius_of_curvature") is None:
+            raise ModelError(f"{name}: sphere requires radius_of_curvature")
+        radius_m = length("radius_of_curvature")
         # The spheres reach out to the aperture for a flat rim (the ring beyond is a plane),
         # otherwise out to the outer radius. That edge also sets the flange plane.
         edge_radius_m = aperture_radius_m if flat_rim else outer_radius_m
-        if radius_m <= 0.0 or edge_radius_m > radius_m:
+        if edge_radius_m > radius_m:
             raise ModelError(f"{name}: invalid radius of curvature")
         if edge_radius_m > radius_m - thickness_m:
             what = "aperture" if flat_rim else "outer"

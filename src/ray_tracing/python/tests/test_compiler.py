@@ -8,7 +8,7 @@ from obdeect.ray_tracing.compiler import compile_model, convex_hull, response_gr
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.hashing import model_hash
 from obdeect.ray_tracing.importers.simulation_models import _sampling
-from telescopes import STRUCTURE, dual, record, segmented, window_records
+from telescopes import STRUCTURE, dual, quantity, record, segmented, window_records
 
 
 def build(records_files, **options):
@@ -115,10 +115,10 @@ def test_camera_window_compiles_flat_rim():
 def test_camera_window_flat_rim_may_extend_beyond_the_inner_sphere():
     # The spheres end at the aperture; the planar ring beyond needs no sphere to lie on.
     changes = {
-        "radius_of_curvature_cm": 135.0,
-        "aperture_diameter_cm": 100.0,
-        "outer_diameter_cm": 269.5,
-        "flange_offset_cm": 2.0,
+        "radius_of_curvature": quantity(135.0),
+        "aperture_diameter": quantity(100.0),
+        "outer_diameter": quantity(269.5),
+        "flange_offset": quantity(2.0),
     }
     records, files = window_records(**changes)
     with pytest.raises(ModelError, match="outer diameter exceeds the inner surface radius"):
@@ -128,7 +128,7 @@ def test_camera_window_flat_rim_may_extend_beyond_the_inner_sphere():
     assert window["outer_radius_m"] == pytest.approx(1.3475)
     records, files = window_records(
         flat_rim=True,
-        **{**changes, "aperture_diameter_cm": 270.0, "outer_diameter_cm": 280.0},
+        **{**changes, "aperture_diameter": quantity(270.0), "outer_diameter": quantity(280.0)},
     )
     with pytest.raises(ModelError, match="aperture diameter exceeds the inner surface radius"):
         build((records, files), camera_window="sphere")
@@ -220,7 +220,7 @@ def test_spherical_window_sampling_bounds_include_outer_radius():
 
 
 def test_flat_camera_window_has_zero_sag_and_no_curvature_key():
-    model = build(window_records(shape="flat", radius_of_curvature_cm=None), camera_window="sphere")
+    model = build(window_records(shape="flat", radius_of_curvature=None), camera_window="sphere")
     window = model["optics"]["camera_window"]
     assert window["shape"] == "flat"
     assert window["outer_apex_z_m"] == pytest.approx(
@@ -233,11 +233,11 @@ def test_flat_camera_window_has_zero_sag_and_no_curvature_key():
     ("changes", "message"),
     [
         ({"shape": "cylinder"}, "unsupported shape"),
-        ({"radius_of_curvature_cm": None}, "requires radius_of_curvature_cm"),
-        ({"aperture_diameter_cm": 260.0}, "exceeds outer diameter"),
-        ({"outer_diameter_cm": 700.0}, "outer diameter exceeds the inner surface radius"),
-        ({"thickness_cm": 0.0}, "thickness_cm must be positive"),
-        ({"flange_offset_cm": 900.0}, "distance budget"),
+        ({"radius_of_curvature": None}, "sphere requires radius_of_curvature"),
+        ({"aperture_diameter": quantity(260.0)}, "exceeds outer diameter"),
+        ({"outer_diameter": quantity(700.0)}, "outer diameter exceeds the inner surface radius"),
+        ({"thickness": quantity(0.0)}, "camera_window_parameters.thickness must be positive"),
+        ({"flange_offset": quantity(900.0)}, "distance budget"),
     ],
 )
 def test_camera_window_invalid_geometry_is_rejected(changes, message):
@@ -245,20 +245,61 @@ def test_camera_window_invalid_geometry_is_rejected(changes, message):
         build(window_records(**changes), camera_window="sphere")
 
 
+@pytest.mark.parametrize(("unit", "factor"), [("mm", 10.0), ("m", 0.01)])
+def test_camera_window_lengths_in_mm_or_m_match_cm(unit, factor):
+    cm_values = {
+        "radius_of_curvature": 350.0,
+        "thickness": 0.5,
+        "aperture_diameter": 235.15,
+        "outer_diameter": 250.34,
+        "flange_offset": 2.0,
+    }
+    reference = build(window_records(), camera_window="sphere")["optics"]["camera_window"]
+    changes = {key: quantity(value * factor, unit) for key, value in cm_values.items()}
+    window = build(window_records(**changes), camera_window="sphere")["optics"]["camera_window"]
+    for key in (
+        "radius_of_curvature_m",
+        "thickness_m",
+        "aperture_radius_m",
+        "outer_radius_m",
+        "outer_apex_z_m",
+    ):
+        assert window[key] == pytest.approx(reference[key], rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"thickness": 0.5}, "camera_window_parameters.thickness requires value and unit"),
+        (
+            {"flange_offset": 2.0},
+            "camera_window_parameters.flange_offset requires value and unit",
+        ),
+        (
+            {"thickness": quantity(0.5, "deg")},
+            "camera_window_parameters.thickness has unsupported length unit 'deg'",
+        ),
+    ],
+)
+def test_camera_window_lengths_need_value_and_supported_unit(changes, message):
+    with pytest.raises(ModelError, match=message):
+        build(window_records(**changes), camera_window="sphere")
+
+
 def test_camera_window_must_fit_between_mirrors_and_focal_surface():
     with pytest.raises(ModelError, match="cross the focal surface"):
         build(
-            window_records(shape="flat", radius_of_curvature_cm=None, flange_offset_cm=0.0),
+            window_records(shape="flat", radius_of_curvature=None, flange_offset=quantity(0.0)),
             camera_window="sphere",
         )
 
 
-@pytest.mark.parametrize("flange_offset_cm", [0.0, 0.3])
-def test_spherical_window_inner_edge_must_stay_in_front_of_focal_surface(flange_offset_cm):
+@pytest.mark.parametrize("offset_cm", [0.0, 0.3])
+def test_spherical_window_inner_edge_must_stay_in_front_of_focal_surface(offset_cm):
     # The outer edge is clear of the focal plane here; the inner edge (0.5 cm glass, sagging
     # further than the outer surface) would cross it.
     with pytest.raises(ModelError, match="cross the focal surface"):
-        build(window_records(flange_offset_cm=flange_offset_cm), camera_window="sphere")
+        build(window_records(flange_offset=quantity(offset_cm)), camera_window="sphere")
 
 
 @pytest.mark.parametrize(
