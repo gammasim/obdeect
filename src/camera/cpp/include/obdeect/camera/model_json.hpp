@@ -431,7 +431,8 @@ inline void check_intensity_templates(const json::Value &value, const std::strin
 inline std::vector<const json::Value *> check_layout(const json::Value &layout) {
   const std::string where = "model.camera.pixels.layout";
   check_keys(layout, where, kLayout);
-  const auto &ids = array_of(at(layout, "id"), where + ".id");
+  const std::string ids_where = where + ".id";
+  const auto &ids = array_of(at(layout, "id"), ids_where);
   const std::size_t count = ids.size();
   if (count == 0)
     source::bad(where, "no pixels");
@@ -562,7 +563,8 @@ inline void check_trigger(const json::Value &trigger,
     const json::Value &multiplicity = at(group, "multiplicity");
     if (!is_integer(multiplicity) || std::get<double>(multiplicity.data) < 1.0)
       source::bad(w + ".multiplicity", "expected an integer >= 1, found " + py_repr(multiplicity));
-    const auto &members = array_of(at(group, "pixels"), w + ".pixels");
+    const std::string members_where = w + ".pixels";
+    const auto &members = array_of(at(group, "pixels"), members_where);
     std::string unknown;
     for (const json::Value &pixel : members) {
       const bool known = std::any_of(pixel_ids.begin(), pixel_ids.end(),
