@@ -642,7 +642,7 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     if (shape == "sphere")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "radius_of_curvature_m",
                       "thickness_m", "aperture_radius_m", "outer_radius_m", "refractive_index",
-                      "internal_transmittance", "opaque_rim"});
+                      "internal_transmittance", "opaque_rim", "flat_rim"});
     else if (shape == "flat")
       (void)w.object({"id", "shape", "outer_apex_z_m", "axis_direction", "thickness_m",
                       "aperture_radius_m", "outer_radius_m", "refractive_index",
@@ -663,6 +663,15 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
     window.thickness = w["thickness_m"].positive();
     if (w.has("opaque_rim"))
       window.opaque_rim = w["opaque_rim"].boolean();
+    if (w.has("flat_rim")) {
+      window.flat_rim = w["flat_rim"].boolean();
+      if (window.flat_rim && shape != "sphere")
+        w["flat_rim"].fail("is only valid for a sphere");
+      if (window.flat_rim && !w.has("opaque_rim"))
+        window.opaque_rim = false;
+      if (window.flat_rim && window.opaque_rim)
+        w["flat_rim"].fail("excludes opaque_rim (the flat rim is transparent)");
+    }
     window.aperture_radius = w["aperture_radius_m"].positive();
     window.outer_radius = w["outer_radius_m"].positive();
     if (window.outer_radius < window.aperture_radius)
@@ -671,10 +680,14 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
       window.radius_of_curvature = w["radius_of_curvature_m"].positive();
       if (window.radius_of_curvature <= window.thickness)
         w["radius_of_curvature_m"].fail("must exceed the window thickness");
-      if (window.outer_radius > window.radius_of_curvature)
-        w["outer_radius_m"].fail("must not exceed the spherical radius");
-      if (window.outer_radius > window.radius_of_curvature - window.thickness)
-        w["outer_radius_m"].fail("must not exceed the inner spherical radius");
+      // The spheres reach out to the aperture radius for a flat rim (the ring beyond is a plane),
+      // otherwise out to the outer radius.
+      const double sphere_reach = window.flat_rim ? window.aperture_radius : window.outer_radius;
+      const char *reach_key = window.flat_rim ? "aperture_radius_m" : "outer_radius_m";
+      if (sphere_reach > window.radius_of_curvature)
+        w[reach_key].fail("must not exceed the spherical radius");
+      if (sphere_reach > window.radius_of_curvature - window.thickness)
+        w[reach_key].fail("must not exceed the inner spherical radius");
     }
     // The tracer reads the window tables at normal incidence only: an angular table would be
     // silently ignored, so it is rejected.

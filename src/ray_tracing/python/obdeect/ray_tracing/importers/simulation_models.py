@@ -279,12 +279,16 @@ def _sampling(p: _Parameters, optics: dict[str, Any]) -> dict[str, float]:
             heights.append(window["outer_apex_z_m"] + direction * window["thickness_m"])
         else:
             radius = window["radius_of_curvature_m"]
-            outer_radius = window["outer_radius_m"]
+            # With a flat rim the spherical shell ends at the aperture; the flat ring lies at
+            # the height of the cap edge.
+            edge_radius = (
+                window["aperture_radius_m"] if window.get("flat_rim") else window["outer_radius_m"]
+            )
             direction = 1 if window.get("axis_direction", "positive_z") == "positive_z" else -1
             centre_z = window["outer_apex_z_m"] + direction * radius
-            heights.append(centre_z - direction * math.sqrt(radius**2 - outer_radius**2))
+            heights.append(centre_z - direction * math.sqrt(radius**2 - edge_radius**2))
             inner_radius = radius - window["thickness_m"]
-            heights.append(centre_z - direction * math.sqrt(inner_radius**2 - outer_radius**2))
+            heights.append(centre_z - direction * math.sqrt(inner_radius**2 - edge_radius**2))
     for obscurer in optics["obscurers"]:
         for key in ("start_m", "end_m", "centre_m"):
             if key in obscurer:
@@ -463,9 +467,18 @@ def _camera_window(
     if aperture_diameter_m > outer_diameter_m:
         raise ModelError(f"{name}: aperture diameter exceeds outer diameter")
 
-    opaque_rim = parameters.get("opaque_rim", True)
+    flat_rim = parameters.get("flat_rim", False)
+    if not isinstance(flat_rim, bool):
+        raise ModelError(f"{name}.flat_rim must be a boolean")
+    if flat_rim and shape != "sphere":
+        raise ModelError(f"{name}.flat_rim requires shape 'sphere'")
+    # A flat rim is a transparent plate, so the rim is not opaque unless stated (and then it
+    # is an error).
+    opaque_rim = parameters.get("opaque_rim", not flat_rim)
     if not isinstance(opaque_rim, bool):
         raise ModelError(f"{name}.opaque_rim must be a boolean")
+    if flat_rim and opaque_rim:
+        raise ModelError(f"{name}: flat_rim excludes opaque_rim")
 
     window: dict[str, Any] = {
         "opaque_rim": opaque_rim,
@@ -476,6 +489,8 @@ def _camera_window(
         "aperture_radius_m": aperture_radius_m,
         "outer_radius_m": outer_radius_m,
     }
+    if flat_rim:
+        window["flat_rim"] = True
     sag_m = 0.0
     inner_sag_m = 0.0
     if shape == "sphere":
@@ -483,19 +498,25 @@ def _camera_window(
         if radius_cm is None:
             raise ModelError(f"{name}: sphere requires radius_of_curvature_cm")
         radius_m = number(radius_cm, f"{name}.radius_of_curvature_cm") * 0.01
-        if radius_m <= 0.0 or outer_radius_m > radius_m:
+        # The spheres reach out to the aperture for a flat rim (the ring beyond is a plane),
+        # otherwise out to the outer radius. That edge also sets the flange plane.
+        edge_radius_m = aperture_radius_m if flat_rim else outer_radius_m
+        if radius_m <= 0.0 or edge_radius_m > radius_m:
             raise ModelError(f"{name}: invalid radius of curvature")
-        if outer_radius_m > radius_m - thickness_m:
-            raise ModelError(f"{name}: outer diameter exceeds the inner surface radius")
-        sag_m = radius_m - math.sqrt(radius_m * radius_m - outer_radius_m * outer_radius_m)
+        if edge_radius_m > radius_m - thickness_m:
+            what = "aperture" if flat_rim else "outer"
+            raise ModelError(f"{name}: {what} diameter exceeds the inner surface radius")
+        sag_m = radius_m - math.sqrt(radius_m * radius_m - edge_radius_m * edge_radius_m)
         inner_radius_m = radius_m - thickness_m
         inner_sag_m = inner_radius_m - math.sqrt(
-            inner_radius_m * inner_radius_m - outer_radius_m * outer_radius_m
+            inner_radius_m * inner_radius_m - edge_radius_m * edge_radius_m
         )
         window["radius_of_curvature_m"] = radius_m
     distance_budget_m = axis_direction * (focal_plane_z_m - nearest_mirror_z_m) - flange_offset_m
     if sag_m >= distance_budget_m:
         raise ModelError(f"{name}: sag must be less than the available distance budget")
+    # Both faces of a flat rim meet the cap's faces at the aperture (see flat_rim_inner_depth),
+    # so the inner face of the whole window is at thickness + inner_sag from the apex.
     if flange_offset_m + sag_m <= thickness_m + inner_sag_m:
         raise ModelError(f"{name}: window would cross the focal surface")
     window["outer_apex_z_m"] = focal_plane_z_m - axis_direction * (flange_offset_m + sag_m)
