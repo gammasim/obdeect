@@ -9,7 +9,7 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 ### Added
 
 - The camera model has two optional keys, `pixel_frame` (`"sim_telarray"`, the default, or `"T"`) and `mirror_class` (1 or 2, required with `"T"`). With `"T"` a dual-mirror camera is given in the telescope-aligned orientation and the EventIO writer converts it to the sim_telarray orientation; the EventIO output is unchanged. Models without the keys behave as before. With `"T"` the sign of every pixel normal must follow the mirror class (nz > 0 for class 1, nz < 0 for class 2, the direction the light travels); other models are rejected. (#118)
-- New command `obdeect stream to-photons`: turns the weighted rows of `obdeect propagation run --mode weighted` into unit-weight photons inside a field of view (Poisson count with mean `weight * keep`), ready for `to-grisu`, GrOptics and CARE. (#142)
+- New command `obdeect stream to-photons`: turns the weighted rows of `obdeect propagation run --mode weighted` into unit-weight photons inside a field of view (Poisson counts with mean `weight * keep`), ready for `to-grisu`, GrOptics and CARE. (#142)
 
 ### Fixed
 
