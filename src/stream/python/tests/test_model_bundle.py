@@ -120,6 +120,38 @@ def test_bundle_identity_must_be_named(tmp_path):
         ModelBundle(root)
 
 
+@pytest.mark.parametrize(
+    ("record", "message"),
+    [
+        (None, "must be a record"),
+        ({"owner": "x", "schema_version": "1.0.0", "value": 1}, "parameter_version"),
+        (
+            {"owner": "x", "parameter_version": 3, "schema_version": "1.0.0", "value": 1},
+            "parameter_version",
+        ),
+        ({"owner": "x", "parameter_version": "1", "schema_version": "1"}, "no value"),
+    ],
+)
+def test_parameter_records_are_validated(tmp_path, record, message):
+    root = write_bundle(tmp_path / "bundle", {})
+    document = json.loads((root / "model.json").read_text())
+    document["parameters"]["p"] = record
+    (root / "model.json").write_text(json.dumps(document))
+    with pytest.raises(BundleError, match=message):
+        ModelBundle(root)
+
+
+def test_absent_paths_are_validated_and_cannot_overlap(tmp_path):
+    root = write_bundle(tmp_path / "bundle", {"p": 1}, absent=["p"])
+    with pytest.raises(BundleError, match="also declared absent"):
+        ModelBundle(root)
+    document = json.loads((root / "model.json").read_text())
+    document["absent"] = "p"
+    (root / "model.json").write_text(json.dumps(document))
+    with pytest.raises(BundleError, match="absent must be a list"):
+        ModelBundle(root)
+
+
 def test_values_records_and_provenance(bundle_dir):
     bundle = ModelBundle(bundle_dir)
     assert bundle.instrument == "TEST-01"
@@ -167,12 +199,17 @@ def test_quantities_convert_to_the_target_unit(bundle_dir):
         bundle.quantity({"value": 1.0, "unit": "ns"}, "m")
 
 
-def test_integer_column_rejects_fractional_values(tmp_path):
+def test_integer_column_rejects_fractional_values():
     table = read_table(
         b"# %ECSV 1.0\n# ---\n# datatype:\n# - {name: n, datatype: float64}\nn\n1.0\n2.5\n"
     )
     with pytest.raises(BundleError, match="not an integer"):
         table.integers("n")
+    invalid = read_table(b"n\nTrue\n")
+    with pytest.raises(BundleError, match="not an integer"):
+        invalid.integers("n")
+    with pytest.raises(BundleError, match="non-numeric"):
+        invalid.values("n")
 
 
 def test_table_reference_at_any_depth_resolves_relative_to_the_bundle(bundle_dir):

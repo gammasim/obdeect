@@ -113,7 +113,11 @@ class Table:
 
     def values(self, name, target=None):
         """A numeric column as a float array, converted to ``target`` when given."""
-        raw = np.asarray([float(item) for item in self.column(name)], dtype=float)
+        column = self.column(name)
+        try:
+            raw = np.asarray(column, dtype=float)
+        except (TypeError, ValueError) as error:
+            raise BundleError(f"Column {name!r} contains a non-numeric value") from error
         if target is None:
             return raw
         return np.asarray(convert(raw, self.unit(name), target), dtype=float)
@@ -122,7 +126,12 @@ class Table:
         """An integer column; a non-integer or non-finite value is an error, never truncated."""
         result = []
         for item in self.column(name):
-            number = float(item)
+            try:
+                number = float(item)
+            except (TypeError, ValueError) as error:
+                raise BundleError(
+                    f"Column {name!r} has a value that is not an integer: {item!r}"
+                ) from error
             if not math.isfinite(number) or not number.is_integer():
                 raise BundleError(f"Column {name!r} has a value that is not an integer: {item!r}")
             result.append(int(number))
@@ -205,8 +214,32 @@ class ModelBundle:
         parameters = document.get("parameters")
         if not isinstance(parameters, dict):
             raise BundleError(f"{self.directory}: parameters must be a mapping")
+        for path, record in parameters.items():
+            if not isinstance(path, str) or not path:
+                raise BundleError(f"{self.directory}: parameter paths must be non-empty strings")
+            if not isinstance(record, dict):
+                raise BundleError(f"{self.directory}: parameter {path!r} must be a record")
+            for key in ("owner", "parameter_version", "schema_version"):
+                if not isinstance(record.get(key), str) or not record[key]:
+                    raise BundleError(
+                        f"{self.directory}: parameter {path!r} {key} must be a non-empty string"
+                    )
+            if "value" not in record:
+                raise BundleError(f"{self.directory}: parameter {path!r} has no value")
+        absent = document.get("absent", [])
+        if not isinstance(absent, list) or any(
+            not isinstance(path, str) or not path for path in absent
+        ):
+            raise BundleError(
+                f"{self.directory}: absent must be a list of non-empty parameter paths"
+            )
+        overlap = set(parameters).intersection(absent)
+        if overlap:
+            raise BundleError(
+                f"{self.directory}: parameters also declared absent: {sorted(overlap)}"
+            )
         self._parameters: dict[str, Any] = parameters
-        self._absent = frozenset(document.get("absent", []))
+        self._absent = frozenset(absent)
         self._used: dict[str, str] = {}
 
     def _document(self) -> dict[str, Any]:
@@ -236,7 +269,7 @@ class ModelBundle:
         if path not in self._parameters:
             raise BundleError(f"{self.instrument}: missing parameter {path}")
         record = self._parameters[path]
-        self._used[path] = str(record.get("parameter_version"))
+        self._used[path] = record["parameter_version"]
         return record
 
     def value(self, path: str, *keys: str) -> Any:

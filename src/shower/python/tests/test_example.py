@@ -52,7 +52,7 @@ def test_example_model_matches_package_model():
 
 
 def test_example_is_installed_with_package():
-    package_root = Path(str(resources.files("obdeect.shower")))
+    package_root = resources.files("obdeect.shower")
     if package_root == EXAMPLE.parents[1] / "python" / "obdeect" / "shower":
         pytest.skip("source-tree layout: the install rule only applies to built wheels")
     installed = package_root / "examples" / "gamma-1tev"

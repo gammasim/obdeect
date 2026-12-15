@@ -794,6 +794,16 @@ def test_no_window_gives_no_camera_filter(tmp_path, site):
     assert model["camera"]["entrance"]["window"] is None
 
 
+@pytest.mark.parametrize("with_window", [False, True])
+def test_obsolete_camera_filter_path_is_rejected(tmp_path, site, with_window):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    if with_window:
+        _filter_window(telescope)
+    _add_window(telescope, {"telescope.camera.entrance.filter": {"value": 0.9}})
+    with pytest.raises(ValueError, match="obsolete telescope.camera.entrance.filter"):
+        _write_model(tmp_path, telescope, site)
+
+
 def test_traced_window_with_a_filter_table_is_rejected(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _traced_window(telescope)
@@ -1009,6 +1019,87 @@ def test_trigger_member_pixel_orders_must_be_contiguous(tmp_path, site):
     )
     with pytest.raises(ValueError, match="pixel orders must be contiguous"):
         _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_member_orders_must_be_contiguous(tmp_path, site):
+    telescope = make_telescope_bundle(
+        tmp_path / "tel", algorithm="majority", members_presummed=True
+    )
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.members",
+        {
+            "group_id": [0, 0, 0, 1, 1, 1],
+            "member_order": [0, 2, 3, 0, 1, 2],
+            "pixel_order": [0, 0, 0, 0, 0, 0],
+            "pixel_id": [0, 1, 2, 3, 4, 5],
+            "required": [0, 0, 0, 0, 0, 0],
+        },
+        {},
+        "members.ecsv",
+    )
+    with pytest.raises(ValueError, match="member orders must be contiguous"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_members_may_not_reference_undefined_groups(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.members",
+        {
+            "group_id": [0, 1, 2],
+            "member_order": [0, 0, 0],
+            "pixel_order": [0, 0, 0],
+            "pixel_id": [0, 3, 5],
+            "required": [0, 0, 0],
+        },
+        {},
+        "members.ecsv",
+    )
+    with pytest.raises(ValueError, match="undefined group ids \\[2\\]"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_group_ids_must_be_unique(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.definition",
+        {
+            "group_id": [0, 0],
+            "group_order": [0, 1],
+            "kind": ["analogsum", "analogsum"],
+            "use_default_multiplicity": [0, 0],
+            "multiplicity": [2, 2],
+        },
+        {},
+        "groups.ecsv",
+    )
+    with pytest.raises(ValueError, match="Trigger group ids must be unique"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_trigger_output_is_independent_of_member_row_order(tmp_path, site):
+    telescope = make_telescope_bundle(
+        tmp_path / "tel", algorithm="majority", members_presummed=True
+    )
+    expected = _write_model(tmp_path, telescope, site)["camera"]["trigger"]["groups"]
+    _replace_table(
+        telescope,
+        "telescope.camera.trigger.group.members",
+        {
+            "group_id": [1, 0, 1, 0, 0, 1, 0],
+            "member_order": [2, 2, 0, 1, 0, 1, 2],
+            "pixel_order": [0, 1, 0, 0, 0, 0, 0],
+            "pixel_id": [5, 3, 3, 1, 0, 4, 2],
+            "required": [0, 0, 0, 0, 0, 0, 0],
+        },
+        {},
+        "members.ecsv",
+    )
+    actual = _write_model(tmp_path, telescope, site)["camera"]["trigger"]["groups"]
+    assert actual == expected
 
 
 def test_required_pixel_of_a_presummed_member_is_rejected(tmp_path, site):

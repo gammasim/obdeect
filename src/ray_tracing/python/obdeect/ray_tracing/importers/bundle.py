@@ -37,6 +37,7 @@ from obdeect.ray_tracing.importers.tables import (
 )
 from obdeect.ray_tracing.propagation import ambient_group_index
 from obdeect.stream.model_bundle import BundleError, ModelBundle, Table, convert
+from obdeect.stream.window import select_window_branch
 
 MODEL_FORMAT = "obdeect.optical-model.v2"
 SITES = ("OBS-North", "OBS-South")
@@ -79,8 +80,6 @@ PATH = {
     "pose_offsets": "telescope.optics.pose_offsets",
     "body": "telescope.camera.body",
     "camera_transmission": "telescope.camera.entrance.transmission",
-    "window_prefix": "telescope.camera.entrance.window.",
-    "window_type": "telescope.camera.entrance.window.type",
     "window_geometry": "telescope.camera.entrance.window.traced.geometry",
     "window_refractive_index": "telescope.camera.entrance.window.traced.refractive_index",
     "window_transmittance": "telescope.camera.entrance.window.traced.internal_transmittance",
@@ -256,7 +255,7 @@ def _optics(b: Bundle, seed: int, zenith: float | None) -> tuple[dict[str, Any],
     _check_pose(b)
     notes: list[str] = []
     kind = _selected(b, PATH["optics_type"], ("single_mirror", "dual_mirror"))
-    traced = _window_kind(b) == "traced"
+    traced = select_window_branch(b) == "traced"
     structure = False
     if kind == "single_mirror":
         _selected(b, PATH["primary_type"], ("segmented",))
@@ -270,24 +269,6 @@ def _optics(b: Bundle, seed: int, zenith: float | None) -> tuple[dict[str, Any],
         )
     optics["structure"] = structure
     return optics, overall, notes
-
-
-def _window_kind(b: Bundle) -> str | None:
-    """The camera window of the telescope: "traced", "filter" (not traced) or None (no window).
-
-    The window is described once: ``window.type`` selects its branch, and the branch that is not
-    selected must be absent (the camera applies a filter transmission, the tracer a traced window).
-    """
-    if not b.paths(PATH["window_prefix"]):
-        return None
-    selected = _selected(b, PATH["window_type"], ("filter", "traced"))
-    other = "filter" if selected == "traced" else "traced"
-    leftover = b.paths(f"{PATH['window_prefix']}{other}.")
-    if leftover:
-        raise ModelError(
-            f"{PATH['window_type']} selects {selected!r}; {', '.join(leftover)} must not be given"
-        )
-    return selected
 
 
 def _selected(b: Bundle, path: str, choices: tuple[str, ...]) -> str:
@@ -1343,7 +1324,10 @@ def _read_facets(table: Table, name: str) -> list[dict[str, Any]]:
         raise ModelError(f"{name} lacks the columns {', '.join(missing)}")
     raw = {c: [_number(float(item), name) for item in table.column(c)] for c in lengths}
     codes = [_number(float(item), name) for item in table.column("shape_type")]
-    panel_ids = [int(_number(float(item), name)) for item in table.column("mirror_panel_id")]
+    try:
+        panel_ids = table.integers("mirror_panel_id")
+    except BundleError as error:
+        raise ModelError(f"{name}: mirror_panel_id values must be integers") from error
     if len(set(panel_ids)) != len(panel_ids):
         raise ModelError(f"{name}: mirror_panel_id values must be unique")
     metres = {}

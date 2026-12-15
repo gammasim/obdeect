@@ -10,6 +10,18 @@ from obdeect.stream import cli
 OBDEECT = [sys.executable, "-m", "obdeect.stream.cli"]
 
 
+def test_stream_group_is_registered():
+    group = cli.groups()["stream"]
+    assert set(group.commands) == {
+        "cat",
+        "tee",
+        "from-corsika",
+        "to-simtel",
+        "to-grisu",
+        "to-photons",
+    }
+
+
 @pytest.mark.parametrize(
     "command", ["cat", "tee", "from-corsika", "to-simtel", "to-grisu", "to-photons"]
 )

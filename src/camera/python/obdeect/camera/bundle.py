@@ -13,6 +13,7 @@ import numpy as np
 from obdeect.camera import model as camera_schema
 from obdeect.camera import simulate
 from obdeect.stream.model_bundle import ModelBundle, convert
+from obdeect.stream.window import select_window_branch
 
 # Discriminator sub-bins per FADC sample (analog-sum and majority grid).
 DISC_BITS_PER_BIN = 4
@@ -374,29 +375,7 @@ def _transmission(bundle):
     return value
 
 
-WINDOW_PREFIX = "telescope.camera.entrance.window."
 FILTER_PATH = "telescope.camera.entrance.window.filter.transmission"
-
-
-def _window_selection(bundle):
-    """Return the selected camera-window branch ("filter" or "traced"), or None without a window.
-
-    The window is described once: ``window.type`` selects its branch, and the branch that is not
-    selected must be absent. A traced window is traced by the optical model (its transmission is
-    applied by the ray tracing), so the camera applies no filter for it.
-    """
-    if not bundle.paths(WINDOW_PREFIX):
-        return None
-    selected = _node(bundle, "telescope.camera.entrance.window.type")["selected"]
-    if selected not in ("filter", "traced"):
-        raise ValueError(f"telescope.camera.entrance.window.type: unknown branch {selected!r}")
-    other = "filter" if selected == "traced" else "traced"
-    leftover = bundle.paths(f"{WINDOW_PREFIX}{other}.")
-    if leftover:
-        raise ValueError(
-            f"The camera window is {selected!r}; {', '.join(leftover)} must not be given"
-        )
-    return selected
 
 
 def _filter_table_2d(wavelength, angle, transmission):
@@ -585,6 +564,9 @@ def _member_rows(members):
         }
         grouped.setdefault(group_id, {}).setdefault(member_order, []).append(row)
     for by_member in grouped.values():
+        member_orders = sorted(by_member)
+        if member_orders != list(range(len(member_orders))):
+            raise ValueError("Trigger member orders must be contiguous from 0")
         for rows in by_member.values():
             rows.sort(key=lambda row: row["pixel_order"])
             if [row["pixel_order"] for row in rows] != list(range(len(rows))):
@@ -606,10 +588,16 @@ def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
     its own multiplicity (at least 1) is used.
     """
     members = _member_rows(_table(bundle, "telescope.camera.trigger.group.members"))
+    group_ids = groups.integers("group_id")
+    if len(set(group_ids)) != len(group_ids):
+        raise ValueError("Trigger group ids must be unique")
+    undefined = sorted(members.keys() - group_ids)
+    if undefined:
+        raise ValueError(f"Trigger members refer to undefined group ids {undefined}")
     result = []
     for group_id, use_default, own_multiplicity in sorted(
         zip(
-            groups.integers("group_id"),
+            group_ids,
             groups.integers("use_default_multiplicity"),
             groups.integers("multiplicity"),
             strict=True,
@@ -621,7 +609,8 @@ def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
         if multiplicity < 1:
             raise ValueError(f"Trigger group {group_id} has multiplicity {multiplicity} (< 1)")
         heads, required, presum = [], [], []
-        for rows in members.get(group_id, {}).values():
+        for member_order in range(len(members.get(group_id, {}))):
+            rows = members[group_id][member_order]
             head, summed = rows[0], rows[1:]
             if summed and algorithm == "analog_sum":
                 if "telescope.camera.trigger.group.members" not in dropped:
@@ -909,7 +898,7 @@ def _light_guide_section(bundle, pixel_types):
 def _entrance_section(bundle):
     """Return the entrance: the constant camera transmission and the camera window."""
     window = None
-    selection = _window_selection(bundle)
+    selection = select_window_branch(bundle)
     if selection == "traced":
         window = {"type": "traced"}
     elif selection == "filter":

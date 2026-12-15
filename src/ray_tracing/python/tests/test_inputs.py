@@ -456,6 +456,33 @@ def test_facet_panel_ids_must_be_unique():
         )
 
 
+def test_facet_panel_ids_must_be_integers():
+    from telescopes import Asset
+
+    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", "0.0 0.0 100.0 0.0 0 0.0 1.5")
+    with pytest.raises(ModelError, match="mirror_panel_id values must be integers"):
+        build(
+            segmented({
+                "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+            })
+        )
+
+
+def test_facet_ids_follow_row_identity_not_panel_labels():
+    facets = build(segmented())["optics"]["primary"]["facets"]
+    assert [facet["id"] for facet in facets] == list(range(len(facets)))
+
+
+@pytest.mark.parametrize("with_window", [False, True])
+def test_obsolete_camera_filter_path_is_rejected(with_window):
+    changes = {"telescope.camera.entrance.filter": number(0.9)}
+    if with_window:
+        changes["telescope.camera.entrance.window.type"] = {"selected": "filter"}
+    with pytest.raises(ModelError, match="obsolete telescope.camera.entrance.filter"):
+        build(segmented(changes))
+
+
 def test_unknown_bundle_format_and_assets_outside_the_bundle_are_rejected(tmp_path):
     import json
 
