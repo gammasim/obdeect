@@ -26,7 +26,7 @@ repos:
   hooks:
   - id: ty
     args: [--no-project]
-    additional_dependencies: ["astropy", "matplotlib>=3.8", "numpy>=2.3", "pyyaml"]
+    additional_dependencies: ["astropy", "matplotlib>=3.8", "numpy>=2.3", "pyarrow>=18"]
 # Github action
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12

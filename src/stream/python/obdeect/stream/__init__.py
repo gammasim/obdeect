@@ -10,6 +10,7 @@ _EXPORTS = {
     "COLUMNS": "obdeect.stream.stream",
     "column_names": "obdeect.stream._core",
     "corsika_to_stream": "obdeect.stream.convert",
+    "corsika8_to_stream": "obdeect.stream.corsika8",
     "FRAMES": "obdeect.stream.stream",
     "GROUND_REPRESENTATIONS": "obdeect.stream.stream",
     "ground_representation": "obdeect.stream.stream",

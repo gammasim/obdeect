@@ -16,6 +16,7 @@ def test_stream_group_is_registered():
         "cat",
         "tee",
         "from-corsika",
+        "from-corsika8",
         "to-simtel",
         "to-grisu",
         "to-photons",
