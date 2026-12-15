@@ -999,8 +999,9 @@ def _sampling_sections(bundle, algorithm, steps):
     sampling_rate = _scalar(bundle, "telescope.camera.digitiser.sampling_rate", "GHz")
     trace_bins = _count(bundle, "software.sim_telarray.simulated_samples")
     window = _node(bundle, "software.sim_telarray.trigger_simulation_window")
-    # The trigger window length is validated only: the trigger grid spans the simulated trace.
-    _integer(window["samples"]["value"], "trigger window samples")
+    trigger_bins = _integer(window["samples"]["value"], "trigger window samples")
+    if trigger_bins < 1:
+        raise ValueError(f"The trigger window ({trigger_bins} samples) must be at least 1")
     trigger_start = _integer(window["start"]["value"], "trigger window start")
     readout = _node(bundle, "telescope.camera.readout.window")
     readout_bins = _integer(readout["bins"]["value"], "readout window bins")
@@ -1018,6 +1019,10 @@ def _sampling_sections(bundle, algorithm, steps):
     if algorithm != "digital_sum":
         # The discriminator window starts trigger_start FADC samples before the trace.
         run["trigger_path_offset"] = -trigger_start / sampling_rate
+        # The discriminator window (sim_telarray disc_bins) may differ from the simulated trace.
+        # A digital sum is evaluated on the FADC trace, as in sim_telarray (fadc_bins).
+        if trigger_bins != trace_bins:
+            run["trigger_length"] = trigger_bins / sampling_rate
     return {
         "digitiser": {"sampling_rate": sampling_rate},
         "readout": {"window": {"bins": readout_bins, "offset": -readout_offset / sampling_rate}},

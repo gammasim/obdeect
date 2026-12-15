@@ -329,6 +329,7 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
   e.trace_start = run.real("trace_start");
   e.trace_length = run.real("trace_length");
   e.trigger_path_offset = real_or(run, "trigger_path_offset", 0.0);
+  e.trigger_length = real_or(run, "trigger_length", 0.0);
 
   // Trigger: the model fields of the selected kind (see trigger_of).
   const Section tr = camera.section("trigger");

@@ -1218,7 +1218,11 @@ def test_unequal_trigger_window_is_accepted(tmp_path, site, samples):
             })
         }),
     )
-    _write_model(tmp_path, telescope, site)
+    run = _write_model(tmp_path, telescope, site)["run"]
+    # disc_bins sets the trigger window length independently of the simulated trace.
+    rate = _write_model(tmp_path, telescope, site)["camera"]["digitiser"]["sampling_rate"]
+    assert run["trigger_length"] == pytest.approx(samples / rate)
+    assert run["trigger_path_offset"] == pytest.approx(-3 / rate)
 
 
 @pytest.mark.parametrize("unit", ["%", "m"])
