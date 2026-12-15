@@ -173,9 +173,10 @@ struct NsbWindow {
 [[nodiscard]] inline NsbWindow nsb_window(const CameraModel &m, double grid_origin) {
   const Electronics &e = m.electronics;
   const double trigger_start = grid_origin + e.trigger_path_offset;
-  return NsbWindow{std::min(grid_origin, trigger_start) - nsb_prehistory(m),
-                   std::max(grid_origin + e.trace_length, trigger_start + trigger_window_length(e)) +
-                       1.0 / e.sampling_rate};
+  return NsbWindow{
+      std::min(grid_origin, trigger_start) - nsb_prehistory(m),
+      std::max(grid_origin + e.trace_length, trigger_start + trigger_window_length(e)) +
+          1.0 / e.sampling_rate};
 }
 
 namespace detail {

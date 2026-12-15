@@ -324,8 +324,8 @@ inline const Keys kNightSky{"airmass_scaling"};
 inline const Keys kAirmass{"airglow_fraction", "extinction_coefficient"};
 inline const Keys kOptics{"focal_length", "effective_focal_length"};
 inline const Keys kRun{"analog_step", "trace_start", "trace_length"};
-inline const Keys kRunOptional{"trigger_path_offset", "trigger_length", "min_photons", "min_photoelectrons",
-                               "store_photoelectrons"};
+inline const Keys kRunOptional{"trigger_path_offset", "trigger_length", "min_photons",
+                               "min_photoelectrons", "store_photoelectrons"};
 inline const Keys kProvenance{"model_version", "telescope", "parameters"};
 inline const Keys kProvenanceOptional{"ignored", "applied_upstream"};
 inline const Keys kUpstream{"name", "applied_by", "value"};

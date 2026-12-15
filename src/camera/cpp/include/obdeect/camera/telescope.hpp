@@ -44,7 +44,8 @@ public:
                      ? spe_
                      : SpeSampler(model_.spe.amplitude_pdf_nsb, "spe.amplitude_pdf_nsb")) {
     const Trigger &t = model_.trigger;
-    n_trigger_steps_ = steps(trigger_window_length(model_.electronics), t.time_step, "trigger.time_step");
+    n_trigger_steps_ =
+        steps(trigger_window_length(model_.electronics), t.time_step, "trigger.time_step");
     if (t.kind == TriggerKind::digital_sum) {
       const double fadc_step = 1.0 / model_.electronics.sampling_rate;
       if (std::abs(t.time_step - fadc_step) > 1e-9 * fadc_step) {
