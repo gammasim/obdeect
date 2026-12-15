@@ -87,7 +87,7 @@ def _truth(n_shower, n_use, n_tel, wavelength_mode, seed=3):
     offsets = []
     for shower in range(n_shower):
         offsets.append([
-            (float(3 * use - 4 + shower * 0.5), float(-2 * use + 0.25 * shower), 3.0 + use)
+            (float(4 - 3 * use - shower * 0.5), float(2 * use - 0.25 * shower), 3.0 + use)
             for use in range(n_use)
         ])
     return showers, offsets
@@ -116,7 +116,8 @@ def _write_c8(directory, n_shower, n_use, n_tel, wavelength_mode, run=None, drop
         ],
     ])
     light = {k: np.concatenate([s[k] for s in showers]) for k in light_schema.names}
-    rows = [(s, u, x, y, a) for s, per in enumerate(offsets) for u, (x, y, a) in enumerate(per)]
+    # C8 shifts the observers opposite to the physical shower core.
+    rows = [(s, u, -x, -y, a) for s, per in enumerate(offsets) for u, (x, y, a) in enumerate(per)]
     offsets_table = pa.table({
         "shower": pa.array([r[0] for r in rows], pa.uint32()),
         "useId": pa.array([r[1] for r in rows], pa.uint32()),
@@ -338,6 +339,29 @@ def test_sampled_wavelengths_are_kept(tmp_path):
     assert np.all(wavelengths >= 250.0) and np.any(wavelengths > 0)
 
 
+@pytest.mark.parametrize(
+    ("wavelength_mode", "wavelength", "message"),
+    [
+        ("none", 240.0, "must be zero"),
+        ("sampled", 0.0, "sampled wavelength"),
+        ("sampled", 239.75, "sampled wavelength"),
+        ("sampled", 1000.25, "sampled wavelength"),
+    ],
+)
+def test_hit_wavelengths_must_match_mode_and_band(tmp_path, wavelength_mode, wavelength, message):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, wavelength_mode)
+    path = c8 / "cherenkov" / "light.parquet"
+    table = pq.read_table(path)
+    values = table.column("wavelength").to_numpy().copy()
+    values[0] = wavelength
+    table = table.set_column(
+        table.schema.get_field_index("wavelength"), "wavelength", pa.array(values)
+    )
+    pq.write_table(table, path)
+    with pytest.raises(ValueError, match=message):
+        corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")
+
+
 def test_reused_cores_and_empty_telescopes(tmp_path):
     _, from_c8 = _pair(tmp_path, n_shower=2, n_use=3, n_tel=3)
     records = _records(from_c8)
@@ -376,7 +400,8 @@ def test_reused_cores_and_empty_telescopes(tmp_path):
     assert in_shower_1[position + 1]["type"] == "telescope_end"
     # Core offsets and array indices of the uses.
     event0 = next(r["metadata"] for r in records if r["type"] == "event")
-    assert event0["core_x_m"] == pytest.approx([-4.0, -1.0, 2.0])
+    assert event0["core_x_m"] == pytest.approx([4.0, 1.0, -2.0])
+    assert event0["core_y_m"] == pytest.approx([0.0, 2.0, 4.0])
     assert event0["time_offset_ns"] == pytest.approx([TIME_OFFSET_NS] * 3)
     arrays = sorted({r["metadata"]["array_index"] for r in records if r["type"] == "telescope"})
     assert arrays == [0, 1, 2]
@@ -503,3 +528,14 @@ def test_cli_help_runs_without_error(capsys):
         corsika8.main(["--help"])
     assert exit_info.value.code == 0
     assert "from-corsika8" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("missing_key", ["id", "position", "radius"])
+def test_missing_observer_fields_rejected(tmp_path, missing_key):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none")
+    metadata = pq.read_schema(c8 / "cherenkov" / "light.parquet").metadata
+    config = json.loads(metadata[b"corsika8.config"])
+    del config["observers"]["obs"][missing_key]
+    _set_config(c8, config)
+    with pytest.raises(ValueError, match=rf"observer .*{missing_key}"):
+        corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")

@@ -39,8 +39,8 @@ $ obdeect stream from-corsika8 out/ > run.pst
 | `time` | `t` | already corrected by `time_offset` |
 | `emissionAlt` | `zem` | altitude a.s.l. |
 | `weight` | `w` | |
-| `wavelength` | `wavelength` | nm; 0 (`wavelength_mode` none) = band integrated |
-| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | one entry per use, copied as the C7 TELOFF values |
+| `wavelength` | `wavelength` | zero in `none` mode, positive and within the configured band (nm) in `sampled` mode |
+| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | negated: C8 displaces observers by `+offset`, so the physical core is at `-offset` |
 | `time_offset` | event `time_offset_ns` | one entry per use |
 
 Frames. The C8 observer plane is the horizontal plane through the observer centre, so the stream
@@ -56,9 +56,3 @@ Not in the C8 output, so not written: the event key `first_interaction_m`, and t
 `cherenkov_wavelength_mode` (run) are written; readers keep unknown keys. The run has a single
 energy. The `photons` and `photons_fiducial` of `telescope_end` are both the sum of the stored
 weights, since the C8 output holds only the photons that reach an observer.
-
-## Open points
-
-- The core offsets are copied as they are. C8 moves the observers by `+offset` (`setOffset`), which
-  places the core at `-offset` relative to the array centre. The sign convention of the C7 TELOFF
-  values must be checked against a CORSIKA 7 run before the stream is compared with C7 core positions.

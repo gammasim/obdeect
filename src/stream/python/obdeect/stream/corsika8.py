@@ -6,7 +6,7 @@ Input is the ``cherenkov`` directory of a CORSIKA 8 run (``corsika/detail/module
   shower index, written first), ``obsId`` (uint32), ``hitX``, ``hitY``, ``dirX``, ``dirY``,
   ``emissionAlt``, ``wavelength``, ``time``, ``weight`` (float32). Rows are grouped by shower.
 - ``array_offsets.parquet``: ``shower``, ``useId`` (uint32), ``xOffset``, ``yOffset``,
-  ``areaWeight`` (float64): the core offset (m) and area weight of each use of the array
+  ``areaWeight`` (float64): the observer displacement (m) and area weight of each use of the array
   (shower reuse).
 - ``light.parquet`` footer metadata, key ``corsika8.config``: the Cherenkov configuration as a
   compact JSON object (observers, time offset, wavelength range and mode) with a ``run`` section
@@ -29,9 +29,9 @@ ground-frame run, no ``ground_representation`` key). Units and frames (docs/stre
 - Emission altitude: ``emissionAlt`` is the radius minus the Earth radius (Cherenkov,
   SphericalObserver receiveHit), i.e. altitude a.s.l. with the spherical Earth of the C8 frame.
 - Wavelength: nm; 0 = band integrated (``wavelength_mode`` none), sampled wavelengths otherwise.
-- Array use: ``core_x_m``/``core_y_m`` of the event hold ``xOffset``/``yOffset`` of each use; C8
-  moves the observers by that offset (SphericalObserver setOffset), so the core lies at the negative
-  offset relative to the array centre. The stream copies the offsets as the C7 TELOFF values are.
+- Array use: ``core_x_m``/``core_y_m`` hold the negatives of ``xOffset``/``yOffset``; C8 moves the
+  observers by those offsets (SphericalObserver setOffset), so the core lies opposite the observer
+  displacement relative to the array centre.
 
 Not in the C8 output, so not written: ``first_interaction_m`` (event) and ``atmosphere_id``,
 ``spectral_index`` (run). ``area_weight`` (event) and ``cherenkov_wavelength_mode`` (run) are
@@ -229,9 +229,13 @@ def _observers(observers, n_use: int, n_tel: int, run: Mapping) -> list[tuple]:
     base = float(_real(run["earth_radius_m"], "earth_radius_m")) + _real(
         run["observation_level_m"], "observation_level_m"
     )
-    for entry in observers.values():
-        entry = _mapping(entry, "observer")
-        obs_id = _integer(entry["id"], "observer id")
+    for name, entry in observers.items():
+        context = f"observer {name!r}"
+        entry = _mapping(entry, context)
+        for key in ("id", "position", "radius"):
+            if key not in entry:
+                raise ValueError(f"{context} lacks required key {key!r}")
+        obs_id = _integer(entry["id"], f"{context} id")
         position = entry["position"]
         if not isinstance(position, (list, tuple)) or len(position) != 3:
             raise ValueError(f"observer {obs_id} position must be [x, y, z]")
@@ -257,7 +261,7 @@ def _observers(observers, n_use: int, n_tel: int, run: Mapping) -> list[tuple]:
 
 
 def _offsets(table, n_use: int) -> dict[int, list[tuple[float, float, float]]]:
-    """Core offsets and area weights per shower, ordered by use; every use must be present."""
+    """Observer offsets and area weights per shower, ordered by use; every use must be present."""
     data = table.to_pydict()
     per_shower: dict[int, dict[int, tuple[float, float, float]]] = {}
     for shower, use, x, y, area in zip(
@@ -314,8 +318,9 @@ def _concatenate(segments: list[dict]) -> dict:
     return {name: np.concatenate([segment[name] for segment in segments]) for name in segments[0]}
 
 
-def _check_hits(hits: dict, shower: int, n_obs: int) -> None:
-    """Reject values the stream readers would refuse (non-finite, not a direction, bad IDs)."""
+def _check_hits(hits: dict, shower: int, config: _Configuration) -> None:
+    """Validate photon values against the observer layout and wavelength configuration."""
+    n_obs = config.n_use * config.n_tel
     obs = hits["obsId"]
     if obs.size and (int(obs.min()) < 0 or int(obs.max()) >= n_obs):
         raise ValueError(f"shower {shower}: obsId outside 0..{n_obs - 1}")
@@ -329,6 +334,17 @@ def _check_hits(hits: dict, shower: int, n_obs: int) -> None:
         raise ValueError(f"shower {shower}: dirX, dirY outside the unit disc")
     if np.any(hits["weight"] < 0) or np.any(hits["wavelength"] < 0):
         raise ValueError(f"shower {shower}: negative weight or wavelength")
+    wavelength = hits["wavelength"]
+    if config.wavelength_mode == "none":
+        if np.any(wavelength != 0):
+            raise ValueError(
+                f"shower {shower}: wavelength must be zero when wavelength_mode is 'none'"
+            )
+    else:
+        if np.any(wavelength <= 0) or np.any(
+            (wavelength < config.wavelength_min_nm) | (wavelength > config.wavelength_max_nm)
+        ):
+            raise ValueError(f"shower {shower}: sampled wavelength outside configured band")
 
 
 def _write_run(writer: Writer, config: _Configuration) -> None:
@@ -372,15 +388,15 @@ def _write_shower(
             "zenith_rad": _real(run["zenith_rad"], "zenith_rad"),
             "azimuth_rad": _real(run["azimuth_rad"], "azimuth_rad"),
             "array_rotation_rad": 0.0,
-            "core_x_m": [u[0] for u in uses],
-            "core_y_m": [u[1] for u in uses],
+            "core_x_m": [-u[0] for u in uses],
+            "core_y_m": [-u[1] for u in uses],
             "time_offset_ns": [config.time_offset_ns] * config.n_use,
             "area_weight": [u[2] for u in uses],
         },
     )
     n_obs = config.n_use * config.n_tel
     if hits is not None:
-        _check_hits(hits, shower, n_obs)
+        _check_hits(hits, shower, config)
         order = np.argsort(hits["obsId"], kind="stable")
         hits = {name: values[order] for name, values in hits.items()}
         bounds = np.searchsorted(hits["obsId"], np.arange(n_obs + 1))
