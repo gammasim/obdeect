@@ -72,7 +72,7 @@ format version 1.x: `model.json` and the ECSV assets it names) with `obdeect.str
 the reader shared with the camera component. A telescope compile takes:
 
 - the telescope bundle (`telescope.*`);
-- its site bundle (`OBS-North` or `OBS-South`), which gives the air group index at the observation
+- its site bundle, which gives the air group index at the observation
   level from the atmospheric profile, unless `propagation_group_index` is given explicitly;
 - `configuration_seed` and, for the zenith-dependent terms, `zenith_deg`.
 

@@ -191,6 +191,8 @@ def _pixels_section(bundle, mirrored, nsb_factor):
         )
     if len(set(ids)) != len(ids):
         raise ValueError("telescope.camera.pixels.layout contains duplicate pixel_id values")
+    if np.any(layout.values("rotation_deg") != 0.0):
+        raise ValueError("Unsupported per-pixel rotation_deg in telescope.camera.pixels.layout")
     shape, size, base_deg = _pixel_shape(_pixel_types(bundle), layout.integers("type_id"))
     theta = _scalar(bundle, "telescope.camera.pixels.rotation", "deg")
     theta_rad = math.radians(theta)
@@ -261,10 +263,8 @@ def _module_placement(bundle, layout, x, y):
         raise ValueError(f"Unsupported focal surface pixel orientation {orientation!r}")
     optical_axis = orientation == "module_optical_axis"
     if optical_axis:
-        manual = (
-            np.any(layout.values("normal_x") != 0.0)
-            or np.any(layout.values("normal_y") != 0.0)
-            or np.any(layout.values("rotation_deg") != 0.0)
+        manual = np.any(layout.values("normal_x") != 0.0) or np.any(
+            layout.values("normal_y") != 0.0
         )
         if manual:
             raise ValueError(
@@ -355,8 +355,6 @@ def _offaxis_factors(bundle, x, y):
 
 def _probability_column(table, name):
     """Read probabilities as fractions, including columns declared in percent."""
-    if table.unit(name) == "%":
-        return table.values(name) / 100.0
     return table.values(name, "1")
 
 
@@ -444,8 +442,6 @@ def _intensity_templates(table, channel, path):
         for kind, label in zip(kinds, labels)
     ]
     levels = sorted({float(value) for value, row in zip(intensity, rows) if row})
-    if not levels:
-        raise ValueError(f"The pulse shape has no intensity_dependent rows for {channel}")
     templates = []
     for level in levels:
         selected = np.flatnonzero((intensity == level) & np.asarray(rows))
@@ -656,15 +652,11 @@ def _discriminator_pulse_shape(bundle):
     return _curve(table.values("time", "ns"), _peak_normalised(table.values("amplitude")), path)
 
 
-def _majority_sigma(bundle, field, majority, **kwargs):
-    """Return the variation sigma of a majority field (0.0 for other trigger kinds)."""
-    if not majority:
-        return 0.0
-    return _variations(
-        _member(bundle, MAJ_PATH, field).get("variations"),
-        "channel",
-        **kwargs,
-    )
+def _majority_sigma(bundle, field, target):
+    """Convert an absolute channel variation in the same units as its nominal value."""
+    node = _member(bundle, MAJ_PATH, field)
+    sigma = _variations(node.get("variations"), "channel", relative=False)
+    return convert(sigma, node["unit"], target)
 
 
 # ---------------------------------------------------------------- unsupported settings
@@ -705,7 +697,11 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
     saturation = _node(bundle, "telescope.camera.readout.sum_saturation")["channels"]
     if any(channel["value"] is not None for channel in saturation.values()):
         active["telescope.camera.readout.sum_saturation"] = True
-    for path in ("telescope.optics.primary.degradation", "telescope.camera.entrance.degradation"):
+    for path in (
+        "telescope.optics.primary.degradation",
+        "telescope.optics.secondary.degradation",
+        "telescope.camera.entrance.degradation",
+    ):
         node = _node(bundle, path, required=False)
         if (
             node is not None
@@ -1140,18 +1136,20 @@ def _majority_trigger(bundle):
     scaling = _field(bundle, base, "threshold_scaling", "1")
     block = {
         "threshold": _field(bundle, base, "threshold", "mV"),
-        "threshold_sigma": _majority_sigma(bundle, "threshold", True) * scaling,
+        "threshold_sigma": _majority_sigma(bundle, "threshold", "mV") * scaling,
         "threshold_scaling": scaling,
         "gate_length": abs(convert(float(gate["value"]), gate["unit"], "ns")),
-        "gate_length_sigma": _majority_sigma(bundle, "gate_length", True),
+        "gate_length_sigma": _majority_sigma(bundle, "gate_length", "ns"),
         "gate_strict": bool(gate["strict"]),
         "hysteresis": _field(bundle, base, "hysteresis", "mV"),
         "time_over_threshold": _field(bundle, base, "time_over_threshold", "ns"),
-        "time_over_threshold_sigma": _majority_sigma(bundle, "time_over_threshold", True),
+        "time_over_threshold_sigma": _majority_sigma(bundle, "time_over_threshold", "ns"),
         "signal_integral_threshold": _field(bundle, base, "signal_integral_threshold", "mV ns"),
         "output_amplitude": _field(bundle, base, "output_amplitude", "mV"),
         "output_amplitude_sigma_percent": 100.0
-        * _majority_sigma(bundle, "output_amplitude", True, relative=True),
+        * _variations(
+            _member(bundle, base, "output_amplitude").get("variations"), "channel", relative=True
+        ),
         "rise_time": _field(bundle, base, "rise_time", "ns"),
         "fall_time": _field(bundle, base, "fall_time", "ns"),
     }

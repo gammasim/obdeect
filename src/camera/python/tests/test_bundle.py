@@ -126,7 +126,8 @@ def make_telescope_bundle(
     surface=None,
     modules=None,
     tilted_layout=False,
-    intensity_templates=False,
+    intensity_templates=(),
+    pixel_rotation=0.0,
 ):
     """Write a synthetic telescope bundle with a 7-pixel hexagon camera.
 
@@ -269,7 +270,7 @@ def make_telescope_bundle(
                     rows[key].append(value)
         # Synthetic intensity-dependent templates: complete pulses, 50 and 80 times the peak.
         for intensity, peak in ((100.0, 50.0), (1000.0, 80.0)):
-            for label in ("HG", "LG"):
+            for label in intensity_templates:
                 for t, a in zip(time, pulse):
                     for key, value in zip(
                         rows, ("intensity_dependent", label, intensity, t, peak * a)
@@ -321,7 +322,7 @@ def make_telescope_bundle(
         "relative_qe": [1.0] * len(PIXEL_CM),
         "relative_gain": [1.0] * len(PIXEL_CM),
         "z_offset_cm": [0.0] * len(PIXEL_CM),
-        "rotation_deg": [0.0] * len(PIXEL_CM),
+        "rotation_deg": [pixel_rotation] + [0.0] * (len(PIXEL_CM) - 1),
         "normal_x": [0.1 if tilted_layout else 0.0] + [0.0] * (len(PIXEL_CM) - 1),
         "normal_y": [0.0] * len(PIXEL_CM),
     }
@@ -607,6 +608,44 @@ def test_skip_cuts_keep_fractional_photon_threshold_and_reject_bad_values(tmp_pa
     telescope = make_telescope_bundle(tmp_path / "count", overrides=fractional_count)
     with pytest.raises(ValueError, match="integer count"):
         _write_model(tmp_path, telescope, site)
+
+
+def test_high_gain_only_templates(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel", intensity_templates=("HG",))
+    high, low = _write_model(tmp_path, telescope, site)["camera"]["signal_chain"]["gain_channels"]
+    assert len(high["intensity_templates"]) == 2
+    assert "intensity_templates" not in low
+    assert low["pulse_shape"] == high["pulse_shape"]
+
+
+def test_secondary_degradation_map_requires_explicit_ignore(tmp_path, site):
+    path = "telescope.optics.secondary.degradation"
+    node = {"factor": {"value": 1.0}, "map": {"value": "map.ecsv"}}
+    telescope = make_telescope_bundle(tmp_path / "tel", dual=True, overrides={path: node})
+    with pytest.raises(ValueError, match="secondary.degradation.map"):
+        _write_model(tmp_path, telescope, site)
+
+
+def test_majority_absolute_sigma_units(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel", algorithm="majority")
+
+    def change_units(parameters):
+        fields = parameters["telescope.camera.trigger.majority"]["value"]
+        fields["threshold_scaling"]["value"] = 2.0
+        for key, unit, scale in (
+            ("threshold", "V", 1e-3),
+            ("gate_length", "s", 1e-9),
+            ("time_over_threshold", "s", 1e-9),
+        ):
+            fields[key]["unit"] = unit
+            fields[key]["value"] *= scale
+            fields[key]["variations"][0]["distribution"]["sigma"] *= scale
+
+    _edit_document(telescope, change_units)
+    trigger = _write_model(tmp_path, telescope, site)["camera"]["trigger"]["majority"]
+    assert trigger["threshold_sigma"] == pytest.approx(0.5)
+    assert trigger["gate_length_sigma"] == pytest.approx(0.07)
+    assert trigger["time_over_threshold_sigma"] == pytest.approx(0.01)
 
 
 def test_majority_fields_and_output_variation_in_percent(tmp_path, site):
@@ -1320,6 +1359,15 @@ def test_module_optical_axis_height_is_module_mean_of_surface(tmp_path, site):
     assert np.allclose(model["camera"]["pixels"]["layout"]["nz"], 1.0, atol=1e-15)
 
 
+@pytest.mark.parametrize(
+    "surface", [None, {**QUADRATIC_SURFACE, "pixel_orientation": "module_focal_surface_normal"}]
+)
+def test_per_pixel_rotation_is_rejected(tmp_path, site, surface):
+    telescope = make_telescope_bundle(tmp_path / "tel", surface=surface, pixel_rotation=15.0)
+    with pytest.raises(ValueError, match="rotation_deg"):
+        _write_model(tmp_path, telescope, site)
+
+
 def test_module_focal_surface_normal_is_normal_at_module_centre(tmp_path, site):
     """sim_telarray pixels_parallel=2: the module normal is (-s x/r, -s y/r) at the module centre
     of gravity, with slope s = dz/dr = 2 p1 r / R = -0.5 r (sim_imaging.c:7262-7266)."""
@@ -1356,7 +1404,7 @@ def test_unknown_pixel_orientation_is_rejected(tmp_path, site):
 def test_intensity_dependent_templates_are_read_per_gain(tmp_path, site):
     """The templates (ascending intensity, complete pulses, not normalised) are the model's
     intensity_templates of each gain; the single-p.e. pulse stays normalised to 1."""
-    telescope = make_telescope_bundle(tmp_path / "tel", intensity_templates=True)
+    telescope = make_telescope_bundle(tmp_path / "tel", intensity_templates=("HG", "LG"))
     model = _write_model(tmp_path, telescope, site)
     assert model["provenance"]["ignored"] == []
     for gain in model["camera"]["signal_chain"]["gain_channels"]:

@@ -33,11 +33,12 @@ def read_structure_rows(table: Table, name: str) -> dict[str, Any]:
     for column in table.names:
         if column not in _STRUCTURE_TEXT and table.unit(column) != "m":
             raise ModelError(f"{name}: column {column} must be declared in metres")
+    columns = {column: table.column(column) for column in table.names}
     rows = []
     for index in range(len(table)):
         row: dict[str, Any] = {}
         for column in table.names:
-            text = table.column(column)[index]
+            text = columns[column][index]
             if column in _STRUCTURE_TEXT:
                 row[column] = text
                 continue

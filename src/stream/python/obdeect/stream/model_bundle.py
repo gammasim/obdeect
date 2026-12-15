@@ -12,11 +12,13 @@ dimensions, is an error.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
 import re
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,9 @@ import numpy as np
 BUNDLE_FORMAT = "ctao.simulation-model.resolved"
 BUNDLE_FORMAT_MAJOR = "1"
 ASSET_PREFIX = "assets/"
+
+# Units of dimensionless values (no unit, or a count).
+DIMENSIONLESS = (None, "", "1", "count", "ct")
 
 # Unit -> (dimension, factor to the base unit of the dimension).
 UNITS = {
@@ -44,9 +49,8 @@ UNITS = {
     "mV ns": ("charge", 1.0),
     "uA": ("current", 1.0),
     "%": ("fraction", 0.01),
+    **dict.fromkeys(DIMENSIONLESS, ("fraction", 1.0)),
 }
-# Units of dimensionless values (no unit, or a count).
-DIMENSIONLESS = (None, "", "1", "count", "ct")
 
 _COLUMN = re.compile(r"^#\s*-\s*\{name:\s*([^,}]+)(?:,\s*unit:\s*'?([^,'}]*)'?)?")
 _KEYWORD = re.compile(r"^#\s*([A-Za-z_]\w*):\s*(\S.*)$")
@@ -152,9 +156,9 @@ def read_table(data: bytes) -> Table:
     text = data.decode("utf-8")
     units: dict[str, str | None] = {}
     meta: dict[str, str] = {}
-    names: list[str] | None = None
     rows: list[list[str]] = []
-    for line in text.splitlines():
+    data_lines = iter(text.splitlines(keepends=True))
+    for line in data_lines:
         stripped = line.strip()
         if not stripped:
             continue
@@ -167,17 +171,31 @@ def read_table(data: bytes) -> Table:
             if keyword:
                 meta[keyword.group(1)] = keyword.group(2).strip()
             continue
-        fields = stripped.split()
-        if names is None:
-            names = fields
-            continue
-        if len(fields) != len(names):
-            raise BundleError(
-                f"a table row has {len(fields)} values, expected {len(names)} ({', '.join(names)})"
-            )
-        rows.append(fields)
-    if names is None:
+        break
+    else:
         raise BundleError("a table has no column header")
+    delimiter = meta.get("delimiter", " ").strip("'\"")
+    if delimiter not in (" ", ","):
+        raise BundleError(f"Unsupported ECSV delimiter {delimiter!r}")
+    reader = csv.reader(
+        chain([line], data_lines),
+        delimiter=delimiter,
+        skipinitialspace=delimiter == " ",
+        strict=True,
+    )
+    try:
+        names = next(reader)
+        for fields in reader:
+            if not fields:
+                continue
+            if len(fields) != len(names):
+                raise BundleError(
+                    f"a table row has {len(fields)} values, "
+                    f"expected {len(names)} ({', '.join(names)})"
+                )
+            rows.append(fields)
+    except csv.Error as error:
+        raise BundleError(f"Invalid ECSV row: {error}") from error
     if len(set(names)) != len(names):
         raise BundleError("a table has duplicate column names")
     columns = {name: [row[index] for row in rows] for index, name in enumerate(names)}

@@ -10,6 +10,7 @@ from obdeect.ray_tracing.importers.bundle import response_grid
 from obdeect.ray_tracing.importers.hull import convex_hull
 from telescopes import (
     STRUCTURE,
+    Asset,
     compile_telescope,
     deg,
     dual,
@@ -280,3 +281,39 @@ def test_rejected_models():
         build(segmented({"telescope.optics.focal_surface": None}))
     with pytest.raises(ModelError, match="seed"):
         build(segmented(), seed=-1)
+
+
+@pytest.mark.parametrize("term", ["cosine_scale", "sine_scale"])
+def test_alignment_requires_zenith_for_nonzero_scale(term):
+    axis = {
+        "sigma": deg(0),
+        "reference_zenith_angle": deg(20),
+        "cosine_scale": deg(0),
+        "sine_scale": deg(0),
+    }
+    axis[term] = deg(0.01)
+    telescope = segmented({
+        "telescope.optics.primary.segmented.facet_orientation": {
+            "frame": "primary_mirror_frame",
+            "horizontal": axis,
+        }
+    })
+    with pytest.raises(ModelError, match="zenith_deg"):
+        build(telescope)
+    build(telescope, zenith_deg=0.0)
+
+
+def test_reflectivity_units():
+    table = reflectivity("wavelength reflectivity\n300 70\n300 90\n500 90\n")
+
+    def compile_with_unit(unit):
+        asset = Asset(
+            table.text.replace("name: reflectivity,", f"name: reflectivity, unit: '{unit}',"),
+            table.name,
+        )
+        return build(dual({"telescope.optics.primary.reflectivity": asset}), zenith_deg=20.0)
+
+    optics = compile_with_unit("%")["optics"]
+    assert optics["primary"]["reflectivity"]["values"][100] == [pytest.approx(0.85)]
+    with pytest.raises(ModelError, match="Cannot convert"):
+        compile_with_unit("m")

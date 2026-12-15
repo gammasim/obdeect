@@ -579,8 +579,9 @@ Rules of the mapping:
   `module_focal_surface_normal` (sim_telarray pixels_parallel 2), the module normal is (-s x / r, -s
   y / r) at the module centre of gravity, with s = dz/dr (`sim_imaging.c:7262-7266`). For
   `module_optical_axis` (pixels_parallel 3: one plane per module looking along the optical axis),
-  the normal is (0, 0, 1), and the layout must have no manual rotations or normals
-  (`sim_imaging.c:7236`, `:7242`; `sim_config.c:4570-4575`). For dual-mirror telescopes the pixel layout
+  the normal is (0, 0, 1), and the layout must have no manual normals
+  (`sim_imaging.c:7236`, `:7242`; `sim_config.c:4570-4575`). All focal surfaces require zero per-pixel
+  `rotation_deg` because the model stores one rotation for the camera. For dual-mirror telescopes the pixel layout
   is mirrored: y, z and the x component of the normal are negated, and the pixel rotation sign is
   flipped (`_pixels_section` in `src/camera/python/obdeect/camera/bundle.py`).
 - Intensity-dependent response templates (8.0.0 LST `signal_chain.pulse_shape`, rows with

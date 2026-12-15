@@ -40,7 +40,6 @@ from obdeect.stream.model_bundle import BundleError, ModelBundle, Table, convert
 from obdeect.stream.window import select_window_branch
 
 MODEL_FORMAT = "obdeect.optical-model.v2"
-SITES = ("OBS-North", "OBS-South")
 ALL_LEGS = ["incoming", "after_primary", "after_secondary"]
 REFERENCE_RADIUS_NAME = "reference_radius"
 POLYNOMIAL_TERMS = 20
@@ -124,7 +123,7 @@ def compile_telescope_bundle(
     telescope_bundle_dir
         Resolved bundle of the telescope (``telescope.*`` parameters).
     site_bundle_dir
-        Resolved bundle of its site (``OBS-North`` or ``OBS-South``). It gives the air group
+        Resolved bundle of its site. It gives the air group
         index at the observation level, unless ``propagation_group_index`` is given.
     configuration_seed
         Seed of the one-time random mirror errors (focal lengths, placement and alignment).
@@ -160,8 +159,6 @@ def _compile_telescope_bundle(
     _check_seed(configuration_seed)
     telescope = Bundle(telescope_bundle_dir)
     site = None if site_bundle_dir is None else Bundle(site_bundle_dir)
-    if site is not None and site.instrument not in SITES:
-        raise ModelError(f"site bundle {site.instrument} is not one of {', '.join(SITES)}")
     if propagation_group_index is None:
         if site is None:
             raise ModelError(
@@ -463,6 +460,8 @@ def _panel_alignment(
         reference = math.radians(_angle(_field(entry, "reference_zenith_angle"), "reference"))
         cosine = math.radians(_angle(_field(entry, "cosine_scale"), "cosine_scale"))
         sine = math.radians(_angle(_field(entry, "sine_scale"), "sine_scale"))
+        if zenith is None and (cosine or sine):
+            raise ModelError("Zenith-dependent facet alignment requires zenith_deg")
         theta = math.radians(zenith) if zenith is not None else reference
         widths.append(
             math.sqrt(
@@ -1386,7 +1385,7 @@ def _response(
         if angular
         else [0.0] * len(table)
     )
-    responses = [_number(float(item), name) for item in table.column(value_column)]
+    responses = [_number(float(item), name) for item in table.values(value_column, "1")]
     samples: dict[tuple[float, float], list[float]] = {}
     for key, response in zip(zip(wavelengths, angles, strict=True), responses, strict=True):
         samples.setdefault(key, []).append(response)

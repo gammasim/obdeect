@@ -509,15 +509,13 @@ def test_unknown_bundle_format_and_assets_outside_the_bundle_are_rejected(tmp_pa
 def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scale):
     import json
 
-    from obdeect.ray_tracing.importers import bundle as bundle_module
     from obdeect.ray_tracing.propagation import ambient_group_index
-    from obdeect.stream.model_bundle import ModelBundle
 
     altitudes_km = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0]
     refractivity = [2.9e-4 * math.exp(-h / 8.4) for h in altitudes_km]
     profile_path = "conditions.atmosphere.profile"
     table_name = "profile-1.0.0.ecsv"
-    relative = f"assets/OBS-North/{profile_path}/{table_name}"
+    relative = f"assets/TEST-Site/{profile_path}/{table_name}"
     rows = "".join(
         f"{h * scale:.10g} {n:.10g}\n" for h, n in zip(altitudes_km, refractivity, strict=True)
     )
@@ -533,18 +531,18 @@ def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scal
         "format": "ctao.simulation-model.resolved",
         "format_version": "1.0.0",
         "model_version": "9.9.9",
-        "instrument": "OBS-North",
-        "design": "OBS-North",
+        "instrument": "TEST-Site",
+        "design": "TEST-Site",
         "absent": [],
         "parameters": {
             profile_path: {
-                "owner": "OBS-North",
+                "owner": "TEST-Site",
                 "parameter_version": "1.0.0",
                 "schema_version": "1.0.0",
                 "value": {"table": relative},
             },
             "array.location": {
-                "owner": "OBS-North",
+                "owner": "TEST-Site",
                 "parameter_version": "1.0.0",
                 "schema_version": "1.0.0",
                 "value": {"observation_level": {"value": 2200.0, "unit": "m"}},
@@ -553,4 +551,5 @@ def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scal
     }
     (tmp_path / "model.json").write_text(json.dumps(document))
     expected = ambient_group_index(altitudes_km, refractivity, 2200.0)
-    assert bundle_module._site_group_index(ModelBundle(tmp_path)) == pytest.approx(expected)
+    model = compile_telescope(segmented(), site_bundle=tmp_path, propagation_group_index=None)
+    assert model.document["optics"]["propagation_group_index"] == pytest.approx(expected)

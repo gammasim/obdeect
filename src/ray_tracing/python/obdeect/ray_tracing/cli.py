@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None, prog: str = "obdeect ray-tracing") -> in
     c.add_argument(
         "--site-bundle",
         type=Path,
-        help="resolved bundle of the telescope's site (OBS-North or OBS-South): gives the air "
+        help="resolved bundle of the telescope's site: gives the air "
         "group index; required unless --propagation-group-index is given",
     )
     c.add_argument("--seed", type=int, required=True, help="seed of the random mirror errors")

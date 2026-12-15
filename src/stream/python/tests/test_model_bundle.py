@@ -278,3 +278,22 @@ def test_booleans_must_be_written_as_true_or_false():
         table.booleans("flag")
     with pytest.raises(BundleError, match="no column"):
         table.column("other")
+
+
+@pytest.mark.parametrize("delimiter", [" ", ","])
+def test_quoted_columns_and_percentages(delimiter):
+    text = (
+        f"# delimiter: '{delimiter}'\n"
+        "# - {name: response, unit: '%', datatype: float64}\n"
+        f"name{delimiter}response\n"
+        f'"camera ""support"""{delimiter}50\n'
+    )
+    table = read_table(text.encode())
+    assert table.column("name") == ['camera "support"']
+    assert table.values("response", "1").tolist() == [0.5]
+    assert convert(0.5, None, "%") == 50
+
+
+def test_unclosed_quote_is_rejected():
+    with pytest.raises(BundleError, match="Invalid ECSV"):
+        read_table(b'name value\n"unclosed 1\n')
