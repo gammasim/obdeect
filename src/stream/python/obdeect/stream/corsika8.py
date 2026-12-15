@@ -46,7 +46,9 @@ import argparse
 import json
 import math
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -448,6 +450,22 @@ def _write_shower(
     writer.write("event_end", {})
 
 
+def _reject_input_alias(
+    output_path: str | os.PathLike, directory: Path, names: Sequence[str]
+) -> None:
+    """Raise ValueError if the output path is one of the input files (also via links)."""
+    output = Path(output_path)
+    for name in names:
+        source = directory / name
+        if not source.exists():
+            continue
+        same = output.resolve() == source.resolve()
+        if not same and output.exists():
+            same = os.path.samefile(output, source)
+        if same:
+            raise ValueError(f"output {output} would overwrite the input file {source}")
+
+
 def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathLike) -> None:
     """Convert the ``cherenkov`` output of a CORSIKA 8 run in ``directory`` to a photon stream file.
 
@@ -464,6 +482,9 @@ def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathL
     for path in (light_path, offsets_path):
         if not path.is_file():
             raise FileNotFoundError(f"{path} not found")
+    _reject_input_alias(
+        output_path, cherenkov, ("light.parquet", "array_offsets.parquet", "config.yaml")
+    )
     light = pq.ParquetFile(str(light_path))
     config = _Configuration.read(light)
     _check_schema(pa, light.schema_arrow, LIGHT_TYPES, str(light_path))
@@ -491,6 +512,17 @@ def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathL
         writer.write("run_end", {})
 
 
+def _convert_to_stdout(directory: str | os.PathLike) -> None:
+    """Convert via a temporary file and copy it to standard output (portable, no /dev/stdout)."""
+    with tempfile.TemporaryDirectory(prefix="obdeect-corsika8-") as scratch:
+        path = Path(scratch) / "stream.pst"
+        corsika8_to_stream(directory, path)
+        sys.stdout.flush()
+        with open(path, "rb") as stream:
+            shutil.copyfileobj(stream, sys.stdout.buffer)
+        sys.stdout.buffer.flush()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Command ``obdeect stream from-corsika8``: the stream goes to standard output by default."""
     parser = argparse.ArgumentParser(
@@ -502,9 +534,11 @@ def main(argv: list[str] | None = None) -> int:
         "-o", "--output", default="-", help="stream file to write (default: standard output)"
     )
     args = parser.parse_args(argv)
-    output = "/dev/stdout" if args.output == "-" else args.output
     try:
-        corsika8_to_stream(args.directory, output)
+        if args.output == "-":
+            _convert_to_stdout(args.directory)
+        else:
+            corsika8_to_stream(args.directory, args.output)
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         print(f"obdeect stream from-corsika8: {error}", file=sys.stderr)
         return 1

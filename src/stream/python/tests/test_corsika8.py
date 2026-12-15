@@ -539,3 +539,24 @@ def test_missing_observer_fields_rejected(tmp_path, missing_key):
     _set_config(c8, config)
     with pytest.raises(ValueError, match=rf"observer .*{missing_key}"):
         corsika8.corsika8_to_stream(c8, tmp_path / "bad.pst")
+
+
+@pytest.mark.parametrize("name", ["light.parquet", "array_offsets.parquet"])
+def test_output_aliasing_input_rejected(tmp_path, name):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none")
+    target = c8 / "cherenkov" / name
+    link = tmp_path / "link.pst"
+    link.symlink_to(target)
+    before = target.read_bytes()
+    for output in (target, link):
+        with pytest.raises(ValueError, match="overwrite"):
+            corsika8.corsika8_to_stream(c8, output)
+    assert target.read_bytes() == before
+
+
+def test_cli_stdout_matches_file(tmp_path, capfdbinary):
+    c8 = _write_c8(tmp_path / "c8", 2, 2, 2, "none")
+    api = tmp_path / "api.pst"
+    corsika8.corsika8_to_stream(c8, api)
+    assert corsika8.main([str(c8)]) == 0
+    assert capfdbinary.readouterr().out == api.read_bytes()

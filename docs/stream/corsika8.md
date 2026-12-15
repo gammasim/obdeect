@@ -5,7 +5,11 @@
 `obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one `event` per
 shower, one `telescope` per telescope and array use, and `telescope_end` records. Conversion needs
 the optional PyArrow dependency: `pip install 'obdeect-stream[corsika8]'`. The command reads
-`DIRECTORY` and writes to standard output, or to the file given with `-o`.
+`DIRECTORY` and writes to standard output (via a temporary file, so it works on all platforms), or
+to the file given with `-o`. An output path that is one of the input files (`light.parquet`,
+`array_offsets.parquet`, `config.yaml`), also through a link, is rejected. Photons are read in
+batches, but one shower is held in memory at a time to group them by telescope; peak memory
+scales with the photon count of the largest shower.
 
 ```console
 $ obdeect stream from-corsika8 out/ > run.pst
