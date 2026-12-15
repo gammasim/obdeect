@@ -106,7 +106,11 @@ struct PixelPulses {
 
 // Start of the trigger-path window (ns) on the event grid of origin grid_origin:
 // grid_origin + trigger_path_offset (see Electronics). The trigger grid
-// is t_start + k * time_step, length trace_length.
+// is t_start + k * time_step, length trigger_window_length.
+[[nodiscard]] inline double trigger_window_length(const Electronics &e) {
+  return e.trigger_length > 0.0 ? e.trigger_length : e.trace_length;
+}
+
 [[nodiscard]] inline double trigger_window_start(const Electronics &e, double grid_origin) {
   return grid_origin + e.trigger_path_offset;
 }
@@ -169,9 +173,10 @@ struct NsbWindow {
 [[nodiscard]] inline NsbWindow nsb_window(const CameraModel &m, double grid_origin) {
   const Electronics &e = m.electronics;
   const double trigger_start = grid_origin + e.trigger_path_offset;
-  return NsbWindow{std::min(grid_origin, trigger_start) - nsb_prehistory(m),
-                   std::max(grid_origin + e.trace_length, trigger_start + e.trace_length) +
-                       1.0 / e.sampling_rate};
+  return NsbWindow{
+      std::min(grid_origin, trigger_start) - nsb_prehistory(m),
+      std::max(grid_origin + e.trace_length, trigger_start + trigger_window_length(e)) +
+          1.0 / e.sampling_rate};
 }
 
 namespace detail {

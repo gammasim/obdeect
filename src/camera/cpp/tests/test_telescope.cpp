@@ -255,6 +255,27 @@ int main() {
       CHECK(shifted.trigger.triggered);
       CHECK_NEAR(shifted.trigger.time, origin, 1e-9);
       CHECK(!local_for(0.0).trigger.triggered);
+      // Trigger-path window length (electronics.trigger_length, sim_telarray disc_bins): a PE
+      // 30 ns after the grid origin lies beyond the 20 ns trace and is seen only by a window of
+      // 40 ns. A window shorter than the trace does not see a PE at 15 ns.
+      const auto local_with_length = [&m, &key](double length, double pe_time) {
+        CameraModel c = m;
+        c.electronics.trigger_length = length;
+        const CompiledCamera camera(c);
+        const double origin =
+            -fadc_delay(camera.model(), key) + camera.model().electronics.trace_start;
+        TelescopeWorkspace ws;
+        begin_task(ws);
+        ws.photoelectrons.pixel.push_back(0);
+        ws.photoelectrons.time.push_back(origin + pe_time);
+        ws.photoelectrons.photon.push_back(0);
+        return local_trigger(camera, key, false, ws, true);
+      };
+      CHECK(!local_with_length(0.0, 30.0).trigger.triggered);
+      CHECK(!local_with_length(20.0, 30.0).trigger.triggered);
+      CHECK(local_with_length(40.0, 30.0).trigger.triggered);
+      CHECK(local_with_length(0.0, 15.0).trigger.triggered);
+      CHECK(!local_with_length(10.0, 15.0).trigger.triggered);
       // Digital sums are evaluated on the FADC samples of the trace, which cannot move.
       CameraModel digital = m;
       digital.electronics.trigger_path_offset = -3.0;

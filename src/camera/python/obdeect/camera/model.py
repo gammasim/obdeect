@@ -152,6 +152,7 @@ _OPTICS = {"focal_length", "effective_focal_length"}
 _RUN = {"analog_step", "trace_start", "trace_length"}
 _RUN_OPTIONAL = frozenset({
     "trigger_path_offset",
+    "trigger_length",
     "min_photons",
     "min_photoelectrons",
     "store_photoelectrons",

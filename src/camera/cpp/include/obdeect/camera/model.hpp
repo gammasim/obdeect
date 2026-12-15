@@ -160,11 +160,15 @@ struct Electronics {
   // median photoelectron. Absent in the schema = 0.
   double photon_delay{0.0};
   // Start of the trigger-path window relative to trace_start (ns). The trigger path covers
-  // [trace_start + trigger_path_offset, +trace_length). A negative value starts the discriminator
-  // window before the readout window. Analog and majority trigger times are reported in the
-  // discriminator frame, trace time - trigger_path_offset, and the readout is anchored to them.
-  // Not allowed for digital sums. Absent in the schema = 0.
+  // [trace_start + trigger_path_offset, +trigger_window_length). A negative value starts the
+  // discriminator window before the readout window. Analog and majority trigger times are reported
+  // in the discriminator frame, trace time - trigger_path_offset, and the readout is anchored to
+  // them. Not allowed for digital sums. Absent in the schema = 0.
   double trigger_path_offset{0.0};
+  // Length of the trigger-path window (ns; sim_telarray disc_bins). It may be shorter or longer
+  // than trace_length: discriminator signals beyond it are not simulated. 0 (absent in the schema)
+  // = trace_length. A digital sum is evaluated on the FADC trace, so it needs 0 or trace_length.
+  double trigger_length{0.0};
   // Pixel current limit (optional; inactive by default).
   PixelCurrentLimit pixel_current;
   std::vector<GainChannel> gains;
@@ -430,6 +434,9 @@ inline void CameraModel::validate() const {
   if (!std::isfinite(e.trigger_path_offset)) {
     fail("electronics.trigger_path_offset must be finite");
   }
+  if (!(e.trigger_length >= 0.0) || !std::isfinite(e.trigger_length)) {
+    fail("electronics.trigger_length must be finite and >= 0 (0 = trace_length)");
+  }
   if (!std::isfinite(e.photon_delay)) {
     fail("electronics.photon_delay must be finite");
   }
@@ -543,6 +550,10 @@ inline void CameraModel::validate() const {
   }
   if (trigger.kind == TriggerKind::digital_sum && e.trigger_path_offset != 0.0) {
     fail("electronics.trigger_path_offset applies to the discriminator paths, not to digital sums");
+  }
+  if (trigger.kind == TriggerKind::digital_sum && e.trigger_length != 0.0 &&
+      std::abs(e.trigger_length - e.trace_length) > 1e-9 * e.trace_length) {
+    fail("electronics.trigger_length applies to the discriminator paths, not to digital sums");
   }
   const Trigger &t = trigger;
   if (t.groups.empty()) {

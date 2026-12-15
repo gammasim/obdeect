@@ -227,12 +227,17 @@ run                 settings of the simulation without a model counterpart
   trace_length      ns; trace_length x sampling_rate must be a whole number of FADC bins
   trigger_path_offset
                     optional ns, default 0: start of the trigger-path window relative to
-                    trace_start; the window is trace_length long. A negative value starts the
+                    trace_start; the window is trigger_length long. A negative value starts the
                     discriminator window before the readout window; the exporter writes
                     -disc_start / sampling_rate (disc_start in FADC bins). Analog and majority
                     trigger times are reported in the discriminator frame (trace time -
                     trigger_path_offset); the readout is anchored to them. See
                     docs/camera/architecture.md, timing conventions. Not allowed for digital sums.
+  trigger_length    optional ns, default 0 = trace_length: length of the trigger-path window (the
+                    exporter writes disc_bins / sampling_rate). It may be shorter or longer than
+                    trace_length; discriminator signals beyond it are not simulated, and the
+                    background covers the union of the trace and the trigger window. Not allowed
+                    for digital sums (evaluated on the FADC trace).
   min_photons       optional, default 0 = off: telescope skip cut on the photons of the event
                     (before detection, see "Telescope skip cut")
   min_photoelectrons  optional integer, default 0 = off: telescope skip cut on the primary
@@ -485,8 +490,8 @@ pedestal plus the expected baseline (DC coupling).
 Readout window: a trigger time before the trace (or after its end) is clamped so that the window
 lies in the trace; no valid model fails.
 
-Trigger-path window: `trigger_path_offset` moves the start of the trigger grid. The background is
-generated over both the trace and the trigger window. A PE's discriminator pulse starts at the
+Trigger-path window: `trigger_path_offset` moves the start of the trigger grid and `trigger_length` sets its length
+(default: the trace length). The background is generated over both the trace and the trigger window. A PE's discriminator pulse starts at the
 FADC bin that holds it, so a pulse that lies before `trace_start` can trigger when the trigger-path
 window starts earlier than the readout window.
 
@@ -531,7 +536,7 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.digitiser.sampling_rate` | `camera.digitiser.sampling_rate` |
 | `telescope.camera.readout.window` | `camera.readout.window` (`bins`, `offset`) |
 | `software.sim_telarray.simulated_samples` | `run.trace_length` (samples / sampling rate) |
-| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum), samples must equal `simulated_samples` |
+| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum); `run.trigger_length` (samples / sampling rate; only if different from `simulated_samples`; not for digital sum) |
 | `telescope.camera.signal_chain.photon_delay` | `camera.signal_chain.photon_delay` |
 | `telescope.camera.signal_chain.gain_channels` | `camera.signal_chain.gain_channels` (`name`, high gain first) |
 | `telescope.camera.signal_chain.pulse_shape` (table, single-p.e. rows per gain) | `camera.signal_chain.gain_channels[].pulse_shape` (peak 1), `intensity_templates` |
@@ -655,6 +660,7 @@ Python check writes nothing into the model. "Active" means the default changes t
 | `camera.pixels.frame` | "sim_telarray" | identity (the orientation of models without the key) |
 | `camera.pixels.mirror_class` | absent | inactive (required with frame "T" only) |
 | `run.trigger_path_offset` | 0 ns | inactive |
+| `run.trigger_length` | absent | `run.trace_length` |
 | `run.min_photons` | 0 | inactive (no telescope skip cut) |
 | `run.min_photoelectrons` | 0 | inactive (no telescope skip cut) |
 | `run.store_photoelectrons` | -1 | inactive (no photoelectron list in the EventIO output) |

@@ -67,7 +67,7 @@ standard library.
 
 Units ns; FADC bin I = 1 / sampling_rate; discriminator sub-bin I/4; 40 FADC phase bins per
 sample. The rules below are fixed conventions of the camera model, not model fields, except
-`trigger_path_offset`.
+`trigger_path_offset` and `trigger_length`.
 
 - FADC pulse shape (the 40 phase tables are sampled at `ti = (j+1 - (i+0.5)/40) I`). Sample b
   (bin [bI, (b+1)I)) takes the shape at the
