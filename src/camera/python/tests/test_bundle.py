@@ -1207,7 +1207,7 @@ def test_two_gains_without_gain_correlation_are_an_error(tmp_path, site):
 
 
 @pytest.mark.parametrize("samples", [20, 41])
-def test_unequal_trigger_window_is_rejected(tmp_path, site, samples):
+def test_unequal_trigger_window_is_accepted(tmp_path, site, samples):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _edit_document(
         telescope,
@@ -1218,8 +1218,7 @@ def test_unequal_trigger_window_is_rejected(tmp_path, site, samples):
             })
         }),
     )
-    with pytest.raises(ValueError, match="trigger window .* must match"):
-        _write_model(tmp_path, telescope, site)
+    _write_model(tmp_path, telescope, site)
 
 
 @pytest.mark.parametrize("unit", ["%", "m"])

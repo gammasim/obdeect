@@ -999,7 +999,8 @@ def _sampling_sections(bundle, algorithm, steps):
     sampling_rate = _scalar(bundle, "telescope.camera.digitiser.sampling_rate", "GHz")
     trace_bins = _count(bundle, "software.sim_telarray.simulated_samples")
     window = _node(bundle, "software.sim_telarray.trigger_simulation_window")
-    trigger_samples = _integer(window["samples"]["value"], "trigger window samples")
+    # The trigger window length is validated only: the trigger grid spans the simulated trace.
+    _integer(window["samples"]["value"], "trigger window samples")
     trigger_start = _integer(window["start"]["value"], "trigger window start")
     readout = _node(bundle, "telescope.camera.readout.window")
     readout_bins = _integer(readout["bins"]["value"], "readout window bins")
@@ -1007,10 +1008,6 @@ def _sampling_sections(bundle, algorithm, steps):
     if readout_bins > trace_bins:
         raise ValueError(
             f"The readout window ({readout_bins} bins) exceeds the {trace_bins} samples"
-        )
-    if trigger_samples != trace_bins:
-        raise ValueError(
-            f"The trigger window ({trigger_samples}) must match simulated_samples ({trace_bins})"
         )
     run = {
         "analog_step": steps["analog_step_ns"],
