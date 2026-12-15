@@ -20,6 +20,7 @@ dynamic = [ "version" ]
 dependencies = [
   "numpy>=2.3",
 ]
+optional-dependencies.corsika8 = [ "pyarrow>=18" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
 optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
 optional-dependencies.plot = [ "matplotlib>=3.8" ]

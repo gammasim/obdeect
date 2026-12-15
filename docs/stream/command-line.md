@@ -8,6 +8,7 @@ standard input (`-`) and write to standard output, so they combine with pipes.
 | `cat` | concatenate streams into one, or print a summary |
 | `tee` | copy a stream to standard output and to files |
 | `from-corsika` | convert CORSIKA IACT EventIO output to a stream |
+| `from-corsika8` | convert CORSIKA 8 Cherenkov Parquet output to a stream ([](corsika8.md)) |
 | `to-simtel` | convert a stream to sim_telarray input |
 | `to-grisu` | convert a stream to GrOptics photon text ([](grisu.md)) |
 | `to-photons` | weighted rows to unit-weight photons in a field of view ([](grisu.md)) |
