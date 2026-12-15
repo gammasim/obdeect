@@ -142,7 +142,7 @@ def make_telescope_bundle(
     _record(
         root,
         "software.sim_telarray.trigger_simulation_window",
-        {"samples": {"value": 20}, "start": {"value": 0 if algorithm == "digital_sum" else 3}},
+        {"samples": {"value": 40}, "start": {"value": 0 if algorithm == "digital_sum" else 3}},
     )
     _record(
         root, "telescope.camera.readout.window", {"bins": {"value": 16}, "offset": {"value": 4}}
@@ -1165,6 +1165,41 @@ def test_two_gains_without_gain_correlation_are_an_error(tmp_path, site):
     )
     with pytest.raises(ValueError, match="gain_correlation is required for two gains"):
         _write_model(tmp_path, telescope, site)
+
+
+@pytest.mark.parametrize("samples", [20, 41])
+def test_unequal_trigger_window_is_rejected(tmp_path, site, samples):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _edit_document(
+        telescope,
+        lambda parameters: parameters.update({
+            "software.sim_telarray.trigger_simulation_window": _entry({
+                "samples": {"value": samples},
+                "start": {"value": 3},
+            })
+        }),
+    )
+    with pytest.raises(ValueError, match="trigger window .* must match"):
+        _write_model(tmp_path, telescope, site)
+
+
+@pytest.mark.parametrize("unit", ["%", "m"])
+def test_efficiency_units(tmp_path, site, unit):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    _replace_table(
+        telescope,
+        "telescope.camera.photodetector.detection_efficiency",
+        {"wavelength": [300.0, 400.0], "efficiency": [0.5, 0.8]},
+        {"wavelength": "nm", "efficiency": unit},
+        "qe.ecsv",
+    )
+    if unit == "m":
+        with pytest.raises(ValueError, match="Cannot convert unit"):
+            _write_model(tmp_path, telescope, site)
+        return
+    model = _write_model(tmp_path, telescope, site)
+    curve = model["camera"]["photodetector"]["detection_efficiency"]
+    assert curve["y"] == pytest.approx([0.005, 0.008])
 
 
 def test_non_integer_trigger_window_is_rejected(tmp_path, site):

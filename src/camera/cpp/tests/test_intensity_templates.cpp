@@ -44,7 +44,7 @@ PixelPulses same_time_pulses(std::size_t n, double t, double a) {
 double sample_with_templates(const PixelPulses &p, const GainChannel &g, double *out, std::size_t n,
                              bool *applied) {
   const IntensityReference ref = intensity_reference(g, 0.0, 1.0 / fadc_phases);
-  std::vector<double> scratch;
+  IntensityHistogram scratch;
   *applied = accumulate_template_pulses(p, 0, g, ref, 0.0, 1.0, 0.0, n, out, scratch);
   return out[1];
 }
@@ -83,8 +83,22 @@ int main() {
     // Effective intensity: two photoelectrons 10 ns apart do not add up; the peak is one of them.
     PixelPulses apart = same_time_pulses(2, 0.0, 150.0);
     apart.nominal_time[1] = apart.time[1] = 10.0;
-    std::vector<double> scratch;
+    IntensityHistogram scratch;
     CHECK_NEAR(effective_intensity(apart, 0, plain, scratch), 150.0, 1e-9);
+    // Triangles offset by 1 ns overlap at 1.5 times the individual peak.
+    apart.nominal_time[1] = 1.0;
+    CHECK_NEAR(effective_intensity(apart, 0, plain, scratch), 225.0, 1e-9);
+    apart.nominal_time[1] = 1.0e6;
+    CHECK_NEAR(effective_intensity(apart, 0, plain, scratch), 150.0, 1e-9);
+    CHECK(scratch.size() == 2);
+    apart.nominal_time[1] = 1.0e30;
+    bool rejected = false;
+    try {
+      (void)effective_intensity(apart, 0, plain, scratch);
+    } catch (const std::invalid_argument &) {
+      rejected = true;
+    }
+    CHECK(rejected);
     // Photoelectrons at the same time add up; the reference peak is 1.
     CHECK_NEAR(effective_intensity(same_time_pulses(300, 0.0, 1.0), 0, plain, scratch), 300.0,
                1e-9);

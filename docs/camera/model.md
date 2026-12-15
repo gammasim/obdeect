@@ -531,7 +531,7 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.digitiser.sampling_rate` | `camera.digitiser.sampling_rate` |
 | `telescope.camera.readout.window` | `camera.readout.window` (`bins`, `offset`) |
 | `software.sim_telarray.simulated_samples` | `run.trace_length` (samples / sampling rate) |
-| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum), trigger window check |
+| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum), samples must equal `simulated_samples` |
 | `telescope.camera.signal_chain.photon_delay` | `camera.signal_chain.photon_delay` |
 | `telescope.camera.signal_chain.gain_channels` | `camera.signal_chain.gain_channels` (`name`, high gain first) |
 | `telescope.camera.signal_chain.pulse_shape` (table, single-p.e. rows per gain) | `camera.signal_chain.gain_channels[].pulse_shape` (peak 1), `intensity_templates` |

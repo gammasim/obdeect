@@ -353,10 +353,17 @@ def _offaxis_factors(bundle, x, y):
     return factor**outer_power
 
 
+def _probability_column(table, name):
+    """Read probabilities as fractions, including columns declared in percent."""
+    if table.unit(name) == "%":
+        return table.values(name) / 100.0
+    return table.values(name, "1")
+
+
 def _quantum_efficiency(bundle):
     path = "telescope.camera.photodetector.detection_efficiency"
     table = _table(bundle, path)
-    curve = _curve(table.values("wavelength", "nm"), table.values("efficiency"), path)
+    curve = _curve(table.values("wavelength", "nm"), _probability_column(table, "efficiency"), path)
     relative_sigma = _variations(_node(bundle, path).get("variations"), "channel", relative=True)
     return {**curve, "relative_sigma": relative_sigma}
 
@@ -364,7 +371,9 @@ def _quantum_efficiency(bundle):
 def _light_guide(bundle, path):
     """Return the light-guide curve over incidence angle (rad)."""
     table = _table(bundle, path)
-    return _curve(table.values("incidence_angle", "rad"), table.values("efficiency"), path)
+    return _curve(
+        table.values("incidence_angle", "rad"), _probability_column(table, "efficiency"), path
+    )
 
 
 def _transmission(bundle):
@@ -960,7 +969,7 @@ def _filter_table(bundle):
     """
     table = _table(bundle, FILTER_PATH)
     wavelength = table.values("wavelength", "nm")
-    transmission = table.values("transmission")
+    transmission = _probability_column(table, "transmission")
     if not table.has_column("incidence_angle"):
         _curve(wavelength, transmission, FILTER_PATH)
         return {
@@ -1003,9 +1012,9 @@ def _sampling_sections(bundle, algorithm, steps):
         raise ValueError(
             f"The readout window ({readout_bins} bins) exceeds the {trace_bins} samples"
         )
-    if trigger_samples > trace_bins:
+    if trigger_samples != trace_bins:
         raise ValueError(
-            f"The trigger window ({trigger_samples} samples) exceeds the {trace_bins} samples"
+            f"The trigger window ({trigger_samples}) must match simulated_samples ({trace_bins})"
         )
     run = {
         "analog_step": steps["analog_step_ns"],

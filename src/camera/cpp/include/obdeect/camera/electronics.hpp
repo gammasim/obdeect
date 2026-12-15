@@ -26,9 +26,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace obdeect::camera {
@@ -664,6 +666,8 @@ struct IntensityReference {
   return r;
 }
 
+using IntensityHistogram = std::vector<std::pair<std::size_t, double>>;
+
 // Effective signal of one pixel in mean photoelectrons (sim_telarray apply_nonlinear_pulse): the
 // peak of the signal photoelectrons' amplitudes (PixelPulses::amplitude, gain and saturation
 // included) convolved with the intensity reference. The arrival times are binned on the reference
@@ -671,10 +675,9 @@ struct IntensityReference {
 // photoelectrons.
 [[nodiscard]] inline double effective_intensity(const PixelPulses &pulses, std::uint32_t pixel,
                                                 const IntensityReference &ref,
-                                                std::vector<double> &scratch) {
+                                                IntensityHistogram &scratch) {
   const std::uint32_t end = pulses.offsets[pixel + 1];
   double t_min = 0.0;
-  double t_max = 0.0;
   bool any = false;
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     if (pulses.is_nsb[j] != 0) {
@@ -682,31 +685,54 @@ struct IntensityReference {
     }
     const double t = pulses.nominal_time[j];
     t_min = any ? std::min(t_min, t) : t;
-    t_max = any ? std::max(t_max, t) : t;
     any = true;
   }
   if (!any) {
     return 0.0;
   }
-  const auto bins = static_cast<std::size_t>(std::floor((t_max - t_min) / ref.dt)) + 1;
-  scratch.assign(bins, 0.0);
+  scratch.clear();
   for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
     if (pulses.is_nsb[j] == 0) {
-      const auto b =
-          static_cast<std::size_t>(std::floor((pulses.nominal_time[j] - t_min) / ref.dt));
-      scratch[b] += pulses.amplitude[j];
+      const double bin = std::floor((pulses.nominal_time[j] - t_min) / ref.dt);
+      if (!(bin >= 0.0 && bin < static_cast<double>(std::numeric_limits<std::size_t>::max()))) {
+        throw std::invalid_argument("effective_intensity: arrival outside the bin index range");
+      }
+      scratch.emplace_back(static_cast<std::size_t>(bin), pulses.amplitude[j]);
     }
   }
-  const std::size_t len = ref.response.size();
-  double peak = 0.0;
-  for (std::size_t k = 0; k < bins + len - 1; ++k) {
-    const std::size_t b_first = k + 1 > len ? k + 1 - len : 0;
-    const std::size_t b_last = std::min(k, bins - 1);
-    double sum = 0.0;
-    for (std::size_t b = b_first; b <= b_last; ++b) {
-      sum += scratch[b] * ref.response[k - b];
+
+  // Combine coincident arrivals in deterministic amplitude order.
+  std::sort(scratch.begin(), scratch.end());
+  std::size_t count = 0;
+  for (const auto &[bin, amplitude] : scratch) {
+    if (count && scratch[count - 1].first == bin) {
+      scratch[count - 1].second += amplitude;
+    } else {
+      scratch[count++] = {bin, amplitude};
     }
-    peak = std::max(peak, sum);
+  }
+  scratch.resize(count);
+
+  // Evaluate only the union of the occupied bins' response intervals.
+  const std::size_t len = ref.response.size();
+  if (scratch.back().first > std::numeric_limits<std::size_t>::max() - len) {
+    throw std::invalid_argument("effective_intensity: response exceeds the bin index range");
+  }
+  double peak = 0.0;
+  std::size_t first = 0;
+  std::size_t k = 0;
+  for (const auto &[bin, amplitude] : scratch) {
+    k = std::max(k, bin);
+    for (; k < bin + len; ++k) {
+      while (k - scratch[first].first >= len) {
+        ++first;
+      }
+      double sum = 0.0;
+      for (std::size_t i = first; i < count && scratch[i].first <= k; ++i) {
+        sum += scratch[i].second * ref.response[k - scratch[i].first];
+      }
+      peak = std::max(peak, sum);
+    }
   }
   return peak;
 }
@@ -724,7 +750,7 @@ struct IntensityReference {
 inline bool accumulate_template_pulses(const PixelPulses &pulses, std::uint32_t pixel,
                                        const GainChannel &g, const IntensityReference &ref,
                                        double origin, double interval, double t0, std::size_t n,
-                                       double *out, std::vector<double> &scratch) {
+                                       double *out, IntensityHistogram &scratch) {
   if (pulses.nominal_time.size() != pulses.time.size()) {
     throw std::invalid_argument("accumulate_template_pulses: pulses have no nominal arrival times");
   }
@@ -1101,7 +1127,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
   const IntensityReference reference =
       templated ? intensity_reference(g, m.spe.time_jitter, dt / fadc_phases)
                 : IntensityReference{};
-  std::vector<double> intensity_scratch;
+  IntensityHistogram intensity_scratch;
   for (std::size_t p = 0; p < n_pix; ++p) {
     const auto pixel = static_cast<std::uint32_t>(p);
     // The sensitivity scales the whole digitized signal: pulses, NSB baseline and noise, but not
