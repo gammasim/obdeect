@@ -79,7 +79,8 @@ the reader shared with the camera component. A telescope compile takes:
 Without a site bundle, `propagation_group_index` is required.
 
 The camera window is read from the bundle. `telescope.camera.window.model` selects the branch
-that applies; records of the other branch may be given and are ignored. With `traced`, the window is compiled into `camera_window`
+that applies; records of the other branch may be given and are ignored. With `traced`, the
+window is compiled into `camera_window`
 from `telescope.camera.window.traced.geometry` (`shape` `flat` or `sphere`; `thickness`,
 `aperture_diameter`, `outer_diameter` and `flange_offset` in m; `radius_of_curvature` for a sphere
 only) and the tables `traced.refractive_index` (1-D, n >= 1) and `traced.internal_transmittance`
