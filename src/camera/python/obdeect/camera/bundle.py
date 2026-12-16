@@ -193,7 +193,12 @@ def _pixel_shape(pixel_types, type_ids):
 
 
 def _pixels_section(bundle, mirrored, nsb_factor):
-    """Return the camera.pixels section (shape, size, rotation, layout) and the pixel ids."""
+    """Return the camera.pixels section (shape, size, rotation, layout) and the pixel ids.
+
+    Dual-mirror telescopes are given in the telescope-aligned orientation (frame "T", mirror
+    class 2): positions, rotation and heights are those of the layout, and the pixel normals
+    point along the light, towards -z. Single-mirror telescopes have no frame.
+    """
     layout = _table(bundle, LAYOUT_PATH)
     ids = layout.integers("pixel_id")
     expected = _count(bundle, "telescope.camera.number_of_pixels")
@@ -216,9 +221,6 @@ def _pixels_section(bundle, mirrored, nsb_factor):
     if tilt_z is not None:
         tilt_nx, tilt_ny = _rotated(tilt_nx, tilt_ny, theta_rad)
         nx, ny, z = nx + tilt_nx, ny + tilt_ny, z + tilt_z
-    if mirrored:
-        # Dual-mirror telescopes: the layout frame is mirrored (sim_telarray camera map).
-        y, z, nx = -y, -z, -nx
     radicand = 1.0 - nx**2 - ny**2
     if np.any(radicand < 0):
         raise ValueError("Pixel normal components exceed unit length in the pixel layout")
@@ -242,10 +244,11 @@ def _pixels_section(bundle, mirrored, nsb_factor):
     offaxis = _offaxis_factors(bundle, x, y)
     rates = np.asarray(_pixel_rates(bundle, ids), dtype=float)
     degradation = _degradation_factor(bundle, mirrored) * nsb_factor
+    sign = -1.0 if mirrored else 1.0
     pixels = {
         "shape": shape,
         "size": size,
-        "rotation": math.radians((-1.0 if mirrored else 1.0) * (base_deg + theta)),
+        "rotation": math.radians(base_deg + theta),
         "layout": {
             "id": ids,
             "module": layout.integers("module"),
@@ -253,15 +256,18 @@ def _pixels_section(bundle, mirrored, nsb_factor):
             "x": x.tolist(),
             "y": y.tolist(),
             "z": np.asarray(z, dtype=float).tolist(),
-            "nx": nx.tolist(),
-            "ny": ny.tolist(),
-            "nz": np.sqrt(radicand).tolist(),
+            "nx": (sign * nx).tolist(),
+            "ny": (sign * ny).tolist(),
+            "nz": (sign * np.sqrt(radicand)).tolist(),
             "relative_qe": relative_qe,
             "relative_gain": relative_gain,
             "nsb_rate": (rates * degradation * enabled * offaxis).tolist(),
             "time_offset": [0.0] * len(ids),
         },
     }
+    if mirrored:
+        pixels["frame"] = "T"
+        pixels["mirror_class"] = 2
     return pixels, ids
 
 

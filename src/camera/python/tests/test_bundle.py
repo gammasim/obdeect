@@ -906,6 +906,23 @@ def test_pixel_layout_units_are_converted(tmp_path, site):
     assert model["camera"]["pixels"]["shape"] == "hexagon"
 
 
+def test_dual_mirror_pixels_are_in_the_telescope_frame(tmp_path, site):
+    single = _write_model(tmp_path, make_telescope_bundle(tmp_path / "single"), site)
+    model = _write_model(tmp_path, make_telescope_bundle(tmp_path / "dual", dual=True), site)
+    camera_schema.check(model)
+    _core.validate_model(model)
+    pixels, reference = model["camera"]["pixels"], single["camera"]["pixels"]
+    assert (pixels["frame"], pixels["mirror_class"]) == ("T", 2)
+    assert "frame" not in reference
+    assert "mirror_class" not in reference
+    assert pixels["rotation"] == pytest.approx(reference["rotation"])
+    for key in ("x", "y", "z"):
+        assert pixels["layout"][key] == pytest.approx(reference["layout"][key])
+    for key in ("nx", "ny", "nz"):
+        assert pixels["layout"][key] == pytest.approx([-v for v in reference["layout"][key]])
+    assert all(nz < 0 for nz in pixels["layout"]["nz"])
+
+
 def test_nsb_scale_multiplies_rates_and_switches_autoscale_off(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     model = _write_model(tmp_path, telescope, site, night_sky_scaling=2.0)
