@@ -1,7 +1,7 @@
 """Reader of resolved simulation-model bundles (``ctao.simulation-model.resolved``).
 
 A bundle is a directory with ``model.json`` and the ECSV tables it references. ``model.json``
-holds the canonical parameters by path (``telescope.camera.trigger.majority``, ...); each one
+holds the canonical parameters by path (``telescope.camera.trigger.logic``, ...); each one
 records its owner, parameter version and schema version, and its value is a plain JSON value.
 Quantities are ``{"value", "unit"}`` nodes. A table reference is ``{"table": "assets/..."}``
 and may sit at any depth of a value; it is resolved relative to the bundle directory.

@@ -43,21 +43,14 @@ def test_davies_cotton_chief_rays_meet_at_the_focus():
 
 
 def test_segmented_telescope_without_mirror_offset_has_no_offset():
-    changes = {
-        "telescope.optics.primary.segmented.dish": {
-            "frame": "telescope",
-            "shape": "spherical",
-            "shape_length": m(8.0),
-            "vertex_offset": m(0.0),
-        }
-    }
+    changes = {"telescope.optics.mount_offset": m(0.0)}
     optics = build(segmented(changes))["optics"]
     assert optics["focal_surface"]["plane_z_m"] == pytest.approx(8.0)
 
 
 def test_random_errors_follow_the_seed():
     errors = {
-        "telescope.optics.primary.segmented.facet_orientation": {
+        "telescope.optics.primary.segmented.mirror_panel_alignment_error": {
             "frame": "primary_mirror_frame",
             "horizontal": {
                 "sigma": deg(0.01),
@@ -68,7 +61,7 @@ def test_random_errors_follow_the_seed():
         },
         "telescope.optics.primary.segmented.focal_length_variation": {
             "gaussian_sigma": m(0.05),
-            "top_hat_width": m(0.0),
+            "maximum_deviation": m(0.0),
         },
     }
     first = build(segmented(errors), seed=7)
@@ -89,13 +82,7 @@ def test_focus_offset_zenith_terms_need_both_components():
             "cosine_scale": m(cosine),
             "sine_scale": m(sine),
         }
-        changes = {
-            "telescope.optics.focal_surface": {
-                "frame": "telescope",
-                "focal_length": m(8.0),
-                "focus_offset": focus,
-            }
-        }
+        changes = {"telescope.optics.focus_offset": focus}
         return build(segmented(changes), zenith_deg=zenith)["optics"]["focal_surface"]["plane_z_m"]
 
     assert plane(0.0, 0.0) == pytest.approx(8.52)
@@ -129,15 +116,17 @@ def test_camera_body_and_transmission():
 
 
 def test_camera_transmission_below_one_is_applied_by_the_trace():
-    model = build(segmented({"telescope.camera.entrance.transmission": number(0.8)}))
+    model = build(segmented({"telescope.camera.window.global_transmission": number(0.8)}))
     assert model["optics"]["camera_transmission"] == pytest.approx(0.8)
     assert any("camera_transmission is applied by the trace" in n for n in model["notes"])
-    assert model["provenance"]["parameters"]["telescope.camera.entrance.transmission"] == "1.0.0"
+    assert (
+        model["provenance"]["parameters"]["telescope.camera.window.global_transmission"] == "1.0.0"
+    )
 
 
 def test_camera_transmission_of_one_or_absent_is_not_written():
     for telescope in (
-        segmented({"telescope.camera.entrance.transmission": number(1.0)}),
+        segmented({"telescope.camera.window.global_transmission": number(1.0)}),
         segmented(),
     ):
         model = build(telescope)
@@ -148,7 +137,7 @@ def test_camera_transmission_of_one_or_absent_is_not_written():
 @pytest.mark.parametrize("value", [0.0, 1.2, -0.1])
 def test_camera_transmission_outside_the_unit_interval_is_rejected(value):
     with pytest.raises(ModelError, match=r"camera transmission .* outside \(0, 1\]"):
-        build(segmented({"telescope.camera.entrance.transmission": number(value)}))
+        build(segmented({"telescope.camera.window.global_transmission": number(value)}))
 
 
 def test_structure_replaces_the_telescope_transmission():
@@ -232,7 +221,7 @@ def test_secondary_baffle_wall_and_cone():
             "start_radius": m(0.97),
             "end_radius": m(0.0),
             "wall_thickness": m(0.10),
-            "frame": "primary_centre_optical_axis",
+            "frame": "primary_center_optical_axis",
         }
         record.update(changes)
         return build(dual({"telescope.optics.secondary.baffle": record}))["optics"]["obscurers"][-1]
@@ -250,6 +239,33 @@ def test_secondary_baffle_wall_and_cone():
             "obscurers"
         ]
     )
+
+
+def test_secondary_baffle_frame_must_be_the_primary_center_optical_axis():
+    record = {
+        "enabled": True,
+        "start": m(2.948),
+        "end": m(2.736),
+        "start_radius": m(0.97),
+        "end_radius": m(0.0),
+        "wall_thickness": m(0.10),
+        "frame": "telescope",
+    }
+    with pytest.raises(ModelError, match="frame 'telescope'"):
+        build(dual({"telescope.optics.secondary.baffle": record}))
+
+
+def test_focal_length_error_is_a_gaussian_clipped_at_the_maximum_deviation():
+    def radii(variation):
+        changes = {"telescope.optics.primary.segmented.focal_length_variation": variation}
+        facets = build(segmented(changes), seed=3)["optics"]["primary"]["facets"]
+        return np.array([f["radius_of_curvature_m"] for f in facets]) / 2
+
+    nominal = radii({"gaussian_sigma": m(0.0), "maximum_deviation": m(0.0)})
+    free = radii({"gaussian_sigma": m(0.5), "maximum_deviation": m(0.0)})
+    clipped = radii({"gaussian_sigma": m(0.5), "maximum_deviation": m(0.1)})
+    assert np.max(np.abs(free - nominal)) > 0.1
+    assert np.max(np.abs(clipped - nominal)) <= 0.1 + 1e-9
 
 
 def test_secondary_reflects_like_the_primary_without_its_own_table():
@@ -276,9 +292,9 @@ def test_degradation_maps_are_rejected_until_bundles_carry_them():
 
 def test_rejected_models():
     with pytest.raises(ModelError, match="not one of"):
-        build(segmented({"telescope.optics.type": {"selected": "hyperbolic"}}))
-    with pytest.raises(ModelError, match="missing parameter telescope.optics.focal_surface"):
-        build(segmented({"telescope.optics.focal_surface": None}))
+        build(segmented({"telescope.optics.design": {"selected": "hyperbolic"}}))
+    with pytest.raises(ModelError, match="missing parameter telescope.optics.focal_length"):
+        build(segmented({"telescope.optics.focal_length": None}))
     with pytest.raises(ModelError, match="seed"):
         build(segmented(), seed=-1)
 
@@ -293,7 +309,7 @@ def test_alignment_requires_zenith_for_nonzero_scale(term):
     }
     axis[term] = deg(0.01)
     telescope = segmented({
-        "telescope.optics.primary.segmented.facet_orientation": {
+        "telescope.optics.primary.segmented.mirror_panel_alignment_error": {
             "frame": "primary_mirror_frame",
             "horizontal": axis,
         }

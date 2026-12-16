@@ -23,7 +23,6 @@ from telescopes import (
     compile_telescope,
     deg,
     dual,
-    m,
     number,
     segmented,
     with_structure,
@@ -364,32 +363,6 @@ def test_propagation_group_index_needs_a_site_or_an_explicit_value():
         compile_telescope(segmented(), propagation_group_index=None)
 
 
-def test_pose_offsets_must_be_zero_until_the_pivot_is_converted():
-    pose = {
-        "frame": "telescope",
-        "pivot": "element_vertex",
-        "rotation_convention": "active_xyz",
-        "elements": {
-            "primary": {
-                "translation": {"x": m(0.0), "y": m(0.0), "z": m(0.01)},
-                "rotation": {"x": deg(0.0), "y": deg(0.0), "z": deg(0.0)},
-            }
-        },
-    }
-    with pytest.raises(ModelError, match="non-zero primary translation"):
-        build(segmented({"telescope.optics.pose_offsets": pose}))
-    zero = {
-        **pose,
-        "elements": {
-            "primary": {
-                "translation": {"x": m(0.0), "y": m(0.0), "z": m(0.0)},
-                "rotation": {"x": deg(0.0), "y": deg(0.0), "z": deg(0.0)},
-            }
-        },
-    }
-    assert build(segmented({"telescope.optics.pose_offsets": zero}))
-
-
 def test_axes_offsets_need_a_length_unit():
     changes = {
         "telescope.positioner.axes_offsets": {
@@ -404,13 +377,13 @@ def test_axes_offsets_need_a_length_unit():
 def test_mirror_list_lengths_are_converted_from_their_declared_units():
     from telescopes import Asset
 
-    table = segmented().assets["telescope.optics.primary.segmented.facets"]
-    header = "mirror_x mirror_y mirror_diameter focal_length shape_type mirror_z mirror_panel_id"
+    table = segmented().assets["telescope.optics.primary.segmented.mirror_panel"]
+    header = "x y diameter focal_length shape_type z mirror_panel_id"
     mm_table = table.replace("unit: cm", "unit: mm").replace(
         f"{header}\n0.0 0.0 100.0", f"{header}\n0.0 0.0 1000.0"
     )
     telescope = segmented({
-        "telescope.optics.primary.segmented.facets": Asset(mm_table, "mirror_list-1.0.0.ecsv")
+        "telescope.optics.primary.segmented.mirror_panel": Asset(mm_table, "mirror_list-1.0.0.ecsv")
     })
     assert build(telescope)["optics"]["primary"]["facets"][0]["diameter_m"] == pytest.approx(1.0)
 
@@ -418,11 +391,11 @@ def test_mirror_list_lengths_are_converted_from_their_declared_units():
 def test_facet_shape_codes_map_to_circle_square_and_hexagons():
     from telescopes import Asset
 
-    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    table = segmented().assets["telescope.optics.primary.segmented.mirror_panel"]
     rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", "0.0 0.0 100.0 0.0 1 0.0 1")
     facets = build(
         segmented({
-            "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+            "telescope.optics.primary.segmented.mirror_panel": Asset(rows, "mirror_list-1.0.0.ecsv")
         })
     )["optics"]["primary"]["facets"]
     assert facets[0]["shape"] == "hexagon_flat_x"
@@ -433,12 +406,14 @@ def test_facet_shape_codes_map_to_circle_square_and_hexagons():
 def test_unknown_facet_shape_codes_are_rejected(code):
     from telescopes import Asset
 
-    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    table = segmented().assets["telescope.optics.primary.segmented.mirror_panel"]
     rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", f"0.0 0.0 100.0 0.0 {code} 0.0 1")
     with pytest.raises(ModelError, match="unknown mirror shape code"):
         build(
             segmented({
-                "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+                "telescope.optics.primary.segmented.mirror_panel": Asset(
+                    rows, "mirror_list-1.0.0.ecsv"
+                )
             })
         )
 
@@ -446,12 +421,14 @@ def test_unknown_facet_shape_codes_are_rejected(code):
 def test_facet_panel_ids_must_be_unique():
     from telescopes import Asset
 
-    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    table = segmented().assets["telescope.optics.primary.segmented.mirror_panel"]
     rows = table.replace("125.0 0.0 100.0 0.0 0 0.0 2", "125.0 0.0 100.0 0.0 0 0.0 1")
     with pytest.raises(ModelError, match="mirror_panel_id values must be unique"):
         build(
             segmented({
-                "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+                "telescope.optics.primary.segmented.mirror_panel": Asset(
+                    rows, "mirror_list-1.0.0.ecsv"
+                )
             })
         )
 
@@ -459,12 +436,14 @@ def test_facet_panel_ids_must_be_unique():
 def test_facet_panel_ids_must_be_integers():
     from telescopes import Asset
 
-    table = segmented().assets["telescope.optics.primary.segmented.facets"]
+    table = segmented().assets["telescope.optics.primary.segmented.mirror_panel"]
     rows = table.replace("0.0 0.0 100.0 0.0 0 0.0 1", "0.0 0.0 100.0 0.0 0 0.0 1.5")
     with pytest.raises(ModelError, match="mirror_panel_id values must be integers"):
         build(
             segmented({
-                "telescope.optics.primary.segmented.facets": Asset(rows, "mirror_list-1.0.0.ecsv")
+                "telescope.optics.primary.segmented.mirror_panel": Asset(
+                    rows, "mirror_list-1.0.0.ecsv"
+                )
             })
         )
 
@@ -472,15 +451,6 @@ def test_facet_panel_ids_must_be_integers():
 def test_facet_ids_follow_row_identity_not_panel_labels():
     facets = build(segmented())["optics"]["primary"]["facets"]
     assert [facet["id"] for facet in facets] == list(range(len(facets)))
-
-
-@pytest.mark.parametrize("with_window", [False, True])
-def test_obsolete_camera_filter_path_is_rejected(with_window):
-    changes = {"telescope.camera.entrance.filter": number(0.9)}
-    if with_window:
-        changes["telescope.camera.entrance.window.type"] = {"selected": "filter"}
-    with pytest.raises(ModelError, match="obsolete telescope.camera.entrance.filter"):
-        build(segmented(changes))
 
 
 def test_unknown_bundle_format_and_assets_outside_the_bundle_are_rejected(tmp_path):
@@ -497,7 +467,7 @@ def test_unknown_bundle_format_and_assets_outside_the_bundle_are_rejected(tmp_pa
     with pytest.raises(ModelError, match="unsupported bundle format_version"):
         compile_telescope_bundle(root, configuration_seed=1, propagation_group_index=1.0)
     document["format_version"] = "1.0.0"
-    document["parameters"]["telescope.optics.primary.segmented.facets"]["value"] = {
+    document["parameters"]["telescope.optics.primary.segmented.mirror_panel"]["value"] = {
         "table": "../outside.ecsv"
     }
     (root / "model.json").write_text(json.dumps(document))
@@ -513,7 +483,7 @@ def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scal
 
     altitudes_km = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0]
     refractivity = [2.9e-4 * math.exp(-h / 8.4) for h in altitudes_km]
-    profile_path = "conditions.atmosphere.profile"
+    profile_path = "environment.atmosphere.profile"
     table_name = "profile-1.0.0.ecsv"
     relative = f"assets/TEST-Site/{profile_path}/{table_name}"
     rows = "".join(
@@ -553,3 +523,12 @@ def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scal
     expected = ambient_group_index(altitudes_km, refractivity, 2200.0)
     model = compile_telescope(segmented(), site_bundle=tmp_path, propagation_group_index=None)
     assert model.document["optics"]["propagation_group_index"] == pytest.approx(expected)
+
+
+def test_surface_scattering_with_one_component_has_no_second_weight():
+    one = {"type": "two_component_gaussian", "sigma_1": deg(0.01)}
+    scatter = build(segmented({"telescope.optics.primary.surface_scattering": one}))
+    assert scatter["optics"]["primary"]["scatter"]["fraction2"] == 0.0
+    partial = {**one, "fraction_2": number(0.2)}
+    with pytest.raises(ModelError, match="given together or not"):
+        build(segmented({"telescope.optics.primary.surface_scattering": partial}))

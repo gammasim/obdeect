@@ -23,8 +23,8 @@ EXPECTED_OFFSET_M = ROTATION @ GROUND_OFFSET_M  # (O cos, 0, O sin)
 def compiled(axes_offsets=None, zenith_deg=THETA_DEG):
     """Single-mirror telescope without transmission; axes offsets in cm (as the earlier records)."""
     changes = {
-        "telescope.optics.obscuration.type": None,
-        "telescope.optics.obscuration.parametrised.transmission": None,
+        "telescope.optics.shadowing.model": None,
+        "telescope.optics.shadowing.parameterized_transmission": None,
     }
     if axes_offsets is not None:
         changes["telescope.positioner.axes_offsets"] = {

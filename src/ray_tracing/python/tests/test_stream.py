@@ -457,7 +457,7 @@ def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obd
 def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
     tmp_path, obdeect_stream
 ):
-    telescope = segmented({"telescope.camera.entrance.transmission": number(0.8)})
+    telescope = segmented({"telescope.camera.window.global_transmission": number(0.8)})
     camera = compile_telescope(telescope)
     plain = compile_telescope(segmented())
     photons = beam(3000, (0.0, 0.0))
@@ -492,7 +492,7 @@ def test_camera_transmission_scales_the_photons_and_is_recorded_as_applied(
     ],
 )
 def test_camera_transmission_input_status_must_be_pending(tmp_path, obdeect_stream, state, message):
-    telescope = segmented({"telescope.camera.entrance.transmission": number(0.8)})
+    telescope = segmented({"telescope.camera.window.global_transmission": number(0.8)})
     camera = compile_telescope(telescope)
     status = {"factors": "camera_transmission", **state}
     with pytest.raises(ModelError, match=message):

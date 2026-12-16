@@ -10,9 +10,9 @@ Conventions of the canonical model:
 
 - A segmented dish (``telescope.optics.primary.segmented``) is a single mirror; the aspheric
   primary of ``telescope.optics.primary.type`` ``aspheric`` is a dual mirror.
-- ``telescope.optics.primary.segmented.facets`` lists one row per facet in source order. Facet
-  ids are row numbers: the focal surface id is their count, and the canonical ``facet_id`` (the
-  panel label) is not an id of the optical model.
+- ``telescope.optics.primary.segmented.mirror_panel`` lists one row per panel in source order.
+  Panel ids are row numbers: the focal surface id is their count, and the canonical
+  ``mirror_panel_id`` (the panel label) is not an id of the optical model.
 - Ids of the focal surface and the obscurers follow those of the optical surfaces.
 """
 
@@ -37,53 +37,54 @@ from obdeect.ray_tracing.importers.tables import (
 )
 from obdeect.ray_tracing.propagation import ambient_group_index
 from obdeect.stream.model_bundle import BundleError, ModelBundle, Table, convert
-from obdeect.stream.window import select_window_branch
 
 MODEL_FORMAT = "obdeect.optical-model.v2"
 ALL_LEGS = ["incoming", "after_primary", "after_secondary"]
 REFERENCE_RADIUS_NAME = "reference_radius"
 POLYNOMIAL_TERMS = 20
+BAFFLE_FRAME = "primary_center_optical_axis"
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 _HEXAGON_BY_ROTATION = {0.0: "hexagon_flat_y", 30.0: "hexagon_flat_x"}
 
 PATH = {
-    "optics_type": "telescope.optics.type",
+    "optics_design": "telescope.optics.design",
     "primary_type": "telescope.optics.primary.type",
-    "focal_surface": "telescope.optics.focal_surface",
+    "focal_length": "telescope.optics.focal_length",
+    "focus_offset": "telescope.optics.focus_offset",
+    "focal_surface": "telescope.camera.focal_surface",
+    "mount_offset": "telescope.optics.mount_offset",
     "dish": "telescope.optics.primary.segmented.dish",
-    "facets": "telescope.optics.primary.segmented.facets",
-    "facet_focal_length": "telescope.optics.primary.segmented.facet_focal_length",
-    "alignment_distance": "telescope.optics.primary.segmented.alignment_distance",
+    "facets": "telescope.optics.primary.segmented.mirror_panel",
+    "mirror_panel_focal_length": "telescope.optics.primary.segmented.mirror_panel_focal_length",
+    "alignment_distance": "telescope.optics.primary.segmented.alignment_distance_sigma",
     "focal_variation": "telescope.optics.primary.segmented.focal_length_variation",
-    "orientation": "telescope.optics.primary.segmented.facet_orientation",
+    "orientation": "telescope.optics.primary.segmented.mirror_panel_alignment_error",
     "primary_reflectivity": "telescope.optics.primary.reflectivity",
     "primary_degradation": "telescope.optics.primary.degradation",
     "secondary_reflectivity": "telescope.optics.secondary.reflectivity",
     "secondary_degradation": "telescope.optics.secondary.degradation",
     "scattering": "telescope.optics.primary.surface_scattering",
     "primary_surface": "telescope.optics.primary.aspheric.surface",
-    "dual_vertex_offset": "telescope.optics.primary.aspheric.vertex_offset",
-    "primary_diameter": "telescope.optics.primary.aspheric.diameter",
-    "primary_hole": "telescope.optics.primary.aspheric.hole_diameter",
+    "primary_aperture": "telescope.optics.primary.aspheric.aperture",
     "secondary_surface": "telescope.optics.secondary.surface",
-    "secondary_diameter": "telescope.optics.secondary.diameter",
-    "secondary_hole": "telescope.optics.secondary.hole_diameter",
-    "primary_segmentation": "telescope.optics.primary.segmentation",
-    "secondary_segmentation": "telescope.optics.secondary.segmentation",
+    "secondary_aperture": "telescope.optics.secondary.aperture",
+    "primary_segmentation": "telescope.optics.primary.aspheric.mirror_panel",
+    "secondary_segmentation": "telescope.optics.secondary.mirror_panel",
     "secondary_shadow": "telescope.optics.secondary.shadow",
     "secondary_baffle": "telescope.optics.secondary.baffle",
-    "obscuration_type": "telescope.optics.obscuration.type",
-    "transmission": "telescope.optics.obscuration.parametrised.transmission",
-    "structure": "telescope.optics.obscuration.structure.geometry",
-    "pose_offsets": "telescope.optics.pose_offsets",
+    "shadowing_model": "telescope.optics.shadowing.model",
+    "transmission": "telescope.optics.shadowing.parameterized_transmission",
+    "structure": "telescope.optics.shadowing.structure_geometry",
     "body": "telescope.camera.body",
-    "camera_transmission": "telescope.camera.entrance.transmission",
-    "window_geometry": "telescope.camera.entrance.window.traced.geometry",
-    "window_refractive_index": "telescope.camera.entrance.window.traced.refractive_index",
-    "window_transmittance": "telescope.camera.entrance.window.traced.internal_transmittance",
+    "camera_transmission": "telescope.camera.window.global_transmission",
+    "window_model": "telescope.camera.window.model",
+    "window_filter": "telescope.camera.window.filter.transmission",
+    "window_geometry": "telescope.camera.window.traced.geometry",
+    "window_refractive_index": "telescope.camera.window.traced.refractive_index",
+    "window_transmittance": "telescope.camera.window.traced.internal_transmittance",
     "axes_offsets": "telescope.positioner.axes_offsets",
-    "site_profile": "conditions.atmosphere.profile",
+    "site_profile": "environment.atmosphere.profile",
     "site_location": "array.location",
 }
 
@@ -132,8 +133,9 @@ def compile_telescope_bundle(
         allowed only when those terms are zero.
     propagation_group_index
         Group index of the air inside the telescope (>= 1); overrides the site's.
-    The camera window is read from the bundle: a traced window (``window.type`` ``traced``)
-    is part of the optical model; a filter window is not (the camera applies its transmission).
+    The camera window is read from the bundle: a traced window (``telescope.camera.window.model``
+    ``traced``) is part of the optical model; a filter window is not (the camera applies its
+    transmission).
     """
     try:
         return _compile_telescope_bundle(
@@ -185,13 +187,11 @@ def _compile_telescope_bundle(
         notes.append(
             "telescope_transmission is not applied: the model's structure geometry shadows instead"
         )
-    elif telescope.has(PATH["obscuration_type"]):
+    elif telescope.has(PATH["shadowing_model"]):
         optics["telescope_transmission"] = _transmission(
             telescope,
             dual=optics["secondary"] is not None,
-            focal_length=_length(
-                _field(telescope.value(PATH["focal_surface"]), "focal_length"), "focal_length"
-            ),
+            focal_length=_length(telescope.value(PATH["focal_length"]), "focal_length"),
             body_diameter=_body_diameter(telescope),
         )
     camera = _camera_transmission(telescope)
@@ -249,10 +249,9 @@ def _site_group_index(site: Bundle) -> float:
 def _optics(b: Bundle, seed: int, zenith: float | None) -> tuple[dict[str, Any], float, list[str]]:
     """Optical surfaces, focal surface and camera body; returns the optics, the dish offset
     (telescope frame origin) and the notes. The structure is returned under ``structure``."""
-    _check_pose(b)
     notes: list[str] = []
-    kind = _selected(b, PATH["optics_type"], ("single_mirror", "dual_mirror"))
-    traced = select_window_branch(b) == "traced"
+    kind = _selected(b, PATH["optics_design"], ("single_mirror", "dual_mirror"))
+    traced = _window_is_traced(b)
     structure = False
     if kind == "single_mirror":
         _selected(b, PATH["primary_type"], ("segmented",))
@@ -260,10 +259,9 @@ def _optics(b: Bundle, seed: int, zenith: float | None) -> tuple[dict[str, Any],
     else:
         _selected(b, PATH["primary_type"], ("aspheric",))
         optics, overall = _dual(b, zenith, traced)
-    if b.has(PATH["obscuration_type"]):
-        structure = (
-            _selected(b, PATH["obscuration_type"], ("parametrised", "structure")) == "structure"
-        )
+    if b.has(PATH["shadowing_model"]):
+        shadowing = _selected(b, PATH["shadowing_model"], ("parameterized", "structure"))
+        structure = shadowing == "structure"
     optics["structure"] = structure
     return optics, overall, notes
 
@@ -276,27 +274,24 @@ def _selected(b: Bundle, path: str, choices: tuple[str, ...]) -> str:
     return selected
 
 
-def _check_pose(b: Bundle) -> None:
-    """Rigid-body offsets are not applied yet: the canonical pivot is the element vertex, the
-    optical model pivots mirrors about the telescope origin. Non-zero offsets are rejected."""
-    if not b.has(PATH["pose_offsets"]):
-        return
-    pose = b.value(PATH["pose_offsets"])
-    if (
-        pose.get("frame") != "telescope"
-        or pose.get("pivot") != "element_vertex"
-        or pose.get("rotation_convention") != "active_xyz"
-    ):
-        raise ModelError("pose_offsets: unsupported frame, pivot or rotation convention")
-    for element, offsets in pose.get("elements", {}).items():
-        for quantity in ("translation", "rotation"):
-            for axis, entry in offsets.get(quantity, {}).items():
-                if _number(entry.get("value"), f"pose {element} {quantity} {axis}") != 0.0:
-                    raise ModelError(
-                        f"pose_offsets: non-zero {element} {quantity} is not supported: the "
-                        "canonical pivot is the element vertex, the optical model pivots about "
-                        "the telescope origin"
-                    )
+def _window_is_traced(b: Bundle) -> bool:
+    """True if the camera window is traced; the records of the other branch must be absent."""
+    traced_paths = [
+        PATH["window_geometry"],
+        PATH["window_refractive_index"],
+        PATH["window_transmittance"],
+    ]
+    filter_paths = [PATH["window_filter"]]
+    if not b.has(PATH["window_model"]) and not any(b.has(p) for p in traced_paths + filter_paths):
+        return False
+    selected = _selected(b, PATH["window_model"], ("filter", "traced"))
+    unselected = filter_paths if selected == "traced" else traced_paths
+    leftover = [path for path in unselected if b.has(path)]
+    if leftover:
+        raise ModelError(
+            f"{PATH['window_model']} selects {selected}; {', '.join(leftover)} must not be given"
+        )
+    return selected == "traced"
 
 
 # --- Single mirror: segmented dish ---
@@ -305,8 +300,7 @@ def _check_pose(b: Bundle) -> None:
 def _segmented(
     b: Bundle, seed: int, zenith: float | None, traced: bool
 ) -> tuple[dict[str, Any], float]:
-    focal = b.value(PATH["focal_surface"])
-    focal_length = _length(_field(focal, "focal_length"), "focal_length")
+    focal_length = _length(b.value(PATH["focal_length"]), "focal_length")
     dish = b.value(PATH["dish"])
     if dish.get("frame") != "telescope":
         raise ModelError("segmented dish: frame must be telescope")
@@ -314,8 +308,10 @@ def _segmented(
     if shape not in ("parabolic", "spherical"):
         raise ModelError(f"segmented dish: unsupported shape {shape!r}")
     dish_length = _length(_field(dish, "shape_length"), "shape_length")
-    overall = _length(_field(dish, "vertex_offset"), "vertex_offset", signed=True)
-    fallback = _length(b.value(PATH["facet_focal_length"]), "facet_focal_length", allow_zero=True)
+    overall = _length(b.value(PATH["mount_offset"]), "mount_offset", signed=True)
+    fallback = _length(
+        b.value(PATH["mirror_panel_focal_length"]), "mirror_panel_focal_length", allow_zero=True
+    )
     facets = _read_facets(b.table(PATH["facets"]), PATH["facets"])
     for facet in facets:
         facet["focal_length_m"] = abs(facet["catalogue_focal_length_m"]) or fallback
@@ -341,7 +337,7 @@ def _segmented(
     }
     _reflectivity(b, primary, PATH["primary_reflectivity"], PATH["primary_degradation"])
     _scatter(b, primary, surface_slopes=False)
-    focal_plane_z = focal_length + _focus_offset(focal, zenith) - overall
+    focal_plane_z = focal_length + _focus_offset(b, zenith) - overall
     obscurers = _camera_body(b, focal_length - overall, after_primary=False)
     optics = {
         "primary": primary,
@@ -376,11 +372,11 @@ def _panel_prescription(
     """
     radii = [math.hypot(*f["centre_m"][:2]) for f in facets]
     distance_sigma = _length(
-        b.value(PATH["alignment_distance"]), "alignment_distance", allow_zero=True
+        b.value(PATH["alignment_distance"]), "alignment_distance_sigma", allow_zero=True
     )
     variation = b.value(PATH["focal_variation"])
     sigma = _length(_field(variation, "gaussian_sigma"), "gaussian_sigma", allow_zero=True)
-    limit = _length(_field(variation, "top_hat_width"), "top_hat_width", allow_zero=True)
+    limit = _length(_field(variation, "maximum_deviation"), "maximum_deviation", allow_zero=True)
     for facet, radius in zip(facets, radii, strict=True):
         # Mirror-list z (see _nominal_placement): z > 0 fixes the height; z < 0 gives its magnitude
         # and a random distance error; z = 0 is the automatic prescription.
@@ -409,12 +405,9 @@ def _panel_prescription(
             continue
         nominal = facet["focal_length_m"] or nominal_distance
         rng = random.Random(f"obdeect-panel-focal-v1:{seed}:{facet['id']}")
-        # A limit above 100 sigma is a uniform width (the Gaussian is then not sampled).
-        # wide limits, kept as it is): the Gaussian is then not sampled.
-        if limit > 100 * sigma:
-            error = limit * (rng.random() - 0.5)
-        elif sigma:
-            # Sample a clipped Gaussian by inverse CDF.
+        # Gaussian of RMS sigma, clipped at +/- limit (maximum_deviation; 0 is unclipped).
+        # Sampled by inverse CDF.
+        if sigma:
             lo = NormalDist().cdf(-limit / sigma) if limit else 0.0
             hi = NormalDist().cdf(limit / sigma) if limit else 1.0
             u = min(max(lo + (hi - lo) * rng.random(), 1e-300), 1 - 1e-16)
@@ -494,14 +487,14 @@ def _panel_alignment(
         facet["map_tangent"] = u
 
 
-def _focus_offset(focal: Mapping[str, Any], zenith: float | None) -> float:
+def _focus_offset(b: Bundle, zenith: float | None) -> float:
     """Camera focus offset; zenith terms apply only when both are non-zero.
 
     The cosine and sine scales are lengths, in the unit of the axial offset.
     """
-    if "focus_offset" not in focal:
+    if not b.has(PATH["focus_offset"]):
         return 0.0
-    focus = focal["focus_offset"]
+    focus = b.value(PATH["focus_offset"])
     base = _length(_field(focus, "axial_offset"), "axial_offset", signed=True)
     cosine = _length(_field(focus, "cosine_scale"), "cosine_scale", allow_zero=True, signed=True)
     sine = _length(_field(focus, "sine_scale"), "sine_scale", allow_zero=True, signed=True)
@@ -637,8 +630,14 @@ def _scatter(b: Bundle, mirror: dict[str, Any], *, surface_slopes: bool) -> None
     if value.get("type") != "two_component_gaussian":
         raise ModelError("surface_scattering: only two_component_gaussian is supported")
     first = _angle(_field(value, "sigma_1"), "sigma_1")
-    fraction = _scalar(_field(value, "fraction_2"), "fraction_2")
-    second = _angle(_field(value, "sigma_2"), "sigma_2")
+    if ("fraction_2" in value) != ("sigma_2" in value):
+        raise ModelError("surface_scattering: fraction_2 and sigma_2 are given together or not")
+    if "fraction_2" in value:
+        fraction = _scalar(value["fraction_2"], "fraction_2")
+        second = _angle(value["sigma_2"], "sigma_2")
+    else:
+        # One component: the second has no weight.
+        fraction, second = 0.0, 0.0
     if not (0 <= first < 90 and 0 <= second < 90 and 0 <= fraction < 1):
         raise ModelError("invalid surface_scattering")
     mirror["scatter"] = {
@@ -665,7 +664,7 @@ def _degradation(b: Bundle, path: str) -> float:
 def _transmission(
     b: Bundle, *, dual: bool, focal_length: float, body_diameter: float
 ) -> dict[str, float]:
-    """Parametrised telescope transmission (constant, or angular with an optional scale).
+    """Parameterized telescope transmission (constant, or angular with an optional scale).
 
     Without an angular scale the scale is the camera half-angle.
     stores it; the constant function has no angular term.
@@ -680,8 +679,8 @@ def _transmission(
     amplitude, power, outer, scale_deg = 0.0, 0.0, 0.0, 0.0
     if function == "angular":
         amplitude = _scalar(_field(t, "amplitude"), "amplitude")
-        power = _scalar(_field(t, "power"), "power")
-        outer = _scalar(_field(t, "outer_power"), "outer_power")
+        power = _scalar(_field(t, "exponent"), "exponent")
+        outer = _scalar(_field(t, "outer_exponent"), "outer_exponent")
         if "angular_scale" in t:
             scale_deg = _angle(t["angular_scale"], "angular_scale")
     if amplitude < 0:
@@ -745,17 +744,13 @@ def _axes_offset_m(b: Bundle, zenith: float | None) -> list[float]:
 
 
 def _dual(b: Bundle, zenith: float | None, traced: bool) -> tuple[dict[str, Any], float]:
-    # Overall optics offset, common to every
-    # mirror class; for dual mirrors it is the vertex offset of the aspheric primary.
-    overall = _length(b.value(PATH["dual_vertex_offset"]), "aspheric vertex_offset", signed=True)
-    primary_surface = _asphere(
-        b, PATH["primary_surface"], PATH["primary_diameter"], PATH["primary_hole"]
+    # Overall optics offset (the mount offset of the telescope, the vertex of the primary).
+    overall = _length(b.value(PATH["mount_offset"]), "mount_offset", signed=True)
+    primary_surface = _asphere(b, PATH["primary_surface"], PATH["primary_aperture"])
+    secondary_surface = _asphere(b, PATH["secondary_surface"], PATH["secondary_aperture"])
+    focal_surface = _polynomial(
+        _field(b.value(PATH["focal_surface"]), "shape"), "focal_surface shape"
     )
-    secondary_surface = _asphere(
-        b, PATH["secondary_surface"], PATH["secondary_diameter"], PATH["secondary_hole"]
-    )
-    focal = b.value(PATH["focal_surface"])
-    focal_surface = _polynomial(_field(focal, "shape"), "focal_surface shape")
     # Rotate the secondary frame by pi about y; its sag changes sign.
     coefficients = secondary_surface["coefficients_m"]
     if coefficients[0] < primary_surface["coefficients_m"][0]:
@@ -764,7 +759,7 @@ def _dual(b: Bundle, zenith: float | None, traced: bool) -> tuple[dict[str, Any]
     for surface in (primary_surface, secondary_surface, focal_surface):
         surface["coefficients_m"][0] -= overall
     camera_front = focal_surface["coefficients_m"][0]
-    focal_surface["coefficients_m"][0] -= _focus_offset(focal, zenith)
+    focal_surface["coefficients_m"][0] -= _focus_offset(b, zenith)
     focal_surface["outer_radius_m"] = secondary_surface["outer_radius_m"]
 
     primary = {"asphere_id": 0, "asphere": _vertex_form(primary_surface), "segments": []}
@@ -969,9 +964,9 @@ def _wavelength_table(
 
 
 def _polynomial(shape: Mapping[str, Any], name: str) -> dict[str, Any]:
-    """Normalised even polynomial z = R sum_i p_i (r / R)^(2 i), as surface coefficients in
+    """Normalized even polynomial z = R sum_i p_i (r / R)^(2 i), as surface coefficients in
     metres: a_i = p_i R."""
-    if shape.get("type") != "normalised_even_polynomial":
+    if shape.get("type") != "normalized_even_polynomial":
         raise ModelError(f"{name}: unsupported surface type {shape.get('type')!r}")
     coefficients = _field(shape, "coefficients")
     radius = _length(_field(shape, REFERENCE_RADIUS_NAME), f"{name} reference radius")
@@ -986,11 +981,16 @@ def _polynomial(shape: Mapping[str, Any], name: str) -> dict[str, Any]:
     }
 
 
-def _asphere(b: Bundle, surface_path: str, diameter_path: str, hole_path: str) -> dict[str, Any]:
+def _asphere(b: Bundle, surface_path: str, aperture_path: str) -> dict[str, Any]:
     """Even polynomial surface of a mirror, with its aperture (outer radius, hole radius)."""
     surface = _polynomial(b.value(surface_path), surface_path)
-    surface["outer_radius_m"] = 0.5 * _length(b.value(diameter_path), diameter_path)
-    surface["inner_radius_m"] = 0.5 * _length(b.value(hole_path), hole_path, allow_zero=True)
+    aperture = b.value(aperture_path)
+    surface["outer_radius_m"] = 0.5 * _length(
+        _field(aperture, "outer_diameter"), f"{aperture_path} outer_diameter"
+    )
+    surface["inner_radius_m"] = 0.5 * _length(
+        _field(aperture, "hole_diameter"), f"{aperture_path} hole_diameter", allow_zero=True
+    )
     if surface["inner_radius_m"] >= surface["outer_radius_m"]:
         raise ModelError(f"{surface_path} hole must be smaller than the mirror")
     return surface
@@ -1000,6 +1000,9 @@ def _baffle(record: Mapping[str, Any], overall: float) -> dict[str, Any] | None:
     """Secondary baffle: an open cone wall between two planes, measured from the dish offset."""
     if not record.get("enabled", True):
         return None
+    frame = _field(record, "frame", "baffle frame")
+    if frame != BAFFLE_FRAME:
+        raise ModelError(f"secondary baffle: frame {frame!r} is not {BAFFLE_FRAME}")
     z1 = _length(_field(record, "start"), "baffle start", signed=True) - overall
     z2 = _length(_field(record, "end"), "baffle end", signed=True) - overall
     r1 = _length(_field(record, "start_radius"), "baffle start radius", allow_zero=True)
@@ -1310,14 +1313,14 @@ def _shape_of_code(code: float, name: str, row_number: int) -> tuple[str, float]
 def _read_facets(table: Table, name: str) -> list[dict[str, Any]]:
     """Facets of a mirror list: centres, diameters and focal lengths in metres.
 
-    Columns: ``mirror_x``, ``mirror_y``, ``mirror_diameter``, ``focal_length``, ``mirror_z``
-    (lengths, each with a declared unit), ``shape_type`` (geometry code, see `_SHAPE_CODES`) and
-    ``mirror_panel_id`` (the mirror number of the original list: integers, unique). A focal
-    length of zero asks for the automatic prescription; a negative one fixes its magnitude but
-    asks for a random manufacturing error. A z of zero asks for the automatic height, a positive
-    z fixes the height and a negative z gives its magnitude (see `_panel_prescription`).
+    Columns: ``x``, ``y``, ``diameter``, ``focal_length``, ``z`` (lengths, each with a declared
+    unit), ``shape_type`` (geometry code, see `_SHAPE_CODES`) and ``mirror_panel_id`` (the mirror
+    number of the original list: integers, unique). A focal length of zero asks for the automatic
+    prescription; a negative one fixes its magnitude but asks for a random manufacturing error. A
+    z of zero asks for the automatic height, a positive z fixes the height and a negative z gives
+    its magnitude (see `_panel_prescription`).
     """
-    lengths = ("mirror_x", "mirror_y", "mirror_diameter", "focal_length", "mirror_z")
+    lengths = ("x", "y", "diameter", "focal_length", "z")
     missing = [c for c in (*lengths, "shape_type", "mirror_panel_id") if not table.has_column(c)]
     if missing:
         raise ModelError(f"{name} lacks the columns {', '.join(missing)}")
@@ -1340,17 +1343,17 @@ def _read_facets(table: Table, name: str) -> list[dict[str, Any]]:
         where = f"{name} row {row_number}"
         kind, rotation = _shape_of_code(code, name, row_number)
         shape = _aperture(kind, rotation, where)
-        if raw["mirror_diameter"][row_number] <= 0.0:
+        if raw["diameter"][row_number] <= 0.0:
             raise ModelError(f"{where}: invalid diameter")
         facets.append({
             "id": len(facets),
             "centre_m": [
-                metres["mirror_x"][row_number],
-                metres["mirror_y"][row_number],
-                metres["mirror_z"][row_number],
+                metres["x"][row_number],
+                metres["y"][row_number],
+                metres["z"][row_number],
             ],
             "shape": shape,
-            "diameter_m": metres["mirror_diameter"][row_number],
+            "diameter_m": metres["diameter"][row_number],
             "catalogue_focal_length_m": metres["focal_length"][row_number],
         })
     if not facets:

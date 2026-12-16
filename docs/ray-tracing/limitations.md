@@ -1,6 +1,6 @@
 # Scope and limitations
 
-The trace ends at the focal surface. A traced camera window (`window.type` `traced`) is part of the
+The trace ends at the focal surface. A traced camera window (`window.model` `traced`) is part of the
 optical model; a filter window is not traced, and the camera applies its transmission. Effects not
 represented in the model remain outside the trace. Their impact depends on the instrument and its
 model parameters.
@@ -15,8 +15,8 @@ The native optical model accepts explicit poses for whole mirrors and individual
 (see [Optical models](optical-models.md)). The bundle importer applies the random focal-length
 and alignment errors of the facets of segmented dishes (`mirror_class` 0), read from the canonical
 records of the telescope bundle (`importers/bundle.py`). Its dual-mirror models retain the design
-poses, with segment gaps defined by `telescope.optics.primary.segmentation` and
-`telescope.optics.secondary.segmentation`. To study measured alignment errors in a dual-mirror
+poses, with segment gaps defined by `telescope.optics.primary.aspheric.mirror_panel` and
+`telescope.optics.secondary.mirror_panel`. To study measured alignment errors in a dual-mirror
 system, supply the poses in the native optical model.
 
 The surface scatter (`telescope.optics.primary.surface_scattering`) perturbs the reflected

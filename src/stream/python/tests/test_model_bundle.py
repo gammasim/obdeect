@@ -53,19 +53,20 @@ def bundle_dir(tmp_path):
     return write_bundle(
         tmp_path / "bundle",
         {
-            "telescope.optics.focal_surface": {
-                "focal_length": {"value": 2.5, "unit": "m"},
+            "telescope.optics.focal_length": {"value": 2.5, "unit": "m"},
+            "telescope.optics.focus_offset": {
                 "axial_offset": {"value": 12.0, "unit": "cm"},
             },
-            "telescope.camera.trigger.digital_sum": {
+            "telescope.camera.trigger.logic": {
+                "type": "digital_sum",
                 "threshold": {"unit": "count", "value": 62},
                 "shaping": {"table": "assets/TEST-design/dsum_shaping-1.0.0.ecsv"},
                 "nested": [{"deep": {"table": "assets/TEST-design/structure.ecsv"}}],
             },
-            "telescope.camera.trigger.majority": {"gate_length": {"value": 4.0}},
-            "telescope.optics.primary.segmented.facets": {"table": "assets/x.ecsv"},
+            "telescope.camera.trigger.pixel.maximum_current": {"value": 4.0, "unit": "uA"},
+            "telescope.optics.primary.segmented.mirror_panel": {"table": "assets/x.ecsv"},
         },
-        absent=["telescope.camera.trigger.stereo"],
+        absent=["telescope.mono_event_selection"],
         tables={
             "assets/TEST-design/dsum_shaping-1.0.0.ecsv": (
                 "# %ECSV 1.0\n# ---\n# datatype:\n"
@@ -157,23 +158,23 @@ def test_values_records_and_provenance(bundle_dir):
     assert bundle.instrument == "TEST-01"
     assert bundle.model_version == "1.2.3"
     assert bundle.design == "TEST-design"
-    assert bundle.has("telescope.optics.focal_surface")
+    assert bundle.has("telescope.optics.focal_length")
     assert not bundle.has("telescope.camera.trigger.nothing")
     assert bundle.paths("telescope.camera.trigger.") == [
-        "telescope.camera.trigger.digital_sum",
-        "telescope.camera.trigger.majority",
+        "telescope.camera.trigger.logic",
+        "telescope.camera.trigger.pixel.maximum_current",
     ]
     assert bundle.provenance() == {}
-    assert bundle.value("telescope.camera.trigger.stereo") is None
-    assert bundle.is_absent("telescope.camera.trigger.stereo")
-    assert bundle.record("telescope.camera.trigger.majority")["owner"] == "TEST-design"
-    assert bundle.value("telescope.camera.trigger.digital_sum", "threshold") == {
+    assert bundle.value("telescope.mono_event_selection") is None
+    assert bundle.is_absent("telescope.mono_event_selection")
+    assert bundle.record("telescope.camera.trigger.pixel.maximum_current")["owner"] == "TEST-design"
+    assert bundle.value("telescope.camera.trigger.logic", "threshold") == {
         "unit": "count",
         "value": 62,
     }
     assert bundle.provenance() == {
-        "telescope.camera.trigger.digital_sum": "2.0.0",
-        "telescope.camera.trigger.majority": "3.0.0",
+        "telescope.camera.trigger.logic": "3.0.0",
+        "telescope.camera.trigger.pixel.maximum_current": "4.0.0",
     }
 
 
@@ -182,14 +183,15 @@ def test_missing_parameters_and_fields_are_errors(bundle_dir):
     with pytest.raises(BundleError, match="missing parameter"):
         bundle.value("telescope.camera.trigger.unknown")
     with pytest.raises(BundleError, match="missing field"):
-        bundle.value("telescope.camera.trigger.digital_sum", "clipping")
+        bundle.value("telescope.camera.trigger.logic", "clipping")
 
 
 def test_quantities_convert_to_the_target_unit(bundle_dir):
     bundle = ModelBundle(bundle_dir)
-    focal = bundle.value("telescope.optics.focal_surface")
-    assert bundle.quantity(focal["focal_length"], "m") == 2.5
-    assert bundle.quantity(focal["axial_offset"], "m") == pytest.approx(0.12)
+    focal_length = bundle.value("telescope.optics.focal_length")
+    axial_offset = bundle.value("telescope.optics.focus_offset", "axial_offset")
+    assert bundle.quantity(focal_length, "m") == 2.5
+    assert bundle.quantity(axial_offset, "m") == pytest.approx(0.12)
     assert bundle.quantity({"value": 62}, "count") == 62.0
     with pytest.raises(BundleError, match="finite number"):
         bundle.quantity({"value": True, "unit": "m"}, "m")
@@ -214,7 +216,7 @@ def test_integer_column_rejects_fractional_values():
 
 def test_table_reference_at_any_depth_resolves_relative_to_the_bundle(bundle_dir):
     bundle = ModelBundle(bundle_dir)
-    shaping = bundle.value("telescope.camera.trigger.digital_sum", "shaping")
+    shaping = bundle.value("telescope.camera.trigger.logic", "shaping")
     table = bundle.table(shaping)
     assert table.names == ("sample", "weight", "flag")
     assert table.unit("sample") == "ns"
@@ -224,14 +226,14 @@ def test_table_reference_at_any_depth_resolves_relative_to_the_bundle(bundle_dir
     assert table.booleans("flag") == [True, False]
     assert len(table) == 2
     # A parameter path whose value is the reference, and a deeper reference.
-    deep = bundle.value("telescope.camera.trigger.digital_sum", "nested")[0]["deep"]
+    deep = bundle.value("telescope.camera.trigger.logic", "nested")[0]["deep"]
     assert bundle.table(deep).meta == {"coordinate_frame": "primary_mirror_frame"}
-    assert bundle.table("telescope.optics.primary.segmented.facets").column("a") == ["1"]
+    assert bundle.table("telescope.optics.primary.segmented.mirror_panel").column("a") == ["1"]
 
 
 def test_table_values_convert_declared_units(bundle_dir):
     bundle = ModelBundle(bundle_dir)
-    table = bundle.table(bundle.value("telescope.camera.trigger.digital_sum", "nested")[0]["deep"])
+    table = bundle.table(bundle.value("telescope.camera.trigger.logic", "nested")[0]["deep"])
     np.testing.assert_allclose(table.values("diameter", "m"), [0.1, 2.5])
     with pytest.raises(BundleError, match="Cannot convert"):
         table.values("diameter", "V")
@@ -239,7 +241,7 @@ def test_table_values_convert_declared_units(bundle_dir):
 
 def test_table_hash_is_the_sha256_of_the_file(bundle_dir):
     bundle = ModelBundle(bundle_dir)
-    table = bundle.table("telescope.optics.primary.segmented.facets")
+    table = bundle.table("telescope.optics.primary.segmented.mirror_panel")
     data = (bundle_dir / "assets/x.ecsv").read_bytes()
     assert table.sha256 == hashlib.sha256(data).hexdigest()
 

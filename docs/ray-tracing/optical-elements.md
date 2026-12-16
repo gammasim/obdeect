@@ -9,19 +9,19 @@ Mirrors redirect photons by specular reflection. Reflectivity and degradation ch
 their weights; scattering perturbs the reflected direction.
 
 **Segmented dishes** (`mirror_class` 0): mirror centres from the facets table
-(`telescope.optics.primary.segmented.facets`), on the dish shape
+(`telescope.optics.primary.segmented.mirror_panel`), on the dish shape
 (`telescope.optics.primary.segmented.dish`) unless a z is given. Each mirror is a
 sphere. Its focal length is the catalogue value or, if zero, the automatic prescription
-(distance to the focus or `facet_focal_length`), with random focal-length errors
-(`focal_length_variation`: clipped Gaussian or uniform). Alignment follows `alignment_distance`
-and the facet orientation (`facet_orientation`), with zenith-dependent widths
+(distance to the focus or `mirror_panel_focal_length`), with random focal-length errors
+(`focal_length_variation`: clipped Gaussian or uniform). Alignment follows `alignment_distance_sigma`
+and the mirror-panel alignment error (`mirror_panel_alignment_error`), with zenith-dependent widths
 `sqrt(r0² + d0²(cos θ - cos θ0)² + e0²(sin θ - sin θ0)²)` at the telescope zenith θ.
 Mirror apertures: circle, hexagon (both orientations), square.
 
 **Dual-mirror telescopes** (`mirror_class` 2): even polynomial surfaces for primary,
 secondary and focal surface (`*_parameters`, optional `*_ref_radius`). The secondary's
 input frame is rotated by π about y. Apertures come from diameters and holes, and
-segmentation (`*_segmentation`) gives gaps between segments. Segments are traced at their
+mirror panels (`mirror_panel`) give gaps between segments. Segments are traced at their
 design positions.
 
 ## Refracting elements
@@ -30,7 +30,7 @@ An optional camera window can be traced as a flat plate or spherical shell. The 
 refracts rays at both surfaces with Snell's law, applies Fresnel transmission at each
 surface, and counts reflected photons as lost. Bulk transmittance is
 `tau(lambda)^(L/t)`, where `L` is the path through the window and `t` its thickness
-(the window thickness); `tau` is the traced internal transmittance (`telescope.camera.entrance.window.traced.internal_transmittance`), the internal transmittance
+(the window thickness); `tau` is the traced internal transmittance (`telescope.camera.window.traced.internal_transmittance`), the internal transmittance
 at normal incidence of the full window thickness `t` (no Fresnel loss, not per unit length);
 flight time through the window uses its dispersive group index. Both window tables are
 wavelength-only: a table with an incidence-angle column is rejected rather than ignored.
@@ -51,8 +51,8 @@ An optional constant `camera_transmission` is applied separately to every photon
 
 A traced window cannot be combined with a nonidentity mirror, segment or focal-surface pose.
 
-The window comes from the telescope bundle (`telescope.camera.entrance.window`, see
-[Optical models](optical-models.md)) and is traced when `window.type` selects `traced`. The
+The window comes from the telescope bundle (`telescope.camera.window`, see
+[Optical models](optical-models.md)) and is traced when `window.model` selects `traced`. The
 refractive-index table may have a single row, which means a constant index at all wavelengths;
 the internal-transmittance table needs at least two. The optional boolean `opaque_rim` of the
 geometry (absent: opaque) states whether the rim between the clear aperture and the outer
@@ -63,7 +63,7 @@ diameter blocks photons; with `false` photons are traced through the rim. The op
 - `shape` `sphere`: a spherical shell convex towards the mirror, with the radius of curvature
   of its outer surface.
 
-A filter window (`window.type` `filter`) is not traced: the camera applies its transmission
+A filter window (`window.model` `filter`) is not traced: the camera applies its transmission
 table. A filter table next to a traced window is rejected, because the window transmission would
 be counted twice. Traced windows support single- and dual-mirror telescopes.
 

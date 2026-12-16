@@ -83,7 +83,7 @@ def _table(root, directory, path, columns, units, name, field="table"):
 def make_site_bundle(directory):
     """Write a synthetic site bundle (night-sky scaling and airmass)."""
     parameters = {
-        "conditions.night_sky.airmass_scaling": _entry(
+        "environment.nsb.airmass_scaling": _entry(
             {
                 "airglow_fraction": {"value": 0.84},
                 "airmass_model": "garstang_1989",
@@ -91,7 +91,7 @@ def make_site_bundle(directory):
             },
             "OBS-North",
         ),
-        "conditions.night_sky.scaling": _entry({"value": 1.0}, "OBS-North"),
+        "environment.nsb.scaling": _entry({"value": 1.0}, "OBS-North"),
     }
     _write_document(directory, "OBS-North", parameters)
     return Path(directory)
@@ -137,23 +137,23 @@ def make_telescope_bundle(
     directory = Path(directory)
     root = {"dir": directory, "parameters": {}}
     channels = ["high_gain", "low_gain"][:gains]
-    _record(root, "telescope.camera.digitiser.sampling_rate", {"value": 1.0, "unit": "GHz"})
-    _record(root, "software.sim_telarray.simulated_samples", {"value": 40})
+    _record(root, "telescope.camera.signal_chain.sampling_rate", {"value": 1.0, "unit": "GHz"})
+    _record(root, "telescope.camera.readout.simulated_samples", {"value": 40})
     # The digital sum needs a trigger window starting at sample 0 (no discriminator offset).
     _record(
         root,
-        "software.sim_telarray.trigger_simulation_window",
+        "telescope.camera.trigger.simulation_window",
         {"samples": {"value": 40}, "start": {"value": 0 if algorithm == "digital_sum" else 3}},
     )
     _record(
         root, "telescope.camera.readout.window", {"bins": {"value": 16}, "offset": {"value": 4}}
     )
-    _record(root, "telescope.camera.signal_chain.photon_delay", {"value": 2.0, "unit": "ns"})
-    _record(root, "telescope.camera.signal_chain.coupling", {"value": True})
+    _record(root, "telescope.camera.photodetector.photon_delay", {"value": 2.0, "unit": "ns"})
+    _record(root, "telescope.camera.signal_chain.ac_coupled", {"value": True})
     _record(root, "telescope.camera.signal_chain.gain_channels", channels)
     _record(
         root,
-        "telescope.camera.signal_chain.amplitude",
+        "telescope.camera.signal_chain.single_photoelectron_amplitude",
         {
             "channels": {
                 c: {"value": 25.0 if c == "high_gain" else 1.3, "unit": "count"} for c in channels
@@ -181,12 +181,11 @@ def make_telescope_bundle(
         },
     )
     if gains == 2:
-        _record(root, "telescope.camera.signal_chain.gain_correlation", {"value": 0.0})
+        _record(root, "telescope.camera.signal_chain.gain_ratio_variation", {"value": 0.0})
     _record(
         root,
         "telescope.camera.signal_chain.pedestal",
         {
-            "per": "sample",
             "channels": {
                 c: {
                     "nominal": {"value": 400.0, "unit": "count"},
@@ -201,39 +200,40 @@ def make_telescope_bundle(
     )
     _record(
         root,
-        "telescope.camera.signal_chain.transit_time_compensation",
-        {"error": {"value": 0.0, "unit": "ns"}, "step": {"value": 0.0, "unit": "ns"}},
+        "telescope.camera.photodetector.transit_time_compensation",
+        {"uncertainty": {"value": 0.0, "unit": "ns"}, "step": {"value": 0.0, "unit": "ns"}},
     )
-    _record(
-        root,
-        "telescope.camera.readout.sum_saturation",
-        {"channels": {c: {"value": None} for c in channels}},
-    )
-    _record(root, "telescope.camera.readout.long_window", {"enabled": False})
-    _record(root, "telescope.camera.readout.long_event_threshold", {"enabled": False})
-    _record(root, "telescope.camera.entrance.transmission", {"value": 1.0})
-    _record(root, "telescope.camera.entrance.degradation", {"factor": 1.0})
+    _record(root, "telescope.camera.readout.long_event_window", {"enabled": False})
+    _record(root, "telescope.camera.window.global_transmission", {"value": 1.0})
+    _record(root, "telescope.camera.window.degradation", {"factor": 1.0})
+    _record(root, "telescope.camera.window.model", {"selected": "filter"})
     _table(
         root,
         directory,
-        "telescope.camera.night_sky.pixel_rate",
+        "telescope.camera.window.filter.transmission",
+        {"wavelength": [200.0, 1000.0], "transmission": [1.0, 1.0]},
+        {"wavelength": "nm"},
+        "filter.ecsv",
+    )
+    _table(
+        root,
+        directory,
+        "telescope.camera.nsb.pixel_rate",
         {"pixel_id": list(range(len(PIXEL_CM))), "pixel_rate": [0.2] * len(PIXEL_CM)},
         {"pixel_rate": "GHz"},
         "nsb_pixel_rate.ecsv",
     )
-    _record(root, "telescope.camera.night_sky.off_axis_response", {"function": "none"})
-    _record(root, "telescope.camera.photodetector.collection_efficiency", {"value": 1.0})
-    _record(root, "telescope.camera.photodetector.equalisation", {"flatfielding": True})
+    if not sipm:
+        _record(root, "telescope.camera.photodetector.pmt.collection_efficiency", {"value": 1.0})
+    _record(root, "telescope.camera.photodetector.flat_fielding", {"enabled": True})
     _record(
         root,
-        "telescope.camera.photodetector.timing",
+        "telescope.camera.photodetector.transit_time_variation",
         {
-            "measurement_error": {"value": 0.0, "unit": "ns"},
-            "calibration_error": {"value": 0.0, "unit": "ns"},
-            "variations": [
-                _variation("photon", 0.7),
-                _variation("event", 0.36, shared_across="pixel"),
-            ],
+            "photoelectron_jitter": {"value": 0.7, "unit": "ns"},
+            "event_jitter": {"value": 0.36, "unit": "ns"},
+            "pixel_offset": {"value": 0.0, "unit": "ns"},
+            "calibration_uncertainty": {"value": 0.0, "unit": "ns"},
         },
     )
     _record(
@@ -254,7 +254,7 @@ def make_telescope_bundle(
     _table(
         root,
         directory,
-        "telescope.camera.photodetector.single_pe_response",
+        "telescope.camera.photodetector.single_photoelectron_response",
         {"amplitude": [0.0, 0.5, 1.0, 1.5], "response": [0.5, 0.4, 0.2, 0.1]},
         {},
         "spe.ecsv",
@@ -297,17 +297,20 @@ def make_telescope_bundle(
             {"time": "ns"},
             "pulse.ecsv",
         )
-    _record(root, "telescope.camera.pixels.rotation", {"value": 0.0, "unit": "deg"})
-    _record(root, "telescope.camera.pixels.count", {"value": len(PIXEL_CM)})
+    _record(root, "telescope.camera.rotation", {"value": 0.0, "unit": "deg"})
+    _record(root, "telescope.camera.number_of_pixels", {"value": len(PIXEL_CM)})
     _record(
         root,
-        "telescope.camera.pixels.types",
+        "telescope.camera.pixel.type",
         {
             "value": [
                 {
                     "type_id": 1,
-                    "funnel_shape": {"type": "hexagon", "rotation": {"value": 0.0, "unit": "deg"}},
-                    "funnel_diameter": {"value": 0.05, "unit": "m"},
+                    "light_guide_shape": {
+                        "type": "hexagon",
+                        "rotation": {"value": 0.0, "unit": "deg"},
+                    },
+                    "light_guide_diameter": {"value": 0.05, "unit": "m"},
                 }
             ]
         },
@@ -315,48 +318,64 @@ def make_telescope_bundle(
     layout = {
         "pixel_id": list(range(len(PIXEL_CM))),
         "type_id": [1] * len(PIXEL_CM),
-        "x_cm": [p[0] for p in PIXEL_CM],
-        "y_cm": [p[1] for p in PIXEL_CM],
+        "x": [p[0] for p in PIXEL_CM],
+        "y": [p[1] for p in PIXEL_CM],
         "module": list(modules) if modules is not None else [1] * len(PIXEL_CM),
-        "enabled": [1] * len(PIXEL_CM),
-        "relative_qe": [1.0] * len(PIXEL_CM),
-        "relative_gain": [1.0] * len(PIXEL_CM),
-        "z_offset_cm": [0.0] * len(PIXEL_CM),
-        "rotation_deg": [pixel_rotation] + [0.0] * (len(PIXEL_CM) - 1),
+        "z_offset": [0.0] * len(PIXEL_CM),
+        "rotation": [pixel_rotation] + [0.0] * (len(PIXEL_CM) - 1),
         "normal_x": [0.1 if tilted_layout else 0.0] + [0.0] * (len(PIXEL_CM) - 1),
         "normal_y": [0.0] * len(PIXEL_CM),
     }
     _table(
         root,
         directory,
-        "telescope.camera.pixels.layout",
+        "telescope.camera.pixel.layout",
         layout,
-        {"x_cm": "cm", "y_cm": "cm", "z_offset_cm": "cm", "rotation_deg": "deg"},
+        {"x": "cm", "y": "cm", "z_offset": "cm", "rotation": "deg"},
         "layout.ecsv",
     )
-    _record(root, "telescope.optics.type", {"selected": "dual_mirror" if dual else "single_mirror"})
-    focal_surface = {"focal_length": {"value": 28.0, "unit": "m"}}
-    if surface is not None:
-        focal_surface.update(surface)
-    _record(root, "telescope.optics.focal_surface", focal_surface)
-    _record(root, "telescope.optics.effective_focal_length", {"mean": {"value": 29.2, "unit": "m"}})
-    _record(
+    ids = list(range(len(PIXEL_CM)))
+    _table(
         root,
-        "telescope.optics.primary.degradation",
-        {"factor": {"value": 0.8}, "map": {"value": None}},
+        directory,
+        "telescope.camera.pixel.enabled",
+        {"pixel_id": ids, "enabled": [True] * len(PIXEL_CM)},
+        {},
+        "enabled.ecsv",
     )
+    _table(
+        root,
+        directory,
+        "telescope.camera.photodetector.relative_detection_efficiency",
+        {"pixel_id": ids, "relative_detection_efficiency": [1.0] * len(PIXEL_CM)},
+        {},
+        "relative_detection_efficiency.ecsv",
+    )
+    _table(
+        root,
+        directory,
+        "telescope.camera.photodetector.relative_gain",
+        {"pixel_id": ids, "relative_gain": [1.0] * len(PIXEL_CM)},
+        {},
+        "relative_gain.ecsv",
+    )
+    _record(
+        root, "telescope.optics.design", {"selected": "dual_mirror" if dual else "single_mirror"}
+    )
+    _record(root, "telescope.optics.focal_length", {"value": 28.0, "unit": "m"})
+    if surface is not None:
+        _record(root, "telescope.camera.focal_surface", surface)
+    _record(
+        root, "telescope.derived.effective_focal_length", {"mean": {"value": 29.2, "unit": "m"}}
+    )
+    _record(root, "telescope.optics.primary.degradation", {"factor": {"value": 0.8}})
     if dual:
-        _record(
-            root,
-            "telescope.optics.secondary.degradation",
-            {"factor": {"value": 1.0}, "map": {"value": None}},
-        )
-    _record(root, "telescope.camera.trigger.pixel.current_limit", {"value": 20.0, "unit": "uA"})
-    _record(root, "telescope.camera.trigger.pixel.time_step", {"value": 0.0, "unit": "ns"})
+        _record(root, "telescope.optics.secondary.degradation", {"factor": {"value": 1.0}})
+    _record(root, "telescope.camera.trigger.pixel.maximum_current", {"value": 20.0, "unit": "uA"})
     _record(
         root,
         "telescope.camera.trigger.pixel.signal",
-        {"amplitude": {"value": 6.5, "unit": "mV"}, "coupling": {"value": True}},
+        {"amplitude": {"value": 6.5, "unit": "mV"}, "ac_coupled": {"value": True}},
     )
     _table(
         root,
@@ -367,36 +386,72 @@ def make_telescope_bundle(
         "disc.ecsv",
         field="pulse_shape",
     )
-    _record(
-        root,
-        "telescope.camera.trigger.sector_output",
-        {
-            "minimum_time": {"value": 0.5, "unit": "ns"},
-            "minimum_signal_sum": {"value": 7.8, "unit": "mV ns"},
-        },
-    )
-    _record(
-        root,
-        "telescope.camera.trigger.delay_compensation",
-        {
-            "analog_sum": {"value": 0.0, "unit": "ns"},
-            "digital_sum": {"value": 0.0, "unit": "ns"},
-            "majority": {"value": 0.0, "unit": "ns"},
-        },
-    )
-    _record(root, "telescope.camera.trigger.algorithm", {"selected": algorithm})
-    _record(
-        root,
-        "telescope.camera.trigger.analog_sum",
-        {
+    _record(root, "telescope.camera.trigger.logic", _trigger_logic(algorithm))
+    if algorithm == "digital_sum":
+        # Pixel-trigger signal inputs are masked for the digital sum.
+        root["parameters"].pop("telescope.camera.trigger.pixel.signal")
+    if sipm:
+        _record(root, "telescope.camera.photodetector.type", {"selected": "sipm"})
+        _record(root, "telescope.camera.photodetector.sipm.cell_count", {"value": 14400})
+        root["parameters"]["telescope.camera.photodetector.gain"] = _entry({
+            "variations": [_variation("channel", 0.05, relative=True)]
+        })
+    else:
+        _record(root, "telescope.camera.photodetector.type", {"selected": "pmt"})
+        _record(root, "telescope.camera.photodetector.pmt.gain_voltage_index", {"value": 4.5})
+        _record(
+            root,
+            "telescope.camera.photodetector.pmt.transit_time_voltage_response",
+            {
+                "total": {"value": 24.7, "unit": "ns"},
+                "cathode_to_first_dynode": {"value": 9.0, "unit": "ns"},
+                "first_dynode_voltage": {"value": 350.0, "unit": "V"},
+                "total_voltage": {"value": 1066.0, "unit": "V"},
+                "voltage_variation": {"value": 0.04},
+            },
+        )
+    _write_groups(root, directory, presummed=members_presummed)
+    for path, value in (overrides or {}).items():
+        root["parameters"][path] = _entry(value)
+    _write_document(directory, "TEL-01", root["parameters"])
+    return directory
+
+
+def _trigger_logic(algorithm):
+    """Return the value of telescope.camera.trigger.logic for one trigger type."""
+    common = {
+        "type": algorithm,
+        "threshold": {"value": 7.45, "unit": "mV"},
+        "delay_compensation": {"value": 0.0, "unit": "ns"},
+    }
+    if algorithm == "analog_sum":
+        return {
+            **common,
             "threshold": {"value": 200.0, "unit": "mV"},
             "clipping": {"value": 9999.0, "unit": "mV"},
-            "offset": {"value": 0.0, "unit": "ns"},
-            "shaping": None,
+            "shaping_offset": {"value": 0.0, "unit": "ns"},
+        }
+    if algorithm == "digital_sum":
+        return {
+            **common,
+            "threshold": {"value": 12.0, "unit": "count"},
+            "clipping": {"value": 255.0, "unit": "count"},
+            "ignore_below": {"value": 0.0, "unit": "count"},
+            "input_clipping": {"value": 1000.0, "unit": "count"},
+            "shaping_offset": {"value": 0.0, "unit": "ns"},
+            "pedestal_subtraction": {"value": True},
+            "shaping_normalization": {"value": False},
+            "zero_clipping": {"value": "after_shaping"},
+            "prescale": {"multiplier": {"value": 1}, "divisor": {"value": 1}},
+            "presum": {"maximum": {"value": None}, "bit_shift": {"value": 0}},
+        }
+    return {
+        **common,
+        "threshold": {
+            "value": 7.45,
+            "unit": "mV",
+            "variations": [_variation("channel", 0.25)],
         },
-    )
-    majority_fields = {
-        "threshold": {"value": 7.45, "unit": "mV", "variations": [_variation("channel", 0.25)]},
         "threshold_scaling": {"value": 1.0},
         "gate_length": {
             "value": 6.0,
@@ -419,69 +474,20 @@ def make_telescope_bundle(
         "rise_time": {"value": 0.0, "unit": "ns"},
         "fall_time": {"value": 0.0, "unit": "ns"},
         "multiplicity_offset": {"value": -0.5},
+        "minimum_time": {"value": 0.5, "unit": "ns"},
+        "minimum_signal_sum": {"value": 7.8, "unit": "mV ns"},
     }
-    _record(root, "telescope.camera.trigger.majority", majority_fields)
-    digital_fields = {
-        "threshold": {"value": 12.0, "unit": "count"},
-        "clipping": {"value": 255.0, "unit": "count"},
-        "pre_clipping": {"value": 1000.0, "unit": "count"},
-        "input_threshold": {"value": 0.0, "unit": "count"},
-        "offset": {"value": 0.0, "unit": "ns"},
-        "pedestal_subtraction": {"value": True},
-        "shaping": None,
-        "shaping_normalisation": {"value": False},
-        "zero_clipping": {"value": "after_shaping"},
-        "prescale": {"multiplier": {"value": 1}, "divisor": {"value": 1}},
-        "presummation_limit": {"value": None},
-        "presummation_shift": {"value": 0},
-    }
-    _record(root, "telescope.camera.trigger.digital_sum", digital_fields)
-    if algorithm == "digital_sum":
-        # Pixel-trigger signal inputs are masked for the digital sum.
-        root["parameters"].pop("telescope.camera.trigger.pixel.signal")
-        root["parameters"].pop("telescope.camera.trigger.analog_sum")
-    if sipm:
-        _record(root, "telescope.camera.photodetector.type", {"selected": "sipm"})
-        _record(root, "telescope.camera.photodetector.sipm.cell_count", {"value": 14400})
-        root["parameters"]["telescope.camera.photodetector.gain"] = _entry({
-            "variations": [_variation("channel", 0.05, relative=True)]
-        })
-    else:
-        _record(root, "telescope.camera.photodetector.type", {"selected": "pmt"})
-        _record(root, "telescope.camera.photodetector.pmt.gain_voltage_response", {"value": 4.5})
-        _record(
-            root,
-            "telescope.camera.photodetector.pmt.transit_time",
-            {
-                "nominal": {
-                    "total": {"value": 24.7, "unit": "ns"},
-                    "cathode_to_first_dynode": {"value": 9.0, "unit": "ns"},
-                    "first_dynode_voltage": {"value": 350.0, "unit": "V"},
-                    "total_voltage": {"value": 1066.0, "unit": "V"},
-                },
-                "voltage_variation": {"value": 0.04},
-            },
-        )
-    _write_groups(root, directory, algorithm, presummed=members_presummed)
-    for path, value in (overrides or {}).items():
-        root["parameters"][path] = _entry(value)
-    _write_document(directory, "TEL-01", root["parameters"])
-    return directory
 
 
-def _write_groups(root, directory, algorithm, *, presummed):
-    kind = {"analog_sum": "analogsum", "majority": "majority", "digital_sum": "digitalsum"}[
-        algorithm
-    ]
-    # Group 0 has its own multiplicity 2; group 1 takes the telescope default (3).
+def _write_groups(root, directory, *, presummed):
+    # Group 0 has its own multiplicity 2; group 1 takes the telescope multiplicity (3).
     groups = {
         "group_id": [0, 1],
         "group_order": [0, 1],
-        "kind": [kind, kind],
         "use_default_multiplicity": [0, 1],
         "multiplicity": [2, 0],
     }
-    _record(root, "telescope.camera.trigger.group.default_multiplicity", {"value": 3})
+    _record(root, "telescope.camera.trigger.group.multiplicity", {"value": 3})
     _table(root, directory, "telescope.camera.trigger.group.definition", groups, {}, "groups.ecsv")
     # Original columns: a member is the rows of one member_order; pixel_order 0 is its head.
     members = {
@@ -576,9 +582,9 @@ def test_skip_cuts_and_photoelectron_list_follow_the_sim_telarray_settings(tmp_p
     assert model["run"]["min_photoelectrons"] == 0
     assert "store_photoelectrons" not in model["run"]
     settings = {
-        "software.sim_telarray.minimum_photons": {"value": 300},
-        "software.sim_telarray.minimum_photoelectrons": {"value": 25},
-        "software.sim_telarray.store_photoelectrons": {"value": 20},
+        "software.telescope_simulation.photon_threshold": {"value": 300},
+        "software.telescope_simulation.photoelectron_threshold": {"value": 25},
+        "software.telescope_simulation.store_photoelectrons": {"value": 20},
     }
     telescope = make_telescope_bundle(tmp_path / "cuts", overrides=settings)
     model = _write_model(tmp_path, telescope, site)
@@ -595,16 +601,16 @@ def test_skip_cuts_and_photoelectron_list_follow_the_sim_telarray_settings(tmp_p
 
 
 def test_skip_cuts_keep_fractional_photon_threshold_and_reject_bad_values(tmp_path, site):
-    fractional = {"software.sim_telarray.minimum_photons": {"value": 300.5}}
+    fractional = {"software.telescope_simulation.photon_threshold": {"value": 300.5}}
     telescope = make_telescope_bundle(tmp_path / "frac", overrides=fractional)
     model = _write_model(tmp_path, telescope, site)
     assert model["run"]["min_photons"] == pytest.approx(300.5)
     for bad in (float("nan"), float("inf")):
-        overrides = {"software.sim_telarray.minimum_photons": {"value": bad}}
+        overrides = {"software.telescope_simulation.photon_threshold": {"value": bad}}
         telescope = make_telescope_bundle(tmp_path / f"bad{bad}", overrides=overrides)
         with pytest.raises(ValueError, match="must be finite"):
             _write_model(tmp_path, telescope, site)
-    fractional_count = {"software.sim_telarray.minimum_photoelectrons": {"value": 2.5}}
+    fractional_count = {"software.telescope_simulation.photoelectron_threshold": {"value": 2.5}}
     telescope = make_telescope_bundle(tmp_path / "count", overrides=fractional_count)
     with pytest.raises(ValueError, match="integer count"):
         _write_model(tmp_path, telescope, site)
@@ -630,7 +636,7 @@ def test_majority_absolute_sigma_units(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel", algorithm="majority")
 
     def change_units(parameters):
-        fields = parameters["telescope.camera.trigger.majority"]["value"]
+        fields = parameters["telescope.camera.trigger.logic"]["value"]
         fields["threshold_scaling"]["value"] = 2.0
         for key, unit, scale in (
             ("threshold", "V", 1e-3),
@@ -682,13 +688,13 @@ def test_digital_sum_fields(tmp_path, site):
 def test_digital_sum_shaping_is_rebinned(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel", algorithm="digital_sum", gains=1)
     _ecsv(
-        telescope / "assets/TEL/telescope.camera.trigger.digital_sum.shaping/shape.ecsv",
+        telescope / "assets/TEL/telescope.camera.trigger.logic.shaping/shape.ecsv",
         {"sample": [0.0, 1.0, 2.0], "coefficient": [1.0, 2.0, 1.0]},
         {},
     )
     document = _load_document(telescope)
-    document["parameters"]["telescope.camera.trigger.digital_sum"]["value"]["shaping"] = {
-        "table": "assets/TEL/telescope.camera.trigger.digital_sum.shaping/shape.ecsv"
+    document["parameters"]["telescope.camera.trigger.logic"]["value"]["shaping"] = {
+        "table": "assets/TEL/telescope.camera.trigger.logic.shaping/shape.ecsv"
     }
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
     model = _write_model(tmp_path, telescope, site)
@@ -700,7 +706,7 @@ def test_digital_sum_shaping_is_rebinned(tmp_path, site):
 def test_digital_sum_zero_clipping_names(tmp_path, site, zero_clipping):
     telescope = make_telescope_bundle(tmp_path / "tel", algorithm="digital_sum", gains=1)
     document = _load_document(telescope)
-    document["parameters"]["telescope.camera.trigger.digital_sum"]["value"]["zero_clipping"] = {
+    document["parameters"]["telescope.camera.trigger.logic"]["value"]["zero_clipping"] = {
         "value": zero_clipping
     }
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
@@ -771,12 +777,20 @@ def _add_window(directory, parameters, tables=None):
     (directory / "model.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
 
 
+def _remove_parameters(directory, paths):
+    """Remove parameters from a written telescope bundle (the document only)."""
+    document = _load_document(directory)
+    for path in paths:
+        del document["parameters"][path]
+    (Path(directory) / "model.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+
+
 def _filter_window(directory):
     _add_window(
         directory,
-        {"telescope.camera.entrance.window.type": {"selected": "filter"}},
+        {"telescope.camera.window.model": {"selected": "filter"}},
         {
-            "telescope.camera.entrance.window.filter.transmission": (
+            "telescope.camera.window.filter.transmission": (
                 FILTER_COLUMNS,
                 {"wavelength": "nm"},
                 "camera_filter-1.0.0.ecsv",
@@ -786,19 +800,20 @@ def _filter_window(directory):
 
 
 def _traced_window(directory):
+    _remove_parameters(directory, ["telescope.camera.window.filter.transmission"])
     _add_window(
         directory,
         {
-            "telescope.camera.entrance.window.type": {"selected": "traced"},
-            "telescope.camera.entrance.window.traced.geometry": TRACED_GEOMETRY,
+            "telescope.camera.window.model": {"selected": "traced"},
+            "telescope.camera.window.traced.geometry": TRACED_GEOMETRY,
         },
         {
-            "telescope.camera.entrance.window.traced.refractive_index": (
+            "telescope.camera.window.traced.refractive_index": (
                 REFRACTIVE_COLUMNS,
                 {"wavelength": "nm"},
                 "camera_window_refractive_index-1.0.0.ecsv",
             ),
-            "telescope.camera.entrance.window.traced.internal_transmittance": (
+            "telescope.camera.window.traced.internal_transmittance": (
                 TRANSMITTANCE_COLUMNS,
                 {"wavelength": "nm"},
                 "camera_window_internal_transmittance-1.0.0.ecsv",
@@ -815,9 +830,7 @@ def test_filter_window_is_the_detection_filter(tmp_path, site):
     assert window["type"] == "filter"
     assert window["filter"]["v"] == [300.0, 400.0, 500.0, 600.0]
     assert window["filter"]["values"][:4] == [0.5, 0.6, 0.7, 0.8]
-    assert (
-        "telescope.camera.entrance.window.filter.transmission" in model["provenance"]["parameters"]
-    )
+    assert "telescope.camera.window.filter.transmission" in model["provenance"]["parameters"]
 
 
 def test_traced_window_applies_no_camera_filter(tmp_path, site):
@@ -827,30 +840,14 @@ def test_traced_window_applies_no_camera_filter(tmp_path, site):
     assert model["camera"]["entrance"]["window"] == {"type": "traced"}
 
 
-def test_no_window_gives_no_camera_filter(tmp_path, site):
-    telescope = make_telescope_bundle(tmp_path / "tel")
-    model = _write_model(tmp_path, telescope, site)
-    assert model["camera"]["entrance"]["window"] is None
-
-
-@pytest.mark.parametrize("with_window", [False, True])
-def test_obsolete_camera_filter_path_is_rejected(tmp_path, site, with_window):
-    telescope = make_telescope_bundle(tmp_path / "tel")
-    if with_window:
-        _filter_window(telescope)
-    _add_window(telescope, {"telescope.camera.entrance.filter": {"value": 0.9}})
-    with pytest.raises(ValueError, match="obsolete telescope.camera.entrance.filter"):
-        _write_model(tmp_path, telescope, site)
-
-
 def test_traced_window_with_a_filter_table_is_rejected(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _traced_window(telescope)
     _add_window(
         telescope,
-        {"telescope.camera.entrance.window.type": {"selected": "traced"}},
+        {"telescope.camera.window.model": {"selected": "traced"}},
         {
-            "telescope.camera.entrance.window.filter.transmission": (
+            "telescope.camera.window.filter.transmission": (
                 FILTER_COLUMNS,
                 {"wavelength": "nm"},
                 "camera_filter-1.0.0.ecsv",
@@ -867,7 +864,7 @@ def test_filter_window_with_a_traced_window_is_rejected(tmp_path, site):
     _add_window(
         telescope,
         {
-            "telescope.camera.entrance.window.traced.geometry": TRACED_GEOMETRY,
+            "telescope.camera.window.traced.geometry": TRACED_GEOMETRY,
         },
     )
     with pytest.raises(ValueError, match="must not be given"):
@@ -876,7 +873,7 @@ def test_filter_window_with_a_traced_window_is_rejected(tmp_path, site):
 
 def test_filter_window_needs_its_transmission_table(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
-    _add_window(telescope, {"telescope.camera.entrance.window.type": {"selected": "filter"}})
+    _remove_parameters(telescope, ["telescope.camera.window.filter.transmission"])
     with pytest.raises(ValueError, match="missing parameter"):
         _write_model(tmp_path, telescope, site)
 
@@ -923,7 +920,7 @@ def test_nsb_rates_are_read_by_pixel_id_and_unit(tmp_path, site):
     rates = [200.0 + 10.0 * pixel_id for pixel_id in ids]
     _replace_table(
         telescope,
-        "telescope.camera.night_sky.pixel_rate",
+        "telescope.camera.nsb.pixel_rate",
         {"pixel_id": ids, "pixel_rate": rates},
         {"pixel_rate": "MHz"},
         "nsb_pixel_rate.ecsv",
@@ -938,7 +935,7 @@ def test_nsb_rate_table_must_cover_the_layout(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _replace_table(
         telescope,
-        "telescope.camera.night_sky.pixel_rate",
+        "telescope.camera.nsb.pixel_rate",
         {"pixel_id": [0, 1], "pixel_rate": [0.2, 0.2]},
         {"pixel_rate": "GHz"},
         "nsb_pixel_rate.ecsv",
@@ -950,54 +947,46 @@ def test_nsb_rate_table_must_cover_the_layout(tmp_path, site):
 def test_unsupported_active_feature_is_rejected_unless_ignored(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     document = _load_document(telescope)
-    timing = document["parameters"]["telescope.camera.photodetector.timing"]
-    timing["value"]["calibration_error"] = {"value": 0.2, "unit": "ns"}
+    timing = document["parameters"]["telescope.camera.photodetector.transit_time_variation"]
+    timing["value"]["calibration_uncertainty"] = {"value": 0.2, "unit": "ns"}
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ValueError, match="photodetector.timing.calibration_error"):
+    with pytest.raises(ValueError, match="transit_time_variation.calibration_uncertainty"):
         _write_model(tmp_path, telescope, site)
     model = _write_model(
         tmp_path,
         telescope,
         site,
-        ignore_unsupported=("telescope.camera.photodetector.timing.calibration_error",),
+        ignore_unsupported=(
+            "telescope.camera.photodetector.transit_time_variation.calibration_uncertainty",
+        ),
     )
     ignored = model["provenance"]["ignored"]
     assert [entry["name"] for entry in ignored] == [
-        "telescope.camera.photodetector.timing.calibration_error"
+        "telescope.camera.photodetector.transit_time_variation.calibration_uncertainty"
     ]
 
 
-def _set_equalisation(telescope, value):
+def _set_flat_fielding(telescope, value):
     document = _load_document(telescope)
-    document["parameters"]["telescope.camera.photodetector.equalisation"] = _entry(value)
+    document["parameters"]["telescope.camera.photodetector.flat_fielding"] = _entry(value)
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
 
 
-def test_flatfielding_is_read_from_the_equalisation_record(tmp_path, site):
+def test_flatfielding_is_read_from_the_flat_fielding_record(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
-    _set_equalisation(
-        telescope,
-        {"flatfielding": False, "adjust_gain": {"value": 1.0, "unit": "dimensionless"}},
-    )
+    _set_flat_fielding(telescope, {"enabled": False})
     model = _write_model(tmp_path, telescope, site)
     assert model["camera"]["photodetector"]["equalisation"]["flatfielding"] is False
-
-
-def test_adjust_gain_other_than_one_is_unsupported(tmp_path, site):
-    telescope = make_telescope_bundle(tmp_path / "tel")
-    _set_equalisation(
-        telescope,
-        {"flatfielding": True, "adjust_gain": {"value": 0.9, "unit": "dimensionless"}},
-    )
-    with pytest.raises(ValueError, match="equalisation.adjust_gain=0.9"):
-        _write_model(tmp_path, telescope, site)
 
 
 def test_ignore_of_inactive_feature_is_rejected(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     with pytest.raises(ValueError, match="not active unsupported"):
         _write_model(
-            tmp_path, telescope, site, ignore_unsupported=("telescope.camera.readout.long_window",)
+            tmp_path,
+            telescope,
+            site,
+            ignore_unsupported=("telescope.camera.readout.long_event_window",),
         )
 
 
@@ -1012,7 +1001,7 @@ def test_trigger_default_multiplicity_is_read_from_the_record(tmp_path, site):
     _edit_document(
         telescope,
         lambda parameters: parameters.update({
-            "telescope.camera.trigger.group.default_multiplicity": _entry({"value": 5})
+            "telescope.camera.trigger.group.multiplicity": _entry({"value": 5})
         }),
     )
     model = _write_model(tmp_path, telescope, site)
@@ -1178,7 +1167,9 @@ def test_pmt_without_collection_efficiency_is_an_error(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _edit_document(
         telescope,
-        lambda parameters: parameters.pop("telescope.camera.photodetector.collection_efficiency"),
+        lambda parameters: parameters.pop(
+            "telescope.camera.photodetector.pmt.collection_efficiency"
+        ),
     )
     with pytest.raises(ValueError, match="collection_efficiency is required for pmt"):
         _write_model(tmp_path, telescope, site)
@@ -1189,7 +1180,7 @@ def test_zero_collection_efficiency_is_kept(tmp_path, site):
     _edit_document(
         telescope,
         lambda parameters: parameters.update({
-            "telescope.camera.photodetector.collection_efficiency": _entry({"value": 0.0})
+            "telescope.camera.photodetector.pmt.collection_efficiency": _entry({"value": 0.0})
         }),
     )
     model = _write_model(tmp_path, telescope, site)
@@ -1200,9 +1191,9 @@ def test_two_gains_without_gain_correlation_are_an_error(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _edit_document(
         telescope,
-        lambda parameters: parameters.pop("telescope.camera.signal_chain.gain_correlation"),
+        lambda parameters: parameters.pop("telescope.camera.signal_chain.gain_ratio_variation"),
     )
-    with pytest.raises(ValueError, match="gain_correlation is required for two gains"):
+    with pytest.raises(ValueError, match="gain_ratio_variation is required for two gains"):
         _write_model(tmp_path, telescope, site)
 
 
@@ -1212,7 +1203,7 @@ def test_unequal_trigger_window_is_accepted(tmp_path, site, samples):
     _edit_document(
         telescope,
         lambda parameters: parameters.update({
-            "software.sim_telarray.trigger_simulation_window": _entry({
+            "telescope.camera.trigger.simulation_window": _entry({
                 "samples": {"value": samples},
                 "start": {"value": 3},
             })
@@ -1249,7 +1240,7 @@ def test_non_integer_trigger_window_is_rejected(tmp_path, site):
     _edit_document(
         telescope,
         lambda parameters: parameters.update({
-            "software.sim_telarray.trigger_simulation_window": _entry({
+            "telescope.camera.trigger.simulation_window": _entry({
                 "samples": {"value": 20.5},
                 "start": {"value": 3},
             })
@@ -1287,9 +1278,9 @@ def test_site_bundle_is_required(tmp_path):
 def test_pixel_count_mismatch_is_rejected(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     document = _load_document(telescope)
-    document["parameters"]["telescope.camera.pixels.count"] = _entry({"value": 9})
+    document["parameters"]["telescope.camera.number_of_pixels"] = _entry({"value": 9})
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ValueError, match="pixels.count=9"):
+    with pytest.raises(ValueError, match="number_of_pixels=9"):
         _write_model(tmp_path, telescope, site)
 
 
@@ -1308,9 +1299,9 @@ def test_readout_window_larger_than_trace_is_rejected(tmp_path, site):
 def test_missing_record_names_the_path(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     document = _load_document(telescope)
-    del document["parameters"]["telescope.camera.trigger.pixel.current_limit"]
+    del document["parameters"]["telescope.camera.trigger.pixel.maximum_current"]
     (telescope / "model.json").write_text(json.dumps(document), encoding="utf-8")
-    with pytest.raises(ValueError, match="telescope.camera.trigger.pixel.current_limit"):
+    with pytest.raises(ValueError, match="telescope.camera.trigger.pixel.maximum_current"):
         _write_model(tmp_path, telescope, site)
 
 
@@ -1320,8 +1311,8 @@ def test_provenance_lists_canonical_paths_and_asset_hashes(tmp_path, site):
     parameters = model["provenance"]["parameters"]
     assert model["provenance"]["model_version"] == "8.0.0"
     assert model["provenance"]["telescope"] == "TEL-01"
-    assert "telescope.camera.trigger.analog_sum" in parameters
-    assert "conditions.night_sky.airmass_scaling" in parameters
+    assert "telescope.camera.trigger.logic" in parameters
+    assert "environment.nsb.airmass_scaling" in parameters
     assert parameters["telescope.camera.signal_chain.pulse_shape"] == "1.0.0"
 
 
@@ -1336,7 +1327,7 @@ def test_model_is_byte_reproducible(tmp_path, site):
 # z(r) - z(0) = p1 r^2 / R = -0.25 r^2 m).
 QUADRATIC_SURFACE = {
     "shape": {
-        "type": "normalised_even_polynomial",
+        "type": "normalized_even_polynomial",
         "reference_radius": {"value": 2.0, "unit": "m"},
         "coefficients": {"p0": {"value": 1.0}, "p1": {"value": -0.5}, "p2": {"value": 0.0}},
     }
@@ -1367,7 +1358,7 @@ def test_module_optical_axis_height_is_module_mean_of_surface(tmp_path, site):
 )
 def test_per_pixel_rotation_is_rejected(tmp_path, site, surface):
     telescope = make_telescope_bundle(tmp_path / "tel", surface=surface, pixel_rotation=15.0)
-    with pytest.raises(ValueError, match="rotation_deg"):
+    with pytest.raises(ValueError, match="Unsupported per-pixel rotation"):
         _write_model(tmp_path, telescope, site)
 
 
@@ -1506,3 +1497,28 @@ def test_build_model_command_writes_the_model(tmp_path, site, capsys):
     # A night-sky factor other than 1 makes the zenith auto-scale inactive.
     assert model["conditions"]["night_sky"]["airmass_scaling"] is None
     assert model["camera"]["pixels"]["layout"]["nsb_rate"][0] == pytest.approx(0.2 * 0.8 * 2.0)
+
+
+def test_pixel_tables_set_enabled_flag_and_relative_gain(tmp_path, site):
+    telescope = make_telescope_bundle(tmp_path / "tel")
+    ids = list(range(len(PIXEL_CM)))
+    _replace_table(
+        telescope,
+        "telescope.camera.pixel.enabled",
+        {"pixel_id": ids, "enabled": [pixel != 3 for pixel in ids]},
+        {},
+        "enabled.ecsv",
+    )
+    _replace_table(
+        telescope,
+        "telescope.camera.photodetector.relative_gain",
+        {"pixel_id": ids, "relative_gain": [1.0, 1.0, 1.5, 1.0, 1.0, 1.0, 1.0]},
+        {},
+        "relative_gain.ecsv",
+    )
+    layout = _write_model(tmp_path, telescope, site)["camera"]["pixels"]["layout"]
+    assert layout["enabled"] == [1, 1, 1, 0, 1, 1, 1]
+    assert layout["nsb_rate"][3] == pytest.approx(0.0)
+    assert layout["nsb_rate"][0] > 0.0
+    assert layout["relative_gain"][2] == pytest.approx(1.5)
+    assert layout["relative_qe"] == pytest.approx([1.0] * len(PIXEL_CM))

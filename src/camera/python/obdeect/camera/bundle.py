@@ -27,12 +27,20 @@ DSUM_PRESUM_NONE = 16777215
 GAIN_LABELS = {"high_gain": "HG", "low_gain": "LG"}
 # Digital-sum zero clipping: 0 none, 1 after shaping, -1 after presummation (sim_telarray).
 ZERO_CLIPPING = ("none", "after_shaping", "after_presummation")
-ALGORITHM_KINDS = {"analogsum": "analog_sum", "majority": "majority", "digitalsum": "digital_sum"}
-ABS_PATH = "telescope.camera.trigger.analog_sum"
-SECTOR_PATH = "telescope.camera.trigger.sector_output"
-DSUM_PATH = "telescope.camera.trigger.digital_sum"
-MAJ_PATH = "telescope.camera.trigger.majority"
+TRIGGER_LOGIC = "telescope.camera.trigger.logic"
+TRIGGER_ALGORITHMS = ("analog_sum", "majority", "digital_sum")
+GROUP_DEFINITION = "telescope.camera.trigger.group.definition"
+GROUP_MEMBERS = "telescope.camera.trigger.group.members"
 PIX_PATH = "telescope.camera.trigger.pixel.signal"
+LAYOUT_PATH = "telescope.camera.pixel.layout"
+PIXEL_TYPE_PATH = "telescope.camera.pixel.type"
+LIGHT_GUIDE_PATH = "telescope.camera.pixel.light_guide_efficiency"
+ENABLED_PATH = "telescope.camera.pixel.enabled"
+RELATIVE_EFFICIENCY_PATH = "telescope.camera.photodetector.relative_detection_efficiency"
+RELATIVE_GAIN_PATH = "telescope.camera.photodetector.relative_gain"
+NSB_RATE_PATH = "telescope.camera.nsb.pixel_rate"
+# Selector field of a selector node; the other selector nodes use "selected".
+SELECTOR_FIELDS = {TRIGGER_LOGIC: "type"}
 
 
 def _node(bundle, path, required=True):
@@ -125,8 +133,8 @@ def _number(item):
 
 
 def _selected(bundle, path):
-    """Return the selected branch of a selector node."""
-    return _node(bundle, path)["selected"]
+    """Return the selected branch of a selector node (its selector field)."""
+    return _node(bundle, path)[SELECTOR_FIELDS.get(path, "selected")]
 
 
 def _channel_scalar(bundle, path, channel, unit, key=None):
@@ -155,7 +163,7 @@ def _gain_channels(bundle):
 
 def _pixel_types(bundle):
     """Return the pixel type entries keyed by type_id."""
-    types = _node(bundle, "telescope.camera.pixels.types")["value"]
+    types = _node(bundle, PIXEL_TYPE_PATH)["value"]
     return {int(entry["type_id"]): entry for entry in types}
 
 
@@ -166,12 +174,16 @@ def _pixel_shape(pixel_types, type_ids):
         if type_id not in pixel_types:
             raise ValueError(f"Pixel type {type_id} used by the layout is not defined")
         entry = pixel_types[type_id]
-        funnel = entry["funnel_shape"]
+        light_guide = entry["light_guide_shape"]
         diameter = convert(
-            float(entry["funnel_diameter"]["value"]), entry["funnel_diameter"]["unit"], "m"
+            float(entry["light_guide_diameter"]["value"]),
+            entry["light_guide_diameter"]["unit"],
+            "m",
         )
-        rotation = convert(float(funnel["rotation"]["value"]), funnel["rotation"]["unit"], "deg")
-        descriptors.add((funnel["type"], diameter, rotation))
+        rotation = convert(
+            float(light_guide["rotation"]["value"]), light_guide["rotation"]["unit"], "deg"
+        )
+        descriptors.add((light_guide["type"], diameter, rotation))
     if len(descriptors) != 1:
         raise ValueError(f"All pixel types must share one shape and size, found {descriptors}")
     shape, diameter, rotation = descriptors.pop()
@@ -182,24 +194,24 @@ def _pixel_shape(pixel_types, type_ids):
 
 def _pixels_section(bundle, mirrored, nsb_factor):
     """Return the camera.pixels section (shape, size, rotation, layout) and the pixel ids."""
-    layout = _table(bundle, "telescope.camera.pixels.layout")
+    layout = _table(bundle, LAYOUT_PATH)
     ids = layout.integers("pixel_id")
-    expected = _count(bundle, "telescope.camera.pixels.count")
+    expected = _count(bundle, "telescope.camera.number_of_pixels")
     if len(ids) != expected:
         raise ValueError(
-            f"telescope.camera.pixels.count={expected} does not match layout rows={len(ids)}"
+            f"telescope.camera.number_of_pixels={expected} does not match layout rows={len(ids)}"
         )
     if len(set(ids)) != len(ids):
-        raise ValueError("telescope.camera.pixels.layout contains duplicate pixel_id values")
-    if np.any(layout.values("rotation_deg") != 0.0):
-        raise ValueError("Unsupported per-pixel rotation_deg in telescope.camera.pixels.layout")
+        raise ValueError(f"{LAYOUT_PATH} contains duplicate pixel_id values")
+    if np.any(layout.values("rotation", "deg") != 0.0):
+        raise ValueError(f"Unsupported per-pixel rotation in {LAYOUT_PATH}")
     shape, size, base_deg = _pixel_shape(_pixel_types(bundle), layout.integers("type_id"))
-    theta = _scalar(bundle, "telescope.camera.pixels.rotation", "deg")
+    theta = _scalar(bundle, "telescope.camera.rotation", "deg")
     theta_rad = math.radians(theta)
-    x_m, y_m = layout.values("x_cm", "m"), layout.values("y_cm", "m")
+    x_m, y_m = layout.values("x", "m"), layout.values("y", "m")
     x, y = _rotated(x_m, y_m, theta_rad)
     nx, ny = _rotated(layout.values("normal_x"), layout.values("normal_y"), theta_rad)
-    z = layout.values("z_offset_cm", "m")
+    z = layout.values("z_offset", "m")
     tilt_nx, tilt_ny, tilt_z = _module_placement(bundle, layout, x_m, y_m)
     if tilt_z is not None:
         tilt_nx, tilt_ny = _rotated(tilt_nx, tilt_ny, theta_rad)
@@ -210,11 +222,25 @@ def _pixels_section(bundle, mirrored, nsb_factor):
     radicand = 1.0 - nx**2 - ny**2
     if np.any(radicand < 0):
         raise ValueError("Pixel normal components exceed unit length in the pixel layout")
-    enabled = layout.integers("enabled")
-    if any(value not in (0, 1) for value in enabled):
-        raise ValueError("Pixel layout column 'enabled' must be 0 or 1")
+    enabled = np.asarray(
+        _per_pixel(bundle, ENABLED_PATH, ids, _enabled_flags, default=1), dtype=int
+    )
+    relative_qe = _per_pixel(
+        bundle,
+        RELATIVE_EFFICIENCY_PATH,
+        ids,
+        lambda table: table.values("relative_detection_efficiency"),
+        default=1.0,
+    )
+    relative_gain = _per_pixel(
+        bundle,
+        RELATIVE_GAIN_PATH,
+        ids,
+        lambda table: table.values("relative_gain"),
+        default=1.0,
+    )
     offaxis = _offaxis_factors(bundle, x, y)
-    rates = _pixel_rates(bundle, ids)
+    rates = np.asarray(_pixel_rates(bundle, ids), dtype=float)
     degradation = _degradation_factor(bundle, mirrored) * nsb_factor
     pixels = {
         "shape": shape,
@@ -223,20 +249,46 @@ def _pixels_section(bundle, mirrored, nsb_factor):
         "layout": {
             "id": ids,
             "module": layout.integers("module"),
-            "enabled": enabled,
+            "enabled": enabled.tolist(),
             "x": x.tolist(),
             "y": y.tolist(),
             "z": np.asarray(z, dtype=float).tolist(),
             "nx": nx.tolist(),
             "ny": ny.tolist(),
             "nz": np.sqrt(radicand).tolist(),
-            "relative_qe": layout.values("relative_qe").tolist(),
-            "relative_gain": layout.values("relative_gain").tolist(),
-            "nsb_rate": (rates * degradation * np.asarray(enabled) * offaxis).tolist(),
+            "relative_qe": relative_qe,
+            "relative_gain": relative_gain,
+            "nsb_rate": (rates * degradation * enabled * offaxis).tolist(),
             "time_offset": [0.0] * len(ids),
         },
     }
     return pixels, ids
+
+
+def _enabled_flags(table):
+    """Return the enabled flags of a pixel table as 0 or 1."""
+    return [int(flag) for flag in table.booleans("enabled")]
+
+
+def _per_pixel(bundle, path, pixel_ids, read, default=None):
+    """Return the values of a per-pixel table in the order of pixel_ids.
+
+    The table is keyed by pixel_id and must hold each layout pixel exactly once. An absent
+    parameter gives ``default`` for every pixel (the parameter is required when there is none).
+    """
+    if default is not None and not bundle.has(path):
+        return [default] * len(pixel_ids)
+    table = _table(bundle, path)
+    table_ids = table.integers("pixel_id")
+    if len(set(table_ids)) != len(table_ids):
+        raise ValueError(f"{path} contains duplicate pixel_id values")
+    if set(table_ids) != set(pixel_ids):
+        raise ValueError(
+            f"{path} has {len(table_ids)} pixel ids; the pixel layout has {len(pixel_ids)} "
+            "pixels with different ids"
+        )
+    values = dict(zip(table_ids, read(table), strict=True))
+    return [values[pixel_id] for pixel_id in pixel_ids]
 
 
 def _module_placement(bundle, layout, x, y):
@@ -255,8 +307,8 @@ def _module_placement(bundle, layout, x, y):
 
     The surface is z = R sum_i p_i (r / R)^(2 i) with R the reference radius (m).
     """
-    surface = _node(bundle, "telescope.optics.focal_surface")
-    if "shape" not in surface:
+    surface = _node(bundle, "telescope.camera.focal_surface", required=False)
+    if surface is None or "shape" not in surface:
         return np.zeros(len(x)), np.zeros(len(x)), None
     orientation = surface["pixel_orientation"]
     if orientation not in ("module_focal_surface_normal", "module_optical_axis"):
@@ -272,7 +324,7 @@ def _module_placement(bundle, layout, x, y):
                 "(sim_telarray pixels_parallel=3, sim_imaging.c:7236)"
             )
     shape = surface["shape"]
-    if shape["type"] != "normalised_even_polynomial":
+    if shape["type"] != "normalized_even_polynomial":
         raise ValueError(f"Unsupported focal surface shape {shape['type']!r}")
     radius = convert(
         float(shape["reference_radius"]["value"]), shape["reference_radius"]["unit"], "m"
@@ -304,29 +356,16 @@ def _module_placement(bundle, layout, x, y):
 
 
 def _pixel_rates(bundle, pixel_ids):
-    """Return the intrinsic night-sky rate (GHz) of each pixel id, in the order given.
-
-    The rates are a table (``pixel_id``, ``pixel_rate`` with the unit in its header); rows are
-    matched by pixel id, and the table must cover the layout pixels exactly.
-    """
-    path = "telescope.camera.night_sky.pixel_rate"
-    table = _table(bundle, path)
-    table_ids = table.integers("pixel_id")
-    if len(set(table_ids)) != len(table_ids):
-        raise ValueError(f"{path} contains duplicate pixel_id values")
-    if set(table_ids) != set(pixel_ids):
-        raise ValueError(
-            f"{path} has {len(table_ids)} pixel ids; the pixel layout has {len(pixel_ids)} "
-            "pixels with different ids"
-        )
-    rates = dict(zip(table_ids, table.values("pixel_rate", "GHz"), strict=True))
-    return np.asarray([rates[pixel_id] for pixel_id in pixel_ids], dtype=float)
+    """Return the intrinsic night-sky rate (GHz) of each pixel id, in the order given."""
+    return _per_pixel(
+        bundle, NSB_RATE_PATH, pixel_ids, lambda table: table.values("pixel_rate", "GHz")
+    )
 
 
 def _degradation_factor(bundle, mirrored):
     """Return the product of the mirror and entrance degradation factors."""
     factor = 1.0
-    paths = ["telescope.optics.primary.degradation", "telescope.camera.entrance.degradation"]
+    paths = ["telescope.optics.primary.degradation", "telescope.camera.window.degradation"]
     if mirrored:
         paths.append("telescope.optics.secondary.degradation")
     for path in paths:
@@ -338,14 +377,12 @@ def _degradation_factor(bundle, mirrored):
 
 def _offaxis_factors(bundle, x, y):
     """Return the per-pixel night-sky off-axis factors (radial falloff or none)."""
-    node = _node(bundle, "telescope.camera.night_sky.off_axis_response")
-    if node["function"] == "none":
+    node = _node(bundle, "telescope.camera.nsb.off_axis_response", required=False)
+    if node is None:
         return np.ones(len(x))
-    if node["function"] != "radial_falloff":
-        raise ValueError(f"Unsupported night-sky off-axis function {node['function']!r}")
     amplitude = float(node["amplitude"]["value"])
-    power = float(node["power"]["value"])
-    outer_power = float(node["outer_power"]["value"])
+    power = float(node["exponent"]["value"])
+    outer_power = float(node["outer_exponent"]["value"])
     reference = convert(
         float(node["reference_radius"]["value"]), node["reference_radius"]["unit"], "m"
     )
@@ -376,13 +413,14 @@ def _light_guide(bundle, path):
 
 def _transmission(bundle):
     """Return the constant camera transmission, which must be in (0, 1]."""
-    value = _scalar(bundle, "telescope.camera.entrance.transmission", "1")
+    path = "telescope.camera.window.global_transmission"
+    value = _scalar(bundle, path, "1")
     if not 0.0 < value <= 1.0:
-        raise ValueError(f"telescope.camera.entrance.transmission must be in (0, 1], not {value}")
+        raise ValueError(f"{path} must be in (0, 1], not {value}")
     return value
 
 
-FILTER_PATH = "telescope.camera.entrance.window.filter.transmission"
+FILTER_PATH = "telescope.camera.window.filter.transmission"
 
 
 def _filter_table_2d(wavelength, angle, transmission):
@@ -467,7 +505,10 @@ def _gain_entries(bundle, channels):
             "pulse_shape": _curve(time, _peak_normalised(amplitude), path),
             **({"intensity_templates": templates} if templates else {}),
             "amplitude": _channel_scalar(
-                bundle, "telescope.camera.signal_chain.amplitude", channel, "count"
+                bundle,
+                "telescope.camera.signal_chain.single_photoelectron_amplitude",
+                channel,
+                "count",
             ),
             "pedestal": _channel_scalar(bundle, pedestal, channel, "count", "nominal"),
             "pedestal_sigma": _channel_variations(bundle, pedestal, channel, "channel"),
@@ -500,12 +541,11 @@ def _spe_norm(table):
 
 
 def _flatfielding(bundle):
-    """Return the flat-fielding switch of the equalisation record
-    ({flatfielding, adjust_gain?}; adjust_gain is checked in `_active_settings`)."""
-    path = "telescope.camera.photodetector.equalisation"
-    value = _node(bundle, path)["flatfielding"]
+    """Return the flat-fielding switch of the flat_fielding record ({enabled})."""
+    path = "telescope.camera.photodetector.flat_fielding"
+    value = _node(bundle, path)["enabled"]
     if not isinstance(value, bool):
-        raise ValueError(f"{path}.flatfielding must be true or false, found {value!r}")
+        raise ValueError(f"{path}.enabled must be true or false, found {value!r}")
     return value
 
 
@@ -530,17 +570,11 @@ def _member(bundle, path, key, required=True):
 
 
 def _trigger_kind(bundle):
-    """Return the trigger algorithm and the trigger-group table (kinds must agree)."""
-    algorithm = _selected(bundle, "telescope.camera.trigger.algorithm")
-    if algorithm not in ALGORITHM_KINDS.values():
+    """Return the trigger algorithm (the type of telescope.camera.trigger.logic) and the groups."""
+    algorithm = _selected(bundle, TRIGGER_LOGIC)
+    if algorithm not in TRIGGER_ALGORITHMS:
         raise ValueError(f"Unsupported trigger algorithm {algorithm!r}")
-    groups = _table(bundle, "telescope.camera.trigger.group.definition")
-    kinds = {ALGORITHM_KINDS.get(kind.lower().replace("_", "")) for kind in groups.column("kind")}
-    if kinds != {algorithm}:
-        raise ValueError(
-            f"Trigger groups of kind {sorted(map(str, kinds))} do not match algorithm {algorithm}"
-        )
-    return algorithm, groups
+    return algorithm, _table(bundle, GROUP_DEFINITION)
 
 
 def _member_rows(members):
@@ -582,8 +616,8 @@ def _member_rows(members):
 
 
 def _default_multiplicity(bundle):
-    """Return telescope.camera.trigger.group.default_multiplicity (used by use_default groups)."""
-    return _count(bundle, "telescope.camera.trigger.group.default_multiplicity")
+    """Return telescope.camera.trigger.group.multiplicity (used by use_default groups)."""
+    return _count(bundle, "telescope.camera.trigger.group.multiplicity")
 
 
 def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
@@ -592,7 +626,7 @@ def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
     A group with use_default_multiplicity set takes the telescope default multiplicity; otherwise
     its own multiplicity (at least 1) is used.
     """
-    members = _member_rows(_table(bundle, "telescope.camera.trigger.group.members"))
+    members = _member_rows(_table(bundle, GROUP_MEMBERS))
     group_ids = groups.integers("group_id")
     if len(set(group_ids)) != len(group_ids):
         raise ValueError("Trigger group ids must be unique")
@@ -618,7 +652,7 @@ def _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped):
             rows = members[group_id][member_order]
             head, summed = rows[0], rows[1:]
             if summed and algorithm == "analog_sum":
-                if "telescope.camera.trigger.group.members" not in dropped:
+                if GROUP_MEMBERS not in dropped:
                     raise ValueError(f"Trigger group {group_id} pre-sums pixels (analog sum)")
                 summed = []
             if head["required"] and algorithm == "digital_sum":
@@ -654,7 +688,7 @@ def _discriminator_pulse_shape(bundle):
 
 def _majority_sigma(bundle, field, target):
     """Convert an absolute channel variation in the same units as its nominal value."""
-    node = _member(bundle, MAJ_PATH, field)
+    node = _member(bundle, TRIGGER_LOGIC, field)
     sigma = _variations(node.get("variations"), "channel", relative=False)
     return convert(sigma, node["unit"], target)
 
@@ -670,72 +704,59 @@ def _enabled(node):
 def _active_settings(bundle, site, algorithm, num_gains, presummed):
     """Return {canonical path: value} of the active features that obdeect cannot represent."""
     active = {}
-    if _enabled(_node(bundle, "telescope.camera.readout.long_window", required=False)):
-        active["telescope.camera.readout.long_window"] = True
-    if _enabled(_node(bundle, "telescope.camera.readout.long_event_threshold", required=False)):
-        active["telescope.camera.readout.long_event_threshold"] = True
-    if _scalar(bundle, "telescope.camera.trigger.pixel.time_step", "ns") > 0:
-        active["telescope.camera.trigger.pixel.time_step"] = True
+    long_window = "telescope.camera.readout.long_event_window"
+    if _enabled(_node(bundle, long_window, required=False)):
+        active[long_window] = True
     # Absent for single-gain cameras (no correlation between gains); a missing value for two
     # gains is an error, not a zero correlation.
-    correlation = _scalar(
-        bundle, "telescope.camera.signal_chain.gain_correlation", "1", required=False
-    )
+    correlation_path = "telescope.camera.signal_chain.gain_ratio_variation"
+    correlation = _scalar(bundle, correlation_path, "1", required=False)
     if correlation is None and num_gains == 2:
-        raise ValueError("telescope.camera.signal_chain.gain_correlation is required for two gains")
+        raise ValueError(f"{correlation_path} is required for two gains")
     if correlation is not None and correlation != 0:
-        active["telescope.camera.signal_chain.gain_correlation"] = True
-    if _field(bundle, "telescope.camera.photodetector.timing", "calibration_error", "ns") != 0:
-        active["telescope.camera.photodetector.timing.calibration_error"] = True
-    if _field(bundle, "telescope.camera.photodetector.timing", "measurement_error", "ns") == -1:
-        active["telescope.camera.photodetector.timing.measurement_error"] = -1
+        active[correlation_path] = True
+    timing = "telescope.camera.photodetector.transit_time_variation"
+    if _field(bundle, timing, "calibration_uncertainty", "ns") != 0:
+        active[f"{timing}.calibration_uncertainty"] = True
+    if _field(bundle, timing, "pixel_offset", "ns") == -1:
+        active[f"{timing}.pixel_offset"] = -1
     scale = _scalar(
-        bundle, "telescope.camera.photodetector.nsb_gain_drop.scale", "GHz", required=False
+        bundle,
+        "telescope.camera.photodetector.sipm.nsb_half_gain_rate",
+        "GHz",
+        required=False,
     )
     if scale is not None and scale > 0:
-        active["telescope.camera.photodetector.nsb_gain_drop.scale"] = scale
-    saturation = _node(bundle, "telescope.camera.readout.sum_saturation")["channels"]
-    if any(channel["value"] is not None for channel in saturation.values()):
-        active["telescope.camera.readout.sum_saturation"] = True
+        active["telescope.camera.photodetector.sipm.nsb_half_gain_rate"] = scale
     for path in (
         "telescope.optics.primary.degradation",
         "telescope.optics.secondary.degradation",
-        "telescope.camera.entrance.degradation",
+        "telescope.camera.window.degradation",
     ):
         node = _node(bundle, path, required=False)
-        if (
-            node is not None
-            and isinstance(node.get("map"), dict)
-            and node["map"]["value"] is not None
-        ):
+        if node is not None and node.get("map") is not None:
             active[f"{path}.map"] = True
     if num_gains == 2:
         channels = _node(bundle, "telescope.camera.signal_chain.sensitivity")["channels"]
         if channels["low_gain"] != channels["high_gain"]:
             active["telescope.camera.signal_chain.sensitivity.channels.low_gain"] = True
     if presummed:
-        active["telescope.camera.trigger.group.members"] = "presummed pixels"
-    # sim_telarray scales thresholds and reference amplitudes by adjust_gain
-    # (common/sim_config.c:5881, 5922-5927); obdeect.camera.model has no such factor.
-    equalisation = _node(bundle, "telescope.camera.photodetector.equalisation")
-    adjust_gain = equalisation.get("adjust_gain")
-    if adjust_gain is not None and float(adjust_gain["value"]) != 1.0:
-        active["telescope.camera.photodetector.equalisation.adjust_gain"] = adjust_gain["value"]
+        active[GROUP_MEMBERS] = "presummed pixels"
     if algorithm == "majority":
-        sigsum_node = _member(bundle, MAJ_PATH, "signal_integral_threshold")
+        sigsum_node = _member(bundle, TRIGGER_LOGIC, "signal_integral_threshold")
         sigsum = _variations(sigsum_node.get("variations"), "channel")
         if sigsum != 0:
-            active["telescope.camera.trigger.majority.signal_integral_threshold"] = sigsum
+            active[f"{TRIGGER_LOGIC}.signal_integral_threshold"] = sigsum
     if algorithm == "analog_sum":
-        shaping = _member(bundle, ABS_PATH, "shaping")
-        if shaping is not None:
-            active["telescope.camera.trigger.analog_sum.shaping"] = True
+        if _member(bundle, TRIGGER_LOGIC, "shaping", required=False) is not None:
+            active[f"{TRIGGER_LOGIC}.shaping"] = True
     if algorithm == "digital_sum":
-        if _member(bundle, DSUM_PATH, "shaping_normalisation")["value"]:
-            active["telescope.camera.trigger.digital_sum.shaping_normalisation"] = True
-        window = _node(bundle, "software.sim_telarray.trigger_simulation_window")
+        if _member(bundle, TRIGGER_LOGIC, "shaping_normalization")["value"]:
+            active[f"{TRIGGER_LOGIC}.shaping_normalization"] = True
+        window_path = "telescope.camera.trigger.simulation_window"
+        window = _node(bundle, window_path)
         if _integer(window["start"]["value"], "trigger window start") != 0:
-            active["software.sim_telarray.trigger_simulation_window.start"] = True
+            active[f"{window_path}.start"] = True
     return active
 
 
@@ -785,8 +806,8 @@ def camera_model_from_bundle(
         Resolved bundle of the telescope site (OBS-North or OBS-South); required for the zenith
         night-sky scaling.
     night_sky_scaling : float or None
-        Total night-sky pixel-rate factor that replaces the site value ``conditions.night_sky.
-        scaling``; None keeps the site value. A factor other than 1 makes the zenith auto-scale
+        Total night-sky pixel-rate factor that replaces the site value ``environment.nsb.scaling``;
+        None keeps the site value. A factor other than 1 makes the zenith auto-scale
         inactive.
     nsb_autoscale : bool
         False switches the zenith auto-scale off (airglow fraction 0; the extinction term stays).
@@ -807,7 +828,7 @@ def camera_model_from_bundle(
     site = ModelBundle(site_bundle_dir)
     channels = _gain_channels(bundle)
     algorithm, groups = _trigger_kind(bundle)
-    optics_type = _selected(bundle, "telescope.optics.type")
+    optics_type = _selected(bundle, "telescope.optics.design")
     detector = _selected(bundle, "telescope.camera.photodetector.type")
     mirrored = optics_type == "dual_mirror"
     nsb_factor = _night_sky_factor(site, night_sky_scaling)
@@ -817,7 +838,7 @@ def camera_model_from_bundle(
     dropped = {entry["name"] for entry in ignored}
     steps = {"analog_step_ns": float(analog_step_ns), "trace_start_ns": float(trace_start_ns)}
     pixels, pixel_ids = _pixels_section(bundle, mirrored, nsb_factor)
-    pixels["light_guide"] = _light_guide_section(bundle, _pixel_types(bundle))
+    pixels["light_guide"] = _light_guide_section(bundle)
     sampling = _sampling_sections(bundle, algorithm, steps)
     trigger = _trigger_section(
         bundle,
@@ -826,7 +847,7 @@ def camera_model_from_bundle(
         set(pixel_ids),
         sampling["digitiser"]["sampling_rate"],
         dropped,
-        _table(bundle, "telescope.camera.photodetector.single_pe_response"),
+        _table(bundle, "telescope.camera.photodetector.single_photoelectron_response"),
     )
     model = {
         "schema": camera_schema.SCHEMA,
@@ -848,9 +869,9 @@ def camera_model_from_bundle(
         },
         "run": sampling["run"],
         "optics": {
-            "focal_length": _field(bundle, "telescope.optics.focal_surface", "focal_length", "m"),
+            "focal_length": _scalar(bundle, "telescope.optics.focal_length", "m"),
             "effective_focal_length": _field(
-                bundle, "telescope.optics.effective_focal_length", "mean", "m"
+                bundle, "telescope.derived.effective_focal_length", "mean", "m"
             ),
         },
     }
@@ -867,7 +888,7 @@ def camera_model_from_bundle(
 
 def _has_presummed(bundle):
     """Return True when a trigger member is pre-summed into its head (pixel_order above 0)."""
-    members = _table(bundle, "telescope.camera.trigger.group.members")
+    members = _table(bundle, GROUP_MEMBERS)
     return any(order != 0 for order in members.integers("pixel_order"))
 
 
@@ -886,18 +907,17 @@ def _pm_gain(bundle, detector):
     return convert(float(gain["value"]), gain.get("unit"), "1")
 
 
-def _light_guide_section(bundle, pixel_types):
-    """Return the light-guide curve of the pixels (incidence angle in rad), or None."""
-    pixel_paths = {
-        entry["lightguide_response"]["incidence_angle"]
-        for entry in pixel_types.values()
-        if "lightguide_response" in entry
-    }
-    if not pixel_paths:
+def _light_guide_section(bundle):
+    """Return the light-guide curve of the pixels (incidence angle in rad), or None.
+
+    The light-guide efficiency applies to all pixel types. It is a table; a single value has no
+    curve in obdeect and is an error.
+    """
+    if not bundle.has(LIGHT_GUIDE_PATH) or bundle.value(LIGHT_GUIDE_PATH) is None:
         return None
-    if len(pixel_paths) > 1:
-        raise ValueError(f"Pixel types refer to several light guides: {sorted(pixel_paths)}")
-    return _light_guide(bundle, pixel_paths.pop())
+    if "table" not in bundle.value(LIGHT_GUIDE_PATH):
+        raise ValueError(f"{LIGHT_GUIDE_PATH} must be a table over incidence angle")
+    return _light_guide(bundle, LIGHT_GUIDE_PATH)
 
 
 def _entrance_section(bundle):
@@ -914,28 +934,27 @@ def _entrance_section(bundle):
 
 def _photodetector_section(bundle, detector):
     """Return the photodetector: efficiency, gain, SiPM or PMT, timing and SPE response."""
-    spe_path = "telescope.camera.photodetector.single_pe_response"
+    spe_path = "telescope.camera.photodetector.single_photoelectron_response"
     spe = _table(bundle, spe_path)
     amplitude = spe.values("amplitude")
     single_pe = {"amplitude_pdf": _curve(amplitude, spe.values("response"), spe_path)}
     if spe.has_column("response_with_ap"):
         single_pe["amplitude_pdf_nsb"] = _curve(amplitude, spe.values("response_with_ap"), spe_path)
-    timing = _node(bundle, "telescope.camera.photodetector.timing")
+    timing = "telescope.camera.photodetector.transit_time_variation"
     timing_section = {
-        "measurement_error": max(
-            0.0, _field(bundle, "telescope.camera.photodetector.timing", "measurement_error", "ns")
-        ),
-        "photon_jitter": _variations(timing["variations"], "photon"),
-        "event_sigma": _variations(timing.get("variations"), "event", shared_across="pixel"),
+        "measurement_error": max(0.0, _field(bundle, timing, "pixel_offset", "ns")),
+        "photon_jitter": _field(bundle, timing, "photoelectron_jitter", "ns"),
+        "event_sigma": _field(bundle, timing, "event_jitter", "ns"),
     }
     gain_node = _node(bundle, "telescope.camera.photodetector.gain")
     collection = _scalar(
-        bundle, "telescope.camera.photodetector.collection_efficiency", "1", required=False
+        bundle, "telescope.camera.photodetector.pmt.collection_efficiency", "1", required=False
     )
     if collection is None:
         if detector != "sipm":
             raise ValueError(
-                f"telescope.camera.photodetector.collection_efficiency is required for {detector}"
+                "telescope.camera.photodetector.pmt.collection_efficiency is required for "
+                f"{detector}"
             )
         # Not applicable to a SiPM: the neutral efficiency 1.
         collection = 1.0
@@ -981,14 +1000,14 @@ def _signal_chain_section(bundle, channels):
     """Return the signal chain: coupling, photon delay, transit-time compensation and gains."""
     sensitivity = _node(bundle, "telescope.camera.signal_chain.sensitivity")["channels"]
     shared = len(channels) == 2 and sensitivity[channels[0]] == sensitivity[channels[1]]
-    compensation = "telescope.camera.signal_chain.transit_time_compensation"
+    compensation = "telescope.camera.photodetector.transit_time_compensation"
     return {
-        "coupling": _flag(bundle, "telescope.camera.signal_chain.coupling"),
-        "photon_delay": _scalar(bundle, "telescope.camera.signal_chain.photon_delay", "ns"),
+        "coupling": _flag(bundle, "telescope.camera.signal_chain.ac_coupled"),
+        "photon_delay": _scalar(bundle, "telescope.camera.photodetector.photon_delay", "ns"),
         "sensitivity_shared_between_gains": shared,
         "transit_time_compensation": {
             "step": max(0.0, _field(bundle, compensation, "step", "ns")),
-            "error": _field(bundle, compensation, "error", "ns"),
+            "error": _field(bundle, compensation, "uncertainty", "ns"),
         },
         "gain_channels": _gain_entries(bundle, channels),
     }
@@ -996,9 +1015,9 @@ def _signal_chain_section(bundle, channels):
 
 def _sampling_sections(bundle, algorithm, steps):
     """Return the digitiser, the readout window and the run settings (sampling and window)."""
-    sampling_rate = _scalar(bundle, "telescope.camera.digitiser.sampling_rate", "GHz")
-    trace_bins = _count(bundle, "software.sim_telarray.simulated_samples")
-    window = _node(bundle, "software.sim_telarray.trigger_simulation_window")
+    sampling_rate = _scalar(bundle, "telescope.camera.signal_chain.sampling_rate", "GHz")
+    trace_bins = _count(bundle, "telescope.camera.readout.simulated_samples")
+    window = _node(bundle, "telescope.camera.trigger.simulation_window")
     trigger_bins = _integer(window["samples"]["value"], "trigger window samples")
     if trigger_bins < 1:
         raise ValueError(f"The trigger window ({trigger_bins} samples) must be at least 1")
@@ -1033,16 +1052,16 @@ def _sampling_sections(bundle, algorithm, steps):
 def _skip_cuts(bundle):
     """Return the telescope skip cuts and the photoelectron list selection of the run.
 
-    They are sim_telarray simulation settings (``software.sim_telarray.minimum_photons``,
-    ``minimum_photoelectrons`` and ``store_photoelectrons``), applied by the camera so that it
+    They are simulation settings (``software.telescope_simulation.photon_threshold``,
+    ``photoelectron_threshold`` and ``store_photoelectrons``), applied by the camera so that it
     skips and stores the telescope events that sim_telarray skips and stores. Negative minima are
     off (0); an absent setting is off. ``store_photoelectrons`` below 0 (or absent) is off and not
     written.
     """
     cuts = {}
     for key, path, cast in (
-        ("min_photons", "software.sim_telarray.minimum_photons", float),
-        ("min_photoelectrons", "software.sim_telarray.minimum_photoelectrons", int),
+        ("min_photons", "software.telescope_simulation.photon_threshold", float),
+        ("min_photoelectrons", "software.telescope_simulation.photoelectron_threshold", int),
     ):
         node = _node(bundle, path, required=False)
         if node is None:
@@ -1054,22 +1073,22 @@ def _skip_cuts(bundle):
             if not math.isfinite(number):
                 raise ValueError(f"{path} must be finite, found {node['value']}")
             cuts[key] = max(number, 0.0)
-    node = _node(bundle, "software.sim_telarray.store_photoelectrons", required=False)
+    node = _node(bundle, "software.telescope_simulation.store_photoelectrons", required=False)
     if node is not None:
-        store = _integer(node["value"], "software.sim_telarray.store_photoelectrons")
+        store = _integer(node["value"], "software.telescope_simulation.store_photoelectrons")
         if store >= 0:
             cuts["store_photoelectrons"] = store
     return cuts
 
 
 def _airmass_scaling(site, nsb_factor, nsb_autoscale):
-    """Return conditions.night_sky.airmass_scaling (None = inactive).
+    """Return the zenith auto-scale, conditions.night_sky.airmass_scaling (None = inactive).
 
     The zenith auto-scale applies only when the total night-sky scaling is exactly 1. Any other
     scaling is already in the pixel rates, so the auto-scale is inactive. With the switch off
     (``nsb_autoscale`` False) the airglow fraction is 0, which keeps the extinction term.
     """
-    airmass = _node(site, "conditions.night_sky.airmass_scaling")
+    airmass = _node(site, "environment.nsb.airmass_scaling")
     if airmass["airmass_model"] != "garstang_1989":
         raise ValueError(f"Unsupported airmass model {airmass['airmass_model']!r}")
     if nsb_factor != 1.0:
@@ -1083,7 +1102,7 @@ def _airmass_scaling(site, nsb_factor, nsb_autoscale):
 def _night_sky_factor(site, night_sky_scaling):
     """Return the total night-sky pixel-rate factor: the site value, or the given replacement."""
     if night_sky_scaling is None:
-        return _scalar(site, "conditions.night_sky.scaling", "1")
+        return _scalar(site, "environment.nsb.scaling", "1")
     value = float(night_sky_scaling)
     if not math.isfinite(value) or value < 0.0:
         raise ValueError(f"night_sky_scaling must be a finite number >= 0, not {night_sky_scaling}")
@@ -1093,7 +1112,7 @@ def _night_sky_factor(site, night_sky_scaling):
 def _current_limit(bundle, spe_table):
     """Return the pixel DC-current limit and the single-p.e. normalisation."""
     return {
-        "limit": _scalar(bundle, "telescope.camera.trigger.pixel.current_limit", "uA"),
+        "limit": _scalar(bundle, "telescope.camera.trigger.pixel.maximum_current", "uA"),
         "spe_norm": _spe_norm(spe_table),
         "elementary_charge_c": ELEMENTARY_CHARGE_C,
     }
@@ -1103,37 +1122,37 @@ def _pixel_signal(bundle):
     """Return the discriminator input of the majority and analog-sum kinds."""
     return {
         "amplitude": _field(bundle, PIX_PATH, "amplitude", "mV"),
-        "coupling": _flag(bundle, PIX_PATH, "coupling"),
+        "coupling": _flag(bundle, PIX_PATH, "ac_coupled"),
         "pulse_shape": _discriminator_pulse_shape(bundle),
     }
 
 
-def _delay_compensation(bundle, kind):
-    """Return the delay compensation (ns) of a trigger kind; the core applies its sign."""
-    return _field(bundle, "telescope.camera.trigger.delay_compensation", kind, "ns")
+def _delay_compensation(bundle):
+    """Return the delay compensation (ns) of the trigger; the core applies its sign."""
+    return _field(bundle, TRIGGER_LOGIC, "delay_compensation", "ns")
 
 
 def _sector_output(bundle):
     """Return the sector output of a majority trigger (minimum time and integral)."""
     return {
-        "minimum_time": _field(bundle, SECTOR_PATH, "minimum_time", "ns"),
-        "minimum_signal_sum": _field(bundle, SECTOR_PATH, "minimum_signal_sum", "mV ns"),
+        "minimum_time": _field(bundle, TRIGGER_LOGIC, "minimum_time", "ns"),
+        "minimum_signal_sum": _field(bundle, TRIGGER_LOGIC, "minimum_signal_sum", "mV ns"),
     }
 
 
 def _analog_sum_trigger(bundle):
     """Return the analog-sum block (the summed signal is thresholded directly)."""
-    base = "telescope.camera.trigger.analog_sum"
+    base = TRIGGER_LOGIC
     return {
         "threshold": _field(bundle, base, "threshold", "mV"),
         "clipping": _field(bundle, base, "clipping", "mV"),
-        "offset": _field(bundle, base, "offset", "ns"),
+        "offset": _field(bundle, base, "shaping_offset", "ns"),
     }
 
 
 def _majority_trigger(bundle):
     """Return the majority block. The threshold sigma is scaled with the threshold."""
-    base = "telescope.camera.trigger.majority"
+    base = TRIGGER_LOGIC
     gate = _member(bundle, base, "gate_length")
     scaling = _field(bundle, base, "threshold_scaling", "1")
     block = {
@@ -1164,19 +1183,16 @@ def _majority_trigger(bundle):
 def _digital_shape(bundle):
     """Return (taps, centre) of the digital-sum shaping; empty taps mean no shaping.
 
-    The shaping table holds a sample column and a coefficient column (the first two columns).
-    The taps are the values at the integer samples (linear interpolation, constant extension),
-    and the centre is the coefficient-weighted mean sample index (sim_telarray read_shape).
+    The shaping table holds a sample column and a coefficient column. The taps are the values at
+    the integer samples (linear interpolation, constant extension), and the centre is the
+    coefficient-weighted mean sample index (sim_telarray read_shape).
     """
-    path = f"{DSUM_PATH}.shaping"
-    if _member(bundle, DSUM_PATH, "shaping") is None:
+    path = f"{TRIGGER_LOGIC}.shaping"
+    if _member(bundle, TRIGGER_LOGIC, "shaping", required=False) is None:
         return [], 0
-    table = _table(bundle, DSUM_PATH, "shaping")
-    names = list(table.names)
-    if len(names) < 2:
-        raise ValueError(f"{path} needs a sample column and a coefficient column")
-    time = table.values(names[0])
-    coefficient = table.values(names[1])
+    table = _table(bundle, TRIGGER_LOGIC, "shaping")
+    time = table.values("sample")
+    coefficient = table.values("coefficient")
     bound = int((time[-1] - time[0]) / 1.0) + 1
     if bound >= MAX_SHAPE_LENGTH:
         raise ValueError(f"{path} spans {bound} samples; the limit is {MAX_SHAPE_LENGTH}")
@@ -1195,11 +1211,12 @@ def _digital_shape(bundle):
 
 def _digital_sum_trigger(bundle):
     """Return the digital-sum block; presummation limit null when there is none."""
-    base = DSUM_PATH
+    base = TRIGGER_LOGIC
     taps, centre = _digital_shape(bundle)
     prescale = _member(bundle, base, "prescale")
-    limit = _member(bundle, base, "presummation_limit")["value"]
-    limit = None if limit is None else _integer(limit, "presummation_limit")
+    presum = _member(bundle, base, "presum")
+    limit = presum["maximum"]["value"]
+    limit = None if limit is None else _integer(limit, "presum.maximum")
     zero_clipping = _member(bundle, base, "zero_clipping")["value"]
     if zero_clipping not in ZERO_CLIPPING:
         raise ValueError(f"{base}.zero_clipping: unknown value {zero_clipping!r}")
@@ -1207,12 +1224,12 @@ def _digital_sum_trigger(bundle):
         "threshold": _integer(_field(bundle, base, "threshold", "count"), "dsum_threshold"),
         "clipping": _integer(_field(bundle, base, "clipping", "count"), "dsum_clipping"),
         "input_threshold": _integer(
-            _field(bundle, base, "input_threshold", "count"), "dsum_input_threshold"
+            _field(bundle, base, "ignore_below", "count"), "dsum_input_threshold"
         ),
-        "offset": _field(bundle, base, "offset", "ns"),
+        "offset": _field(bundle, base, "shaping_offset", "ns"),
         "pedestal_subtraction": _flag(bundle, base, "pedestal_subtraction"),
         "pre_clipping": _integer(
-            _field(bundle, base, "pre_clipping", "count"), "dsum_pre_clipping"
+            _field(bundle, base, "input_clipping", "count"), "dsum_pre_clipping"
         ),
         "shaping": taps,
         "shaping_centre": centre,
@@ -1222,9 +1239,7 @@ def _digital_sum_trigger(bundle):
         },
         # No limit: a null value or the 24-bit maximum.
         "presummation_limit": limit if limit is not None and 0 < limit < DSUM_PRESUM_NONE else None,
-        "presummation_shift": _integer(
-            _member(bundle, base, "presummation_shift")["value"], "dsum_presum_shift"
-        ),
+        "presummation_shift": _integer(presum["bit_shift"]["value"], "dsum_presum_shift"),
         "zero_clipping": zero_clipping,
     }
 
@@ -1237,7 +1252,7 @@ def _trigger_section(bundle, algorithm, groups, pixel_ids, sampling_rate, droppe
     trigger = {
         "algorithm": algorithm,
         "groups": _trigger_groups(bundle, groups, pixel_ids, algorithm, dropped),
-        "delay_compensation": _delay_compensation(bundle, algorithm),
+        "delay_compensation": _delay_compensation(bundle),
         "time_step": time_step,
         "current_limit": _current_limit(bundle, spe_table),
         "pixel_signal": None if algorithm == "digital_sum" else _pixel_signal(bundle),
@@ -1271,11 +1286,11 @@ def _voltage_relation(bundle, detector):
     """
     if detector != "pmt":
         return None
-    base = "telescope.camera.photodetector.pmt.transit_time"
-    total = _field(bundle, base, "nominal.total", "ns")
-    first = _field(bundle, base, "nominal.cathode_to_first_dynode", "ns")
-    numerator = _field(bundle, base, "nominal.first_dynode_voltage", "V")
-    denominator = _field(bundle, base, "nominal.total_voltage", "V")
+    base = "telescope.camera.photodetector.pmt.transit_time_voltage_response"
+    total = _field(bundle, base, "total", "ns")
+    first = _field(bundle, base, "cathode_to_first_dynode", "ns")
+    numerator = _field(bundle, base, "first_dynode_voltage", "V")
+    denominator = _field(bundle, base, "total_voltage", "V")
     if total == 0.0 or numerator == 0.0:
         first = numerator = denominator = 0.0
     elif first >= total or _voltage_out_of_range(numerator, denominator):
@@ -1289,8 +1304,6 @@ def _voltage_relation(bundle, detector):
         "transit_time": total,
         "transit_time_first_dynode": first,
         "first_dynode_fraction": fraction,
-        "gain_index": _scalar(
-            bundle, "telescope.camera.photodetector.pmt.gain_voltage_response", "1"
-        ),
+        "gain_index": _scalar(bundle, "telescope.camera.photodetector.pmt.gain_voltage_index", "1"),
         "relative_sigma": 0.0 if voltage_sigma is None else voltage_sigma,
     }

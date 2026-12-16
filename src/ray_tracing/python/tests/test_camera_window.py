@@ -1,6 +1,6 @@
 """Camera window of synthetic bundles: the window is described once, by its branch.
 
-A traced window (``telescope.camera.entrance.window.type`` = traced) is compiled into the
+A traced window (``telescope.camera.window.model`` = traced) is compiled into the
 optical model as ``camera_window``; a filter window is not (the camera applies it). Each branch
 that is not selected must be absent.
 """
@@ -74,23 +74,21 @@ def test_traced_window_ids_do_not_collide_with_obscurers():
 
 
 def test_traced_geometry_with_filter_selected_is_rejected():
-    changes = traced_window("sphere") | {
-        "telescope.camera.entrance.window.type": {"selected": "filter"}
-    }
+    changes = traced_window("sphere") | {"telescope.camera.window.model": {"selected": "filter"}}
     with pytest.raises(ModelError, match="must not be given"):
         build(segmented(changes))
 
 
 def test_filter_table_with_traced_window_is_rejected():
     changes = traced_window("sphere") | filter_window()
-    changes["telescope.camera.entrance.window.type"] = {"selected": "traced"}
+    changes["telescope.camera.window.model"] = {"selected": "traced"}
     with pytest.raises(ModelError, match="window.filter.transmission must not be given"):
         build(segmented(changes))
 
 
 def test_window_without_selector_is_rejected():
-    changes = traced_window("sphere") | {"telescope.camera.entrance.window.type": None}
-    with pytest.raises(ModelError, match="telescope.camera.entrance.window.type"):
+    changes = traced_window("sphere") | {"telescope.camera.window.model": None}
+    with pytest.raises(ModelError, match="telescope.camera.window.model"):
         build(segmented(changes))
 
 
@@ -121,7 +119,7 @@ def _single_row(column: str, value: float) -> Asset:
 
 def test_single_row_refractive_index_is_constant():
     changes = traced_window("sphere")
-    changes["telescope.camera.entrance.window.traced.refractive_index"] = _single_row(
+    changes["telescope.camera.window.traced.refractive_index"] = _single_row(
         "refractive_index", 1.49
     )
     index = build(segmented(changes))["optics"]["camera_window"]["refractive_index"]
@@ -134,7 +132,7 @@ def test_single_row_refractive_index_is_constant():
 
 def test_single_row_internal_transmittance_is_rejected():
     changes = traced_window("sphere")
-    changes["telescope.camera.entrance.window.traced.internal_transmittance"] = _single_row(
+    changes["telescope.camera.window.traced.internal_transmittance"] = _single_row(
         "transmittance", 0.95
     )
     with pytest.raises(ModelError, match="two wavelengths"):

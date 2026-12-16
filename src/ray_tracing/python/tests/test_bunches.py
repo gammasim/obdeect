@@ -462,13 +462,13 @@ def test_frame_places_the_input_plane():
 def with_transmission(on_axis):
     """A single-mirror telescope with this on-axis transmission (other values as in `segmented`)."""
     return compiled({
-        "telescope.optics.obscuration.parametrised.transmission": {
+        "telescope.optics.shadowing.parameterized_transmission": {
             "function": "angular",
             "on_axis": number(on_axis),
             "amplitude": number(0.1),
             "angular_scale": deg(5.0),
-            "power": number(2.0),
-            "outer_power": number(1.0),
+            "exponent": number(2.0),
+            "outer_exponent": number(1.0),
         }
     })
 

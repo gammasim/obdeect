@@ -78,14 +78,14 @@ the reader shared with the camera component. A telescope compile takes:
 
 Without a site bundle, `propagation_group_index` is required.
 
-The camera window is read from the bundle. `telescope.camera.entrance.window.type` selects one
+The camera window is read from the bundle. `telescope.camera.window.model` selects one
 branch and the other must be absent. With `traced`, the window is compiled into `camera_window`
-from `telescope.camera.entrance.window.traced.geometry` (`shape` `flat` or `sphere`; `thickness`,
+from `telescope.camera.window.traced.geometry` (`shape` `flat` or `sphere`; `thickness`,
 `aperture_diameter`, `outer_diameter` and `flange_offset` in m; `radius_of_curvature` for a sphere
 only) and the tables `traced.refractive_index` (1-D, n >= 1) and `traced.internal_transmittance`
 (1-D, normal incidence). The window is placed at its flange offset in front of the focal surface;
 its id follows the focal surface and the mirror surfaces. With `filter`, no window is traced: the
-camera applies `telescope.camera.entrance.window.filter.transmission` (see [Camera](../camera/model.md)).
+camera applies `telescope.camera.window.filter.transmission` (see [Camera](../camera/model.md)).
 
 Quantities are read with their units (lengths in m, cm, mm or km; angles in deg or rad). Tables are read by
 their ECSV column names and declared units; a table or quantity without a declared unit is rejected.

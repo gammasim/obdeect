@@ -388,16 +388,12 @@ def test_upward_photons_follow_the_obscurer_leg_rules(leg):
     # below (not direct) meet the obscurers of every leg, so any leg blocks them.
     model = model_of(
         segmented({
-            "telescope.optics.focal_surface": {
-                "frame": "telescope",
-                "focal_length": m(8.0),
-                "focus_offset": {
-                    "axial_offset": m(0.0655),
-                    "reference_zenith_angle": deg(20.0),
-                    "cosine_scale": m(0.0),
-                    "sine_scale": m(0.0),
-                },
-            }
+            "telescope.optics.focus_offset": {
+                "axial_offset": m(0.0655),
+                "reference_zenith_angle": deg(20.0),
+                "cosine_scale": m(0.0),
+                "sine_scale": m(0.0),
+            },
         })
     )
     camera = model.focal_surface_z_m
@@ -765,16 +761,12 @@ def test_emitter_spectrum_and_invalid_density():
 def test_direct_flasher_ignores_incoming_camera_shadow():
     model = model_of(
         segmented({
-            "telescope.optics.focal_surface": {
-                "frame": "telescope",
-                "focal_length": m(8.0),
-                "focus_offset": {
-                    "axial_offset": m(0.0655),
-                    "reference_zenith_angle": deg(20.0),
-                    "cosine_scale": m(0.0),
-                    "sine_scale": m(0.0),
-                },
-            }
+            "telescope.optics.focus_offset": {
+                "axial_offset": m(0.0655),
+                "reference_zenith_angle": deg(20.0),
+                "cosine_scale": m(0.0),
+                "sine_scale": m(0.0),
+            },
         })
     )
     camera = model.focal_surface_z_m

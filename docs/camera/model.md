@@ -64,8 +64,8 @@ older obdeect does not orient a T-frame model wrongly.
 
 ## Layout
 
-The sections mirror the canonical simulation-model paths (`telescope.camera.pixels` is
-`camera.pixels`, `telescope.camera.trigger.majority` is `camera.trigger.majority`, and so on), and
+The sections mirror the canonical simulation-model paths (`telescope.camera.pixel` is
+`camera.pixels`, `telescope.camera.trigger` is `camera.trigger`, and so on), and
 field names are the canonical field names. A field that varies carries its Gaussian sigma next to
 its value (`threshold` and `threshold_sigma`). Values are in the units below. Absent optional keys
 take the defaults of the defaults table; `null` marks an inactive optional object.
@@ -370,8 +370,8 @@ implemented: a shaping file with a centre of gravity (the exporter must pass `di
 
 ### Detection filter
 
-The camera window is described once (`telescope.camera.entrance.window.type`). With the `filter`
-branch, the filter is the window's transmission table (`telescope.camera.entrance.window.filter.transmission`),
+The camera window is described once (`telescope.camera.window.model`). With the `filter`
+branch, the filter is the window's transmission table (`telescope.camera.window.filter.transmission`),
 a 2-D function `q(lambda, theta)` of wavelength and incidence angle. With the `traced` branch the
 window transmission is traced by the optical model, so the camera writes no `filter`; a filter
 table next to a traced window is rejected, and so is a traced window next to a filter selection.
@@ -510,64 +510,66 @@ Table units come from the ECSV headers and are converted explicitly.
 
 | Canonical path (bundle) | Model field |
 | --- | --- |
-| `telescope.camera.pixels.layout` (table) | `camera.pixels.layout` `id`, `module`, `enabled`, `relative_qe`, `relative_gain`; `x`, `y`, `z` (cm to m) |
-| `telescope.camera.pixels.layout` (`normal_x`, `normal_y`) | `camera.pixels.layout` `nx`, `ny`, `nz` (derived) |
-| `telescope.camera.pixels.rotation` | `camera.pixels.rotation` (with the base rotation of the pixel shape) |
-| `telescope.camera.pixels.types` (`funnel_shape`, `funnel_diameter`) | `camera.pixels.shape`, `size` |
-| `telescope.camera.pixels.count` | checked against the layout rows |
-| `telescope.optics.type` (`dual_mirror`) | mirrored pixel frame (`y`, `z`, `nx` negated; `rotation` sign) |
-| `telescope.optics.focal_surface` (`shape`, `pixel_orientation`) | `camera.pixels.layout` `z`, `nx`, `ny` (per module, see the placement rule below) |
-| `telescope.optics.focal_surface.focal_length` | `optics.focal_length` |
-| `telescope.optics.effective_focal_length.mean` | `optics.effective_focal_length` |
-| `telescope.camera.night_sky.pixel_rate` | `camera.pixels.layout.nsb_rate` (times degradation, enabled, off-axis factor, `conditions.night_sky.scaling`) |
-| `telescope.camera.night_sky.off_axis_response` | `camera.pixels.layout.nsb_rate` (radial falloff) |
-| `telescope.optics.primary.degradation`, `telescope.optics.secondary.degradation`, `telescope.camera.entrance.degradation` | `camera.pixels.layout.nsb_rate` (factors) |
-| `conditions.night_sky.scaling` | `camera.pixels.layout.nsb_rate` (factor) |
-| `conditions.night_sky.airmass_scaling` | `conditions.night_sky.airmass_scaling` (null when the NSB scaling is not 1 or the switch is off; the switch off writes airglow_fraction 0) |
-| `telescope.camera.entrance.transmission` | `camera.entrance.transmission` |
-| `telescope.camera.entrance.window.type` (`filter` or `traced`) | `camera.entrance.window` |
-| `telescope.camera.entrance.window.filter.transmission` (table, optional `incidence_angle`; `filter` branch) | `camera.entrance.window.filter` (`u`, `v`, `values`, `angle`) |
+| `telescope.camera.pixel.layout` (table: `pixel_id`, `type_id`, `module`, `x`, `y`, `z_offset`) | `camera.pixels.layout` `id`, `module`, `x`, `y`, `z` (cm to m) |
+| `telescope.camera.pixel.enabled` (table keyed by `pixel_id`) | `camera.pixels.layout` `enabled` |
+| `telescope.camera.photodetector.relative_detection_efficiency` (table keyed by `pixel_id`) | `camera.pixels.layout` `relative_qe` |
+| `telescope.camera.photodetector.relative_gain` (table keyed by `pixel_id`) | `camera.pixels.layout` `relative_gain` |
+| `telescope.camera.pixel.layout` (`normal_x`, `normal_y`) | `camera.pixels.layout` `nx`, `ny`, `nz` (derived) |
+| `telescope.camera.rotation` | `camera.pixels.rotation` (with the base rotation of the pixel shape) |
+| `telescope.camera.pixel.type` (`light_guide_shape`, `light_guide_diameter`) | `camera.pixels.shape`, `size` |
+| `telescope.camera.number_of_pixels` | checked against the layout rows |
+| `telescope.optics.design` (`dual_mirror`) | mirrored pixel frame (`y`, `z`, `nx` negated; `rotation` sign) |
+| `telescope.camera.focal_surface` (`shape`, `pixel_orientation`) | `camera.pixels.layout` `z`, `nx`, `ny` (per module, see the placement rule below) |
+| `telescope.optics.focal_length` | `optics.focal_length` |
+| `telescope.derived.effective_focal_length.mean` | `optics.effective_focal_length` |
+| `telescope.camera.nsb.pixel_rate` (table keyed by `pixel_id`) | `camera.pixels.layout.nsb_rate` (times degradation, enabled, off-axis factor, `environment.nsb.scaling`) |
+| `telescope.camera.nsb.off_axis_response` | `camera.pixels.layout.nsb_rate` (radial falloff) |
+| `telescope.optics.primary.degradation`, `telescope.optics.secondary.degradation`, `telescope.camera.window.degradation` | `camera.pixels.layout.nsb_rate` (factors) |
+| `environment.nsb.scaling` | `camera.pixels.layout.nsb_rate` (factor) |
+| `environment.nsb.airmass_scaling` | `conditions.night_sky.airmass_scaling` (null when the NSB scaling is not 1 or the switch is off; the switch off writes airglow_fraction 0) |
+| `telescope.camera.window.global_transmission` | `camera.entrance.transmission` |
+| `telescope.camera.window.model` (`selected`: `filter` or `traced`) | `camera.entrance.window` |
+| `telescope.camera.window.filter.transmission` (table, optional `incidence_angle`; `filter` branch) | `camera.entrance.window.filter` (`u`, `v`, `values`, `angle`) |
 | `telescope.camera.photodetector.detection_efficiency` (table) | `camera.photodetector.detection_efficiency` (`x`, `y`, `relative_sigma`) |
-| `telescope.camera.pixels.lightguide_response.incidence_angle` (table) | `camera.pixels.light_guide` |
-| `telescope.camera.photodetector.collection_efficiency` | `camera.photodetector.collection_efficiency` (1 when absent) |
+| `telescope.camera.pixel.light_guide_efficiency` (table: `incidence_angle`, `efficiency`) | `camera.pixels.light_guide` |
+| `telescope.camera.photodetector.pmt.collection_efficiency` | `camera.photodetector.collection_efficiency` (1 when absent) |
 | `telescope.camera.photodetector.sipm.cell_count` | `camera.photodetector.sipm.cell_count` (type `sipm`) |
-| `telescope.camera.photodetector.single_pe_response` (table) | `camera.photodetector.single_pe_response` (`amplitude_pdf`, `amplitude_pdf_nsb`), `camera.trigger.pixel.current_limit.spe_norm` |
-| `telescope.camera.photodetector.timing` (`variations` `photon` scope; `measurement_error`; `variations` `event` scope) | `camera.photodetector.timing` (`photon_jitter`, `measurement_error`, `event_sigma`) |
-| `telescope.camera.digitiser.sampling_rate` | `camera.digitiser.sampling_rate` |
+| `telescope.camera.photodetector.single_photoelectron_response` (table) | `camera.photodetector.single_pe_response` (`amplitude_pdf`, `amplitude_pdf_nsb`), `camera.trigger.pixel.current_limit.spe_norm` |
+| `telescope.camera.photodetector.transit_time_variation` (`pixel_offset` as `measurement_error`, `photoelectron_jitter`, `event_jitter`) | `camera.photodetector.timing` (`photon_jitter`, `measurement_error`, `event_sigma`) |
+| `telescope.camera.signal_chain.sampling_rate` | `camera.digitiser.sampling_rate` |
 | `telescope.camera.readout.window` | `camera.readout.window` (`bins`, `offset`) |
-| `software.sim_telarray.simulated_samples` | `run.trace_length` (samples / sampling rate) |
-| `software.sim_telarray.trigger_simulation_window` | `run.trigger_path_offset` (start; not for digital sum); `run.trigger_length` (samples / sampling rate; only if different from `simulated_samples`; not for digital sum) |
-| `telescope.camera.signal_chain.photon_delay` | `camera.signal_chain.photon_delay` |
+| `telescope.camera.readout.simulated_samples` | `run.trace_length` (samples / sampling rate) |
+| `telescope.camera.trigger.simulation_window` (`samples`, `start`) | `run.trigger_path_offset` (start; not for digital sum); `run.trigger_length` (samples / sampling rate; only if different from `simulated_samples`; not for digital sum) |
+| `telescope.camera.photodetector.photon_delay` | `camera.signal_chain.photon_delay` |
 | `telescope.camera.signal_chain.gain_channels` | `camera.signal_chain.gain_channels` (`name`, high gain first) |
 | `telescope.camera.signal_chain.pulse_shape` (table, single-p.e. rows per gain) | `camera.signal_chain.gain_channels[].pulse_shape` (peak 1), `intensity_templates` |
-| `telescope.camera.signal_chain.amplitude`, `saturation`, `noise` (per channel) | `gain_channels[].amplitude`, `saturation`, `noise` |
+| `telescope.camera.signal_chain.single_photoelectron_amplitude`, `saturation`, `noise` (per channel) | `gain_channels[].amplitude`, `saturation`, `noise` |
 | `telescope.camera.signal_chain.pedestal` (`nominal` per channel) | `gain_channels[].pedestal` |
-| `telescope.camera.signal_chain.coupling` | `camera.signal_chain.coupling` |
-| `telescope.camera.trigger.pixel.signal.coupling` | `camera.trigger.pixel.signal.coupling` (null for digital sum) |
-| `telescope.camera.trigger.pixel.current_limit`, `telescope.camera.photodetector.gain` | `camera.trigger.pixel.current_limit.limit`, `camera.photodetector.gain.value` (1 for SiPM) |
-| `telescope.camera.trigger.algorithm`, `groups`, `members` | `camera.trigger.algorithm`, `camera.trigger.group.definition` (`id`, `pixels`, `required`, `multiplicity`, `presum_from`) |
+| `telescope.camera.signal_chain.ac_coupled` | `camera.signal_chain.coupling` |
+| `telescope.camera.trigger.pixel.signal.ac_coupled` | `camera.trigger.pixel.signal.coupling` (null for digital sum) |
+| `telescope.camera.trigger.pixel.maximum_current`, `telescope.camera.photodetector.gain` | `camera.trigger.pixel.current_limit.limit`, `camera.photodetector.gain.value` (1 for SiPM) |
+| `telescope.camera.trigger.logic` (`type`), `telescope.camera.trigger.group.definition`, `telescope.camera.trigger.group.members` | `camera.trigger.algorithm`, `camera.trigger.group.definition` (`id`, `pixels`, `required`, `multiplicity`, `presum_from`) |
 | `telescope.camera.trigger.pixel.signal.amplitude`, `pulse_shape` | `camera.trigger.pixel.signal.amplitude`, `pulse_shape` (analog and majority) |
-| `telescope.camera.trigger.analog_sum.threshold`, `clipping`, `offset` | `camera.trigger.analog_sum` `threshold`, `clipping`, `offset` |
-| `telescope.camera.trigger.majority.*` | `camera.trigger.majority` (same field names; `gate_length` and `gate_strict` from `gate_length`) |
-| `telescope.camera.trigger.digital_sum.*` | `camera.trigger.digital_sum` (`shaping` taps and `shaping_centre` derived from the shaping table; `presummation_limit` null when none) |
-| `telescope.camera.trigger.delay_compensation.<kind>` | `camera.trigger.delay_compensation` (the value of the trigger kind) |
-| `telescope.camera.trigger.sector_output.*` | `camera.trigger.sector_output` (majority only) |
-| `telescope.camera.trigger.pixel.time_step` (zero) | not used by the model (non-zero is unsupported) |
-| `telescope.camera.photodetector.pmt.transit_time`, `pmt.gain_voltage_response` | `camera.photodetector.pmt` (`transit_time`, `transit_time_first_dynode`, `first_dynode_fraction`, `gain_index`; null without a PMT) |
-| `telescope.camera.photodetector.pmt` voltage variation | `camera.photodetector.pmt.relative_sigma` |
+| `telescope.camera.trigger.logic` (`threshold`, `clipping`, `shaping_offset`; analog sum) | `camera.trigger.analog_sum` `threshold`, `clipping`, `offset` |
+| `telescope.camera.trigger.logic` (majority fields) | `camera.trigger.majority` (same field names; `gate_length` and `gate_strict` from `gate_length`) |
+| `telescope.camera.trigger.logic` (digital sum fields) | `camera.trigger.digital_sum` (`shaping` taps and `shaping_centre` derived from the shaping table; `presummation_limit` null when none) |
+| `telescope.camera.trigger.logic` `delay_compensation` | `camera.trigger.delay_compensation` (the value of the trigger kind) |
+| `telescope.camera.trigger.logic` (`minimum_time`, `minimum_signal_sum`) | `camera.trigger.sector_output` (majority only) |
+| `telescope.camera.photodetector.pmt.transit_time_voltage_response`, `pmt.gain_voltage_index` | `camera.photodetector.pmt` (`transit_time`, `transit_time_first_dynode`, `first_dynode_fraction`, `gain_index`; null without a PMT) |
+| `telescope.camera.photodetector.pmt.transit_time_voltage_response` `voltage_variation` | `camera.photodetector.pmt.relative_sigma` |
 | `telescope.camera.photodetector.gain.variations`, `detection_efficiency.variations` | `camera.photodetector.gain.relative_sigma`, `detection_efficiency.relative_sigma` |
 | `telescope.camera.signal_chain.sensitivity` (variations, channels) | `gain_channels[].sensitivity_relative_sigma`, `camera.signal_chain.sensitivity_shared_between_gains` |
 | `telescope.camera.signal_chain.pedestal` (variations) | `gain_channels[].pedestal_sigma`, `pedestal_event_sigma` |
-| `telescope.camera.photodetector.equalisation` | `camera.photodetector.equalisation.flatfielding` |
-| `telescope.camera.signal_chain.transit_time_compensation` | `camera.signal_chain.transit_time_compensation` (`step`, `error`) |
-| `telescope.camera.trigger.majority.*` variations | `majority.threshold_sigma`, `gate_length_sigma`, `time_over_threshold_sigma`, `output_amplitude_sigma_percent` (percent) |
+| `telescope.camera.photodetector.flat_fielding` | `camera.photodetector.equalisation.flatfielding` |
+| `telescope.camera.photodetector.transit_time_compensation` (`step`, `uncertainty`) | `camera.signal_chain.transit_time_compensation` (`step`, `error`) |
+| `telescope.camera.trigger.logic` variations (majority fields) | `majority.threshold_sigma`, `gate_length_sigma`, `time_over_threshold_sigma`, `output_amplitude_sigma_percent` (percent) |
 
 Rules of the mapping:
 
 - Canonical values with no model counterpart are either zero (majority-only variations for the
   analog and digital sums) or the neutral value of the model (no collection efficiency for SiPMs).
   Analog-sum gate and hysteresis are zero: the analog sum does not use the pixel discriminator.
-- `software.sim_telarray.minimum_photons`, `minimum_photoelectrons` and `store_photoelectrons`
+- `software.telescope_simulation.photon_threshold`, `photoelectron_threshold` and `store_photoelectrons`
   are sim_telarray settings that the camera applies too, so that it skips and stores the telescope
   events that sim_telarray skips and stores: they become `run.min_photons`,
   `run.min_photoelectrons` and `run.store_photoelectrons`. A negative or absent minimum is off (0);
@@ -579,7 +581,7 @@ Rules of the mapping:
   the photon hit z as well: sim_telarray removes p0 from the surface and keeps it as `camera_offset
   = p0 R` (`sim_config.c:4508-4510`), so pixel z is the polynomial without p0 (`sim_imaging.c:7229`,
   `:7345`) and the camera plane is z = 0 (`sim_imaging.c:5955`). The stream C frame measures z from
-  the focal vertex too (`stream_trace.hpp:194-200`, vertex from `telescope.optics.focal_surface`
+  the focal vertex too (`stream_trace.hpp:194-200`, vertex from `telescope.camera.focal_surface`
   `p0`). The surface is z = R sum_i p_i (r / R)^(2 i) with p0 excluded from the heights. For
   `module_focal_surface_normal` (sim_telarray pixels_parallel 2), the module normal is (-s x / r, -s
   y / r) at the module centre of gravity, with s = dz/dr (`sim_imaging.c:7262-7266`). For

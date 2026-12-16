@@ -48,15 +48,15 @@ class Asset:
 MIRROR_LIST = """# %ECSV 1.0
 # ---
 # datatype:
-# - {name: mirror_x, unit: cm, datatype: float64}
-# - {name: mirror_y, unit: cm, datatype: float64}
-# - {name: mirror_diameter, unit: cm, datatype: float64}
+# - {name: x, unit: cm, datatype: float64}
+# - {name: y, unit: cm, datatype: float64}
+# - {name: diameter, unit: cm, datatype: float64}
 # - {name: focal_length, unit: cm, datatype: float64}
 # - {name: shape_type, datatype: float64, description: Mirror shape code}
-# - {name: mirror_z, unit: cm, datatype: float64}
+# - {name: z, unit: cm, datatype: float64}
 # - {name: mirror_panel_id, datatype: int64, description: Mirror number in original list}
 # schema: astropy-2.0
-mirror_x mirror_y mirror_diameter focal_length shape_type mirror_z mirror_panel_id
+x y diameter focal_length shape_type z mirror_panel_id
 0.0 0.0 100.0 0.0 0 0.0 1
 125.0 0.0 100.0 0.0 0 0.0 2
 -125.0 0.0 100.0 0.0 0 0.0 3
@@ -94,10 +94,10 @@ plate-0 dish_structure convex_polyhedron nan 1.0 -1.0 3.0 1.2 -1.0 3.0 1.0 -0.8 
 """
 
 
-# Changes that remove the parametrised telescope transmission (no obscuration).
+# Changes that remove the parameterized telescope transmission (no shadowing).
 NO_TRANSMISSION = {
-    "telescope.optics.obscuration.type": None,
-    "telescope.optics.obscuration.parametrised.transmission": None,
+    "telescope.optics.shadowing.model": None,
+    "telescope.optics.shadowing.parameterized_transmission": None,
 }
 
 
@@ -115,7 +115,7 @@ def polynomial(coefficients_cm: list[float]) -> dict:
     values = [c * 0.01 ** (1 - 2 * i) for i, c in enumerate(coefficients_cm)]
     values += [0.0] * (20 - len(values))
     return {
-        "type": "normalised_even_polynomial",
+        "type": "normalized_even_polynomial",
         "coefficients": {f"p{i}": number(v) for i, v in enumerate(values)},
         "reference_radius": m(1.0),
     }
@@ -149,38 +149,35 @@ def segmented(changes: dict[str, Any] | None = None) -> Telescope:
     """A small single-mirror telescope with f = 8 m."""
     base = Telescope(
         {
-            "telescope.optics.type": {"selected": "single_mirror"},
+            "telescope.optics.design": {"selected": "single_mirror"},
             "telescope.optics.primary.type": {"selected": "segmented"},
-            "telescope.optics.focal_surface": {
-                "frame": "telescope",
-                "focal_length": m(8.0),
-                "focus_offset": {
-                    "axial_offset": m(0.0),
-                    "reference_zenith_angle": deg(20.0),
-                    "cosine_scale": m(0.0),
-                    "sine_scale": m(0.0),
-                },
+            "telescope.optics.focal_length": m(8.0),
+            "telescope.optics.focus_offset": {
+                "axial_offset": m(0.0),
+                "reference_zenith_angle": deg(20.0),
+                "cosine_scale": m(0.0),
+                "sine_scale": m(0.0),
             },
+            "telescope.optics.mount_offset": m(-0.5),
             "telescope.optics.primary.segmented.dish": {
                 "frame": "telescope",
                 "shape": "spherical",
                 "shape_length": m(8.0),
-                "vertex_offset": m(-0.5),
             },
-            "telescope.optics.primary.segmented.facet_focal_length": m(0.0),
-            "telescope.optics.primary.segmented.alignment_distance": m(0.0),
+            "telescope.optics.primary.segmented.mirror_panel_focal_length": m(0.0),
+            "telescope.optics.primary.segmented.alignment_distance_sigma": m(0.0),
             "telescope.optics.primary.segmented.focal_length_variation": {
                 "gaussian_sigma": m(0.0),
-                "top_hat_width": m(0.0),
+                "maximum_deviation": m(0.0),
             },
-            "telescope.optics.obscuration.type": {"selected": "parametrised"},
-            "telescope.optics.obscuration.parametrised.transmission": {
+            "telescope.optics.shadowing.model": {"selected": "parameterized"},
+            "telescope.optics.shadowing.parameterized_transmission": {
                 "function": "angular",
                 "on_axis": number(0.9),
                 "amplitude": number(0.1),
                 "angular_scale": deg(5.0),
-                "power": number(2.0),
-                "outer_power": number(1.0),
+                "exponent": number(2.0),
+                "outer_exponent": number(1.0),
             },
             "telescope.camera.body": {
                 "diameter": m(0.6),
@@ -191,7 +188,9 @@ def segmented(changes: dict[str, Any] | None = None) -> Telescope:
         {},
     )
     base = base.with_changes({
-        "telescope.optics.primary.segmented.facets": Asset(MIRROR_LIST, "mirror_list-1.0.0.ecsv")
+        "telescope.optics.primary.segmented.mirror_panel": Asset(
+            MIRROR_LIST, "mirror_panel-1.0.0.ecsv"
+        )
     })
     return base.with_changes(changes)
 
@@ -200,17 +199,16 @@ def dual(changes: dict[str, Any] | None = None) -> Telescope:
     """An SST-like Schwarzschild-Couder telescope (published SST design polynomials)."""
     base = Telescope(
         {
-            "telescope.optics.type": {"selected": "dual_mirror"},
+            "telescope.optics.design": {"selected": "dual_mirror"},
             "telescope.optics.primary.type": {"selected": "aspheric"},
-            "telescope.optics.focal_surface": {
-                "frame": "telescope",
-                "focal_length": m(2.15),
-                "focus_offset": {
-                    "axial_offset": m(0.0),
-                    "reference_zenith_angle": deg(0.0),
-                    "cosine_scale": m(0.0),
-                    "sine_scale": m(0.0),
-                },
+            "telescope.optics.focal_length": m(2.15),
+            "telescope.optics.focus_offset": {
+                "axial_offset": m(0.0),
+                "reference_zenith_angle": deg(0.0),
+                "cosine_scale": m(0.0),
+                "sine_scale": m(0.0),
+            },
+            "telescope.camera.focal_surface": {
                 "shape": polynomial([
                     258.88,
                     -0.00471698,
@@ -238,9 +236,11 @@ def dual(changes: dict[str, Any] | None = None) -> Telescope:
                 6.17433e-43,
                 -2.73586e-47,
             ]),
-            "telescope.optics.primary.aspheric.diameter": m(4.241),
-            "telescope.optics.primary.aspheric.hole_diameter": m(0.0),
-            "telescope.optics.primary.aspheric.vertex_offset": m(0.0),
+            "telescope.optics.primary.aspheric.aperture": {
+                "outer_diameter": m(4.241),
+                "hole_diameter": m(0.0),
+            },
+            "telescope.optics.mount_offset": m(0.0),
             "telescope.optics.secondary.surface": polynomial([
                 310.84,
                 0.00229358,
@@ -254,8 +254,10 @@ def dual(changes: dict[str, Any] | None = None) -> Telescope:
                 3.1718e-38,
                 -3.71217e-43,
             ]),
-            "telescope.optics.secondary.diameter": m(1.8),
-            "telescope.optics.secondary.hole_diameter": m(0.0),
+            "telescope.optics.secondary.aperture": {
+                "outer_diameter": m(1.8),
+                "hole_diameter": m(0.0),
+            },
             "telescope.optics.secondary.shadow": {"diameter": m(2.14), "offset": m(0.0)},
             "telescope.optics.secondary.baffle": {
                 "enabled": True,
@@ -264,16 +266,16 @@ def dual(changes: dict[str, Any] | None = None) -> Telescope:
                 "start_radius": m(0.97),
                 "end_radius": m(0.0),
                 "wall_thickness": m(0.1),
-                "frame": "primary_centre_optical_axis",
+                "frame": "primary_center_optical_axis",
             },
-            "telescope.optics.obscuration.type": {"selected": "parametrised"},
-            "telescope.optics.obscuration.parametrised.transmission": {
+            "telescope.optics.shadowing.model": {"selected": "parameterized"},
+            "telescope.optics.shadowing.parameterized_transmission": {
                 "function": "angular",
                 "on_axis": number(0.96),
                 "amplitude": number(0.0368),
                 "angular_scale": deg(6.795),
-                "power": number(0.45),
-                "outer_power": number(1.0),
+                "exponent": number(0.45),
+                "outer_exponent": number(1.0),
             },
             "telescope.camera.body": {
                 "diameter": m(0.57),
@@ -337,11 +339,11 @@ def compile_telescope(
 
 
 def with_structure(structure: str = STRUCTURE) -> dict[str, Any]:
-    """Changes that replace the parametrised transmission by a structure table."""
+    """Changes that replace the parameterized transmission by a structure table."""
     return {
-        "telescope.optics.obscuration.type": {"selected": "structure"},
-        "telescope.optics.obscuration.parametrised.transmission": None,
-        "telescope.optics.obscuration.structure.geometry": Asset(
+        "telescope.optics.shadowing.model": {"selected": "structure"},
+        "telescope.optics.shadowing.parameterized_transmission": None,
+        "telescope.optics.shadowing.structure_geometry": Asset(
             structure, "telescope_structure-1.0.0.ecsv"
         ),
     }
@@ -419,12 +421,12 @@ def traced_window(shape: str = "sphere", **geometry: Any) -> dict[str, Any]:
         else:
             fields[key] = value
     return {
-        "telescope.camera.entrance.window.type": {"selected": "traced"},
-        "telescope.camera.entrance.window.traced.geometry": fields,
-        "telescope.camera.entrance.window.traced.refractive_index": Asset(
+        "telescope.camera.window.model": {"selected": "traced"},
+        "telescope.camera.window.traced.geometry": fields,
+        "telescope.camera.window.traced.refractive_index": Asset(
             WINDOW_REFRACTIVE_INDEX, "camera_window_refractive_index-1.0.0.ecsv"
         ),
-        "telescope.camera.entrance.window.traced.internal_transmittance": Asset(
+        "telescope.camera.window.traced.internal_transmittance": Asset(
             WINDOW_TRANSMITTANCE, "camera_window_internal_transmittance-1.0.0.ecsv"
         ),
     }
@@ -433,8 +435,8 @@ def traced_window(shape: str = "sphere", **geometry: Any) -> dict[str, Any]:
 def filter_window() -> dict[str, Any]:
     """Changes that describe the window by a filter transmission table (not traced)."""
     return {
-        "telescope.camera.entrance.window.type": {"selected": "filter"},
-        "telescope.camera.entrance.window.filter.transmission": Asset(
+        "telescope.camera.window.model": {"selected": "filter"},
+        "telescope.camera.window.filter.transmission": Asset(
             WINDOW_FILTER, "camera_filter-1.0.0.ecsv"
         ),
     }
