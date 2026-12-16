@@ -73,17 +73,16 @@ def test_traced_window_ids_do_not_collide_with_obscurers():
     assert len(ids) == len(set(ids))
 
 
-def test_traced_geometry_with_filter_selected_is_rejected():
-    changes = traced_window("sphere") | {"telescope.camera.window.model": {"selected": "filter"}}
-    with pytest.raises(ModelError, match="must not be given"):
-        build(segmented(changes))
+def test_traced_records_with_filter_selected_are_not_traced():
+    changes = traced_window("sphere") | filter_window()
+    changes["telescope.camera.window.model"] = {"selected": "filter"}
+    assert "camera_window" not in build(segmented(changes))["optics"]
 
 
-def test_filter_table_with_traced_window_is_rejected():
+def test_filter_table_with_traced_window_traces_the_window():
     changes = traced_window("sphere") | filter_window()
     changes["telescope.camera.window.model"] = {"selected": "traced"}
-    with pytest.raises(ModelError, match="window.filter.transmission must not be given"):
-        build(segmented(changes))
+    assert build(segmented(changes))["optics"]["camera_window"]["shape"] == "sphere"
 
 
 def test_window_without_selector_is_rejected():

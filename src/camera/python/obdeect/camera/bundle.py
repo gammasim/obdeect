@@ -229,14 +229,14 @@ def _pixels_section(bundle, mirrored, nsb_factor):
         bundle,
         RELATIVE_EFFICIENCY_PATH,
         ids,
-        lambda table: table.values("relative_detection_efficiency"),
+        lambda table: table.values("relative_detection_efficiency", "1"),
         default=1.0,
     )
     relative_gain = _per_pixel(
         bundle,
         RELATIVE_GAIN_PATH,
         ids,
-        lambda table: table.values("relative_gain"),
+        lambda table: table.values("relative_gain", "1"),
         default=1.0,
     )
     offaxis = _offaxis_factors(bundle, x, y)
@@ -734,7 +734,7 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
         "telescope.camera.window.degradation",
     ):
         node = _node(bundle, path, required=False)
-        if node is not None and node.get("map") is not None:
+        if node is not None and (node.get("map") or {}).get("value") is not None:
             active[f"{path}.map"] = True
     if num_gains == 2:
         channels = _node(bundle, "telescope.camera.signal_chain.sensitivity")["channels"]
@@ -899,8 +899,8 @@ def _pm_gain(bundle, detector):
     For any other detector a missing gain value is an error.
     """
     path = "telescope.camera.photodetector.gain"
-    gain = _node(bundle, path)
-    if gain.get("value") is None:
+    gain = _node(bundle, path, required=detector != "sipm")
+    if gain is None or gain.get("value") is None:
         if detector == "sipm":
             return 1.0
         raise ValueError(f"{path} has no value for the {detector} photodetector")
@@ -946,7 +946,7 @@ def _photodetector_section(bundle, detector):
         "photon_jitter": _field(bundle, timing, "photoelectron_jitter", "ns"),
         "event_sigma": _field(bundle, timing, "event_jitter", "ns"),
     }
-    gain_node = _node(bundle, "telescope.camera.photodetector.gain")
+    gain_node = _node(bundle, "telescope.camera.photodetector.gain", required=detector != "sipm")
     collection = _scalar(
         bundle, "telescope.camera.photodetector.pmt.collection_efficiency", "1", required=False
     )
@@ -964,7 +964,9 @@ def _photodetector_section(bundle, detector):
         "collection_efficiency": collection,
         "gain": {
             "value": _pm_gain(bundle, detector),
-            "relative_sigma": _variations(gain_node.get("variations"), "channel", relative=True),
+            "relative_sigma": _variations(
+                None if gain_node is None else gain_node.get("variations"), "channel", relative=True
+            ),
         },
         "sipm": {"cell_count": _count(bundle, "telescope.camera.photodetector.sipm.cell_count")}
         if detector == "sipm"

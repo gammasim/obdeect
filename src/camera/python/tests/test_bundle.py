@@ -840,7 +840,7 @@ def test_traced_window_applies_no_camera_filter(tmp_path, site):
     assert model["camera"]["entrance"]["window"] == {"type": "traced"}
 
 
-def test_traced_window_with_a_filter_table_is_rejected(tmp_path, site):
+def test_traced_window_with_a_filter_table_does_not_apply_the_filter(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _traced_window(telescope)
     _add_window(
@@ -854,11 +854,11 @@ def test_traced_window_with_a_filter_table_is_rejected(tmp_path, site):
             )
         },
     )
-    with pytest.raises(ValueError, match="must not be given"):
-        _write_model(tmp_path, telescope, site)
+    model = _write_model(tmp_path, telescope, site)
+    assert model["camera"]["entrance"]["window"] == {"type": "traced"}
 
 
-def test_filter_window_with_a_traced_window_is_rejected(tmp_path, site):
+def test_filter_window_with_a_traced_window_applies_the_filter(tmp_path, site):
     telescope = make_telescope_bundle(tmp_path / "tel")
     _filter_window(telescope)
     _add_window(
@@ -867,8 +867,8 @@ def test_filter_window_with_a_traced_window_is_rejected(tmp_path, site):
             "telescope.camera.window.traced.geometry": TRACED_GEOMETRY,
         },
     )
-    with pytest.raises(ValueError, match="must not be given"):
-        _write_model(tmp_path, telescope, site)
+    model = _write_model(tmp_path, telescope, site)
+    assert model["camera"]["entrance"]["window"]["type"] == "filter"
 
 
 def test_filter_window_needs_its_transmission_table(tmp_path, site):

@@ -65,10 +65,10 @@ def convert(value, unit, target):
 
     Works on floats and numpy arrays alike. Both units must be known and of one dimension.
     """
-    if unit == target or (unit in DIMENSIONLESS and target in DIMENSIONLESS):
-        return value
     if unit not in UNITS or target not in UNITS:
         raise BundleError(f"Cannot convert unit {unit!r} to {target!r}")
+    if unit == target or (unit in DIMENSIONLESS and target in DIMENSIONLESS):
+        return value
     dimension, scale = UNITS[unit]
     target_dimension, target_scale = UNITS[target]
     if dimension != target_dimension:

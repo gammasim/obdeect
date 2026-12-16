@@ -902,6 +902,21 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
   }
 }
 
+// The intensity reference of every gain with intensity templates (an empty one for the others),
+// for digitize_samples and digitize. It depends only on the model, so a caller digitizing many
+// events builds it once.
+[[nodiscard]] inline std::vector<IntensityReference> intensity_references(const CameraModel &m) {
+  std::vector<IntensityReference> references(m.electronics.gains.size());
+  const double dt = 1.0 / m.electronics.sampling_rate;
+  for (std::size_t i = 0; i < references.size(); ++i) {
+    if (!m.electronics.gains[i].intensity_templates.empty()) {
+      references[i] =
+          intensity_reference(m.electronics.gains[i], m.spe.time_jitter, dt / fadc_phases);
+    }
+  }
+  return references;
+}
+
 // FADC samples of all pixels for one gain channel. Samples lie on the event FADC grid
 // t_k = trace_start + k / sampling_rate (k >= 0); `first_sample` is the grid index of the first
 // output sample and `n` the number of samples per pixel. The noise of sample k is keyed by the
@@ -911,10 +926,13 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
 // pulse-shape sum at the sample time (point sampling, no integration over the sampling
 // interval). Disabled pixels get the pedestal and noise only. Output is row-major
 // [pixel][sample]. Throws std::invalid_argument for an invalid gain index, max_signal > 65535,
-// pulses that do not match the camera, or grid indices of 2^20 or more.
+// pulses that do not match the camera, or grid indices of 2^20 or more. `references` holds one
+// intensity_reference per gain (see intensity_references); when null, a gain with intensity
+// templates builds its reference here.
 inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
                              std::uint64_t first_sample, std::size_t n, const EventKey &key,
-                             std::vector<std::uint16_t> &samples);
+                             std::vector<std::uint16_t> &samples,
+                             const std::vector<IntensityReference> *references = nullptr);
 
 // Grid index of a readout window start (ns); throws std::invalid_argument unless the time lies on
 // the FADC grid of the event (within 1e-6 ns) at or after its grid origin.
@@ -930,11 +948,11 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
 
 // Readout window of m.electronics.n_samples samples starting at window_start (ns, on the grid).
 inline void digitize(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
-                     double window_start, const EventKey &key,
-                     std::vector<std::uint16_t> &samples) {
+                     double window_start, const EventKey &key, std::vector<std::uint16_t> &samples,
+                     const std::vector<IntensityReference> *references = nullptr) {
   digitize_samples(m, pulses, gain,
                    fadc_grid_index(m.electronics, pulses.grid_origin, window_start),
-                   m.electronics.n_samples, key, samples);
+                   m.electronics.n_samples, key, samples, references);
 }
 
 // Integrated signal of pixel samples over [first, first + width) minus width * pedestal.
@@ -1079,7 +1097,8 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std:
 
 inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
                              std::uint64_t first_sample, std::size_t n, const EventKey &key,
-                             std::vector<std::uint16_t> &samples) {
+                             std::vector<std::uint16_t> &samples,
+                             const std::vector<IntensityReference> *references) {
   if (gain >= m.electronics.gains.size()) {
     throw std::invalid_argument("digitize: gain index " + std::to_string(gain) + " out of range");
   }
@@ -1129,9 +1148,14 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
   std::vector<double> signal(n, 0.0);
   // Intensity-dependent templates (accumulate_template_pulses): reference on the phase grid.
   const bool templated = !g.intensity_templates.empty();
-  const IntensityReference reference =
-      templated ? intensity_reference(g, m.spe.time_jitter, dt / fadc_phases)
-                : IntensityReference{};
+  // The reference depends only on the immutable model: use the cached one when given.
+  IntensityReference local_reference;
+  if (templated && (references == nullptr || gain >= references->size())) {
+    local_reference = intensity_reference(g, m.spe.time_jitter, dt / fadc_phases);
+  }
+  const IntensityReference &reference =
+      templated && references != nullptr && gain < references->size() ? (*references)[gain]
+                                                                      : local_reference;
   IntensityHistogram intensity_scratch;
   for (std::size_t p = 0; p < n_pix; ++p) {
     const auto pixel = static_cast<std::uint32_t>(p);

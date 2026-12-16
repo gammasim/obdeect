@@ -275,7 +275,7 @@ def _selected(b: Bundle, path: str, choices: tuple[str, ...]) -> str:
 
 
 def _window_is_traced(b: Bundle) -> bool:
-    """True if the camera window is traced; the records of the other branch must be absent."""
+    """True if the camera window is traced; records of the other branch may be given."""
     traced_paths = [
         PATH["window_geometry"],
         PATH["window_refractive_index"],
@@ -284,14 +284,7 @@ def _window_is_traced(b: Bundle) -> bool:
     filter_paths = [PATH["window_filter"]]
     if not b.has(PATH["window_model"]) and not any(b.has(p) for p in traced_paths + filter_paths):
         return False
-    selected = _selected(b, PATH["window_model"], ("filter", "traced"))
-    unselected = filter_paths if selected == "traced" else traced_paths
-    leftover = [path for path in unselected if b.has(path)]
-    if leftover:
-        raise ModelError(
-            f"{PATH['window_model']} selects {selected}; {', '.join(leftover)} must not be given"
-        )
-    return selected == "traced"
+    return _selected(b, PATH["window_model"], ("filter", "traced")) == "traced"
 
 
 # --- Single mirror: segmented dish ---

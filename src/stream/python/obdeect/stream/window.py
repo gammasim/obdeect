@@ -7,17 +7,15 @@ WINDOW_TYPE = f"{WINDOW_PREFIX}model"
 
 
 def select_window_branch(bundle: ModelBundle) -> str | None:
-    """Return ``filter``, ``traced`` or ``None`` after validating the window selection."""
-    if not bundle.paths(WINDOW_PREFIX):
+    """Return ``filter``, ``traced`` or ``None`` after validating the window selection.
+
+    Records of both representations may be given; the selection decides which one applies.
+    """
+    # The window's transmission and degradation are independent of its representation.
+    if not any(bundle.paths(f"{WINDOW_PREFIX}{name}") for name in ("model", "filter.", "traced.")):
         return None
     selected_node = bundle.value(WINDOW_TYPE)
     selected = selected_node.get("selected") if isinstance(selected_node, dict) else None
     if selected not in ("filter", "traced"):
         raise BundleError(f"{WINDOW_TYPE}: selected {selected!r} is not one of filter, traced")
-    other = "filter" if selected == "traced" else "traced"
-    leftover = bundle.paths(f"{WINDOW_PREFIX}{other}.")
-    if leftover:
-        raise BundleError(
-            f"{WINDOW_TYPE} selects {selected!r}; {', '.join(leftover)} must not be given"
-        )
     return selected
