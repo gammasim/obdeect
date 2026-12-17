@@ -516,7 +516,7 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.photodetector.relative_gain` (table keyed by `pixel_id`) | `camera.pixels.layout` `relative_gain` |
 | `telescope.camera.pixel.layout` (`normal_x`, `normal_y`) | `camera.pixels.layout` `nx`, `ny`, `nz` (derived) |
 | `telescope.camera.rotation` | `camera.pixels.rotation` (with the base rotation of the pixel shape) |
-| `telescope.camera.pixel.type` (`light_guide_shape`, `light_guide_diameter`) | `camera.pixels.shape`, `size` |
+| `telescope.camera.pixel.geometry` (`light_guide_shape`, `light_guide_diameter`) | `camera.pixels.shape`, `size` |
 | `telescope.camera.number_of_pixels` | checked against the layout rows |
 | `telescope.optics.design` (`dual_mirror`) | mirrored pixel frame (`y`, `z`, `nx` negated; `rotation` sign) |
 | `telescope.camera.focal_surface` (`shape`, `pixel_orientation`) | `camera.pixels.layout` `z`, `nx`, `ny` (per module, see the placement rule below) |

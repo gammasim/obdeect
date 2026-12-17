@@ -301,7 +301,7 @@ def make_telescope_bundle(
     _record(root, "telescope.camera.number_of_pixels", {"value": len(PIXEL_CM)})
     _record(
         root,
-        "telescope.camera.pixel.type",
+        "telescope.camera.pixel.geometry",
         {
             "value": [
                 {
