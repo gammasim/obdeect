@@ -101,7 +101,7 @@ def _write_document(directory, instrument, parameters, absent=()):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     document = {
-        "format": "ctao.simulation-model.resolved",
+        "format": "simulation-model.resolved",
         "format_version": "1.0.0",
         "model_version": "8.0.0",
         "instrument": instrument,

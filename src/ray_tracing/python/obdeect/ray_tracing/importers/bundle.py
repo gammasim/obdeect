@@ -1,6 +1,6 @@
 """Compile an optical model from resolved simulation-model bundles.
 
-A bundle is ``model.json`` plus the ECSV assets it names (``ctao.simulation-model.resolved``,
+A bundle is ``model.json`` plus the ECSV assets it names (``simulation-model.resolved``,
 read by ``obdeect.stream.model_bundle``). This module reads canonical parameter paths only.
 Every quantity carries its unit; tables are read by column name and their declared units. The
 compiler is the only code that knows how canonical quantities map to the optical model; the core

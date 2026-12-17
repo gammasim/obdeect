@@ -2,7 +2,7 @@
 
 The geometry is written as canonical parameters: lengths in metres, and each mirror's on-axis
 height is a constant normalized polynomial (see ``polynomial``). ``write_bundle`` puts the
-parameters and ECSV assets into a resolved model bundle (``ctao.simulation-model.resolved``
+parameters and ECSV assets into a resolved model bundle (``simulation-model.resolved``
 1.0.0), which ``optical_model_from_bundle`` compiles.
 """
 
@@ -170,7 +170,7 @@ def write_bundle(root: Path, telescope: Telescope) -> Path:
         for path, value in telescope.values.items()
     }
     document = {
-        "format": "ctao.simulation-model.resolved",
+        "format": "simulation-model.resolved",
         "format_version": "1.0.0",
         "model_version": "9.9.9",
         "instrument": INSTRUMENT,

@@ -24,7 +24,7 @@ plate 250.0 False
 def write_bundle(root, parameters, *, version="1.4.0", absent=(), tables=None):
     root.mkdir(parents=True, exist_ok=True)
     document = {
-        "format": "ctao.simulation-model.resolved",
+        "format": "simulation-model.resolved",
         "format_version": version,
         "instrument": "TEST-01",
         "model_version": "1.2.3",

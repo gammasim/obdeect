@@ -67,7 +67,7 @@ nesting depth of 64.
 ## Compiling from resolved model bundles
 
 `obdeect.ray_tracing.importers.bundle` is the only code that knows the canonical parameter paths
-and how they map to the optical model. It reads a resolved bundle (`ctao.simulation-model.resolved`,
+and how they map to the optical model. It reads a resolved bundle (`simulation-model.resolved`,
 format version 1.x: `model.json` and the ECSV assets it names) with `obdeect.stream.model_bundle`,
 the reader shared with the camera component. A telescope compile takes:
 

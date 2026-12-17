@@ -301,7 +301,7 @@ def write_bundle(root: Path, telescope: Telescope, *, instrument: str = INSTRUME
         for path, value in telescope.values.items()
     }
     document = {
-        "format": "ctao.simulation-model.resolved",
+        "format": "simulation-model.resolved",
         "format_version": "1.0.0",
         "model_version": "9.9.9",
         "instrument": instrument,

@@ -1,4 +1,4 @@
-"""Reader of resolved simulation-model bundles (``ctao.simulation-model.resolved``).
+"""Reader of resolved simulation-model bundles (``simulation-model.resolved``).
 
 A bundle is a directory with ``model.json`` and the ECSV tables it references. ``model.json``
 holds the canonical parameters by path (``telescope.camera.trigger.logic``, ...); each one
@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-BUNDLE_FORMAT = "ctao.simulation-model.resolved"
+BUNDLE_FORMAT = "simulation-model.resolved"
 BUNDLE_FORMAT_MAJOR = "1"
 ASSET_PREFIX = "assets/"
 

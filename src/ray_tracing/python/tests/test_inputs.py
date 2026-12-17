@@ -498,7 +498,7 @@ def test_site_profile_altitude_is_read_in_its_declared_unit(tmp_path, unit, scal
     (tmp_path / relative).parent.mkdir(parents=True)
     (tmp_path / relative).write_text(table)
     document = {
-        "format": "ctao.simulation-model.resolved",
+        "format": "simulation-model.resolved",
         "format_version": "1.0.0",
         "model_version": "9.9.9",
         "instrument": "TEST-Site",
