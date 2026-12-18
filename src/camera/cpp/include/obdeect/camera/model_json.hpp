@@ -18,6 +18,7 @@
 #include "obdeect/stream/json.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -254,92 +255,96 @@ inline Keys concat(std::initializer_list<Keys> parts) {
 }
 
 inline constexpr std::string_view kSchema = "obdeect.camera.model";
-inline constexpr std::string_view kSchemaVersion = "0.1.0";
+inline constexpr std::string_view kSchemaVersion = "1.0.0";
 
-inline const Keys kTop{"schema",     "schema_version", "name",        "pixel_shape",
-                       "pixel_size", "pixel_rotation", "pixel_frame", "mirror_class",
-                       "pixels",     "detection",      "spe",         "electronics",
-                       "trigger",    "provenance",     "variations",  "optics"};
-inline const Keys kTopOptional{"variations", "optics", "pixel_frame", "mirror_class"};
 inline const Keys kCurve{"x", "y"};
 inline const Keys kTable{"u", "v", "values"};
-inline const Keys kPixelColumns{"x",          "y",        "z",          "nx",      "ny",
-                                "nz",         "id",       "module",     "enabled", "qe_scale",
-                                "gain_scale", "nsb_rate", "time_offset"};
-inline const Keys kOptics{"focal_length", "effective_focal_length"};
-inline const Keys kDetection{
-    "quantum_efficiency",  "filter",     "filter_angle", "light_guide", "collection_efficiency",
-    "camera_transmission", "pixel_cells"};
-inline const Keys kDetectionOptional{"filter", "filter_angle", "camera_transmission", "light_guide",
-                                     "pixel_cells"};
-inline const Keys kSpe{"amplitude_pdf", "time_jitter", "amplitude_pdf_nsb"};
+inline const Keys kLayout{
+    "id", "module",      "enabled",       "x",        "y",          "z", "nx", "ny",
+    "nz", "relative_qe", "relative_gain", "nsb_rate", "time_offset"};
+inline const Keys kTop{"schema", "schema_version", "name", "camera", "conditions",
+                       "run",    "provenance"};
+inline const Keys kTopOptional{"optics"};
+inline const Keys kCamera{"pixels",    "entrance", "photodetector", "signal_chain",
+                          "digitiser", "readout",  "trigger"};
+inline const Keys kPixels{"shape",        "size",   "rotation",   "frame",
+                          "mirror_class", "layout", "light_guide"};
+inline const Keys kPixelsOptional{"light_guide", "frame", "mirror_class"};
+inline const Keys kEntrance{"window", "transmission"};
+inline const Keys kEntranceOptional{"transmission"};
+inline const Keys kPhotodetector{
+    "type",   "detection_efficiency", "collection_efficiency", "gain", "sipm", "pmt",
+    "timing", "single_pe_response",   "equalisation"};
+inline const Keys kPhotodetectorOptional{"sipm", "pmt"};
+inline const Keys kRelativeSigma{"relative_sigma"};
+inline const Keys kSipm{"cell_count"};
+inline const Keys kPmt{"transit_time", "transit_time_first_dynode", "first_dynode_fraction",
+                       "gain_index", "relative_sigma"};
+inline const Keys kTiming{"measurement_error", "photon_jitter", "event_sigma"};
+inline const Keys kTimingOptional{"measurement_error", "event_sigma"};
+inline const Keys kSpe{"amplitude_pdf", "amplitude_pdf_nsb"};
 inline const Keys kSpeOptional{"amplitude_pdf_nsb"};
-inline const Keys kElectronics{
-    "sampling_rate",        "n_samples",           "readout_offset", "analog_step",
-    "trace_start",          "trace_length",        "gains",          "fadc_ac_coupled",
-    "disc_ac_coupled",      "trigger_path_offset", "photon_delay",   "pixel_current",
-    "nsb_autoscale_airmass"};
-inline const Keys kElectronicsOptional{"fadc_ac_coupled",     "disc_ac_coupled",
-                                       "trigger_path_offset", "photon_delay",
-                                       "pixel_current",       "nsb_autoscale_airmass"};
-inline const Keys kPixelCurrent{"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"};
-inline const Keys kGain{"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"};
-inline const Keys kTriggerAnalogPath{"pulse_shape", "amplitude"};
-inline const Keys kTriggerSkip{"min_photons", "min_photoelectrons", "store_photoelectrons"};
-inline const Keys kTriggerSim{"threshold_scale",  "time_over_threshold", "sigsum_over_threshold",
-                              "gate_strict",      "output_amplitude",    "output_rise_time",
-                              "output_fall_time", "multiplicity_offset", "min_time",
-                              "min_sigsum",       "asum_shape",          "asum_offset"};
-inline const Keys kTriggerDsum{"dsum_pedsub",       "dsum_pre_clipping", "dsum_shape",
-                               "dsum_shape_offset", "dsum_offset",       "dsum_ignore_below",
-                               "dsum_zero_clip",    "dsum_prescale",     "dsum_presum_shift",
-                               "dsum_presum_max"};
-inline const Keys kTriggerOptional =
-    concat({kTriggerAnalogPath, kTriggerSim, kTriggerDsum, kTriggerSkip});
-inline const Keys kTrigger = concat(
-    {{"kind", "groups", "threshold", "clipping", "gate_length", "hysteresis", "time_step", "delay"},
-     kTriggerOptional});
-inline const Keys kGroup{"pixels", "required", "multiplicity", "presum_from"};
+inline const Keys kEqualisation{"flatfielding"};
+inline const Keys kSignalChain{"coupling", "gain_channels"};
+inline const Keys kSignalChainOptional{"photon_delay", "sensitivity_shared_between_gains",
+                                       "transit_time_compensation"};
+inline const Keys kTtc{"step", "error"};
+inline const Keys kGainChannel{"name",     "pulse_shape", "amplitude",
+                               "pedestal", "noise",       "saturation"};
+inline const Keys kGainChannelOptional{"intensity_templates", "pedestal_sigma",
+                                       "pedestal_event_sigma", "pedestal_calibration_sigma",
+                                       "sensitivity_relative_sigma"};
+inline const Keys kIntensityTemplate{"intensity", "pulse_shape"};
+inline const Keys kDigitiser{"sampling_rate"};
+inline const Keys kReadout{"window"};
+inline const Keys kReadoutWindow{"bins", "offset"};
+inline const Keys kTrigger{"algorithm", "groups", "delay_compensation", "time_step"};
+inline const Keys kTriggerOptional{"current_limit", "pixel_signal", "analog_sum",
+                                   "majority",      "digital_sum",  "sector_output"};
+inline const Keys kCurrentLimit{"limit", "spe_norm", "elementary_charge_c"};
+inline const Keys kPixelSignal{"amplitude", "coupling", "pulse_shape"};
+inline const Keys kAnalogSum{"threshold", "clipping", "offset"};
+inline const Keys kMajority{"threshold",          "threshold_scaling", "gate_length",
+                            "gate_strict",        "hysteresis",        "signal_integral_threshold",
+                            "output_amplitude",   "rise_time",         "fall_time",
+                            "time_over_threshold"};
+inline const Keys kMajorityOptional{"threshold_sigma", "gate_length_sigma",
+                                    "time_over_threshold_sigma", "output_amplitude_sigma_percent",
+                                    "multiplicity_offset"};
+inline const Keys kDigitalSum{
+    "threshold",          "clipping",     "input_threshold", "offset",   "pedestal_subtraction",
+    "pre_clipping",       "shaping",      "shaping_centre",  "prescale", "presummation_limit",
+    "presummation_shift", "zero_clipping"};
+inline const Keys kPrescale{"multiplier", "divisor"};
+inline const Keys kSectorOutput{"minimum_time", "minimum_signal_sum"};
+inline const Keys kGroup{"id", "pixels", "required", "multiplicity"};
 inline const Keys kGroupOptional{"presum_from"};
-inline const Keys kProvenance{"model_version", "telescope", "parameters", "ignored",
-                              "applied_upstream"};
+inline const Keys kConditions{"night_sky"};
+inline const Keys kNightSky{"airmass_scaling"};
+inline const Keys kAirmass{"airglow_fraction", "extinction_coefficient"};
+inline const Keys kOptics{"focal_length", "effective_focal_length"};
+inline const Keys kRun{"analog_step", "trace_start", "trace_length"};
+inline const Keys kRunOptional{"trigger_path_offset", "trigger_length", "min_photons",
+                               "min_photoelectrons", "store_photoelectrons"};
+inline const Keys kProvenance{"model_version", "telescope", "parameters"};
 inline const Keys kProvenanceOptional{"ignored", "applied_upstream"};
 inline const Keys kUpstream{"name", "applied_by", "value"};
-inline const Keys kVariations{"qe_relative_sigma",
-                              "gain_relative_sigma",
-                              "voltage_relative_sigma",
-                              "sensitivity_relative_sigma",
-                              "pedestal_sigma",
-                              "discriminator_threshold_sigma",
-                              "discriminator_gate_length_sigma",
-                              "discriminator_time_over_threshold_sigma",
-                              "transit_time_sigma",
-                              "pedestal_event_sigma",
-                              "pedestal_calibration_sigma",
-                              "flatfielding",
-                              "voltage",
-                              "sensitivity_shared_between_gains",
-                              "transit_time_error",
-                              "transit_time_compensate_step",
-                              "transit_time_compensate_error",
-                              "discriminator_output_var_percent"};
-inline const Keys kVariationsOptional{"pedestal_calibration_sigma",
-                                      "sensitivity_shared_between_gains",
-                                      "transit_time_error",
-                                      "transit_time_compensate_step",
-                                      "transit_time_compensate_error",
-                                      "discriminator_output_var_percent"};
-inline const Keys kVariationsLists{"sensitivity_relative_sigma", "pedestal_sigma",
-                                   "pedestal_event_sigma", "pedestal_calibration_sigma"};
-inline const Keys kVoltage{"transit_time", "transit_time_first_dynode", "first_dynode_fraction",
-                           "gain_index"};
 
 inline bool contains(const Keys &keys, std::string_view key) {
   return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
-// Python _keys(): an object with every required key except the optional ones, and no key
-// outside the required set. Missing keys are reported before unknown keys, both sorted.
+inline std::string joined(std::vector<std::string> names) {
+  std::sort(names.begin(), names.end());
+  std::string list;
+  for (const std::string &name : names)
+    list += (list.empty() ? "" : ", ") + name;
+  return list;
+}
+
+// Python _keys(section, where, required, optional): an object with every required key that is not
+// optional, and no key outside required and optional. Missing keys are reported before unknown
+// keys, both sorted.
 inline void check_keys(const json::Value &section, const std::string &where, const Keys &required,
                        const Keys &optional = {}) {
   if (section.kind() != Kind::object)
@@ -349,30 +354,24 @@ inline void check_keys(const json::Value &section, const std::string &where, con
   for (const std::string_view key : required)
     if (!contains(optional, key) && !section.find(key))
       missing.emplace_back(key);
-  if (!missing.empty()) {
-    std::sort(missing.begin(), missing.end());
-    std::string list;
-    for (const std::string &name : missing)
-      list += (list.empty() ? "" : ", ") + name;
-    source::bad(where, "missing " + list);
-  }
+  if (!missing.empty())
+    source::bad(where, "missing " + joined(missing));
   std::vector<std::string> unknown;
   for (const std::string &name : object.names)
-    if (!contains(required, name))
+    if (!contains(required, name) && !contains(optional, name))
       unknown.push_back(name);
-  if (!unknown.empty()) {
-    std::sort(unknown.begin(), unknown.end());
-    std::string list;
-    for (const std::string &name : unknown)
-      list += (list.empty() ? "" : ", ") + name;
-    source::bad(where, "unknown " + list);
-  }
+  if (!unknown.empty())
+    source::bad(where, "unknown " + joined(unknown));
 }
 
 // Python `value.get(key) is not None` for an optional key.
 inline bool present(const json::Value &section, std::string_view key) {
   const json::Value *v = section.find(key);
   return v && v->kind() != Kind::null;
+}
+
+inline const json::Value &at(const json::Value &section, std::string_view key) {
+  return *section.find(key);
 }
 
 inline void check_curve(const json::Value &section, const std::string &where) {
@@ -386,109 +385,248 @@ inline bool is_in(const json::Value &v, std::initializer_list<std::string_view> 
   return std::find(names.begin(), names.end(), s) != names.end();
 }
 
-inline void check_variations(const json::Value &v) {
-  check_keys(v, "model.variations", kVariations, kVariationsOptional);
-  for (const std::string_view key : kVariationsLists) {
-    const json::Value *item = v.find(key);
-    if (item && item->kind() != Kind::array)
-      source::bad(std::string("model.variations.") + std::string(key),
-                  "expected a list (one value per gain)");
+inline bool is_integer(const json::Value &v) {
+  return v.kind() == Kind::number && v.integer_literal;
+}
+
+// A list value (Python len() and iteration); anything else is reported as not a list.
+inline const json::Value::Array &array_of(const json::Value &v, const std::string &where) {
+  if (v.kind() != Kind::array)
+    source::bad(where, "expected a list");
+  return std::get<json::Value::Array>(v.data);
+}
+
+// Python membership of a JSON value in a list of ids (1 == 1.0, as in Python).
+inline bool same_value(const json::Value &a, const json::Value &b) {
+  if (a.kind() == Kind::number && b.kind() == Kind::number)
+    return std::get<double>(a.data) == std::get<double>(b.data);
+  return py_repr(a) == py_repr(b);
+}
+
+inline void check_intensity_templates(const json::Value &value, const std::string &where) {
+  const std::string name = where + ".intensity_templates";
+  if (value.kind() != Kind::array || std::get<json::Value::Array>(value.data).size() < 2)
+    source::bad(name, "expected a list of at least two templates");
+  double previous = 0.0;
+  bool first = true;
+  std::size_t j = 0;
+  for (const json::Value &entry : std::get<json::Value::Array>(value.data)) {
+    const std::string w = name + "[" + std::to_string(j) + "]";
+    check_keys(entry, w, kIntensityTemplate);
+    const json::Value &intensity = at(entry, "intensity");
+    if (intensity.kind() != Kind::number)
+      source::bad(w + ".intensity", "expected a number");
+    const double v = std::get<double>(intensity.data);
+    if (!std::isfinite(v) || v < 1.0)
+      source::bad(w + ".intensity", "expected a finite value >= 1 p.e.");
+    if (!first && !(v > previous))
+      source::bad(w + ".intensity", "intensities must be strictly increasing");
+    previous = v;
+    first = false;
+    check_curve(at(entry, "pulse_shape"), w + ".pulse_shape");
+    ++j;
   }
-  const json::Value *flat = v.find("flatfielding");
-  if (flat->kind() != Kind::boolean)
-    source::bad("model.variations.flatfielding", "expected true or false");
-  const json::Value *shared = v.find("sensitivity_shared_between_gains");
-  if (shared && shared->kind() != Kind::boolean)
-    source::bad("model.variations.sensitivity_shared_between_gains", "expected true or false");
-  check_keys(*v.find("voltage"), "model.variations.voltage", kVoltage);
+}
+
+inline std::vector<const json::Value *> check_layout(const json::Value &layout) {
+  const std::string where = "model.camera.pixels.layout";
+  check_keys(layout, where, kLayout);
+  const std::string ids_where = where + ".id";
+  const auto &ids = array_of(at(layout, "id"), ids_where);
+  const std::size_t count = ids.size();
+  if (count == 0)
+    source::bad(where, "no pixels");
+  for (const std::string_view key : kLayout) {
+    const std::string w = where + "." + std::string(key);
+    if (array_of(at(layout, key), w).size() != count)
+      source::bad(w, "expected " + std::to_string(count) + " values");
+  }
+  std::vector<const json::Value *> unique;
+  for (const json::Value &id : ids) {
+    const bool seen = std::any_of(unique.begin(), unique.end(),
+                                  [&](const json::Value *u) { return same_value(*u, id); });
+    if (seen)
+      source::bad(where + ".id", "pixel ids must be unique");
+    unique.push_back(&id);
+  }
+  return unique;
+}
+
+inline void check_window(const json::Value &value) {
+  const std::string where = "model.camera.entrance.window";
+  if (value.kind() == Kind::null)
+    return;
+  if (value.kind() != Kind::object || !value.find("type") ||
+      !is_in(at(value, "type"), {"traced", "filter"}))
+    source::bad(where, "expected null or a type of traced, filter");
+  if (is_in(at(value, "type"), {"traced"})) {
+    check_keys(value, where, {"type"});
+    return;
+  }
+  check_keys(value, where, {"type", "filter"});
+  const json::Value &table = at(value, "filter");
+  check_keys(table, where + ".filter", concat({kTable, {"angle"}}));
+  if (!is_in(at(table, "angle"), {"pixel_normal", "camera_axis"}))
+    source::bad(where + ".filter.angle", "expected one of pixel_normal, camera_axis");
+}
+
+inline void check_photodetector(const json::Value &pd) {
+  const std::string where = "model.camera.photodetector";
+  check_keys(pd, where, kPhotodetector, kPhotodetectorOptional);
+  if (!is_in(at(pd, "type"), {"pmt", "sipm"}))
+    source::bad(where + ".type", "expected one of pmt, sipm");
+  check_keys(at(pd, "detection_efficiency"), where + ".detection_efficiency",
+             concat({kCurve, kRelativeSigma}), kRelativeSigma);
+  check_keys(at(pd, "gain"), where + ".gain", concat({{"value"}, kRelativeSigma}), kRelativeSigma);
+  if (present(pd, "sipm"))
+    check_keys(at(pd, "sipm"), where + ".sipm", kSipm);
+  if (present(pd, "pmt"))
+    check_keys(at(pd, "pmt"), where + ".pmt", kPmt, kRelativeSigma);
+  check_keys(at(pd, "timing"), where + ".timing", kTiming, kTimingOptional);
+  const json::Value &spe = at(pd, "single_pe_response");
+  check_keys(spe, where + ".single_pe_response", kSpe, kSpeOptional);
+  check_curve(at(spe, "amplitude_pdf"), where + ".single_pe_response.amplitude_pdf");
+  if (present(spe, "amplitude_pdf_nsb"))
+    check_curve(at(spe, "amplitude_pdf_nsb"), where + ".single_pe_response.amplitude_pdf_nsb");
+  check_keys(at(pd, "equalisation"), where + ".equalisation", kEqualisation);
+}
+
+inline void check_signal_chain(const json::Value &chain) {
+  const std::string where = "model.camera.signal_chain";
+  check_keys(chain, where, kSignalChain, kSignalChainOptional);
+  const json::Value &gains = at(chain, "gain_channels");
+  if (gains.kind() != Kind::array || std::get<json::Value::Array>(gains.data).empty())
+    source::bad(where + ".gain_channels", "expected a non-empty list");
+  const auto &list = std::get<json::Value::Array>(gains.data);
+  constexpr std::array<std::string_view, 2> names{"high_gain", "low_gain"};
+  bool ordered = list.size() <= names.size();
+  for (std::size_t i = 0; ordered && i < list.size(); ++i) {
+    const json::Value *name = list[i].kind() == Kind::object ? list[i].find("name") : nullptr;
+    ordered = name && name->kind() == Kind::string && std::get<std::string>(name->data) == names[i];
+  }
+  if (!ordered)
+    source::bad(where + ".gain_channels", "names must be high_gain, then low_gain");
+  for (std::size_t i = 0; i < list.size(); ++i) {
+    const std::string w = where + ".gain_channels[" + std::to_string(i) + "]";
+    check_keys(list[i], w, concat({kGainChannel, kGainChannelOptional}), kGainChannelOptional);
+    check_curve(at(list[i], "pulse_shape"), w + ".pulse_shape");
+    if (list[i].find("intensity_templates"))
+      check_intensity_templates(at(list[i], "intensity_templates"), w);
+  }
+  if (chain.find("transit_time_compensation"))
+    check_keys(at(chain, "transit_time_compensation"), where + ".transit_time_compensation", kTtc);
+}
+
+inline void check_trigger(const json::Value &trigger,
+                          const std::vector<const json::Value *> &pixel_ids) {
+  const std::string where = "model.camera.trigger";
+  check_keys(trigger, where, concat({kTrigger, kTriggerOptional}), kTriggerOptional);
+  const json::Value &algorithm = at(trigger, "algorithm");
+  if (!is_in(algorithm, {"analog_sum", "majority", "digital_sum"}))
+    source::bad(where + ".algorithm", "expected one of analog_sum, majority, digital_sum");
+  const std::string kind = std::get<std::string>(algorithm.data);
+  for (const std::string_view key : {std::string_view("analog_sum"), std::string_view("majority"),
+                                     std::string_view("digital_sum")})
+    if (present(trigger, key) != (key == kind))
+      source::bad(where + "." + std::string(key), "must be given for " + kind + " only");
+  if (kind == "digital_sum") {
+    if (present(trigger, "pixel_signal"))
+      source::bad(where + ".pixel_signal", "not used by a digital sum");
+  } else {
+    if (!present(trigger, "pixel_signal"))
+      source::bad(where + ".pixel_signal", "required for " + kind);
+    check_keys(at(trigger, "pixel_signal"), where + ".pixel_signal", kPixelSignal);
+    check_curve(at(at(trigger, "pixel_signal"), "pulse_shape"),
+                where + ".pixel_signal.pulse_shape");
+  }
+  if (present(trigger, "current_limit"))
+    check_keys(at(trigger, "current_limit"), where + ".pixel.current_limit", kCurrentLimit);
+  if (present(trigger, "analog_sum"))
+    check_keys(at(trigger, "analog_sum"), where + ".analog_sum", kAnalogSum);
+  if (present(trigger, "majority"))
+    check_keys(at(trigger, "majority"), where + ".majority", concat({kMajority, kMajorityOptional}),
+               kMajorityOptional);
+  if (present(trigger, "digital_sum")) {
+    const json::Value &ds = at(trigger, "digital_sum");
+    check_keys(ds, where + ".digital_sum", kDigitalSum);
+    check_keys(at(ds, "prescale"), where + ".digital_sum.prescale", kPrescale);
+  }
+  if (present(trigger, "sector_output"))
+    check_keys(at(trigger, "sector_output"), where + ".sector_output", kSectorOutput);
+  const json::Value &groups = at(trigger, "groups");
+  if (groups.kind() != Kind::array || std::get<json::Value::Array>(groups.data).empty())
+    source::bad(where + ".group.definition", "expected a non-empty list");
+  std::size_t i = 0;
+  for (const json::Value &group : std::get<json::Value::Array>(groups.data)) {
+    const std::string w = where + ".group.definition[" + std::to_string(i++) + "]";
+    check_keys(group, w, concat({kGroup, kGroupOptional}), kGroupOptional);
+    const json::Value &multiplicity = at(group, "multiplicity");
+    if (!is_integer(multiplicity) || std::get<double>(multiplicity.data) < 1.0)
+      source::bad(w + ".multiplicity", "expected an integer >= 1, found " + py_repr(multiplicity));
+    const std::string members_where = w + ".pixels";
+    const auto &members = array_of(at(group, "pixels"), members_where);
+    std::string unknown;
+    for (const json::Value &pixel : members) {
+      const bool known = std::any_of(pixel_ids.begin(), pixel_ids.end(),
+                                     [&](const json::Value *id) { return same_value(*id, pixel); });
+      if (!known)
+        unknown += (unknown.empty() ? "" : ", ") + py_repr(pixel);
+    }
+    if (!unknown.empty())
+      source::bad(w + ".pixels", "unknown pixel ids [" + unknown + "]");
+    if (array_of(at(group, "required"), w + ".required").size() != members.size())
+      source::bad(w + ".required", "expected one value per member");
+    if (group.find("presum_from")) {
+      if (kind == "analog_sum")
+        source::bad(w + ".presum_from", "not allowed for analog sums");
+      if (array_of(at(group, "presum_from"), w + ".presum_from").size() != members.size())
+        source::bad(w + ".presum_from", "expected one list per member");
+    }
+  }
 }
 
 // Mirrors check() in model.py, in the same order, so the first error is the same one.
 inline void check_model(const json::Value &model) {
   check_keys(model, "model", kTop, kTopOptional);
-  const json::Value &schema = *model.find("schema");
+  const json::Value &schema = at(model, "schema");
   if (schema.kind() != Kind::string || std::get<std::string>(schema.data) != kSchema)
     source::bad("model", "schema must be " + py_string_repr(std::string(kSchema)) + ", not " +
                              py_repr(schema));
-  const std::string version = py_str(*model.find("schema_version"));
-  const auto dot = version.find('.');
-  const std::string major = version.substr(0, dot);
+  const std::string version = py_str(at(model, "schema_version"));
+  const std::string major = version.substr(0, version.find('.'));
   const std::string reader_major(kSchemaVersion.substr(0, kSchemaVersion.find('.')));
   if (major != reader_major)
     source::bad("model", "unsupported schema_version " + version + " (reader " +
                              std::string(kSchemaVersion) + ")");
-  if (!is_in(*model.find("pixel_shape"), {"circle", "hexagon", "square"}))
-    source::bad("model.pixel_shape", "expected one of circle, hexagon, square");
-  check_keys(*model.find("pixels"), "model.pixels", kPixelColumns);
+  const json::Value &camera = at(model, "camera");
+  check_keys(camera, "model.camera", kCamera);
+  const json::Value &pixels = at(camera, "pixels");
+  check_keys(pixels, "model.camera.pixels", kPixels, kPixelsOptional);
+  if (!is_in(at(pixels, "shape"), {"circle", "hexagon", "square"}))
+    source::bad("model.camera.pixels.shape", "expected one of circle, hexagon, square");
+  const std::vector<const json::Value *> pixel_ids = check_layout(at(pixels, "layout"));
+  if (present(pixels, "light_guide"))
+    check_curve(at(pixels, "light_guide"), "model.camera.pixels.light_guide");
+  const json::Value &entrance = at(camera, "entrance");
+  check_keys(entrance, "model.camera.entrance", kEntrance, kEntranceOptional);
+  check_window(at(entrance, "window"));
+  check_photodetector(at(camera, "photodetector"));
+  check_signal_chain(at(camera, "signal_chain"));
+  check_keys(at(camera, "digitiser"), "model.camera.digitiser", kDigitiser);
+  const json::Value &readout = at(camera, "readout");
+  check_keys(readout, "model.camera.readout", kReadout);
+  check_keys(at(readout, "window"), "model.camera.readout.window", kReadoutWindow);
+  check_trigger(at(camera, "trigger"), pixel_ids);
+  const json::Value &conditions = at(model, "conditions");
+  check_keys(conditions, "model.conditions", kConditions);
+  const json::Value &night_sky = at(conditions, "night_sky");
+  check_keys(night_sky, "model.conditions.night_sky", kNightSky);
+  if (present(night_sky, "airmass_scaling"))
+    check_keys(at(night_sky, "airmass_scaling"), "model.conditions.night_sky.airmass_scaling",
+               kAirmass);
+  check_keys(at(model, "run"), "model.run", concat({kRun, kRunOptional}), kRunOptional);
 
-  const json::Value &detection = *model.find("detection");
-  check_keys(detection, "model.detection", kDetection, kDetectionOptional);
-  check_curve(*detection.find("quantum_efficiency"), "model.detection.quantum_efficiency");
-  if (present(detection, "filter"))
-    check_keys(*detection.find("filter"), "model.detection.filter", kTable);
-  if (present(detection, "filter_angle")) {
-    if (!is_in(*detection.find("filter_angle"), {"pixel_normal", "camera_axis"}))
-      source::bad("model.detection.filter_angle", "expected one of pixel_normal, camera_axis");
-    if (!present(detection, "filter"))
-      source::bad("model.detection.filter_angle", "needs a detection filter table");
-  }
-  if (present(detection, "light_guide"))
-    check_curve(*detection.find("light_guide"), "model.detection.light_guide");
-
-  const json::Value &spe = *model.find("spe");
-  check_keys(spe, "model.spe", kSpe, kSpeOptional);
-  check_curve(*spe.find("amplitude_pdf"), "model.spe.amplitude_pdf");
-  if (present(spe, "amplitude_pdf_nsb"))
-    check_curve(*spe.find("amplitude_pdf_nsb"), "model.spe.amplitude_pdf_nsb");
-
-  const json::Value &electronics = *model.find("electronics");
-  check_keys(electronics, "model.electronics", kElectronics, kElectronicsOptional);
-  const json::Value &gains = *electronics.find("gains");
-  if (gains.kind() != Kind::array || std::get<json::Value::Array>(gains.data).empty())
-    source::bad("model.electronics.gains", "expected a non-empty list");
-  std::size_t g = 0;
-  for (const json::Value &gain : std::get<json::Value::Array>(gains.data)) {
-    const std::string where = "model.electronics.gains[" + std::to_string(g) + "]";
-    check_keys(gain, where, kGain);
-    check_curve(*gain.find("pulse_shape"), where + ".pulse_shape");
-    ++g;
-  }
-  if (present(electronics, "pixel_current"))
-    check_keys(*electronics.find("pixel_current"), "model.electronics.pixel_current",
-               kPixelCurrent);
-  if (present(electronics, "nsb_autoscale_airmass")) {
-    const json::Value &airmass = *electronics.find("nsb_autoscale_airmass");
-    bool ok =
-        airmass.kind() == Kind::array && std::get<json::Value::Array>(airmass.data).size() == 2;
-    if (ok)
-      for (const json::Value &v : std::get<json::Value::Array>(airmass.data))
-        ok = ok && v.kind() == Kind::number;
-    if (!ok)
-      source::bad("model.electronics.nsb_autoscale_airmass", "expected [fraction, extinction]");
-  }
-
-  const json::Value &trigger = *model.find("trigger");
-  check_keys(trigger, "model.trigger", kTrigger, kTriggerOptional);
-  if (!is_in(*trigger.find("kind"), {"analog_sum", "majority", "digital_sum"}))
-    source::bad("model.trigger.kind", "expected one of analog_sum, majority, digital_sum");
-  if (!is_in(*trigger.find("kind"), {"digital_sum"})) {
-    // Python sorts the analog path keys: amplitude, then pulse_shape.
-    for (const std::string_view key :
-         {std::string_view("amplitude"), std::string_view("pulse_shape")})
-      if (!present(trigger, key))
-        source::bad("model.trigger", "missing " + std::string(key) + " (analog trigger path)");
-    check_curve(*trigger.find("pulse_shape"), "model.trigger.pulse_shape");
-  }
-  const json::Value &groups = *trigger.find("groups");
-  if (groups.kind() != Kind::array || std::get<json::Value::Array>(groups.data).empty())
-    source::bad("model.trigger.groups", "expected a non-empty list");
-  std::size_t k = 0;
-  for (const json::Value &group : std::get<json::Value::Array>(groups.data)) {
-    check_keys(group, "model.trigger.groups[" + std::to_string(k) + "]", kGroup, kGroupOptional);
-    ++k;
-  }
-
-  const json::Value &provenance = *model.find("provenance");
+  const json::Value &provenance = at(model, "provenance");
   check_keys(provenance, "model.provenance", kProvenance, kProvenanceOptional);
   if (const json::Value *upstream = provenance.find("applied_upstream")) {
     // Python iterates the value: a list of entries; a string or object iterates to strings, which
@@ -510,11 +648,8 @@ inline void check_model(const json::Value &model) {
       source::bad("model.provenance.applied_upstream", "expected a list");
     }
   }
-
-  if (present(model, "variations"))
-    check_variations(*model.find("variations"));
   if (present(model, "optics"))
-    check_keys(*model.find("optics"), "model.optics", kOptics);
+    check_keys(at(model, "optics"), "model.optics", kOptics);
 }
 
 // Parses and checks; `name` labels syntax errors (the file path, or "model" for text).

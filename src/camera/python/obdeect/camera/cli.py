@@ -3,6 +3,9 @@
 ``check MODEL`` reads a camera model (JSON), checks its structure and values and prints
 a summary.
 
+``build-model`` builds a camera model from resolved simulation-model bundles (telescope bundle,
+site bundle) and writes it as JSON.
+
 ``run MODEL INPUT --seed N --output OUT.npz`` simulates every telescope event of a photon stream
 (camera frame C) with the camera model and writes the trigger results and readout samples. With
 ``--eventio OUT.simtel`` it also writes the read-out telescope events as EventIO in the hessio
@@ -25,6 +28,7 @@ from typing import Any
 
 import numpy as np
 from obdeect.camera import _core, simulate
+from obdeect.camera import bundle as bundle_model
 from obdeect.camera import model as camera_model
 from obdeect.stream.cli import Command, Group
 from obdeect.stream.stream import FRAMES, Reader
@@ -62,7 +66,7 @@ upstream modules applied. The camera applies qe and camera_filter itself: absent
 full; envelope, divided by the bound of the record (the photon probability is factor / bound, so a
 probability above 1 or a wavelength outside the bound is an error); applied, rejected (the camera
 would apply the factor twice). camera_transmission (the model's constant
-detection.camera_transmission) is applied by the camera when it is absent or pending, and not
+entrance.transmission) is applied by the camera when it is absent or pending, and not
 when it is applied upstream (the ray tracing applied it); envelope is rejected. The other factors
 of camera-frame photons (atmosphere, mirror_reflectivity, telescope_transmission,
 telescope_transmission_constant, wavelength, scattering) must be applied when they are named, and
@@ -85,8 +89,8 @@ stream. The shower direction of the event records (zenith_rad, azimuth_rad: CORS
 never used. Without a pointing these outputs fail with an error.
 
 Night-sky background: --nsb adds the NSB of the model (nsb_rate per pixel, times the collection
-efficiency and the pixel qe_scale). The NSB scale is --nsb-scale X (dimensionless, >= 0) or, when
-the model has an NSB zenith auto-scale (electronics.nsb_autoscale_airmass), the scale of the
+efficiency and the pixel relative QE). The NSB scale is --nsb-scale X (dimensionless, >= 0) or, when
+the model has an NSB zenith auto-scale (conditions.night_sky.airmass_scaling), the scale of the
 telescope zenith angle --zenith-deg; the zenith defaults to the telescope pointing zenith (above).
 The two options conflict. Default: scale 1 (the model has no auto-scale).
 
@@ -127,7 +131,7 @@ G and the pixel counts from the model):
   pedestal                 bool (N), True for pedestal events (--pedestal-events)
   triggered                bool (N)
   skipped                  bool (N), True for a telescope event below the skip cut
-                           (trigger.min_photons, trigger.min_photoelectrons): no electronics,
+                           (run.min_photons, run.min_photoelectrons): no electronics,
                            NSB, trigger or readout; calibration events are never skipped
   time_origin              float64 (N), ns, photon frame: the event's time origin t0, the median
                            primary photoelectron arrival minus fadc_delay;
@@ -198,6 +202,49 @@ def check(argv: list[str]) -> int:
 
 
 RUN_POINTING_KEYS = ("telescope_pointing_zenith_rad", "telescope_pointing_azimuth_rad")
+
+
+def build_model(argv: list[str]) -> int:
+    """``obdeect camera build-model``: write a camera model built from resolved bundles."""
+    parser = argparse.ArgumentParser(
+        prog="obdeect camera build-model",
+        description="build a camera model from a resolved telescope bundle and its site bundle",
+    )
+    parser.add_argument("--bundle", required=True, help="resolved bundle of the telescope")
+    parser.add_argument("--site-bundle", help="resolved bundle of the telescope site (required)")
+    parser.add_argument("--analog-step", type=float, required=True, help="analog step (ns)")
+    parser.add_argument("--trace-start", type=float, required=True, help="trace start (ns)")
+    parser.add_argument(
+        "--night-sky-scaling",
+        type=float,
+        default=None,
+        help="night-sky pixel-rate factor replacing the site value (default: the site value)",
+    )
+    parser.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="canonical path of an active unsupported feature to drop (repeatable)",
+    )
+    parser.add_argument("--output", required=True, help="camera model file to write (.json)")
+    args = parser.parse_args(argv)
+    try:
+        model = bundle_model.camera_model_from_bundle(
+            args.bundle,
+            analog_step_ns=args.analog_step,
+            trace_start_ns=args.trace_start,
+            site_bundle_dir=args.site_bundle,
+            night_sky_scaling=args.night_sky_scaling,
+            ignore_unsupported=args.ignore,
+        )
+        _core.validate_model(model)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"obdeect camera build-model: {error}", file=sys.stderr)
+        return 1
+    text = json.dumps(model, sort_keys=True, indent=1) + "\n"
+    Path(args.output).write_text(text, encoding="utf-8")
+    return 0
 
 
 def _run_pointing(metadata):
@@ -465,10 +512,10 @@ def _write_npz(
 ) -> None:
     """Write the results of ``obdeect camera run`` (layout in RUN_EPILOG)."""
     n = len(results)
-    groups = len(model["trigger"]["groups"])
-    n_pixels = len(model["pixels"]["id"])
-    n_gains = len(model["electronics"]["gains"])
-    n_samples = model["electronics"]["n_samples"]
+    groups = len(model["camera"]["trigger"]["groups"])
+    n_pixels = len(model["camera"]["pixels"]["layout"]["id"])
+    n_gains = len(model["camera"]["signal_chain"]["gain_channels"])
+    n_samples = model["camera"]["readout"]["window"]["bins"]
     read = [i for i, result in enumerate(results) if result.samples is not None]
     readout_index = np.full(n, -1, dtype=np.int64)
     samples = np.zeros((len(read), n_gains, n_pixels, n_samples), np.uint16)
@@ -485,7 +532,7 @@ def _write_npz(
         "run": np.int64(-1 if run is None else run),
         "nsb_scale": np.array([r.nsb_scale for r in results], dtype=np.float64),
         "camera_name": np.array(model["name"]),
-        "pixel_id": np.asarray(model["pixels"]["id"], dtype=np.int64),
+        "pixel_id": np.asarray(model["camera"]["pixels"]["layout"]["id"], dtype=np.int64),
         "event": np.array([r.event for r in results], dtype=np.int64),
         "telescope": np.array([r.telescope for r in results], dtype=np.int64),
         "reuse": np.array([r.reuse for r in results], dtype=np.int64),
@@ -555,7 +602,7 @@ def _compiled_camera(
     ``upstream_transmission``: camera_transmission is applied upstream, so the camera uses 1."""
     if upstream_transmission:
         model = copy.deepcopy(model)
-        model["detection"][CAMERA_TRANSMISSION] = 1.0
+        model["camera"]["entrance"]["transmission"] = 1.0
     if args.zenith_deg is not None:
         zenith = math.radians(args.zenith_deg)
     if args.nsb_scale is not None:
@@ -640,7 +687,7 @@ def _forced_readout_time(args, model) -> float:
     RUN_EPILOG)."""
     if args.forced_readout_time is not None:
         return float(args.forced_readout_time)
-    return float(model["electronics"]["trace_start"])
+    return float(model["run"]["trace_start"])
 
 
 def _pointing(explicit, info):
@@ -1325,7 +1372,7 @@ def _write_eventio(
                     "start_bin": int(
                         round(
                             (r.readout_start - r.grid_origin)
-                            * float(model[r.telescope]["electronics"]["sampling_rate"])
+                            * float(model[r.telescope]["camera"]["digitiser"]["sampling_rate"])
                         )
                     ),
                     "readout_time": float(r.readout_start + r.time_origin),
@@ -1655,6 +1702,10 @@ group = Group(
     help="camera response: camera models, photoelectrons, electronics and triggers",
     commands={
         "check": Command("validate a camera model and print a summary", function=check),
+        "build-model": Command(
+            "build a camera model from resolved simulation-model bundles",
+            function=build_model,
+        ),
         "run": Command(
             "simulate the telescope cameras of a photon stream and write triggers and samples",
             program="obdeect-camera-run",

@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -411,16 +412,8 @@ std::uint32_t uint32_of(const Section &s, const char *key) {
   return static_cast<std::uint32_t>(v);
 }
 
-bool flag_of(const Section &s, const char *key) {
-  const nb::object v = s.get(key);
-  if (!nb::isinstance<nb::bool_>(v)) {
-    bad(s.where(key), "expected true or false");
-  }
-  return nb::cast<bool>(v);
-}
-
 bool flag_or(const Section &s, const char *key, bool fallback) {
-  return s.has_value(key) ? flag_of(s, key) : fallback;
+  return s.has_value(key) ? s.flag(key) : fallback;
 }
 
 ArrayTriggerConfig array_trigger_config(nb::handle h) {
@@ -482,7 +475,7 @@ std::vector<TelescopeSummary> summaries_of(nb::handle h) {
     } else {
       bad(s.where("status"), "expected 'completed', 'skipped' or 'failed'");
     }
-    x.triggered = flag_of(s, "triggered");
+    x.triggered = s.flag("triggered");
     x.trigger_bits = s.has_value("trigger_bits") ? uint32_of(s, "trigger_bits") : 0U;
     // Times are required for a triggered telescope and optional otherwise.
     if (x.triggered || s.has_value("trigger_time")) {

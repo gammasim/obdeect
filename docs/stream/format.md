@@ -205,7 +205,7 @@ lies below the secondary).
   `obdeect ray-tracing` have cz > 0 (single mirror) or cz < 0 (dual mirror) in this frame
   ([](../ray-tracing/photon-stream.md#output-frame-c)). Photons with the other sign are rejected:
   `obdeect stream to-simtel` checks cz against the mirror class of the camera map, and a camera
-  model checks it against its `pixel_frame` and `mirror_class`
+  model checks it against its `camera.pixels.frame` and `camera.pixels.mirror_class`
   ([](../camera/model.md#pixel-frame)). The rule has one
   implementation, `to_camera_frame` in `stream_trace.hpp`. trace-stream applies it to its output,
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)

@@ -43,8 +43,10 @@ public:
         nsb_spe_(model_.spe.amplitude_pdf_nsb.x.empty()
                      ? spe_
                      : SpeSampler(model_.spe.amplitude_pdf_nsb, "spe.amplitude_pdf_nsb")) {
+    references_ = intensity_references(model_);
     const Trigger &t = model_.trigger;
-    n_trigger_steps_ = steps(model_.electronics.trace_length, t.time_step, "trigger.time_step");
+    n_trigger_steps_ =
+        steps(trigger_window_length(model_.electronics), t.time_step, "trigger.time_step");
     if (t.kind == TriggerKind::digital_sum) {
       const double fadc_step = 1.0 / model_.electronics.sampling_rate;
       if (std::abs(t.time_step - fadc_step) > 1e-9 * fadc_step) {
@@ -70,6 +72,8 @@ public:
   [[nodiscard]] std::size_t trigger_steps() const { return n_trigger_steps_; }
   [[nodiscard]] double discriminator_onset() const { return disc_onset_; }
   [[nodiscard]] const SplineCurve &discriminator_shape() const { return disc_shape_; }
+  // Intensity reference of each gain (see intensity_references), built once per camera.
+  [[nodiscard]] const std::vector<IntensityReference> &references() const { return references_; }
 
 private:
   static CameraModel validated(CameraModel m) {
@@ -80,7 +84,7 @@ private:
   static std::size_t steps(double length, double step, const char *name) {
     const double n = std::floor(length / step + 1e-9);
     if (!(n >= 1.0) || n > 1e8) {
-      throw std::invalid_argument(std::string("camera model: trace_length / ") + name +
+      throw std::invalid_argument(std::string("camera model: trigger window length / ") + name +
                                   " must give 1 to 10^8 steps");
     }
     return static_cast<std::size_t>(n);
@@ -94,6 +98,7 @@ private:
   std::size_t n_trigger_steps_{};
   SplineCurve disc_shape_;
   double disc_onset_{};
+  std::vector<IntensityReference> references_;
 };
 
 // Per-worker scratch space, reused between tasks (no allocation once sizes are reached).
@@ -270,7 +275,7 @@ inline LocalTrigger local_trigger(const CompiledCamera &camera, const EventKey &
   in.report_offset = -m.electronics.trigger_path_offset;
   if (t.kind == TriggerKind::digital_sum) {
     // FADC samples of the first gain over the whole trace: the same noise as the readout.
-    digitize_samples(m, ws.pulses, 0, 0, n_steps, key, ws.trigger_samples);
+    digitize_samples(m, ws.pulses, 0, 0, n_steps, key, ws.trigger_samples, &camera.references());
     ws.trigger_samples_valid = true;
     ws.trigger_samples_per_pixel = n_steps;
     std::transform(ws.trigger_samples.begin(), ws.trigger_samples.end(), ws.trigger_signal.begin(),
@@ -366,7 +371,7 @@ inline void readout(const CompiledCamera &camera, const EventKey &key, double tr
         std::copy(row, row + n_samples, one.begin() + static_cast<std::ptrdiff_t>(p * n_samples));
       }
     } else {
-      digitize(m, ws.pulses, g, start, key, one);
+      digitize(m, ws.pulses, g, start, key, one, &camera.references());
     }
     std::copy(one.begin(), one.end(), samples.begin() + static_cast<std::ptrdiff_t>(g * per_gain));
   }

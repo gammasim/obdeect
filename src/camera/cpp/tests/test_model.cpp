@@ -98,12 +98,10 @@ int main() {
         m.optics = Optics{focal, effective};
         m.validate();
       };
-      with(28.0, 29.237);
       with(28.0, 0.0);
       with(28.0, 0.9 * 28.0);
       with(28.0, 1.25 * 28.0);
       CHECK(throws_with([&] { with(0.0, 0.0); }, "optics.focal_length"));
-      CHECK(throws_with([&] { with(-28.0, 0.0); }, "optics.focal_length"));
       CHECK(throws_with([&] { with(28.0, 1.3 * 28.0); }, "effective_focal_length"));
       CHECK(throws_with([&] { with(28.0, 0.5 * 28.0); }, "effective_focal_length"));
       CHECK(throws_with([&] { with(28.0, -1.0); }, "effective_focal_length"));

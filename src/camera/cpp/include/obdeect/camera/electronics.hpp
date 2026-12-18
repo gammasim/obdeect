@@ -26,9 +26,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace obdeect::camera {
@@ -39,8 +41,12 @@ namespace obdeect::camera {
 struct PixelPulses {
   std::vector<std::uint32_t> offsets; // size n_pixels + 1 (CSR)
   std::vector<double> time;           // ns, after transit-time jitter and pixel time offset
-  std::vector<double> amplitude;      // mean-PE units, from SPE pdf * gain_scale[pixel]
-  std::vector<std::uint8_t> is_nsb;   // 1 for NSB photoelectrons (truth)
+  // ns, the same arrival before the per-pulse transit-time jitter (the transit spread of the pixel
+  // is included; NSB entries equal time). Intensity-dependent templates include the jitter and
+  // are placed at these times (accumulate_template_pulses).
+  std::vector<double> nominal_time;
+  std::vector<double> amplitude;    // mean-PE units, from SPE pdf * gain_scale[pixel]
+  std::vector<std::uint8_t> is_nsb; // 1 for NSB photoelectrons (truth)
   // Per-pixel SiPM cell saturation factor of the event (1 without saturation). It scales every
   // pulse of the pixel, so the NSB baselines carry it too.
   std::vector<double> saturation;
@@ -100,7 +106,11 @@ struct PixelPulses {
 
 // Start of the trigger-path window (ns) on the event grid of origin grid_origin:
 // grid_origin + trigger_path_offset (see Electronics). The trigger grid
-// is t_start + k * time_step, length trace_length.
+// is t_start + k * time_step, length trigger_window_length.
+[[nodiscard]] inline double trigger_window_length(const Electronics &e) {
+  return e.trigger_length > 0.0 ? e.trigger_length : e.trace_length;
+}
+
 [[nodiscard]] inline double trigger_window_start(const Electronics &e, double grid_origin) {
   return grid_origin + e.trigger_path_offset;
 }
@@ -144,6 +154,9 @@ inline constexpr double fadc_latency_offset_bins = 1.5;
   double longest = pulse_end(m.trigger.pulse_shape);
   for (const GainChannel &g : m.electronics.gains) {
     longest = std::max(longest, pulse_end(g.pulse_shape));
+    for (const IntensityTemplate &t : g.intensity_templates) {
+      longest = std::max(longest, pulse_end(t.pulse_shape));
+    }
   }
   return longest + 1.0 / m.electronics.sampling_rate;
 }
@@ -160,9 +173,10 @@ struct NsbWindow {
 [[nodiscard]] inline NsbWindow nsb_window(const CameraModel &m, double grid_origin) {
   const Electronics &e = m.electronics;
   const double trigger_start = grid_origin + e.trigger_path_offset;
-  return NsbWindow{std::min(grid_origin, trigger_start) - nsb_prehistory(m),
-                   std::max(grid_origin + e.trace_length, trigger_start + e.trace_length) +
-                       1.0 / e.sampling_rate};
+  return NsbWindow{
+      std::min(grid_origin, trigger_start) - nsb_prehistory(m),
+      std::max(grid_origin + e.trace_length, trigger_start + trigger_window_length(e)) +
+          1.0 / e.sampling_rate};
 }
 
 namespace detail {
@@ -600,6 +614,206 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
   detail::accumulate_fadc_pulses<false>(pulses, pixel, shape, scale, origin, interval, t0, n, out);
 }
 
+// Intensity reference of a gain for the intensity-dependent templates (sim_telarray
+// init_nonlinear_pulse_reference, sim_signal.c): the linear single-photoelectron pulse smeared by
+// the Gaussian transit-time jitter, peak-normalised, sampled every dt (ns). response[m] is the
+// value at time start + m dt relative to a photoelectron arrival.
+struct IntensityReference {
+  double dt{};
+  double start{};
+  std::vector<double> response;
+};
+
+[[nodiscard]] inline IntensityReference intensity_reference(const GainChannel &g, double jitter,
+                                                            double dt) {
+  if (!(dt > 0.0) || !(jitter >= 0.0)) {
+    throw std::invalid_argument("intensity_reference: dt must be > 0 and jitter >= 0");
+  }
+  // Kernel of the jitter: Gaussian with sigma = jitter, truncated at 4 sigma, normalised to 1.
+  const auto half = static_cast<std::ptrdiff_t>(jitter > 0.0 ? std::ceil(4.0 * jitter / dt) : 0.0);
+  std::vector<double> kernel(static_cast<std::size_t>(2 * half + 1), 0.0);
+  if (half == 0) {
+    kernel[0] = 1.0;
+  } else {
+    double norm = 0.0;
+    for (std::ptrdiff_t j = -half; j <= half; ++j) {
+      const double u = static_cast<double>(j) * dt / jitter;
+      kernel[static_cast<std::size_t>(j + half)] = std::exp(-0.5 * u * u);
+      norm += kernel[static_cast<std::size_t>(j + half)];
+    }
+    for (double &k : kernel) {
+      k /= norm;
+    }
+  }
+  IntensityReference r;
+  r.dt = dt;
+  r.start = g.pulse_shape.x.front() - static_cast<double>(half) * dt;
+  const double stop = g.pulse_shape.x.back() + static_cast<double>(half) * dt;
+  const auto n = static_cast<std::size_t>(std::ceil((stop - r.start) / dt)) + 1;
+  r.response.assign(n, 0.0);
+  double peak = 0.0;
+  for (std::size_t m = 0; m < n; ++m) {
+    const double tau = r.start + static_cast<double>(m) * dt;
+    double value = 0.0;
+    for (std::ptrdiff_t j = -half; j <= half; ++j) {
+      value += kernel[static_cast<std::size_t>(j + half)] *
+               g.pulse_shape.at(tau - static_cast<double>(j) * dt);
+    }
+    r.response[m] = value;
+    peak = std::max(peak, value);
+  }
+  if (!(peak > 0.0)) {
+    throw std::invalid_argument("intensity_reference: the linear pulse has no positive peak");
+  }
+  for (double &v : r.response) {
+    v /= peak;
+  }
+  return r;
+}
+
+using IntensityHistogram = std::vector<std::pair<std::size_t, double>>;
+
+// Effective signal of one pixel in mean photoelectrons (sim_telarray apply_nonlinear_pulse): the
+// peak of the signal photoelectrons' amplitudes (PixelPulses::amplitude, gain and saturation
+// included) convolved with the intensity reference. The arrival times are binned on the reference
+// grid. `scratch` holds the histogram (reused between calls). Returns 0 without signal
+// photoelectrons.
+[[nodiscard]] inline double effective_intensity(const PixelPulses &pulses, std::uint32_t pixel,
+                                                const IntensityReference &ref,
+                                                IntensityHistogram &scratch) {
+  const std::uint32_t end = pulses.offsets[pixel + 1];
+  double t_min = 0.0;
+  bool any = false;
+  for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+    if (pulses.is_nsb[j] != 0) {
+      continue;
+    }
+    const double t = pulses.nominal_time[j];
+    t_min = any ? std::min(t_min, t) : t;
+    any = true;
+  }
+  if (!any) {
+    return 0.0;
+  }
+  scratch.clear();
+  for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+    if (pulses.is_nsb[j] == 0) {
+      const double bin = std::floor((pulses.nominal_time[j] - t_min) / ref.dt);
+      if (!(bin >= 0.0 && bin < static_cast<double>(std::numeric_limits<std::size_t>::max()))) {
+        throw std::invalid_argument("effective_intensity: arrival outside the bin index range");
+      }
+      scratch.emplace_back(static_cast<std::size_t>(bin), pulses.amplitude[j]);
+    }
+  }
+
+  // Combine coincident arrivals in deterministic amplitude order.
+  std::sort(scratch.begin(), scratch.end());
+  std::size_t count = 0;
+  for (const auto &[bin, amplitude] : scratch) {
+    if (count && scratch[count - 1].first == bin) {
+      scratch[count - 1].second += amplitude;
+    } else {
+      scratch[count++] = {bin, amplitude};
+    }
+  }
+  scratch.resize(count);
+
+  // Evaluate only the union of the occupied bins' response intervals.
+  const std::size_t len = ref.response.size();
+  if (scratch.back().first > std::numeric_limits<std::size_t>::max() - len) {
+    throw std::invalid_argument("effective_intensity: response exceeds the bin index range");
+  }
+  double peak = 0.0;
+  std::size_t first = 0;
+  std::size_t k = 0;
+  for (const auto &[bin, amplitude] : scratch) {
+    k = std::max(k, bin);
+    for (; k < bin + len; ++k) {
+      while (k - scratch[first].first >= len) {
+        ++first;
+      }
+      double sum = 0.0;
+      for (std::size_t i = first; i < count && scratch[i].first <= k; ++i) {
+        sum += scratch[i].second * ref.response[k - scratch[i].first];
+      }
+      peak = std::max(peak, sum);
+    }
+  }
+  return peak;
+}
+
+// Signal of one pixel of one gain with intensity-dependent templates (sim_telarray
+// apply_nonlinear_pulse, sim_signal.c). If the effective intensity is above the lowest template,
+// the signal photoelectrons of the pixel are digitized with the templates: each one contributes
+// amplitude / intensity times the template pair that brackets the intensity (linear weight in the
+// intensity; the highest template above its range), at its arrival time before the per-pulse
+// jitter (the templates include it). The result replaces the linear signal of those photoelectrons
+// in `out` (n FADC samples, overwritten) and the function returns true. Otherwise `out` is
+// overwritten with zeros and the function returns false: the caller then uses the linear path.
+// Night-sky photoelectrons are always linear (the caller adds them with accumulate_nsb_pulses).
+// Throws std::invalid_argument when the pulses carry no nominal arrival times.
+inline bool accumulate_template_pulses(const PixelPulses &pulses, std::uint32_t pixel,
+                                       const GainChannel &g, const IntensityReference &ref,
+                                       double origin, double interval, double t0, std::size_t n,
+                                       double *out, IntensityHistogram &scratch) {
+  if (pulses.nominal_time.size() != pulses.time.size()) {
+    throw std::invalid_argument("accumulate_template_pulses: pulses have no nominal arrival times");
+  }
+  std::fill(out, out + n, 0.0);
+  const auto &templates = g.intensity_templates;
+  const double intensity = effective_intensity(pulses, pixel, ref, scratch);
+  if (templates.empty() || !(intensity > templates.front().intensity)) {
+    return false;
+  }
+  // Bracketing pair: `hi` is the first template above the intensity. Above the last template the
+  // last one is held (lo = hi, no interpolation).
+  std::size_t hi = 1;
+  while (hi < templates.size() && intensity > templates[hi].intensity) {
+    ++hi;
+  }
+  std::size_t lo = hi - 1;
+  double weight = 0.0;
+  if (hi == templates.size()) {
+    lo = hi = templates.size() - 1;
+  } else {
+    weight =
+        (intensity - templates[lo].intensity) / (templates[hi].intensity - templates[lo].intensity);
+  }
+  const Curve &shape_lo = templates[lo].pulse_shape;
+  const Curve &shape_hi = templates[hi].pulse_shape;
+  const std::uint32_t end = pulses.offsets[pixel + 1];
+  for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+    if (pulses.is_nsb[j] != 0) {
+      continue;
+    }
+    const double scale = g.amplitude * pulses.amplitude[j] / intensity;
+    const double tq = fadc_phase_time(pulses.nominal_time[j], origin, interval);
+    for (std::size_t k = 0; k < n; ++k) {
+      const double rel = t0 + static_cast<double>(k + 1) * interval - tq;
+      out[k] += scale * ((1.0 - weight) * shape_lo.at(rel) + weight * shape_hi.at(rel));
+    }
+  }
+  return true;
+}
+
+// Adds the linear signal of the night-sky photoelectrons of one pixel to out (n FADC samples),
+// with the same sampling as accumulate_fadc_pulses.
+inline void accumulate_nsb_pulses(const PixelPulses &pulses, std::uint32_t pixel,
+                                  const Curve &shape, double scale, double origin, double interval,
+                                  double t0, std::size_t n, double *out) {
+  const std::uint32_t end = pulses.offsets[pixel + 1];
+  for (std::uint32_t j = pulses.offsets[pixel]; j < end; ++j) {
+    if (pulses.is_nsb[j] == 0) {
+      continue;
+    }
+    const double a = pulses.amplitude[j] * scale;
+    const double tq = fadc_phase_time(pulses.time[j], origin, interval);
+    for (std::size_t k = 0; k < n; ++k) {
+      out[k] += a * shape.at(t0 + static_cast<double>(k + 1) * interval - tq);
+    }
+  }
+}
+
 // Discriminator input of one pixel on the trigger grid t0 + k * dt (dt = interval / 4, the
 // sub-bin): the pulse of a PE starts at the FADC bin that holds it,
 // o = origin + floor((t - origin) / interval) * interval, and the sample at time tau takes
@@ -688,6 +902,21 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
   }
 }
 
+// The intensity reference of every gain with intensity templates (an empty one for the others),
+// for digitize_samples and digitize. It depends only on the model, so a caller digitizing many
+// events builds it once.
+[[nodiscard]] inline std::vector<IntensityReference> intensity_references(const CameraModel &m) {
+  std::vector<IntensityReference> references(m.electronics.gains.size());
+  const double dt = 1.0 / m.electronics.sampling_rate;
+  for (std::size_t i = 0; i < references.size(); ++i) {
+    if (!m.electronics.gains[i].intensity_templates.empty()) {
+      references[i] =
+          intensity_reference(m.electronics.gains[i], m.spe.time_jitter, dt / fadc_phases);
+    }
+  }
+  return references;
+}
+
 // FADC samples of all pixels for one gain channel. Samples lie on the event FADC grid
 // t_k = trace_start + k / sampling_rate (k >= 0); `first_sample` is the grid index of the first
 // output sample and `n` the number of samples per pixel. The noise of sample k is keyed by the
@@ -697,10 +926,13 @@ inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint
 // pulse-shape sum at the sample time (point sampling, no integration over the sampling
 // interval). Disabled pixels get the pedestal and noise only. Output is row-major
 // [pixel][sample]. Throws std::invalid_argument for an invalid gain index, max_signal > 65535,
-// pulses that do not match the camera, or grid indices of 2^20 or more.
+// pulses that do not match the camera, or grid indices of 2^20 or more. `references` holds one
+// intensity_reference per gain (see intensity_references); when null, a gain with intensity
+// templates builds its reference here.
 inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
                              std::uint64_t first_sample, std::size_t n, const EventKey &key,
-                             std::vector<std::uint16_t> &samples);
+                             std::vector<std::uint16_t> &samples,
+                             const std::vector<IntensityReference> *references = nullptr);
 
 // Grid index of a readout window start (ns); throws std::invalid_argument unless the time lies on
 // the FADC grid of the event (within 1e-6 ns) at or after its grid origin.
@@ -716,11 +948,11 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
 
 // Readout window of m.electronics.n_samples samples starting at window_start (ns, on the grid).
 inline void digitize(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
-                     double window_start, const EventKey &key,
-                     std::vector<std::uint16_t> &samples) {
+                     double window_start, const EventKey &key, std::vector<std::uint16_t> &samples,
+                     const std::vector<IntensityReference> *references = nullptr) {
   digitize_samples(m, pulses, gain,
                    fadc_grid_index(m.electronics, pulses.grid_origin, window_start),
-                   m.electronics.n_samples, key, samples);
+                   m.electronics.n_samples, key, samples, references);
 }
 
 // Integrated signal of pixel samples over [first, first + width) minus width * pedestal.
@@ -769,13 +1001,16 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
   out.time_origin = time_origin;
   out.grid_origin = time_origin + m.electronics.trace_start;
   out.time.clear();
+  out.nominal_time.clear();
   out.amplitude.clear();
   out.is_nsb.clear();
   out.time.reserve(n_pe);
+  out.nominal_time.reserve(n_pe);
   out.amplitude.reserve(n_pe);
   out.is_nsb.reserve(n_pe);
-  const auto push = [&out](double t, double a, std::uint8_t nsb) {
+  const auto push = [&out](double t, double nominal, double a, std::uint8_t nsb) {
     out.time.push_back(t);
+    out.nominal_time.push_back(nominal);
     out.amplitude.push_back(a);
     out.is_nsb.push_back(nsb);
   };
@@ -812,11 +1047,12 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
       const std::size_t k = order[q];
       const double a = spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, k)[0]) * gain;
       // pe_time already includes the pixel time offset (detect(), detection.hpp): not added again.
-      double t = pe_time[k] + transit;
+      const double nominal = pe_time[k] + transit;
+      double t = nominal;
       if (sigma > 0.0) {
         t += sigma * detail::gaussian(pixel_uniforms(key, Stream::jitter, pixel, k));
       }
-      push(t, a, 0);
+      push(t, nominal, a, 0);
     }
 
     const double rate = pixel_nsb_rate(m, p);
@@ -834,11 +1070,12 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
         const std::uint64_t draw = detail::nsb_offset + j;
         const double a =
             nsb_spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, draw)[0]) * gain;
-        double t = t_arrival + offset;
+        const double nominal = t_arrival + offset;
+        double t = nominal;
         if (sigma > 0.0) {
           t += sigma * detail::gaussian(pixel_uniforms(key, Stream::jitter, pixel, draw));
         }
-        push(t, a, 1);
+        push(t, nominal, a, 1);
       }
     }
   }
@@ -860,7 +1097,8 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const std:
 
 inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, std::size_t gain,
                              std::uint64_t first_sample, std::size_t n, const EventKey &key,
-                             std::vector<std::uint16_t> &samples) {
+                             std::vector<std::uint16_t> &samples,
+                             const std::vector<IntensityReference> *references) {
   if (gain >= m.electronics.gains.size()) {
     throw std::invalid_argument("digitize: gain index " + std::to_string(gain) + " out of range");
   }
@@ -908,6 +1146,17 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
                        pulses.grid_origin, t0, fadc_phases);
   samples.assign(n_pix * n, 0);
   std::vector<double> signal(n, 0.0);
+  // Intensity-dependent templates (accumulate_template_pulses): reference on the phase grid.
+  const bool templated = !g.intensity_templates.empty();
+  // The reference depends only on the immutable model: use the cached one when given.
+  IntensityReference local_reference;
+  if (templated && (references == nullptr || gain >= references->size())) {
+    local_reference = intensity_reference(g, m.spe.time_jitter, dt / fadc_phases);
+  }
+  const IntensityReference &reference =
+      templated && references != nullptr && gain < references->size() ? (*references)[gain]
+                                                                      : local_reference;
+  IntensityHistogram intensity_scratch;
   for (std::size_t p = 0; p < n_pix; ++p) {
     const auto pixel = static_cast<std::uint32_t>(p);
     // The sensitivity scales the whole digitized signal: pulses, NSB baseline and noise, but not
@@ -921,8 +1170,16 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
                                   : 1.0;
     double baseline_shift = 0.0;
     if (m.pixels.enabled[p] != 0) {
-      accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
-                 signal.data(), &kernel);
+      const bool from_templates =
+          templated && accumulate_template_pulses(pulses, pixel, g, reference, pulses.grid_origin,
+                                                  dt, t0, n, signal.data(), intensity_scratch);
+      if (from_templates) {
+        accumulate_nsb_pulses(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0,
+                              n, signal.data());
+      } else {
+        accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
+                   signal.data(), &kernel);
+      }
       if (m.electronics.fadc_ac_coupled && pulses.nsb_included) {
         baseline_shift =
             nsb_baseline_per_sample(g, area, m.pixels.gain_scale[p] * pulses.saturation_of(p),

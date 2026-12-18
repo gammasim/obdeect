@@ -94,9 +94,9 @@ def test_ctapipe_reads_the_event(written_for_ctapipe, model):
 
     # One photoelectron gives `amplitude` counts at the peak; summed over the samples it gives
     # amplitude x pulse area x sampling rate counts, which the laser calibration converts to 1 pe.
-    pulse = model["electronics"]["gains"][0]["pulse_shape"]
-    counts_per_pe = model["electronics"]["gains"][0]["amplitude"] * np.trapezoid(
-        pulse["y"], pulse["x"]
+    gain = model["camera"]["signal_chain"]["gain_channels"][0]
+    counts_per_pe = gain["amplitude"] * np.trapezoid(
+        gain["pulse_shape"]["y"], gain["pulse_shape"]["x"]
     )
     for tel_id in (1, 2):
         tel = event.tel[tel_id]

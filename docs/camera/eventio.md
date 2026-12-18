@@ -188,7 +188,7 @@ per-photoelectron list is written in 1204 / 1208 (see "Photo-electron lists").
 
 ## Photo-electron lists
 
-Written when the model sets `trigger.store_photoelectrons` >= 0 (default -1: none), for each telescope
+Written when the model sets `run.store_photoelectrons` >= 0 (default -1: none), for each telescope
 event with N >= max(min_photoelectrons, store_photoelectrons) primary photo-electrons (no night-sky
 background) and not skipped by `min_photons` (a photon-skipped event has no photo-electrons). Pixels are
 the camera pixels, ascending; the times of the photo-electrons of a pixel are sorted.
