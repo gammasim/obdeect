@@ -577,14 +577,15 @@ class OpticalModel:
 
         Each photon of a bunch is thinned by the acceptance and the model's
         response bound, traced, and, with `roulette`, kept with the probability
-        min(1, weight / bound) (survivors have weight 1; without roulette they carry
-        that capped ratio as weight). Returns the surviving photons as columns position_m,
-        direction, time_ns, weight, wavelength_nm, bunch_index (input row) and
-        sub_photon, in input order. Invalid input raises ``ValueError`` before
-        any tracing. With `normalise_transmission` the roulette weight and
-        bound are relative to the telescope transmission's on-axis value (the
-        caller applies that value itself). The result does not depend on
-        `threads` or `pool`.
+        min(1, weight / bound) (survivors have weight 1, except photons with weight / bound
+        above one, such as direct hits: they are kept and get that ratio rounded stochastically to
+        an integer, unbiased; without roulette every survivor carries weight / bound).
+        Returns the surviving photons as columns position_m, direction, time_ns, weight,
+        wavelength_nm, bunch_index (input row) and sub_photon, in input order.
+        Invalid input raises ``ValueError`` before any tracing. With
+        `normalise_transmission` the roulette weight and bound are relative to the
+        telescope transmission's on-axis value (the caller applies that value itself).
+        The result does not depend on `threads` or `pool`.
         """
         dtypes = {
             "x": np.float32,

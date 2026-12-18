@@ -2237,10 +2237,12 @@ void posed_facet_figure_error_and_element_response() {
   CHECK_NEAR(detail::mirror_response(model.primary, *hit, 400.0, 0.0), 0.4, 1e-14);
 }
 
-// The bunch roulette is unbiased for photons whose weight exceeds the response bound. The model:
-// a dish of radius 0.5 with reflectivity 0.5 (the bound), and a focal asphere of extent 1 m. Upward
+// The bunch roulette is unbiased for photons whose weight exceeds the response bound, and its
+// output weights are integers. The model:
+// a dish of radius 0.5 with reflectivity 0.4 (the bound), and a focal asphere of extent 1 m. Upward
 // bunches between r = 0.5 and 1 reach the focal asphere from below without a reflection (weight 1,
-// above the bound); downward bunches with r < 0.4 reflect (weight 0.5, the bound). Over many seeds,
+// above the bound, ratio 2.5, output weight 2 or 3); downward bunches with r < 0.4 reflect (weight
+// 0.4, the bound). Over many seeds,
 // the mean output weight is the exact sum of the traced weights, within statistical errors.
 void bunch_roulette_unbiased() {
   OpticalModel m = single_facet(10.0, 0.5);
@@ -2248,7 +2250,7 @@ void bunch_roulette_unbiased() {
                                     .wavelength_step_nm = 100.0,
                                     .wavelength_count = 3,
                                     .incidence_deg = {0.0},
-                                    .values = {0.5, 0.5, 0.5}};
+                                    .values = {0.4, 0.4, 0.4}};
   m.focal_surface = {2, 10.0,
                      prepared(Asphere{.id = 2,
                                       .vertex_z = 10.0,
@@ -2322,8 +2324,10 @@ void bunch_roulette_unbiased() {
     };
     const auto rows = trace_bunches(m, in, frame, BunchOptions{}, 100 + s, pool, allocate);
     double total = 0.0;
-    for (std::size_t k = 0; k < rows; ++k)
+    for (std::size_t k = 0; k < rows; ++k) {
+      CHECK(weight[k] == std::floor(weight[k]) && weight[k] >= 1.0);
       total += weight[k];
+    }
     totals[s] = total;
   }
   double mean = 0.0;
