@@ -57,8 +57,10 @@ stream of `(seed, bunch_id, sub_photon)`. Survivors are recorded before tracing.
 Each survivor is traced with the responses. A detected photon of weight `w` is kept with
 probability `min(1, (w / norm) / bound)`, using the second number of the same draw.
 
-- `roulette=True` (default): kept photons have weight 1.
-- `roulette=False`: all detected survivors stay, with weight `min(1, w / norm / bound)`.
+- `roulette=True` (default): kept photons have weight 1. A photon whose ratio
+  `r = (w / norm) / bound` exceeds 1, such as a direct hit, is always kept and gets `r` rounded
+  stochastically to an integer (`floor(r)` or `floor(r) + 1`, unbiased).
+- `roulette=False`: all detected survivors stay, with weight `r` (not capped at 1).
 
 `norm` is 1, or the on-axis transmission `t0` with `normalise_transmission=True`. That
 setting divides the bound and the roulette weight by `t0`, so output weights are
