@@ -60,7 +60,7 @@ struct BunchOptions {
   // emission height [m] (y), values in [0, 1]; null means 1.
   const Map2D *acceptance{};
   const LinearDensity *wavelength_density{}; // Over nm, for bunches of wavelength 0.
-  bool roulette{true};                       // Survivors get weight 1 (else the weight ratio).
+  bool roulette{true};                       // Survivors: integer weight (else the ratio).
   bool classify_losses{true};
   // Roulette weights and bound relative to the telescope transmission's on-axis value.
   bool normalise_transmission{false};
@@ -275,7 +275,11 @@ public:
           continue;
         // ratio = weight / bound may exceed one (see response_bound): such a photon is kept
         // with probability one and carries the excess in its weight, so the expected weight is
-        // the traced weight (unbiased). Sequential photons have ratio <= 1: unchanged.
+        // the traced weight (unbiased). Sequential photons have ratio <= 1: unchanged. With the
+        // roulette the excess is rounded stochastically to an integer weight (floor(ratio), plus
+        // one with probability ratio - floor(ratio)): the expectation is unchanged and the
+        // weights stay integers. The roulette draw is free for this: a photon with ratio >= 1
+        // passes the roulette whatever the draw.
         const double ratio = (t.weight / norm) / cached_bound;
         if (options_.roulette && !(roulette_draw < std::min(1.0, ratio)))
           continue;
@@ -286,7 +290,12 @@ public:
         out.direction[3 * row + 1] = t.direction.y;
         out.direction[3 * row + 2] = t.direction.z;
         out.time_ns[row] = t.time_ns;
-        out.weight[row] = options_.roulette ? std::max(1.0, ratio) : ratio;
+        double output_weight = ratio;
+        if (options_.roulette) {
+          const double whole = std::floor(ratio);
+          output_weight = ratio <= 1.0 ? 1.0 : whole + (roulette_draw < ratio - whole ? 1.0 : 0.0);
+        }
+        out.weight[row] = output_weight;
         out.wavelength_nm[row] = lambda;
         out.bunch_index[row] = i;
         out.sub_photon[row] = sub;
@@ -313,7 +322,8 @@ private:
 // kept with probability size-fraction x acceptance x response bound, traced
 // with its own random numbers (seed, bunch_id, sub-photon), and, with
 // `roulette`, kept again with probability min(1, weight / bound) and output
-// with weight max(1, weight / bound). Without `roulette` the output weight is
+// with weight 1, or, when weight / bound exceeds one, with that ratio rounded stochastically to
+// an integer (unbiased). Without `roulette` the output weight is
 // weight / bound. Either way the expected output weight is the weight a full
 // trace would give, also for a photon whose weight exceeds the bound. The results do not depend on
 // the thread count, the chunking or the order of the bunches; bunch ids must be

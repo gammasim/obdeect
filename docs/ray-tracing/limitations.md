@@ -75,8 +75,10 @@ Every photon is traced until it is detected, absorbed, or escapes, after up to 1
 - The bunch roulette (`trace_bunches`) uses `response_bound` as its scale. A photon is kept with
   probability min(1, weight / bound). A photon whose weight exceeds the bound (a direct detection
   without reflection, or a dual-mirror detection after the primary alone) is kept with probability
-  one and output with weight weight / bound, so the expected output weight stays the traced weight;
-  without roulette the output weight is weight / bound (it can exceed one for such photons). The
+  one. With the roulette its output weight is weight / bound rounded stochastically to an integer
+  (the integer part, plus one with probability equal to the fraction), so the expected output
+  weight stays the traced weight and all weights are integers; without roulette the output weight
+  is weight / bound (it can exceed one and be fractional for such photons). The
   estimator is unbiased (native `bunch_roulette_unbiased`).
 - Multi-bounce photons are traced with the same reflectivity, degradation and scatter as the
   first reflection, at each reflection's own incidence angle.
