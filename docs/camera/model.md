@@ -558,7 +558,7 @@ Table units come from the ECSV headers and are converted explicitly.
 | `telescope.camera.photodetector.pmt.transit_time_voltage_response`, `pmt.gain_voltage_index` | `camera.photodetector.pmt` (`transit_time`, `transit_time_first_dynode`, `first_dynode_fraction`, `gain_index`; null without a PMT) |
 | `telescope.camera.photodetector.pmt.transit_time_voltage_response` `voltage_variation` | `camera.photodetector.pmt.relative_sigma` |
 | `telescope.camera.photodetector.gain.variations`, `detection_efficiency.variations` | `camera.photodetector.gain.relative_sigma`, `detection_efficiency.relative_sigma` |
-| `telescope.camera.signal_chain.sensitivity` (variations, channels) | `gain_channels[].sensitivity_relative_sigma`, `camera.signal_chain.sensitivity_shared_between_gains` |
+| `telescope.camera.signal_chain.sensitivity` (variations; channels: equal values required) | `gain_channels[].sensitivity_relative_sigma`, `camera.signal_chain.sensitivity_shared_between_gains` |
 | `telescope.camera.signal_chain.pedestal` (variations) | `gain_channels[].pedestal_sigma`, `pedestal_event_sigma` |
 | `telescope.camera.photodetector.flat_fielding` | `camera.photodetector.equalisation.flatfielding` |
 | `telescope.camera.photodetector.transit_time_compensation` (`step`, `uncertainty`) | `camera.signal_chain.transit_time_compensation` (`step`, `error`) |
@@ -604,7 +604,7 @@ Rules of the mapping:
   and the trigger path stay linear, as in sim_telarray. Differences: the per-photoelectron sum
   replaces sim_telarray's binning of arrival times on the oversampled grid (both place the template
   at the arrival time).
-- The sensitivity is shared between two gains when both channels have identical records.
+- The sensitivity variation belongs to the pixel: with two gains, both use the same draw.
 - A non-zero value of a feature the model cannot represent is an error, named by its canonical
   path (`--ignore PATH` drops it on purpose, and the provenance lists it). Unsupported features:
   long window and long event threshold enabled, pixel time step, gain correlation, timing

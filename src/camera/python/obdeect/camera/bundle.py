@@ -38,6 +38,7 @@ LIGHT_GUIDE_PATH = "telescope.camera.pixel.light_guide_efficiency"
 ENABLED_PATH = "telescope.camera.pixel.enabled"
 RELATIVE_EFFICIENCY_PATH = "telescope.camera.photodetector.relative_detection_efficiency"
 RELATIVE_GAIN_PATH = "telescope.camera.photodetector.relative_gain"
+SENSITIVITY_PATH = "telescope.camera.signal_chain.sensitivity"
 NSB_RATE_PATH = "telescope.camera.nsb.pixel_rate"
 # Selector field of a selector node; the other selector nodes use "selected".
 SELECTOR_FIELDS = {TRIGGER_LOGIC: "type"}
@@ -527,12 +528,8 @@ def _gain_entries(bundle, channels):
             "saturation": _channel_scalar(
                 bundle, "telescope.camera.signal_chain.saturation", channel, "count"
             ),
-            "sensitivity_relative_sigma": _channel_variations(
-                bundle,
-                "telescope.camera.signal_chain.sensitivity",
-                channel,
-                "channel",
-                relative=True,
+            "sensitivity_relative_sigma": _variations(
+                _node(bundle, SENSITIVITY_PATH).get("variations"), "channel", relative=True
             ),
         })
     return gains
@@ -743,9 +740,9 @@ def _active_settings(bundle, site, algorithm, num_gains, presummed):
         if node is not None and (node.get("map") or {}).get("value") is not None:
             active[f"{path}.map"] = True
     if num_gains == 2:
-        channels = _node(bundle, "telescope.camera.signal_chain.sensitivity")["channels"]
-        if channels["low_gain"] != channels["high_gain"]:
-            active["telescope.camera.signal_chain.sensitivity.channels.low_gain"] = True
+        channels = _node(bundle, SENSITIVITY_PATH)["channels"]
+        if channels.get("low_gain") != channels["high_gain"]:
+            active[f"{SENSITIVITY_PATH}.channels.low_gain"] = True
     if presummed:
         active[GROUP_MEMBERS] = "presummed pixels"
     if algorithm == "majority":
@@ -1006,8 +1003,8 @@ def _filter_table(bundle):
 
 def _signal_chain_section(bundle, channels):
     """Return the signal chain: coupling, photon delay, transit-time compensation and gains."""
-    sensitivity = _node(bundle, "telescope.camera.signal_chain.sensitivity")["channels"]
-    shared = len(channels) == 2 and sensitivity[channels[0]] == sensitivity[channels[1]]
+    # The sensitivity variation belongs to the pixel: all gains of a pixel share one draw.
+    shared = len(channels) == 2
     compensation = "telescope.camera.photodetector.transit_time_compensation"
     return {
         "coupling": _flag(bundle, "telescope.camera.signal_chain.ac_coupled"),

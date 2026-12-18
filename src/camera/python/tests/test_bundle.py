@@ -175,9 +175,8 @@ def make_telescope_bundle(
         root,
         "telescope.camera.signal_chain.sensitivity",
         {
-            "channels": {
-                c: {"value": 1.0, "unit": "ct / mV", "variations": variation} for c in channels
-            }
+            "channels": {c: {"value": 1.0, "unit": "ct / mV"} for c in channels},
+            "variations": variation,
         },
     )
     if gains == 2:
