@@ -7,7 +7,8 @@ name = "obdeect-stream"
 description = "Photon-stream format and I/O for Cherenkov-telescope simulation chains"
 readme = "README.md"
 license = "BSD-3-Clause"
-authors = [ { name = "obdeect contributors" } ]
+license-files = [ "LICENSE" ]
+authors = [ { name = "Gernot Maier (DESY)" }, { name = "obdeect contributors" } ]
 requires-python = ">=3.14"
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -24,6 +25,11 @@ optional-dependencies.corsika8 = [ "pyarrow>=18" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
 optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
 optional-dependencies.plot = [ "matplotlib>=3.8" ]
+urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
+urls.Documentation = "https://gammasim.github.io/obdeect/"
+urls.DOI = "https://doi.org/10.5281/zenodo.23942573"
+urls.Issues = "https://github.com/gammasim/obdeect/issues"
+urls.Repository = "https://github.com/gammasim/obdeect"
 scripts.obdeect = "obdeect.stream.cli:main"
 entry-points."obdeect.commands".stream = "obdeect.stream.cli:group"
 
@@ -35,7 +41,7 @@ fallback_version = "0.1.0"
 build-dir = "build/{wheel_tag}"
 cmake.args = [ "-DOBDEECT_STREAM_BUILD_TESTING=OFF" ]
 cmake.build-type = "Release"
-sdist.include = [ "cmake/**", "cpp/**", "CMakeLists.txt", "python/**", "README.md", "shared-cmake/**" ]
+sdist.include = [ "cmake/**", "cpp/**", "CMakeLists.txt", "python/**", "README.md", "LICENSE", "shared-cmake/**" ]
 wheel.packages = { "obdeect/stream" = "python/obdeect/stream" }
 wheel.platlib = true
 # Editable installs rebuild the extension when the C++ sources change.

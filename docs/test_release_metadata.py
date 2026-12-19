@@ -12,6 +12,22 @@ CITATION = Path(__file__).resolve().parents[1] / "CITATION.cff"
 CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 
 
+def test_component_release_metadata_matches_root():
+    root = CHANGELOG.parent
+    metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    project = metadata["project"]
+    for path in (root / "src").glob("*/pyproject.toml"):
+        component = tomllib.loads(path.read_text(encoding="utf-8"))
+        for field in ("authors", "license", "license-files", "requires-python", "urls"):
+            assert component["project"][field] == project[field], (path, field)
+        assert set(project["classifiers"]) <= set(component["project"]["classifiers"]), path
+        assert set(metadata["build-system"]["requires"]) <= set(
+            component["build-system"]["requires"]
+        ), path
+        for filename in project["license-files"]:
+            assert (path.parent / filename).read_bytes() == (root / filename).read_bytes(), path
+
+
 def test_propagation_declares_ray_tracing_dependency():
     pyproject = CHANGELOG.parent / "src/propagation/pyproject.toml"
     with pyproject.open("rb") as file:
