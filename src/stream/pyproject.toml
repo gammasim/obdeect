@@ -4,7 +4,7 @@ requires = [ "nanobind>=3.1", "scikit-build-core>=1", "setuptools-scm>=8" ]
 
 [project]
 name = "obdeect-stream"
-description = "Photon-stream format and I/O for Cherenkov-telescope simulation chains"
+description = "Photon-stream format and converters for imaging atmospheric Cherenkov telescope simulations"
 readme = "README.md"
 license = "BSD-3-Clause"
 license-files = [ "LICENSE" ]
@@ -22,9 +22,7 @@ dependencies = [
   "numpy>=2.3",
 ]
 optional-dependencies.corsika8 = [ "pyarrow>=18" ]
-optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
-optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
-optional-dependencies.plot = [ "matplotlib>=3.8" ]
+optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff" ]
 urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
 urls.Documentation = "https://gammasim.github.io/obdeect/"
 urls.DOI = "https://doi.org/10.5281/zenodo.23942573"

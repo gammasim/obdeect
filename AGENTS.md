@@ -159,10 +159,11 @@ ctest --test-dir build-sanitize --output-on-failure
 Docs build with warnings as errors (one site for all components; `docs/_build/` is ignored):
 
 ```bash
+python -m pip install ".[docs]" -e ./src/stream -e ./src/propagation -e ./src/sources \
+  -e ./src/shower -e ./src/ray_tracing -e ./src/camera
 sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
-The sphinx extras are those of `src/ray_tracing[docs]` (`myst-parser`, `pydata-sphinx-theme`,
-`pyyaml`, `sphinx`, `sphinx-design`); autodoc imports `obdeect.ray_tracing`. CI runs
+Autodoc imports `obdeect.ray_tracing`. CI runs
 `docs/build_versions.py`, which builds the same sources per release.
 Regenerate ray-tracing figures only from new validation results, via `docs/figures/make_figures.py`.

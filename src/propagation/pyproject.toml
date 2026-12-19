@@ -19,7 +19,6 @@ classifiers = [
 ]
 dynamic = [ "dependencies", "version" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
-optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
 optional-dependencies.plot = [ "matplotlib>=3.8" ]
 urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
 urls.Documentation = "https://gammasim.github.io/obdeect/"

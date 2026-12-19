@@ -72,7 +72,11 @@ of the same version remains the runtime dependency.
 
 ## Build this documentation
 
+Install the root `docs` extra and all six components together from the repository root
+so their development versions match.
+
 ```sh
-python -m pip install "./src/ray_tracing[docs]"
+python -m pip install ".[docs]" -e ./src/stream -e ./src/propagation -e ./src/sources \
+  -e ./src/shower -e ./src/ray_tracing -e ./src/camera
 sphinx-build -W --keep-going -b html docs docs/_build/html
 ```

@@ -17,6 +17,7 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
 ]
 dynamic = [ "dependencies", "version" ]
+optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx", "sphinx-design" ]
 urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
 urls.Documentation = "https://gammasim.github.io/obdeect/"
 urls.DOI = "https://doi.org/10.5281/zenodo.23942573"

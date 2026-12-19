@@ -16,8 +16,10 @@ def test_component_release_metadata_matches_root():
     root = CHANGELOG.parent
     metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     project = metadata["project"]
+    assert project["optional-dependencies"]["docs"]
     for path in (root / "src").glob("*/pyproject.toml"):
         component = tomllib.loads(path.read_text(encoding="utf-8"))
+        assert "docs" not in component["project"].get("optional-dependencies", {}), path
         for field in ("authors", "license", "license-files", "requires-python", "urls"):
             assert component["project"][field] == project[field], (path, field)
         assert set(project["classifiers"]) <= set(component["project"]["classifiers"]), path
