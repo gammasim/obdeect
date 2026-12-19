@@ -6,11 +6,7 @@
 :class: homepage-logo
 ```
 
-obdeect simulates how light travels from its source to the camera of an imaging
-atmospheric Cherenkov telescope. The light comes from CORSIKA or parametrized gamma-ray
-showers, or from artificial sources such as flashers, LEDs and lasers. It can be propagated
-through the atmosphere, traced through telescope optics and simulated in the camera. Streams
-can also be converted for use with sim_telarray or GrOptics.
+obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
 The stages exchange **photon streams**, allowing them to be combined in pipelines or used
 independently.
@@ -89,7 +85,7 @@ Install obdeect and assemble a simulation pipeline.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-The format that connects the steps, with converters from CORSIKA and to sim_telarray and GrOptics.
+Streams of photons between simulation stages, with converters from CORSIKA and to sim_telarray and GrOptics.
 :::
 
 :::{grid-item-card} {fas}`cloud;pst-color-primary` Atmospheric propagation
@@ -97,7 +93,8 @@ The format that connects the steps, with converters from CORSIKA and to sim_tela
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Extinction, refraction, timing and scattering between the emission point and the telescope.
+Calculates where and when photons reach the telescope, accounting for atmospheric
+extinction, refraction and optional single scattering.
 :::
 
 :::{grid-item-card} {fas}`lightbulb;pst-color-primary` Light sources
@@ -130,7 +127,7 @@ Mirrors, shadowing and optical responses, from the telescope entrance to the cam
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Photon detection, electronics, triggers and readout using a versioned camera model.
+Photon detection, electronics, triggers and readout.
 :::
 
 :::{grid-item-card} {fas}`clock-rotate-left;pst-color-primary` Changelog

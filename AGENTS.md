@@ -10,7 +10,7 @@
 - `src/shower`: simulation of Cherenkov light from gamma-ray air showers.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
-- `src/camera`: camera response, electronics, local and array triggers, readout (development).
+- `src/camera`: camera response, electronics, local and array triggers, readout.
 
 Read the relevant code and tests first. Use the component pages under `docs/<component>/`
 for architecture and science changes.
@@ -29,8 +29,6 @@ Documentation: the Sphinx sources of all components are the root `docs/` tree (o
 component, plus `docs/user-guide/`); there are no per-component docs folders.
 
 Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.shower`, `.ray_tracing`, `.camera`.
-Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-shower`,
-`obdeect-ray-tracing`, `obdeect-camera`.
 `pip install obdeect` installs all. CLI: `obdeect <component> <command>`.
 Root `docs/changes/` is the Towncrier input for all components.
 
@@ -114,7 +112,7 @@ Run from the repository root. One combined build covers all components:
 ```bash
 # The root pyproject has no dev extra. Editable installs of the six components (-C
 # editable.rebuild=true rebuilds the C++ on import), then the dev tools:
-python -m pip install "scikit-build-core>=0.11" "setuptools-scm>=8" "nanobind>=3.1"
+python -m pip install "scikit-build-core>=1.0" "setuptools-scm>=8" "nanobind>=3.1"
 python -m pip install --no-build-isolation -C editable.rebuild=true \
   -e src/stream -e src/propagation -e src/sources -e src/shower -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
@@ -133,8 +131,7 @@ pre-commit run --all-files
 If the repository's git state changes, the dev versions the components pin against each
 other move with it; reinstall all six in one command instead of a single component.
 
-Ruff uses a 100-character line limit (root `pyproject.toml`). Run `ruff format` before
-`ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
+Run `ruff format` before `ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
 Before a push, run the checks under "Checks before a push" in `docs/user-guide/installation.md`.
 After renames, grep the Python files for removed symbols and run the focused tests first.
 
@@ -144,8 +141,7 @@ configure step. Set `OBDEECT_REQUIRE_TOOLS=1` (CI does) so that Python tests whi
 native tools fail instead of being skipped.
 
 Run `clang-tidy -p build <changed-file>` for changed C++ files when available.
-`pre-commit run --all-files` runs ruff, codespell, markdownlint, yamllint, actionlint,
-pyproject-fmt, shellcheck and the towncrier check. Run the full checks for shared kernels,
+Run the full checks for shared kernels,
 interfaces, configuration or tooling changes.
 
 CI also builds a ray-tracing Release with `-DOBDEECT_RAY_TRACING_USE_FMA=ON` and an

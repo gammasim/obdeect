@@ -39,7 +39,7 @@ endfunction()
 
 if(OBDEECT_SOURCES_BUILD_PYTHON_API)
   obdeect_add_python_module(sources obdeect_sources_core)
-  obdeect_sources_enable_warnings(_core)
+  obdeect_sources_enable_warnings(obdeect_sources_python)
 endif()
 
 if(OBDEECT_SOURCES_BUILD_TESTING)
