@@ -45,12 +45,13 @@ MAX_HISTORY_TELESCOPE_ID = 32767
 RUN_EPILOG = """\
 Input: a photon stream (.pst, or - for stdin) with photons in the camera frame (C, frame 3) and
 the columns x y cx cy cz t w wavelength (cz is required: without it the stream means downward
-photons, which the camera rejects). Other columns (z, zem, p, path) are not used by the camera.
+photons, which the camera rejects). The optional z column is the hit height on a curved focal
+surface; zem, p and path are not used.
 The stream has one run record at most (more is an error, whatever the run numbers and the
 telescopes selected). Each telescope block of the stream (telescope record up to its telescope_end)
 is one telescope event; its array_index is the reuse index. Without --array-config every telescope
 that triggers on its own is read out. With --array-config (ARRAY.json, schema
-obdeect.camera.array_trigger, version 0.1.0; documented in docs/camera/array-trigger.md) the
+obdeect.camera.array_trigger, version 0.1.0; documented in docs/camera/model.md) the
 telescope events of one stream
 event with the same array index form one array event, decided with obdeect.camera.simulate.
 decide_array. Only the telescopes of the decision's readout mask are read out (their samples and

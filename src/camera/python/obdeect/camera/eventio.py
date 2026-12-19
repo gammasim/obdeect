@@ -57,7 +57,7 @@ pyeventio. :func:`read` returns the objects of the file as nested dictionaries:
 Objects of a known type with a version that is not read, or with a layout that is not decoded
 (sector tables, per-drawer pixel settings, curved focal surfaces, zero-suppressed ADC data), are
 rejected (RuntimeError) by default, and so are payloads that do not match their layout. The format
-is described in ``docs/camera/eventio.md``.
+is described in ``docs/camera/output.md``.
 """
 
 from __future__ import annotations

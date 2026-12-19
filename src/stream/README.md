@@ -9,7 +9,7 @@ CORSIKA 8 output and generate input for sim_telarray, GrOptics and GrISUDet.
 
 ## Installation
 
-Requires Python 3.14 or higher. Choose the installation that fits your workflow.
+Requires Python 3.14 or higher. Installation options include the stream package, CORSIKA 8 support and the full simulation chain.
 
 ```sh
 pip install obdeect-stream              # Stream tools and APIs

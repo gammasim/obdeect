@@ -1,7 +1,7 @@
 # Installation
 
-obdeect needs Python 3.14 or later. Install everything, or only the components you need,
-in a virtual environment:
+obdeect needs Python 3.14 or later. A virtual environment can contain the full simulation
+chain or individual components.
 
 ```sh
 python3.14 -m venv .venv
@@ -20,7 +20,7 @@ obdeect --version                          # installed components and photon-str
 | ray tracing | `obdeect-ray-tracing` | `obdeect.ray_tracing` | `obdeect ray-tracing ...` |
 | camera response | `obdeect-camera` | `obdeect.camera` | `obdeect camera ...` |
 
-All components share one version. If no wheel exists for your platform, pip builds the
+All components share one version. On platforms without a wheel, pip builds the
 extensions and needs a C++20 compiler and CMake 3.20 or later.
 
 Plots are optional. Add the `plot` extra to install Matplotlib:
@@ -60,17 +60,16 @@ Run these from the checkout, after the build above:
 5. C++ formatting:
    `find src -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror`.
 
-## Use the C++ libraries in your own code
+## C++ library integration
 
-The stream component installs its headers and a CMake package; see
-[Programming interfaces](../stream/programming.md#c). The other components build against the
+The stream component installs its headers and a CMake package. The other components build against the
 stream target of the combined build, the stream sources in `src/stream`, the copy bundled in
 their source distribution, or an installed package (`obdeect_stream_DIR`, then
 `python -m obdeect.stream --cmake-dir`), in this order. A source distribution carries the
 stream sources of its own version, so it builds in an isolated environment. `obdeect-stream`
 of the same version remains the runtime dependency.
 
-## Build this documentation
+## Documentation build
 
 Install the root `docs` extra and all six components together from the repository root
 so their development versions match.

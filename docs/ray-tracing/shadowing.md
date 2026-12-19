@@ -17,7 +17,7 @@ Dotted elements are never crossed in this sample. Blue shows the fraction of uno
 that each element alone blocks; grey elements stop no light on their own in this sample. The
 nominal layout is drawn by simtools; shadowing is calculated by obdeect ray tracing.
 
-## Which elements matter?
+## Shadowing by individual elements
 
 `OpticalModel.obscurer_hits` traces photons without obscurers, then checks every obscurer
 along paths that reach the focal surface. It reports summed input weights per element:

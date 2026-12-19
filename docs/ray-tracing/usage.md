@@ -14,7 +14,7 @@ obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 \
 # Draw the dish seen from the sky and the focal-plane image.
 obdeect ray-tracing plot --model lst.json --arrivals lst-arrivals.npz --output lst.png
 
-# Which obscurers (camera, baffle, masts) shade a star 2 deg off axis.
+# Shadowing by the camera, baffle and masts for a star 2 deg off axis.
 obdeect ray-tracing obscurers --model lst.json --seed 2 --photons 100000 --field-deg 2 0
 ```
 

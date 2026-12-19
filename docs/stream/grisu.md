@@ -82,34 +82,73 @@ $ obdeect stream to-photons --keep 0.5 --fov-radius 1.79 \
     --telescope-zenith 15 --telescope-azimuth 270 --seed 5 -o photons.pst weighted.pst
 ```
 
-- The count is Poisson with mean `w * keep` (the rounded Gaussian approximation from a mean of
-  20). The mean is exact; sampling a weight adds Poisson noise.
-- `--fov-radius D` drops photons more than D degrees from the telescope axis before the draw: most
-  of the weight of a scattered pulse misses the camera. The pointing is the direction the
-  telescope points to (`--telescope-zenith`, `--telescope-azimuth`, both needed). Use the camera
-  radius, here 1.79 degrees. The cut needs photons in the sky or ground frame (the axes of the
-  pointing); telescope and camera frames are rejected. A pointing with no photons gives zero rows,
-  not an error.
-- `--keep` is the fraction of the photons kept (default 1). It is written to the run record as
-  `photon_fraction`; if the input already has one (a thinned stream), the two multiply.
-- The draws are keyed on (`--seed`, event, telescope, row index), so the result does not depend on
-  how the input is split into chunks. `--max-photons` (default 1e8) stops a run that would write
-  more; narrow the field of view or lower `--keep`.
-- `telescope_end.photons`, the sum of the weights, becomes the number of photons written for the
-  telescope; `photons_fiducial` and all other records, columns and the efficiency status are copied.
+- N ~ Poisson(k·w) per bunch, with k = `--keep` (rounded Gaussian approximation for k·w ≥ 20).
+  The mean is exact; the sampling adds Poisson noise.
+- `--fov-radius D` drops photons more than D degrees from the pointing (`--telescope-zenith`,
+  `--telescope-azimuth`, both needed) before the draw; set D to the camera field-of-view radius
+  (1.79° here). Most of a scattered pulse misses the camera. Only sky- and ground-frame (G) photons
+  are accepted. A pointing with no photons in the field of view gives zero rows, not an error.
+- `--keep` (default 1) is written to the run as `photon_fraction`; it multiplies an existing
+  fraction (thinned input).
+- Draws are keyed on (`--seed`, event, telescope, row index), so they do not depend on chunking.
+  `--max-photons` (default 1e8) stops a run that would write more; narrow the field of view or
+  lower `--keep`.
+- `telescope_end.photons` becomes the number of photons written; `photons_fiducial` and all other
+  records, columns and the efficiency status are copied.
 
 In Python: `obdeect.stream.stream_to_photons(weighted.pst, photons.pst, keep=0.5,
 fov_radius_deg=1.79, telescope_zenith_deg=15, telescope_azimuth_deg=270, seed=5)`.
 
-Frames and angles are summarised in [](frames.md). The CORSIKA ground frame (x north, y west) maps to the GrISU `P` and `S` lines (x east, y south, z down) by `x_g = -y_c`, `y_g = -x_c`, and to
-TLLOC telescope positions (x east, y north, z up) by `x_t = -y_c`, `y_t = x_c`.
-Azimuths map by `az_g = (3 pi / 2 - az_c) mod 2 pi`, with `az_c = atan2(cy, cx)` for photons; the
-written direction cosines are `sin(ze) cos(az_g)` and `sin(ze) sin(az_g)`, with
-`sin(ze) = sqrt(cx^2 + cy^2)`. The primary uses the event zenith and azimuth the same way.
-
-`--telescope-config FILE` reads `* TLLOC id x y z offset px py` lines (x east, y north [m], the GrOptics ground frame; other
-lines are comments). A stream telescope gets the `id` of the closest line within 0.5 m of its
-position (transformed as above). Other telescopes are skipped and reported on stderr. Without the
+`--telescope-config FILE` reads `* TLLOC id x y z offset px py` lines (x east, y north [m], the
+GrOptics ground frame; other lines are comments). A stream telescope gets the `id` of the closest
+line within 0.5 m of its position ([coordinate conversions](#coordinate-conversions)). Other telescopes are skipped and reported on stderr. Without the
 file, `tel` is the stream telescope id.
 
 In Python: `obdeect.stream.stream_to_grisu(run.pst, run.grisu, telescope_config="TLLOC.dat")`.
+
+## Coordinate conversions
+
+Three conventions meet in a chain from obdeect sources to GrOptics and CARE. Mixing them gives
+photons that miss the telescope or point the wrong way, without an error.
+
+| | obdeect sky and ground frames, sim_telarray, CORSIKA | sources presets and GrOptics pointing | GrISU `P` and `S` lines | GrOptics ground (TLLOC, `arrayConfig`) |
+|---|---|---|---|---|
+| x axis | north | | east | east |
+| y axis | west | | south | north |
+| z axis | up | | down | up |
+| azimuth | counterclockwise from north (shower and photon direction of travel) | clockwise from north (astronomical) | `az_g = 3 pi / 2 - az_c` for a direction of travel | |
+| zenith | from up | from up | from up | |
+
+GrOptics reads `P` and `S` lines in the GrISU (KASCADE) frame and flips y and z into its ground
+frame (GrOptics `README/coordinateSystems.txt`, `GReadPhotonGrISU.cpp`).
+
+### Conversions
+
+- Position: `x_g = -y_c`, `y_g = -x_c` (the mapping is its own inverse). `obdeect stream to-grisu`
+  applies it to photons and shower cores. The TLLOC file of `--telescope-config` is in the GrOptics
+  ground frame (x east, y north): a stream telescope at `(x_c, y_c)` is matched to the line within
+  0.5 m of `(x_t, y_t) = (-y_c, x_c)`.
+- Direction: a unit vector of zenith `z` and astronomical azimuth `a`, in the stream frame, is
+  `(sin z cos a, -sin z sin a, cos z)` ([](../sources/presets.md)). `to-grisu` maps azimuths by
+  `az_g = (3 pi / 2 - az_c) mod 2 pi`, with `az_c = atan2(cy, cx)`, and writes the direction
+  cosines `sin(ze) cos(az_g)`, `sin(ze) sin(az_g)` with `sin(ze) = sqrt(cx^2 + cy^2)`. The primary
+  uses the event zenith and azimuth the same way.
+- Pointing and shower direction: a telescope that points to zenith `z` and astronomical azimuth `a`
+  receives light that travels opposite to it. In shower terms that is zenith `z` and CORSIKA
+  azimuth `180 deg - a` (mod 360). Both `to-photons` and `to-grisu` take the telescope pointing
+  (`--telescope-zenith`, `--telescope-azimuth`) and do this themselves.
+- `--qe` of `to-grisu` is a factor, not a detector efficiency: use the fraction of photons kept
+  upstream (the `photon_fraction` that `to-photons` writes), because CARE scales its efficiency by it.
+
+### Example
+
+A telescope at stream position `(x, y) = (-8.61, -135.48)` m pointing west at zenith 15 degrees:
+
+| Item | Value |
+|---|---|
+| position in the TLLOC file (GrOptics ground, x east, y north) | `135.48 -8.61` |
+| `--telescope-zenith`, `--telescope-azimuth` | `15`, `270` |
+| `AzTel`, `ZnTel` of GrOptics | `270`, `15` |
+| light direction in the stream (unit vector) | `(0, -0.259, -0.966)` |
+| shower azimuth in the `to-grisu` header | `270` |
+| direction cosines of the `S` line | `(0.259, 0)` |

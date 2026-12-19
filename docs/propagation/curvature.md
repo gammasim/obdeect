@@ -5,7 +5,7 @@ Its error grows towards the horizon. The optional spherical atmosphere of the
 [atmosphere stage](propagation.md) replaces the plane-parallel airmass with a curved slant
 optical depth. The modes and their relation to CORSIKA's CURVED option are described below.
 
-## Why
+## Error of the plane-parallel approximation
 
 The plane-parallel airmass overestimates the path through the air by a relative amount of about
 $(H/R)\tan^2\theta$, with scale height $H \approx 8$ km, Earth radius $R$ and zenith angle $\theta$:
@@ -252,7 +252,7 @@ The efficiency status of the [atmosphere](../stream/efficiency-status.md) record
 | `atmosphere.geometry` | `corsika-curved` (mode `corsika`) or `spherical` (mode `spherical`); absent for `none` |
 | `atmosphere.earth_radius_m` | Earth radius used [m]; absent for `none` |
 
-## What CORSIKA does
+## Earth curvature in CORSIKA
 
 The provenance of the `corsika` mode is the CORSIKA 7 source (`corsika7/src/corsika.F`, CURVED
 option):
@@ -277,7 +277,7 @@ transmission is $\exp[-(|\tau(z_{em}) - \tau_{tel}|\,\text{airmass} + \tau_{focu
 CURVED run only makes sim_telarray print that CORSIKA was compiled with the CURVED option.
 
 The curved modes of this stage therefore differ from the atmosphere of sim_telarray at large
-zenith angles by the curved-minus-plane-parallel correction of the table in [](#why), by design. To
+zenith angles by the curved-minus-plane-parallel correction of the table in [](#error-of-the-plane-parallel-approximation), by design. To
 use the curved extinction in a chain, apply it in this stage and give sim_telarray an all-zero
 optical-depth table (`atmosphere` is `applied` upstream, see [](../stream/efficiency-status.md)).
 

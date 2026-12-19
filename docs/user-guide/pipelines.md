@@ -1,122 +1,124 @@
 # Pipelines
 
-The emission, propagation and ray-tracing stages exchange [photon streams](../stream/format.md).
-They can be connected through files or pipes. A camera-frame stream can be processed by
-`obdeect camera run`, which writes camera results, or converted by `obdeect stream to-simtel`
-for use with sim_telarray.
+The [input frame](../stream/frames.md) and [efficiency status](../stream/efficiency-status.md)
+determine the first simulation stage. A `.pst` file preserves the photons at any stage
+for inspection or reuse.
 
-```text
-source ──▶ atmosphere ──▶ optics ──▶ camera ──▶ readout
-                              └────▶ to-simtel ──▶ sim_telarray
-```
-
-Which steps you need depends on the **frame** in which the source writes its photons:
-
-| Frame | Written by | Steps before `obdeect stream to-simtel` |
-| --- | --- | --- |
-| sky | `obdeect shower run`, `obdeect sources run` with the presets `point-source`, `beam-scan`, `laser-beam`, `lidar`, `night-sky`, `muon`, `shower` | atmosphere (`obdeect propagation run`), then optics (`obdeect ray-tracing trace-stream`) unless sim_telarray traces the optics |
-| ground (G) | CORSIKA (`obdeect stream from-corsika`) | atmosphere, then optics unless sim_telarray traces the optics; convert to sky first if required by the atmospheric effects |
-| telescope (T) | `obdeect sources run flasher --type secondary` | none |
-| camera (C) | `obdeect sources run flasher --type dish`, `obdeect sources run led` | none |
-
-`obdeect stream to-simtel` needs the sim_telarray option (`Bypass_Optics`) of the run as
-`--bypass-optics`: for camera-frame photons 1 (single mirror), 2 (dual mirror) or 3 (camera only,
-mode-3 sim_telarray); for telescope-frame photons 1. Ground-frame streams need no option. The examples
-below use 1 for single-mirror telescopes. Replace `<config>` below with your
-sim_telarray configuration.
+| Starting point | Next steps |
+|---|---|
+| Sky · shower or distant light source | Propagate through the atmosphere, trace the optics, simulate the camera |
+| Ground (G) · CORSIKA | Apply outstanding atmospheric effects, trace the optics, simulate the camera |
+| Telescope (T) · flasher aimed at a secondary mirror | Trace the optics, then [check the atmospheric status](#flasher-at-the-camera-corners-dual-mirror-telescopes) |
+| Camera (C) · focal surface or direct illumination | Simulate the camera |
 
 ## Air showers through the full chain
 
-CORSIKA streams are in the ground frame. For effects requiring photons in the sky frame,
-including scattering, see [Ground to sky](../propagation/ground-to-sky.md).
+This example starts with [CORSIKA 7](../stream/corsika7.md) IACT output for one run.
+It assumes a common telescope pointing and identical telescope models.
 
-```console
-$ zstd -dc run.corsika.zst \
-    | obdeect stream from-corsika \
-    | obdeect propagation run --transmission atm.dat --site-altitude 2156 --seed 1 \
-        --pathlen "$(obdeect propagation pathlen telescope.json)" \
-    | obdeect ray-tracing trace-stream --model telescope.json --seed 7 \
-        --pointing-zenith-deg 20 --pointing-azimuth-deg 0 \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 > sim.simtel
+- Use the transmission table `atm.dat` for the site and a matching observation
+  altitude (2,156 m in this example).
+- Supply a compiled [optical model](../ray-tracing/optical-models.md) and a compatible
+  [camera model](../camera/model.md).
+- Set the actual telescope pointing. Here the telescopes point north at 20° zenith.
+  Do not substitute the CORSIKA shower azimuth.
+
+```sh
+obdeect camera check camera.json
+obdeect stream from-corsika run.iact > ground.pst
+obdeect stream cat --summary ground.pst
 ```
 
-- `telescope.json` is a compiled [optical model](../ray-tracing/optical-models.md).
-- `cam.txt` is the **camera map**: it lists the telescopes whose photons are in the camera
-  frame. See [Command line](../stream/command-line.md#camera-map-and-telescope-frames).
+Propagate and trace the photons. Save the focal-surface hits for the camera.
 
-For parametrized gamma-ray showers, `obdeect shower run` generates photons in the sky frame.
-Its [run configuration and propagation example](../shower/index.md) describe the atmosphere,
-geometry, sampling and model limitations.
+```sh
+obdeect propagation run --transmission atm.dat --site-altitude 2156 --seed 1 \
+    --pathlen "$(obdeect propagation pathlen telescope.json)" < ground.pst |
+  obdeect ray-tracing trace-stream --model telescope.json --seed 7 \
+    --pointing-zenith-deg 20 --pointing-azimuth-deg 0 -o camera.pst
+```
 
 ## Camera simulation
 
-After ray tracing, use a camera model and a camera-frame stream to simulate the detector:
-
-```console
-$ obdeect camera check camera.json
-$ obdeect camera run camera.json camera.pst --seed 7 --output readout.npz
+```sh
+obdeect stream cat --summary camera.pst
+obdeect camera run camera.json -i camera.pst --seed 7 --output readout.npz
 ```
 
-The output contains trigger decisions and readout samples, not a photon stream. The camera
-can also write EventIO with `--eventio`; see the [camera guide](../camera/index.md) for input
-requirements, array triggering and scientific limitations.
+- Compare the two stream summaries to see how much light reaches the camera.
+  Check the [weight sums](../stream/command-line.md#stream-summary) for the same telescopes.
+- The [camera output](../camera/index.md) includes trigger decisions and readout
+  samples. Add `--nsb` for night-sky background from the model or `--array-config array.json`
+  for an [array trigger](../camera/physics.md#array-trigger).
+- Use `--eventio events.simtel` for additional [EventIO readout](../camera/output.md#eventio-output)
+  when the model and run meet its requirements.
+
+### Comparison of camera configurations
+
+To study a trigger threshold, prepare two compatible camera models that differ only
+in that threshold. Use the same input and seed.
+
+```sh
+obdeect camera run low.json -i camera.pst --seed 7 --output low.npz
+obdeect camera run high.json -i camera.pst --seed 7 --output high.npz
+```
+
+- Compare trigger decisions for matching events, telescope IDs and array reuses.
+- Keep the geometry and all efficiencies already applied by ray tracing fixed.
+  To change the optics, repeat ray tracing with the same incident light.
+
+## Other starting points
+
+- **CORSIKA 8**. Replace the first conversion with
+  `obdeect stream from-corsika8 out/ -o ground.pst` ([input requirements](../stream/corsika8.md)).
+- **Parametrized gamma-ray showers**. Start with [obdeect shower](../shower/index.md)
+  and its propagation example. The photons start in the sky frame.
+- **Scattering**. For effects requiring emission coordinates, see
+  [Ground to sky](../propagation/ground-to-sky.md).
+- **Point sources, beams, lasers, lidar, night sky and muons**. Use the appropriate
+  [source preset](../sources/presets.md) and propagate from the sky frame.
+- **External simulators**. See [sim_telarray input and example pipelines](../stream/simtelarray.md)
+  or [GrOptics and GrISU](../stream/grisu.md).
 
 ## Dish flasher in front of the camera
 
-The dish flasher writes camera-frame photons (`--position` in the camera frame, z < 0, pointing at
-the telescope and towards the camera plane, cz > 0; for a single-mirror telescope, see
-[](../stream/format.md#camera-frame-convention)):
+For a single-mirror telescope the light starts on the optical side of the camera
+(z < 0) and travels towards the focal plane. Match the dimensions and telescope
+ID to the camera model. The example uses a 400 nm pulse.
 
-```console
-$ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
-    --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
+```sh
+obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
+    --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 |
+  obdeect camera run camera.json -i - --seed 7 --output flasher.npz
 ```
 
 ## Flasher at the camera corners (dual-mirror telescopes)
 
-The four flashers fire onto the secondary mirror. The photons are in the telescope frame, and
-`obdeect stream to-simtel` needs a camera map that marks the telescope as dual-mirror
-([details](../stream/command-line.md#telescope-frame-photons-dual-mirror-telescopes)).
-`cam.txt` then contains the line `1 2 0.0`:
+Flashers aimed at a secondary mirror emit in the telescope frame. Use a matching
+dual-mirror optical model to trace the rays to the camera.
 
-```console
-$ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
+```sh
+obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
     --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    --delays 0 0 0 0 --fire all \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
+    --delays 0 0 0 0 --fire all |
+  obdeect ray-tracing trace-stream --model telescope.json --seed 7 -o camera.pst
 ```
+
+- This example ends at the focal surface. The flasher starts inside the telescope,
+  so it skips atmospheric propagation.
+- Ray tracing records optical efficiencies. If that status lacks applied
+  `atmosphere`, the [camera](../camera/index.md) rejects the stream.
+- For a direct camera test, use the [dish flasher](#dish-flasher-in-front-of-the-camera)
+  or LED example with a compatible model.
 
 ## LED in front of camera pixels
 
-The LED source needs the pixel positions and trigger groups, so it reads the sim_telarray
-**camera definition** (`--camera-file cam.dat`). `obdeect stream to-simtel` does not read that
-file. It needs only the **camera map** (`--camera-map cam.txt`), a list of the telescopes with
-camera-frame photons:
+The LED preset reads pixel positions and trigger groups from a camera definition
+(`cam.dat`). The detector uses the corresponding camera model (`camera.json`).
 
-```console
-$ obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
-    --camera-radius 0.9 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
+```sh
+obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
+    --camera-radius 0.9 --observation-level 2150 --spectrum fixed:wavelength_nm=400 |
+  obdeect camera run camera.json -i - --seed 7 --output led.npz
 ```
-
-## Point source, beam, laser, lidar, night sky, muon and shower
-
-These sources write sky-frame photons. If sim_telarray applies the extinction itself, run the
-atmosphere step with `--no-extinction`, which moves the photons to the telescope and nothing
-more:
-
-```console
-$ obdeect sources run point-source --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    --position 0,0,10000 --photons 1e8 --telescope-radius 12.5 \
-    | obdeect propagation run --no-extinction --site-altitude 2150 --seed 1 \
-    | obdeect stream to-simtel \
-    | sim_telarray -c <config> -
-```
-
-The same pipeline works for the other sky-frame presets (`beam-scan`, `laser-beam`, `lidar`,
-`night-sky`, `muon`, `shower`). Their options are in [presets](../sources/presets.md).

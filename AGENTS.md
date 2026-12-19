@@ -38,6 +38,10 @@ Root `docs/changes/` is the Towncrier input for all components.
   instead of applying them.
 - Keep documentation focused on durable guidance and limitations; do not include transient status,
   historical progress reports or one-off validation results.
+- Use an impersonal scientific style throughout the documentation, including component READMEs.
+  Avoid direct address and second-person pronouns such as "you" and "your".
+  Use descriptive headings that name the subject. Never phrase a heading as a question.
+  Prefer short bullet points and tables to long paragraphs.
 - Terminology: call a compiled telescope geometry and optical-response artifact an "optical model".
   In documentation, say "efficiency status", never "ledger"; say "photons in the sky frame", not
   "sky photons"; call the `--envelope` tables "efficiency bounds". Photon-stream files use `.pst`,

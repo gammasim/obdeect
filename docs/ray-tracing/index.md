@@ -4,8 +4,8 @@ This component traces photons through a compiled **optical model** of the mirror
 structures, focal surface and optical responses such as mirror reflectivity. It records photons
 arriving at the camera entrance and where photons are lost.
 
-You can compile from structured simulation-model records or a simulation-models checkout, then
-trace stars, point sources, calibration light and photon streams. The native C++ loader accepts
+The compiler accepts structured simulation-model records or a simulation-models checkout.
+The resulting optical model supports stars, point sources, calibration light and photon streams. The native C++ loader accepts
 validated structured input from Python or JSON text without depending on the source database.
 Camera-frame streams can feed the obdeect camera component or be converted for sim_telarray.
 

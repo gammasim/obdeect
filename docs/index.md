@@ -13,11 +13,12 @@ independently.
 
 :::{container} homepage-actions
 
-```{button-link} user-guide/index
+```{button-ref} user-guide/index
+:ref-type: doc
 :color: primary
 :shadow:
 
-{fas}`bolt` Start with the user guide
+{fas}`bolt` User guide
 ```
 
 ```{button-link} https://github.com/gammasim/obdeect
@@ -67,7 +68,7 @@ independently.
 </svg>
 ```
 
-## Where to go
+## Documentation overview
 
 ::::{grid} 1 2 2 2
 :gutter: 3
@@ -145,9 +146,6 @@ What changed in each release.
 :caption: User guide
 
 user-guide/index
-user-guide/installation
-user-guide/quickstart
-user-guide/pipelines
 ```
 
 ```{toctree}

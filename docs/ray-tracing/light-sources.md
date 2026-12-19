@@ -1,6 +1,6 @@
 # Light sources
 
-Choose a source by the light path you study. The package samples stars and point
+The package samples stars and point
 sources, calibration emitters, and external air-shower photons.
 
 | Source | Typical use | Interface |
