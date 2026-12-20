@@ -83,18 +83,11 @@ jobs:
           -DOBDEECT_RAY_TRACING_BUILD_PYTHON_API=ON
           -DOBDEECT_CAMERA_BUILD_PYTHON_API=ON
       - name: Run Python tests in parallel by component
+        env:
+          CHECK_CTAPIPE: ${{ matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14' }}
         run: bash .github/run-python-tests.sh
       - name: Show compiler cache statistics
         run: ccache --show-stats
-      # ctapipe is an external reader of the camera EventIO output; it is installed only here,
-      # after the main test run, and only for this test (it is not a package dependency).
-      - name: Check that ctapipe reads the camera EventIO output
-        if: matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14'
-        env:
-          OBDEECT_REQUIRE_CTAPIPE: "1"
-        run: >-
-          python -m pip install 'ctapipe[eventio]'
-          && pytest src/camera/python/tests/test_eventio_ctapipe.py
       # The type stubs (.pyi) must match the compiled bindings.
       - name: Check type stubs against the bindings
         run: pytest tests/test_stubs.py
@@ -117,7 +110,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [stream, propagation, sources, ray_tracing, shower, camera]
+        component: [stream, sources, ray_tracing, shower, camera]
+        include: &propagation-tests
+          - {component: propagation}
+          - {component: propagation, test: curvature_modes}
+          - {component: propagation, test: dispersion}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -125,7 +122,7 @@ jobs:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
         with:
-          configuration: asan-${{ matrix.component }}
+          configuration: asan-${{ matrix.component }}${{ matrix.test }}
       - name: Install a decimal-comma locale
         run: sudo locale-gen de_DE.UTF-8
       # -O1 keeps the sanitizers effective; at -O0 the propagation table builds alone took
@@ -139,9 +136,7 @@ jobs:
           -DCMAKE_C_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
-          && cmake --build build-sanitize --parallel
-          && ctest --test-dir build-sanitize --output-on-failure --parallel 4 -LE slow
-          && ctest --test-dir build-sanitize --output-on-failure --parallel 4 -L slow
+          && bash .github/run-sanitizer-tests.sh build-sanitize "${{ matrix.component }}" "${{ matrix.test }}"
 
   # Ray tracing only: the only component with an FMA option and with threads.
   fma:
@@ -164,7 +159,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [ray_tracing, propagation]
+        component: [ray_tracing]
+        include: *propagation-tests
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -172,7 +168,7 @@ jobs:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
         with:
-          configuration: tsan-${{ matrix.component }}
+          configuration: tsan-${{ matrix.component }}${{ matrix.test }}
       # GCC 13 reports a false free-nonheap-object warning in std::vector under TSan.
       # -O1 as in the sanitizers job (Debug adds no optimisation flag of its own).
       - name: Configure, build, and test with ThreadSanitizer
@@ -180,9 +176,7 @@ jobs:
           cmake -S src/${{ matrix.component }} -B build-tsan -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_FLAGS="-O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-free-nonheap-object"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
-          && cmake --build build-tsan --parallel
-          && ctest --test-dir build-tsan --output-on-failure --parallel 4 -LE slow
-          && ctest --test-dir build-tsan --output-on-failure --parallel 4 -L slow
+          && bash .github/run-sanitizer-tests.sh build-tsan "${{ matrix.component }}" "${{ matrix.test }}"
   clang-tidy:
     runs-on: ubuntu-26.04
     steps:

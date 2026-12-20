@@ -11,6 +11,19 @@ for component in "${components[@]}"; do
     pids+=("$!")
 done
 
+# The external EventIO reader can install conflicting dependencies. Inherit
+# setup-python's installed wheels but keep ctapipe isolated from the six suites.
+if [[ ${CHECK_CTAPIPE:-false} == true ]]; then
+    components+=(ctapipe)
+    (
+        python -m venv --system-site-packages "$logs/reader"
+        reader="$logs/reader/bin/python"
+        "$reader" -m pip install 'ctapipe[eventio]'
+        OBDEECT_REQUIRE_CTAPIPE=1 "$reader" -m pytest src/camera/python/tests/test_eventio_ctapipe.py
+    ) >"$logs/ctapipe.log" 2>&1 &
+    pids+=("$!")
+fi
+
 status=0
 for i in "${!components[@]}"; do
     wait "${pids[$i]}" || status=1
