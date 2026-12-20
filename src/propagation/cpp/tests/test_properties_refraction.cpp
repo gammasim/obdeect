@@ -1,6 +1,6 @@
 #include "check.hpp"
-#include "obdeect/stream/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
+#include "obdeect/stream/profile.hpp"
 #include <cmath>
 #include <cstdio>
 #include <string>
