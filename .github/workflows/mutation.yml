@@ -160,10 +160,12 @@ jobs:
               if "/build-mull/" not in command[0] or properties & ctest_assertions:
                   skipped.append(test["name"])
                   continue
+              # Low priority keeps the runner agent responsive; starving it ends the job with
+              # "lost communication with the server".
               name = test["name"]
               with open(f"mull-reports/{name}.txt", "w") as log:
                   result = subprocess.run(
-                      ["mull-runner", "--workers=2", "--reporters=Elements",
+                      ["nice", "-n", "10", "mull-runner", "--workers=2", "--reporters=Elements",
                        "--report-dir=mull-reports",
                        f"--report-name={name}", command[0], "--", *command[1:]],
                       env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
