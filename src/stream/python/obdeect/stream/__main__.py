@@ -20,8 +20,7 @@ def _locate(subdirectory: str, marker: str) -> Path | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m obdeect.stream",
-        description="Print the directory of the obdeect stream CMake package, headers or C "
-        "library.",
+        description="Print the directory of the obdeect stream CMake package or headers.",
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument(
@@ -32,25 +31,16 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument(
         "--include-dir",
         action="store_true",
-        help="directory that contains the obdeect/stream/ headers, C and C++ (use as -I...)",
-    )
-    group.add_argument(
-        "--lib-dir",
-        action="store_true",
-        help="directory of the C library libobdeect_stream_c (use as -L... and an rpath)",
+        help="directory that contains the obdeect/stream/ headers (use as -I...)",
     )
     args = parser.parse_args(argv)
 
     if args.cmake_dir:
         path = _locate("cmake", "obdeect_stream-config.cmake")
-    elif args.lib_dir:
-        path = _locate("lib", "*obdeect_stream_c.*")
     else:
         path = _locate("include", "obdeect/stream/stream.hpp")
     if path is None:
-        print(
-            "obdeect stream: no installed CMake package, headers or library found", file=sys.stderr
-        )
+        print("obdeect stream: no installed CMake package or headers found", file=sys.stderr)
         return 1
     print(path)
     return 0

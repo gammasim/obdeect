@@ -231,6 +231,17 @@ void test_reference_table() {
   std::fprintf(stderr, "max relative deviation from the reference values: %.3g\n", max_relative);
 }
 
+// The optical depth of a row must not decrease with height.
+void test_decreasing_optical_depth_rejected() {
+  CHECK(throws_with(
+      [] {
+        obdeect::propagation::TransmissionTable(
+            "# H2= 2.000, H1= 3.000 4.000\n400 0.5 0.4\n", 2000.0,
+            obdeect::propagation::WavelengthInterpolation::floor);
+      },
+      "must not decrease with height"));
+}
+
 // strtod accepts "nan" and "inf"; they must be rejected in H2, heights and optical depths.
 // A NaN H2 also used to pass the site altitude check (NaN > tolerance is false).
 void test_non_finite_tables_rejected() {
@@ -451,6 +462,7 @@ int main() {
     test_invalid_tables();
     test_reference_table();
     test_non_finite_tables_rejected();
+    test_decreasing_optical_depth_rejected();
     test_wavelength_lookup_bounds();
     test_transmission2_parameters();
     test_linear_mode_selection();

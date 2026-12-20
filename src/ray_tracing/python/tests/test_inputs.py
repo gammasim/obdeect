@@ -11,8 +11,6 @@ from obdeect.ray_tracing.bounds import circumradius, obscurer_top_z_m, optics_to
 from obdeect.ray_tracing.cli import main
 from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.errors import ModelError
-from obdeect.ray_tracing.importers import hull as hull_module
-from obdeect.ray_tracing.importers.hull import convex_hull_exhaustive, convex_hull_incremental
 from obdeect.ray_tracing.importers.sim_telarray import (
     TableImportError,
     parse_rpol_table,
@@ -258,77 +256,26 @@ def hull_cases():
 HULL_CASES = hull_cases()
 
 
-ALGORITHMS = [convex_hull, convex_hull_exhaustive, convex_hull_incremental]
-
-
-@pytest.mark.parametrize("hull", ALGORITHMS)
 @pytest.mark.parametrize("name", sorted(HULL_CASES))
-def test_convex_hull_is_the_reference_hull_in_the_same_order(hull, name):
+def test_convex_hull_is_the_reference_hull_in_the_same_order(name):
     vertices = HULL_CASES[name]
-    assert hull(vertices) == reference_hull(vertices)
+    assert convex_hull(vertices) == reference_hull(vertices)
 
 
-@pytest.mark.parametrize("hull", ALGORITHMS)
 @pytest.mark.parametrize("seed", range(4))
-def test_shuffled_vertices_give_the_reference_hull_of_that_order(hull, seed):
+def test_shuffled_vertices_give_the_reference_hull_of_that_order(seed):
     vertices = list(HULL_CASES["cube-with-face-and-edge-points"])
     random.Random(seed).shuffle(vertices)
-    assert hull(vertices) == reference_hull(vertices)
+    assert convex_hull(vertices) == reference_hull(vertices)
     vertices = list(HULL_CASES["tilted-box-with-face-points"])
     random.Random(seed).shuffle(vertices)
-    assert hull(vertices) == reference_hull(vertices)
+    assert convex_hull(vertices) == reference_hull(vertices)
 
 
-@pytest.mark.parametrize("hull", ALGORITHMS)
 @pytest.mark.parametrize("vertices", [[], [[0.0, 0.0, 0.0]], [[0.0] * 3, [1.0, 0, 0], [0, 1.0, 0]]])
-def test_fewer_than_four_vertices_have_no_volume(hull, vertices):
+def test_fewer_than_four_vertices_have_no_volume(vertices):
     with pytest.raises(ModelError, match="no volume"):
-        hull(vertices)
-
-
-def test_many_coplanar_vertices_per_face_give_few_candidates():
-    # A cube with a 7 x 7 grid of vertices on every face: 7**3 - 5**3 = 218 vertices, 49 or more on
-    # each face. All triples of a face would be tens of thousands.
-    grid = [float(v) / 6 for v in range(7)]
-    vertices = [
-        [x, y, z]
-        for x, y, z in itertools.product(grid, repeat=3)
-        if 0.0 in (x, y, z) or 1.0 in (x, y, z)
-    ]
-    points = np.array(vertices)
-    surface = hull_module._surface_triangles(points, 1e-9 * math.sqrt(3.0))
-    triples = hull_module._face_triples(vertices, points, surface, 1e-9 * math.sqrt(3.0), 1e-12 * 3)
-    assert len(triples) < 100
-    assert convex_hull_incremental(vertices) == convex_hull_exhaustive(vertices)
-    assert len(convex_hull_incremental(vertices)) == 6
-
-
-def test_convex_hull_switches_algorithm_at_the_limit(monkeypatch):
-    calls = []
-    monkeypatch.setattr(hull_module, "convex_hull_exhaustive", lambda v: calls.append("e"))
-    monkeypatch.setattr(hull_module, "convex_hull_incremental", lambda v: calls.append("i"))
-    n = hull_module.EXHAUSTIVE_LIMIT
-    hull_module.convex_hull(_on_sphere(n, 1))
-    hull_module.convex_hull(_on_sphere(n + 1, 1))
-    assert calls == ["e", "i"]
-
-
-def test_convex_hull_of_hundreds_of_vertices_is_a_valid_hull():
-    sphere = _on_sphere(300, 5)
-    planes = convex_hull(sphere)
-    # Points in general position on a sphere: every triangle of the hull is a face.
-    assert len(planes) == 2 * len(sphere) - 4
-    normals = np.array([p[:3] for p in planes])
-    offsets = np.array([p[3] for p in planes])
-    points = np.array(sphere)
-    assert np.all(points @ normals.T - offsets <= 2e-9)
-
-    generator = random.Random(6)
-    cube = [[x, y, z] for x, y, z in itertools.product((-1.0, 1.0), repeat=3)]
-    interior = [[generator.uniform(-0.9, 0.9) for _ in range(3)] for _ in range(292)]
-    planes = convex_hull(cube + interior)
-    assert len(planes) == 6
-    assert all(sum(abs(c) > 1e-12 for c in p[:3]) == 1 for p in planes)  # axis-aligned faces
+        convex_hull(vertices)
 
 
 # The hull of these vertices has two nearly identical planes that differ in offset by more than
@@ -362,14 +309,6 @@ KNOWN_DEVIATION_ORIGINAL = [
 
 def test_noise_at_the_tolerance_scale_gives_the_original_planes():
     assert convex_hull(KNOWN_DEVIATION_POINTS) == KNOWN_DEVIATION_ORIGINAL
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="noise at the tolerance scale: a triple outside the candidate set defines a plane",
-)
-def test_incremental_hull_does_not_resolve_noise_at_the_tolerance_scale():
-    assert convex_hull_incremental(KNOWN_DEVIATION_POINTS) == KNOWN_DEVIATION_ORIGINAL
 
 
 def test_mirror_list_panel_ids_are_labels_and_other_columns_are_rejected():

@@ -6,6 +6,7 @@ Keep in sync with ``src/camera/cpp/bindings/core.cpp``.
 def core_version() -> tuple[int, int, int]:
     """Version of the compiled core."""
 
+def check_model(text: str) -> None: ...
 def validate_model(arg: object, /) -> int:
     """Validate a camera model; returns the number of pixels."""
 

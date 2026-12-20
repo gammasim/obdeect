@@ -26,6 +26,13 @@ photons = model.star_photons(100_000, seed=2, distance_m=10_000.0)
 arrivals = model.trace(photons, seed=2)
 ```
 
+The photons are sampled on a disk perpendicular to the optical axis. The effective area of
+`summary` is therefore the area projected on that plane: for a source at field angle $\alpha$,
+multiply it by $\cos\alpha$ for the area perpendicular to the incoming direction (0.985 at
+10 degrees). A finite-distance source gives every photon weight 1 and does not include the
+$1/r^2$ fluence variation across the disk, a relative effect of order $(R/d)^2$ for a disk of
+radius $R$ at distance $d$ (about 1 % at 150 m for $R$ = 15 m); it is negligible for stars.
+
 Use `towards_source` for an off-axis source. On the command line, use
 `obdeect ray-tracing trace --field-deg X Y` and optionally `--distance-m`.
 This sampler fixes the number of incident photons; it does not model an emitter's
@@ -85,11 +92,12 @@ the sum of weights estimates their mean number.
 
 `trace_emitter_blocks` (and `trace_emitter`) return the telescope frame by default. With
 `frame="camera"` they return the camera frame of [](../stream/format.md#camera-frame-convention),
-as trace-stream writes it: each photon is moved along its path to the camera plane
-`z = focal_surface_z_m` (flight time added). The camera frame is the telescope frame translated
-along z, so the direction is not rotated for either mirror class.
-The position z is then 0. The rotation is `camera_frame` (`_core`), the function trace-stream
-uses, so both give the same camera-frame photons.
+as trace-stream writes it: the photon stays at its hit on the focal surface (it is not moved
+to the vertex plane, and its time is kept). The camera frame is the telescope frame translated
+along z, so the direction is not rotated for either mirror class. The position z is the hit
+height relative to `focal_surface_z_m` (0 for a flat focal surface, the sag for a curved one).
+The translation is `camera_frame` (`_core`), the function trace-stream uses, so both give the same
+camera-frame photons.
 
 ## Photons from below
 

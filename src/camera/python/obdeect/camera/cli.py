@@ -1066,6 +1066,8 @@ def _array_rotation(record) -> float:
 def _core_at_reuse(record, key, reuse, event) -> float:
     """Shower core coordinate (m) of one reuse: the stream has one value per array index."""
     values = record[key]
+    if not isinstance(values, list | tuple | np.ndarray):
+        raise ValueError(f"event {event}: {key} must be a list")
     if not 0 <= reuse < len(values):
         raise ValueError(
             f"event {event}: array index {reuse} has no {key} (the record has {len(values)})"
@@ -1107,8 +1109,10 @@ def _photoelectron_lists(event_results) -> list[dict]:
 def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
     """MC truth of an array event (shower and photo-electron sums), or None.
 
-    None without an event record of the stream that has the EVTH values (see _EVENT_KEYS); a
-    missing or None value counts as absent, as in _write_mc_run_header. A missing array rotation
+    None without an event record or when it has neither primary_id nor energy_gev (direction and
+    core keys alone are event geometry); a missing or None value counts as absent. With the
+    primary, a missing key of _EVENT_KEYS raises ValueError naming it (the native tool does the
+    same). A missing array rotation
     is 0 (older streams). The
     shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
     m, core -TELOFF in m), its core at the array index of the reuse of the array event (``reuse``
@@ -1120,8 +1124,17 @@ def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
     efficiency-weighted photon sum (sum of w * QE(wavelength) and the other camera efficiency
     factors, see DetectionCounts)."""
     record = events.get(event)
-    if record is None or any(record.get(key) is None for key in _EVENT_KEYS):
+    if record is None:
         return None
+    # The primary (primary_id or energy_gev) makes the record MC truth; direction or core keys
+    # alone are event geometry, not MC truth.
+    if record.get("primary_id") is None and record.get("energy_gev") is None:
+        return None
+    missing = [key for key in _EVENT_KEYS if record.get(key) is None]
+    if missing:
+        raise ValueError(
+            f"event {event}: incomplete MC truth in the event record, missing {', '.join(missing)}"
+        )
     if reuse is None:
         reuse = event_results[0].reuse if event_results else 0
     primary = _hessio_primary(int(record["primary_id"]))
@@ -1213,6 +1226,8 @@ def _read_history(path) -> dict:
 
 def _history_telescope_id(text) -> int:
     """Return a telescope id of the metadata: 0 to 32767 (the EventIO small-id range)."""
+    if not (text.isascii() and text.isdigit()):
+        raise ValueError(f"--metadata: telescope id '{text}' is not an integer")
     telescope = int(text)
     if not 0 <= telescope <= MAX_HISTORY_TELESCOPE_ID:
         raise ValueError(

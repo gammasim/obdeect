@@ -15,9 +15,9 @@ STREAMS_HEADER = (
 
 def _expected_format_major():
     match = re.search(
-        r"expected_gstrickd_format_major\s*=\s*(\d+)", STREAMS_HEADER.read_text(encoding="utf-8")
+        r"expected_stream_format_major\s*=\s*(\d+)", STREAMS_HEADER.read_text(encoding="utf-8")
     )
-    assert match, "expected_gstrickd_format_major not found in streams.hpp"
+    assert match, "expected_stream_format_major not found in streams.hpp"
     return int(match.group(1))
 
 

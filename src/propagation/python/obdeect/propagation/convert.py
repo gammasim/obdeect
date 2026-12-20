@@ -221,24 +221,9 @@ def convert_table(
     return output
 
 
-class _DeprecatedAlias(argparse.Action):
-    """An option that stores into dest, with a warning that its name is deprecated."""
-
-    def __init__(self, option_strings, dest, replacement, **kwargs):
-        super().__init__(option_strings, dest, **kwargs)
-        self.replacement = replacement
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        print(
-            f"{parser.prog}: {option_string} is deprecated, use {self.replacement}",
-            file=sys.stderr,
-        )
-        setattr(namespace, self.dest, values)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line: ``obdeect propagation convert-table --format FORMAT IN -o OUT
-    --site-altitude M``. ``--observation-level`` is the deprecated name of ``--site-altitude``."""
+    --site-altitude M``."""
     parser = argparse.ArgumentParser(
         prog="obdeect propagation convert-table",
         description=(
@@ -255,15 +240,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=float,
         metavar="M",
         help="observation level [m a.s.l.] (the table's H2); required",
-    )
-    parser.add_argument(
-        "--observation-level",
-        dest="site_altitude",
-        type=float,
-        metavar="M",
-        action=_DeprecatedAlias,
-        replacement="--site-altitude",
-        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--min-wavelength",

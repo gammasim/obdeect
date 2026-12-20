@@ -357,6 +357,10 @@ def _write_array_stream(path, with_evth=False):
     zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
     if with_evth:
         zenith = {**zenith, **_EVTH}
+    else:
+        # A partial set of the MC truth keys is an error: without EVTH, the direction is kept
+        # under the keys of a record that has no MC truth at all.
+        zenith = {"shower_zenith": zenith["zenith_rad"], "shower_azimuth": zenith["azimuth_rad"]}
     run = {
         "run_number": 7,
         "telescope_pointing_zenith_rad": math.radians(20.0),
@@ -665,7 +669,9 @@ def _write_stereo_stream(path, telescope_pointing=(0.0, 0.0), *, split=False):
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", run)
         for event, w2 in ((1, 2000.0), (2, 100.0)):
-            writer.write("event", {"event_number": event, "zenith_rad": 0.3, "azimuth_rad": 1.0})
+            writer.write(
+                "event", {"event_number": event, "zenith_rad": 0.3, "azimuth_rad": 1.0, **_EVTH}
+            )
             writer.write(
                 "telescope",
                 {"telescope_id": 1, "frame": "camera", "x_m": 0.0, "y_m": 0.0, "z_m": 0.0},
@@ -1798,7 +1804,7 @@ def test_native_run_frees_unwritten_data_without_changing_the_output(
 
 def _write_returning_stream(path):
     """Shower 1, shower 2, then shower 1 again (another telescope)."""
-    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5}
+    zenith = {"zenith_rad": math.radians(20.0), "azimuth_rad": 0.5, **_EVTH}
     run_record = {
         "run_number": 7,
         "telescope_pointing_zenith_rad": math.radians(20.0),
@@ -1830,7 +1836,12 @@ def _write_updated_shower_stream(path):
         for event, azimuth, with_telescope in ((1, 0.5, True), (2, 0.5, True), (1, 0.6, False)):
             writer.write(
                 "event",
-                {"event_number": event, "zenith_rad": math.radians(20.0), "azimuth_rad": azimuth},
+                {
+                    "event_number": event,
+                    "zenith_rad": math.radians(20.0),
+                    "azimuth_rad": azimuth,
+                    **_EVTH,
+                },
             )
             if with_telescope:
                 writer.write(
@@ -2084,7 +2095,7 @@ def test_native_run_writes_metadata_like_python(tmp_path, model_file):
 
 def test_native_run_writes_numbers_and_telescope_ids_like_python(tmp_path, model_file):
     """Number text follows Python str(): float repr at the notation boundaries, -0.0, integers
-    above 2^53 exactly; telescope ids are read as Python int() does ("+1", " 12 ", "1_0")."""
+    above 2^53 exactly; telescope ids are plain decimal digits ("01", "12", "10")."""
     stream = tmp_path / "array.pst"
     _write_array_stream(stream, with_evth=True)
     metadata = tmp_path / "metadata.json"
@@ -2092,7 +2103,7 @@ def test_native_run_writes_numbers_and_telescope_ids_like_python(tmp_path, model
         '{"global": {"a": 1000000000000000.0, "b": 1e16, "c": -0.0, "d": 1e-5, "e": 0.0001,'
         ' "f": 123456789012345678, "g": -9007199254740993, "h": 0.1, "i": 1.5e300,'
         ' "j": 12345678.5, "k": 1E2, "l": -0},'
-        ' "telescopes": {"+1": {"v": "A"}, " 12 ": {"v": "B"}, "1_0": {"v": "C"}}}',
+        ' "telescopes": {"01": {"v": "A"}, "12": {"v": "B"}, "10": {"v": "C"}}}',
         encoding="utf-8",
     )
     args = ["--seed", "5", "--focal-length", "28", "--metadata", str(metadata)]
@@ -2726,7 +2737,7 @@ def _write_many_telescope_stream(path, n_telescopes, dark):
     }
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", run)
-        writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0})
+        writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0, **_EVTH})
         for telescope in range(1, n_telescopes + 1):
             writer.write(
                 "telescope",
@@ -2801,3 +2812,73 @@ def test_run_eventio_array_of_more_than_32_telescopes(tmp_path, model_file, engi
     assert sorted(event["telescopes"]) == lit
     # The pointing of every telescope of the array is written, lit or not.
     assert sorted(event["tracking"]) == list(range(1, MANY_TELESCOPES + 1))
+
+
+def _write_single_event_stream(path, event_number=1, telescope=1, status=None):
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        if status is not None:
+            writer.write("efficiency_status", status)
+        writer.write("event", {"event_number": event_number})
+        writer.write("telescope", {"telescope_id": telescope, "frame": "camera"})
+        writer.write_photons(telescope, "camera", 0, _columns(2))
+        writer.write("telescope_end", {"telescope_id": telescope, "photons": 4000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+
+
+def _native(args):
+    return subprocess.run([_native_run(), *args], capture_output=True, text=True, check=False)
+
+
+def test_native_run_rejects_stream_events_that_collide_with_pedestal_events(tmp_path, model_file):
+    """Pedestal events use the event keys from 2^31, so a stream event number from 2^31 on is
+    refused when pedestal events are requested."""
+    stream = tmp_path / "late.pst"
+    _write_single_event_stream(stream, event_number=2**31 + 1)
+    output = tmp_path / "out.npz"
+    base = [str(model_file), str(stream), "--seed", "3", "--output", str(output)]
+    assert _native(base).returncode == 0
+    done = _native([*base, "--telescope", "1", "--pedestal-events", "2"])
+    assert done.returncode != 0
+    assert "2^31" in done.stderr
+
+
+def test_native_run_rejects_telescope_ids_above_the_random_number_key(tmp_path, model_file):
+    stream = tmp_path / "big_id.pst"
+    _write_single_event_stream(stream, telescope=70000)
+    done = _native([
+        str(model_file),
+        str(stream),
+        "--seed",
+        "3",
+        "--output",
+        str(tmp_path / "o.npz"),
+    ])
+    assert done.returncode != 0
+    assert "telescope_id" in done.stderr
+    assert "65535" in done.stderr
+
+
+def test_native_run_warns_about_a_stream_without_efficiency_status(tmp_path, model_file):
+    plain = tmp_path / "plain.pst"
+    _write_single_event_stream(plain)
+    output = tmp_path / "out.npz"
+    done = _native([str(model_file), str(plain), "--seed", "3", "--output", str(output)])
+    assert done.returncode == 0
+    assert "no efficiency status" in done.stderr
+    with_status = tmp_path / "status.pst"
+    _write_single_event_stream(with_status, status=_status(atmosphere="applied"))
+    done = _native([str(model_file), str(with_status), "--seed", "3", "--output", str(output)])
+    assert done.returncode == 0
+    assert "efficiency status" not in done.stderr
+
+
+def test_read_history_telescope_ids_are_plain_digits(tmp_path):
+    path = tmp_path / "metadata.json"
+    for key in (" 5", "5 ", "+5", "1_0", "٣"):
+        path.write_text(
+            json.dumps({"global": {}, "telescopes": {key: {"a": "1"}}}), encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="is not an integer"):
+            cli._read_history(path)

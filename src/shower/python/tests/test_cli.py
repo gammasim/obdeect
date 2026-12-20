@@ -1,7 +1,11 @@
 import json
+import math
+import os
+import stat
 from importlib import resources
 
 import numpy as np
+import pytest
 from obdeect.shower.cli import run
 from obdeect.stream import Reader
 
@@ -109,3 +113,59 @@ def test_empirical_depth_is_drawn_once_and_replayed(tmp_path):
     assert len(first) == len(replay) == 2
     for original, repeated in zip(first, replay, strict=True):
         np.testing.assert_array_equal(original, repeated)
+
+
+def _event_metadata(output):
+    return next(r["metadata"] for r in Reader(str(output)) if r["type"] == "event")
+
+
+def test_event_record_gives_the_camera_its_monte_carlo_truth(tmp_path):
+    camera_cli = pytest.importorskip("obdeect.camera.cli")
+    config = _config(tmp_path)
+    path = tmp_path / "run.json"
+    output = tmp_path / "run.pst"
+    path.write_text(json.dumps(config))
+    assert run([str(path), "-o", str(output)]) == 0
+    metadata = _event_metadata(output)
+    truth = camera_cli._mc_truth(17, [], {17: metadata})
+    assert truth is not None  # without first_interaction_m the camera wrote no truth, silently
+    shower = truth["shower"]
+    assert shower["energy_gev"] == pytest.approx(1000.0)
+    assert shower["altitude_rad"] == pytest.approx(math.pi / 2.0 - math.radians(20.0))
+    # Atmosphere above: 35 g/cm2 along 20 deg zenith is 32.9 g/cm2 vertical, above 20 km.
+    assert 2000.0 < shower["first_interaction_m"]
+    assert shower["first_interaction_m"] == pytest.approx(metadata["first_interaction_m"])
+    assert 20000.0 < metadata["first_interaction_m"] < 40000.0
+
+
+def test_output_file_has_the_default_mode_of_a_new_file(tmp_path):
+    config = _config(tmp_path)
+    path = tmp_path / "run.json"
+    output = tmp_path / "run.pst"
+    path.write_text(json.dumps(config))
+    previous = os.umask(0o022)
+    try:
+        assert run([str(path), "-o", str(output)]) == 0
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
+
+
+def test_uncalibrated_model_is_flagged_in_the_stream_and_on_stderr(tmp_path, capsys):
+    config = _config(tmp_path)
+    path = tmp_path / "run.json"
+    output = tmp_path / "run.pst"
+    path.write_text(json.dumps(config))
+    assert run([str(path), "-o", str(output)]) == 0
+    assert "not calibrated" in capsys.readouterr().err
+    run_record = next(r["metadata"] for r in Reader(str(output)) if r["type"] == "run")
+    assert run_record["shower_model_calibrated"] == 0
+    assert "not a calibrated production model" in run_record["shower_model_provenance"]
+
+    model = json.loads((tmp_path / "model.json").read_text())
+    model["calibrated"] = True
+    (tmp_path / "model.json").write_text(json.dumps(model))
+    assert run([str(path), "-o", str(output)]) == 0
+    assert "not calibrated" not in capsys.readouterr().err
+    run_record = next(r["metadata"] for r in Reader(str(output)) if r["type"] == "run")
+    assert run_record["shower_model_calibrated"] == 1

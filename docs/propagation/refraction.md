@@ -41,7 +41,6 @@ Heights in m a.s.l. (cm internally).
 ```python
 profile = obdeect.propagation.AtmosphereProfile("atmprof_ecmwf_north_winter_fixed.dat")
 profile.density([0.0, 2180.0])  # [1.21171e-03, 9.75149e-04] g/cm^3
-profile.group_index(2180.0)  # 1.000225191893913
 ```
 
 ## Ray bending
@@ -198,11 +197,6 @@ straight = k straight(1)). The plane-parallel error is set by the group approxim
 
 ## Timing
 
-- `ambient_group_index(profile, obs)`: refractive index `n = 1 + (n-1)` at the observation level.
-  ln(n-1) is interpolated with a natural cubic spline in height (m), tabulated on 40 000 equidistant
-  heights between the lowest and highest level, linear between them. Below the table the first value
-  is used; at or above the top level `n = 1`. The height must be below the second-highest level
-  (else `ValueError`).
 - `propagation_time_ns(path, n) = path * n / c`, `c = 0.299792458 m/ns`.
 - `straight_path_air_delay_ns(profile, h1, h2, zenith)`: `(1/c) integral of (n-1) dh / cos(zenith)`
   between two heights, exact for the interpolated profile.

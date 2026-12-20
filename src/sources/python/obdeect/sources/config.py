@@ -384,7 +384,7 @@ _TELESCOPE = {
     "radius_m": (_num(0, strict=True), REQUIRED),
 }
 _EVENT = {
-    "repeat": (_int(0), 1),
+    "repeat": (_int(1), 1),
     "metadata": (_metadata, {}),
     "emissions": (_listof(_kinded(_EMISSION)), REQUIRED),
 }

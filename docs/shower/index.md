@@ -82,7 +82,14 @@ For ensemble draws, supply a top-level `first_interaction_file` with
 `{"version": 1, "depths_g_cm2": [...]}`. Each entry represents one equally
 weighted calibration shower. Events with explicit depths use those depths.
 The generated stream records the selected depth and the SHA-256 hashes of
-the input artifacts.
+the input artifacts. Each event record also holds `primary_id`, `energy_gev`, `zenith_rad`,
+`azimuth_rad`, `core_x_m`, `core_y_m` and `first_interaction_m` (the height above sea level of the
+first-interaction depth, in metres): the values that the camera EventIO writer needs for the
+Monte Carlo truth blocks.
+
+The photons of a telescope are drawn independently of those of the other telescopes (keyed on the
+telescope identifier), each aimed at its own sphere. The sources component instead writes the same
+photons into every telescope block; see `docs/sources`.
 
 ```sh
 obdeect shower run run.json -o emission.pst
@@ -90,6 +97,10 @@ obdeect propagation run --no-extinction --profile atmprof1.dat \
     --site-altitude 2156 --ground-representation sphere --seed 42 \
     --mode weighted -i emission.pst -o arrivals.pst
 ```
+
+From Python, `obdeect.shower.run.write_run(config, output)` writes the same stream from a
+configuration loaded with `obdeect.shower.config.load(path)` (the command calls it). The shower
+command is implemented in Python on top of the native core and has no separate native tool.
 
 Use the same atmosphere profile in both commands. The example carries
 geometrical acceptance and travel time through propagation. Supply the
@@ -119,3 +130,8 @@ published value (0.02359), but its standard deviation is 1.39371, not the
 published RMS of 1.021. The model file records this mismatch in its
 provenance. Tails outside the plotted range are truncated. The model is a
 research prototype, not a calibrated production model.
+
+The model file therefore declares `"calibrated": false` (the status of a model without the field).
+`obdeect shower run` prints a warning on stderr for such a model, and the run record of the stream
+holds `shower_model_calibrated` (0 or 1) and the file's `shower_model_provenance`. Only a model
+file that states `"calibrated": true` runs without the warning; no calibrated model is shipped.

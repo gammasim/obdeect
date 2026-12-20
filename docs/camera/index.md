@@ -29,7 +29,9 @@ input. The camera checks the stream's [efficiency status](../stream/efficiency-s
 it applies quantum efficiency and camera filter transmission itself, including any recorded
 efficiency bounds, and rejects these factors if already applied. It applies the constant camera
 transmission when absent or pending, and skips it when already applied upstream. Named upstream
-factors must be applied; if an efficiency status exists, it must include applied atmosphere.
+factors must be applied; if an efficiency status exists, it must include applied atmosphere. A
+stream without any efficiency status is accepted with a warning, because the camera cannot check
+that extinction and mirror reflectivity were applied.
 Unknown factors and unsupported bounds are rejected.
 
 `--readout-all` also reads out untriggered telescope events; `--pedestal-events N` adds

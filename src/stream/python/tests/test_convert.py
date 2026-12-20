@@ -490,6 +490,119 @@ def test_rejects_truncated_stream(tmp_path):
         obdeect_stream.stream_to_simtel(truncated, tmp_path / "truncated.simtel")
 
 
+def _convert_with(name, source, target):
+    """One conversion by name, from ``source`` to ``target``."""
+    if name == "simtel":
+        obdeect_stream.stream_to_simtel(source, target, {2: (1, 0.0)}, bypass_optics=1)
+    elif name == "photons":
+        obdeect_stream.stream_to_photons(source, target)
+    elif name == "grisu":
+        obdeect_stream.stream_to_grisu(source, target)
+    else:
+        obdeect_stream.corsika_to_stream(source, target)
+
+
+CONVERSIONS = ["simtel", "photons", "grisu", "corsika"]
+
+
+@pytest.mark.parametrize("alias", ["same", "hard_link", "symbolic_link"])
+@pytest.mark.parametrize("name", CONVERSIONS)
+def test_conversion_rejects_input_as_output(tmp_path, name, alias):
+    source = tmp_path / "in.dat"
+    _write_light_source_stream(source)
+    before = source.read_bytes()
+    target = tmp_path / "alias.dat"
+    if alias == "hard_link":
+        os.link(source, target)
+    elif alias == "symbolic_link":
+        target.symlink_to(source)
+    else:
+        target = source
+    with pytest.raises(ValueError, match="same file"):
+        _convert_with(name, source, target)
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["simtel", "photons"])
+@pytest.mark.parametrize("damage", ["truncated", "trailing data"])
+def test_failed_conversion_leaves_no_partial_output(tmp_path, name, damage):
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    data = stream.read_bytes()
+    bad = tmp_path / "bad.pst"
+    # The stream_end record is 16 bytes.
+    bad.write_bytes(data[:-16] if damage == "truncated" else data + b"junk")
+    target = tmp_path / "out.dat"
+    with pytest.raises(RuntimeError, match="stream_end"):
+        _convert_with(name, bad, target)
+    assert not target.exists()
+    assert list(tmp_path.glob("*.part")) == []
+    # An earlier output survives a failed conversion unchanged.
+    target.write_bytes(b"earlier result")
+    with pytest.raises(RuntimeError, match="stream_end"):
+        _convert_with(name, bad, target)
+    assert target.read_bytes() == b"earlier result"
+    assert list(tmp_path.glob("*.part")) == []
+    _convert_with(name, stream, target)  # a good input replaces it
+    assert target.read_bytes() != b"earlier result"
+    assert list(tmp_path.glob("*.part")) == []
+
+
+def test_conversion_releases_the_gil(tmp_path):
+    """A conversion blocked on its input must not stop other Python threads."""
+    fifo = tmp_path / "input.fifo"
+    os.mkfifo(fifo)
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    code = """
+import sys
+import threading
+import obdeect.stream as obdeect_stream
+fifo, stream, output = sys.argv[1:4]
+thread = threading.Thread(target=obdeect_stream.stream_to_photons, args=(fifo, output))
+thread.start()  # blocks in open() until a writer appears
+with open(fifo, "wb") as writer:  # needs the GIL, which the conversion must have released
+    writer.write(open(stream, "rb").read())
+thread.join()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(fifo), str(stream), str(tmp_path / "out.pst")],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert (tmp_path / "out.pst").is_file()
+
+
+@pytest.mark.skipif(
+    find_program("obdeect.stream", "obdeect-stream-to-photons") is None,
+    reason="obdeect stream to-photons is not installed",
+)
+def test_cli_refuses_input_as_output_and_keeps_no_partial_output(tmp_path):
+    program = find_program("obdeect.stream", "obdeect-stream-to-photons")
+    stream = tmp_path / "light.pst"
+    _write_light_source_stream(stream)
+    before = stream.read_bytes()
+    link = tmp_path / "link.pst"
+    os.link(stream, link)
+    for target in (stream, link):
+        result = subprocess.run(
+            [program, "-o", str(target), str(stream)], capture_output=True, check=False
+        )
+        assert result.returncode != 0
+        assert b"same file" in result.stderr
+        assert stream.read_bytes() == before
+    bad = tmp_path / "bad.pst"
+    bad.write_bytes(before[:-16])  # without stream_end
+    target = tmp_path / "out.pst"
+    result = subprocess.run([program, "-o", str(target), str(bad)], capture_output=True)
+    assert result.returncode != 0
+    assert b"stream_end" in result.stderr
+    assert not target.exists()
+    assert list(tmp_path.glob("*.part")) == []
+
+
 @pytest.mark.skipif(
     find_program("obdeect.stream", "obdeect-stream-to-simtel") is None
     or find_program("obdeect.stream", "obdeect-stream-from-corsika") is None,

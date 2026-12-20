@@ -153,8 +153,10 @@ inline void digital_pedestal(const CameraModel &m, const PixelPulses &pulses,
 }
 
 // Median photoelectron time (ns) of the n >= 1 arrival times t. Odd n: the middle value. Even n:
-// the mean of the upper pair t[n/2] and t[n/2 + 1] (0-based, sorted ascending). For n = 2 the
-// mean of the two values is used. `scratch` is overwritten (the sort), t is not.
+// the mean of the upper pair t[n/2] and t[n/2 + 1] (0-based, sorted ascending). This is
+// sim_telarray's rule (sim_telarray/common/sim_telarray.c:3587-3590), kept for parity. It reads
+// past the end for n = 2, where the mean of the two values is used here. `scratch` is overwritten
+// (the sort), t is not.
 [[nodiscard]] inline double median_arrival_time(std::vector<double> &scratch, const double *t,
                                                 std::size_t n) {
   scratch.assign(t, t + n);

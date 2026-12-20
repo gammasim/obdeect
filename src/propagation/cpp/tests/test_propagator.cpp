@@ -2,13 +2,13 @@
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/dispersion.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/propagator.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/refraction_horizon.hpp"
 #include "obdeect/propagation/scattering.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/photons.hpp"
 #include "obdeect/stream/stream.hpp"
@@ -1493,6 +1493,15 @@ void test_same_file() {
   CHECK(!obdeect::propagation::same_file(table, data + "/new_output.dat"));
 }
 
+// The input must end with stream_end and nothing may follow it.
+void test_rejects_incomplete_stream() {
+  const auto input = ground_stream(4, 4);
+  CHECK(throws_with([&] { propagate(input + "trailing", config_for(zero_table())); },
+                    "data after stream_end"));
+  CHECK(throws_with([&] { propagate(input.substr(0, input.size() - 1), config_for(zero_table())); },
+                    "stream"));
+}
+
 // The transmission table's H2 must match the configured site altitude (25 m tolerance).
 void test_rejects_site_mismatch() {
   auto config = config_for(zero_table()); // H2 = 2000 m
@@ -2179,6 +2188,7 @@ int main() {
     test_scattering_needs_w_column();
     test_same_file();
     test_rejects_site_mismatch();
+    test_rejects_incomplete_stream();
     test_rejects_telescope_end_mismatch();
     test_run_observation_level();
     test_rejects_non_finite_input();

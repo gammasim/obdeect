@@ -18,9 +18,9 @@
 // refraction_applied = 0 and a profile is rejected. The emission point is the straight
 // back-projection along the arrival direction.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/streams.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -527,9 +527,7 @@ inline ToSkySummary ground_to_sky_stream(std::istream &in, std::ostream &out,
       break;
     }
   }
-  if (!reader.ended()) {
-    throw std::runtime_error("truncated photon stream (no stream_end record)");
-  }
+  reader.require_complete(); // stream_end present and nothing after it
   writer.finish();
   return summary;
 }

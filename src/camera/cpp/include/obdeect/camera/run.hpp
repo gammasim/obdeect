@@ -14,6 +14,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <istream>
 #include <limits>
 #include <map>
@@ -198,6 +199,12 @@ public:
                                     std::to_string(block.telescope) + " with array index " +
                                     std::to_string(block.reuse) + " occurs twice in the stream");
       }
+      if (options_.pedestal_events > 0 && block.event >= pedestal_event_offset) {
+        throw std::invalid_argument(
+            "event " + std::to_string(block.event) +
+            ": stream event numbers must be below 2^31 when pedestal events are requested (their "
+            "random numbers use the event keys from 2^31)");
+      }
       if (block.position) {
         positions_.emplace(block.telescope, *block.position);
       }
@@ -205,6 +212,11 @@ public:
       const auto pointing = this->pointing();
       const std::optional<double> zenith =
           pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
+      if (block.status.empty() && !warned_no_status_) {
+        warned_no_status_ = true;
+        std::cerr << "warning: the stream has no efficiency status; the camera cannot check that "
+                     "the atmosphere and mirror efficiencies were applied to its photons\n";
+      }
       const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
       const bool upstream = upstream_camera_transmission(block.status);
       const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream);
@@ -367,6 +379,7 @@ private:
   std::map<CameraKey, Camera> cameras_;
   std::map<std::uint32_t, std::array<double, 3>> positions_;
   std::set<std::uint32_t> stream_telescopes_;
+  bool warned_no_status_{false};
   std::size_t stream_records_{0};
 };
 

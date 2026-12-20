@@ -1,7 +1,11 @@
 """LED: light sources in front of selected camera pixels (camera frame).
 
 Pixels come from a camera definition file: ``Pixel <id> <type> <x> <y>`` lines with positions in
-cm (the file's own unit), and ``Trigger`` lines naming groups of pixels. Pixel lists look like
+cm (the file's own unit), and trigger lines (``Trigger``, ``MajorityTrigger``,
+``AnalogSumTrigger``, ``DigitalSumTrigger``, ``DigitalTrigger``; other lines such as
+``DefaultTrigger`` are ignored) naming groups of pixels. ``FlipX`` and ``FlipY`` flip the pixel
+positions that follow, as sim_telarray does. A ``Rotate`` or ``Rotation`` angle other than 0 is an
+error (rotations are not applied). Pixel lists look like
 ``1 +2 3 [4,5]``: ``+`` marks a required pixel, ``[..]`` lists pre-summed slave pixels, ``%``
 starts a comment. Each lit pixel is one point emission at the pixel position, at
 ``--distance-to-camera`` in front of the camera plane (0, the default, is the pixel in the plane
@@ -28,6 +32,15 @@ from obdeect.sources.presets import _common
 NAME = "led"
 HELP = "LEDs in front of selected camera pixels (camera frame)"
 
+#: Keywords of trigger-group lines (sim_telarray sim_imaging.c; other words, such as
+#: ``DefaultTrigger``, are not groups). Keywords are case-insensitive.
+_TRIGGER_KEYWORDS = frozenset({
+    "trigger",
+    "majoritytrigger",
+    "analogsumtrigger",
+    "digitalsumtrigger",
+    "digitaltrigger",
+})
 _PARALLEL = {"kind": "cone", "angle_deg": 0.0}
 _ITEM = re.compile(r"([+]?)[ \t]*(\d+)[ \t]*(?:\[([^\]]*)\])?")
 
@@ -138,6 +151,7 @@ def read_camera(path: str, keep_slaves: bool) -> tuple[dict[int, tuple[float, fl
     """Pixel positions [cm] by id, and the pixel-list text of each trigger group."""
     pixels: dict[int, tuple[float, float]] = {}
     triggers: list[str] = []
+    flip_x = flip_y = False
     for raw in Path(path).read_text().splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -154,12 +168,31 @@ def read_camera(path: str, keep_slaves: bool) -> tuple[dict[int, tuple[float, fl
                 raise ValueError(f"negative pixel id {pixel_id}")
             if pixel_id in pixels:
                 raise ValueError(f"duplicate pixel id {pixel_id}")
-            pixels[pixel_id] = (x, y)
-        elif keyword in ("rotate", "pixtype"):
-            continue
-        elif "Trigger" in line:
+            # As sim_telarray, FlipX and FlipY act on the Pixel lines that follow them.
+            pixels[pixel_id] = (-x if flip_x else x, -y if flip_y else y)
+        elif keyword in ("flipx", "flip-x"):
+            flip_x = True
+        elif keyword in ("flipy", "flip-y"):
+            flip_y = True
+        elif keyword in ("rotate", "rotation"):
+            _check_rotation(words, line)
+        elif keyword in _TRIGGER_KEYWORDS:
             triggers.append(trigger_text(line, keep_slaves))
     return pixels, triggers
+
+
+def _check_rotation(words: list[str], line: str) -> None:
+    """Accept a camera rotation of 0 deg; the pixel positions are not rotated, so reject others."""
+    try:
+        angle = float(words[1])
+    except IndexError, ValueError:
+        raise ValueError(f"invalid camera rotation line: {line}") from None
+    if angle != 0.0:
+        raise ValueError(
+            f"camera file rotates the camera by {angle} deg ('{line}'); the led preset does not "
+            "apply camera rotations (the frame of the rotated positions is not defined): "
+            "remove the line or give pixel positions in the rotated frame"
+        )
 
 
 def trigger_text(line: str, keep_slaves: bool) -> str:

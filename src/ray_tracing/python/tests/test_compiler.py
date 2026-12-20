@@ -575,6 +575,24 @@ def test_dual_mirror_telescope():
     assert same["primary"] == optics["primary"]
 
 
+def test_secondary_below_the_primary_is_mirrored_in_front_of_it():
+    # sim_telarray (common/sim_config.c): "Secondary must always be in front of primary mirror".
+    records, files = dual()
+    parameters = dict(records["secondary_mirror_parameters"])
+    parameters["value"] = [-parameters["value"][0], *parameters["value"][1:]]
+    flipped = build(dual(secondary_mirror_parameters=parameters), zenith_deg=20.0)["optics"]
+    assert flipped["secondary"] == build((records, files), zenith_deg=20.0)["optics"]["secondary"]
+
+
+def test_mirror_f_scale_other_than_one_is_rejected_with_a_mirror_list():
+    # sim_telarray applies mirror_f_scale only to mirrors set up without a mirror list.
+    scale = record("mirror_f_scale", 1.0)
+    unscaled = build(segmented(mirror_f_scale=scale))
+    assert unscaled["optics"]["primary"] == build(segmented())["optics"]["primary"]
+    with pytest.raises(ModelError, match="mirror_f_scale other than 1"):
+        build(segmented(mirror_f_scale=record("mirror_f_scale", 1.1)))
+
+
 def test_secondary_baffle_wall_thickness_or_outer_radius():
     def baffle(values):
         optics = build(

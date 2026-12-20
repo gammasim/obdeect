@@ -13,6 +13,7 @@ and ``table:FILE`` for a two-column table file::
 from __future__ import annotations
 
 import argparse
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,16 @@ STAGE_PRESETS = _core.stream_contract()["stages"]["programs"]
 #: Speed of light, exact SI value [m/s and m/ns].
 SPEED_OF_LIGHT_M_S = 299792458.0
 SPEED_OF_LIGHT_M_PER_NS = SPEED_OF_LIGHT_M_S * 1e-9
+
+#: Planck constant [J s], exact SI value.
+PLANCK_J_S = 6.62607015e-34
+
+
+def photons_per_pulse(energy_j: float, wavelength_nm: float) -> float:
+    """Photons in a monochromatic pulse of energy ``E`` [J] at wavelength ``lambda`` [nm]:
+    E lambda / (h c)."""
+    return energy_j * (wavelength_nm * 1e-9) / (PLANCK_J_S * SPEED_OF_LIGHT_M_S)
+
 
 # Keys of the two table columns per profile.
 _TABLE_KEYS = {
@@ -159,7 +170,14 @@ def add_profile_arguments(parser: argparse.ArgumentParser, *, angular: str | Non
     """--spectrum (required), --pulse, and --angular when the preset takes one."""
     group = parser.add_argument_group("profiles")
     group.add_argument("--spectrum", required=True, metavar="KIND[:K=V,...]")
-    group.add_argument("--pulse", default="fixed:time_ns=0", metavar="KIND[:K=V,...]")
+    group.add_argument(
+        "--pulse",
+        default="fixed:time_ns=0",
+        metavar="KIND[:K=V,...]",
+        help="pulse shape; the shapes are centred on their delay or mean (a tophat of width w "
+        "spans delay -w/2 to +w/2, an exponential starts at mean - tau), so the default pulses "
+        "have photons at negative times (docs/sources/spec/distributions.md)",
+    )
     if angular is not None:
         group.add_argument("--angular", default=angular, metavar="KIND[:K=V,...]")
 
@@ -185,3 +203,17 @@ def choice_rng(seed: int) -> np.random.Generator:
     emission seeds of the run (``source_seed(run.seed, k)``), so the two never share draws.
     """
     return np.random.Generator(np.random.Philox(key=[seed % 2**64, STAGE_PRESETS]))
+
+
+def sky_truth_metadata(
+    zenith_deg: float, travel: Sequence[float], first_interaction_m: float
+) -> dict[str, float]:
+    """Event-metadata keys of the shower direction and first interaction that the camera EventIO
+    writer reads for the Monte Carlo truth (docs/stream/format.md): ``zenith_rad``,
+    ``azimuth_rad`` (``atan2(y, x)`` of the travel direction in the sky axes, as the CORSIKA
+    azimuth) and ``first_interaction_m`` (height above sea level [m])."""
+    return {
+        "zenith_rad": math.radians(zenith_deg),
+        "azimuth_rad": math.atan2(travel[1], travel[0]),
+        "first_interaction_m": first_interaction_m,
+    }

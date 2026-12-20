@@ -8,8 +8,8 @@
 #include <nanobind/stl/string.h>
 
 #include "obdeect/propagation/ground_to_sky.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/propagator.hpp"
+#include "obdeect/stream/profile.hpp"
 #include "stream_file.hpp"
 
 #include <optional>

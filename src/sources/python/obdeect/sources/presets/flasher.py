@@ -73,13 +73,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="flasher distance from the axis, in x and y [m]",
     )
     sec.add_argument(
-        "--flasher-depth", type=float, metavar="M", help="flasher depth below the mirror plane [m]"
+        "--flasher-depth",
+        type=float,
+        metavar="M",
+        help="z offset [m] added to --mirror-camera-distance for the flasher position "
+        "(telescope frame, z up; positive is towards +z)",
     )
     sec.add_argument(
         "--flasher-inclination",
         type=float,
         metavar="DEG",
-        help="pointing is altitude -90 deg + inclination",
+        help="pointing is altitude -90 deg + inclination; needs a non-isotropic --angular "
+        "(an isotropic profile ignores the pointing) unless it is 0",
     )
     sec.add_argument(
         "--mirror-camera-distance",
@@ -206,6 +211,11 @@ def _secondary(args: argparse.Namespace) -> dict:
     delays = args.delays or [0.0, 0.0, 0.0, 0.0]
     fire = args.fire or "all"
     profiles = _profiles(args)
+    if profiles["angular"]["kind"] == "isotropic" and inclination != 0.0:
+        raise ValueError(
+            "--flasher-inclination has no effect with an isotropic angular profile (the "
+            "default): give --angular (for example cone:angle_deg=20) or use inclination 0"
+        )
     geometry = [_flasher(i, offset, depth, inclination, mirror) for i in range(4)]
 
     def emission(index: int, photons: float) -> dict:

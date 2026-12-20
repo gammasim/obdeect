@@ -600,6 +600,12 @@ private:
         throw std::invalid_argument("transmission table line " + std::to_string(line_number) +
                                     ": number of values differs from the number of heights");
       }
+      for (std::size_t k = before + 1; k < values.size(); ++k) {
+        if (values[k] < values[k - 1]) {
+          throw std::invalid_argument("transmission table line " + std::to_string(line_number) +
+                                      ": optical depth must not decrease with height");
+        }
+      }
       ++rows_;
     }
     if (heights_km.size() + 1 > max_table_heights) { // H2 counts as a height

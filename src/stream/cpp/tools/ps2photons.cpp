@@ -58,6 +58,7 @@ int main(int argc, char **argv) {
         have_input = true;
       }
     }
+    obdeect::stream::reject_same_file(input, output);
     obdeect::stream::tool::Input in{input};
     obdeect::stream::tool::Output out{output};
     const double n = obdeect::stream::stream_to_unit_photons(in.stream(), out.stream(), options);

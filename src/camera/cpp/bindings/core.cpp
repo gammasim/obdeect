@@ -15,6 +15,7 @@
 #include "obdeect/camera/eventio_input.hpp"
 #include "obdeect/camera/eventio_output.hpp"
 #include "obdeect/camera/model.hpp"
+#include "obdeect/camera/model_json.hpp"
 #include "obdeect/camera/model_source.hpp"
 #include "obdeect/camera/realize.hpp"
 #include "obdeect/camera/simulate.hpp"
@@ -1232,6 +1233,12 @@ NB_MODULE(_core, mod) {
     return std::make_tuple(obdeect::stream::version_major, obdeect::stream::version_minor,
                            obdeect::stream::version_patch);
   });
+  mod.def(
+      "check_model",
+      [](const std::string &text) { obdeect::camera::json_model::parse_checked(text, "model"); },
+      nb::arg("text"),
+      "Check the structure of a model given as JSON text (schema, required and unknown keys); "
+      "raises ValueError.");
   mod.def(
       "validate_model",
       [](nb::handle model) {

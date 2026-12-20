@@ -144,8 +144,6 @@ def propagate(
         given = [name for name, is_set in rejected.items() if is_set]
         if given:
             raise ValueError(f"extinction=False cannot be combined with {', '.join(given)}")
-    if earth_radius_m is not None and curvature == "none":
-        raise ValueError("earth_radius_m needs curvature corsika or spherical")
     if scattering_points is not None and scattering is None:
         raise ValueError("scattering_points needs scattering")
 

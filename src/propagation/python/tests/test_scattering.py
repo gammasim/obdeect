@@ -84,6 +84,15 @@ def test_primaries_at_the_observation_level(table, transmission):
     assert len(down["w"]) == 0
 
 
+def test_draws_are_keyed_on_the_telescope_of_the_primaries(table, transmission):
+    args = (table, transmission, [TELESCOPE], 7, 1, 0, 8)
+    first = scatter(_primaries(20), *args, telescope=1)[TELESCOPE[0]]
+    again = scatter(_primaries(20), *args, telescope=1)[TELESCOPE[0]]
+    other = scatter(_primaries(20), *args, telescope=2)[TELESCOPE[0]]
+    assert np.array_equal(first["cx"], again["cx"])
+    assert not np.array_equal(first["cx"], other["cx"])
+
+
 def test_output_structure_and_bounds(table, transmission):
     out = scatter(_primaries(20, weight=2.0), table, transmission, [TELESCOPE], 7, 1, 0, 8)
     photons = out[TELESCOPE[0]]

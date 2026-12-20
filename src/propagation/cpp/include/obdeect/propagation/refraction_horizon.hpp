@@ -24,9 +24,9 @@
 // level h_e below the plane h_t and travel up. Snell's law gives sin theta increasing with height
 // (n decreases), so they bend away from the vertical and can turn over before the plane.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/propagation/quadrature.hpp"
 

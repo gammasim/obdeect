@@ -286,12 +286,6 @@ inline double core_at_reuse(const Metadata &record, const char *key, std::uint32
     }
     return (*list)[reuse];
   }
-  if (std::holds_alternative<double>(v)) {
-    throw std::invalid_argument("object of type 'float' has no len()");
-  }
-  if (std::holds_alternative<std::int64_t>(v)) {
-    throw std::invalid_argument("object of type 'int' has no len()");
-  }
   throw std::invalid_argument("event " + std::to_string(event) + ": " + key + " must be a list");
 }
 
@@ -322,10 +316,21 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
     return std::nullopt;
   }
   const Metadata &record = it->second;
+  // The primary (primary_id or energy_gev) makes an event record MC truth; without both it has
+  // none, even with direction or core keys (event geometry, also read by other converters).
+  // With the primary, a missing key of the full set is an error naming the missing keys.
+  if (record.count("primary_id") == 0 && record.count("energy_gev") == 0) {
+    return std::nullopt;
+  }
+  std::string missing;
   for (const char *key : mc_event_keys) {
     if (record.count(key) == 0) {
-      return std::nullopt;
+      missing += (missing.empty() ? "" : ", ") + std::string(key);
     }
+  }
+  if (!missing.empty()) {
+    throw std::invalid_argument("event " + std::to_string(event) +
+                                ": incomplete MC truth in the event record, missing " + missing);
   }
   // The reuse of the telescope events; a given array index is the one of a reuse without them.
   const std::uint32_t reuse =
@@ -524,45 +529,20 @@ inline std::string history_text(const json::Value &value) {
   return json_model::py_str(value);
 }
 
-// A telescope id of the metadata: 0 to 32767 (the EventIO small-id range; none is the global
-// identifier -1). The key is converted as Python int() does: surrounding whitespace, a sign and
-// single underscores between digits are accepted.
+// A telescope id of the metadata: decimal digits only, 0 to 32767 (the EventIO small-id range; none
+// is the global identifier -1).
 inline std::uint32_t history_telescope_id(const std::string &key) {
-  const auto is_space = [](char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-  };
-  std::size_t first = 0;
-  std::size_t last = key.size();
-  while (first < last && is_space(key[first])) {
-    ++first;
-  }
-  while (last > first && is_space(key[last - 1])) {
-    --last;
-  }
-  bool negative = false;
-  if (first < last && (key[first] == '+' || key[first] == '-')) {
-    negative = key[first] == '-';
-    ++first;
-  }
-  std::string digits;
-  bool valid = first < last;
-  for (std::size_t i = first; valid && i < last; ++i) {
-    if (key[i] >= '0' && key[i] <= '9') {
-      digits += key[i];
-    } else if (!(key[i] == '_' && i > first && i + 1 < last && key[i - 1] != '_' &&
-                 key[i + 1] != '_')) {
-      valid = false;
-    }
-  }
-  if (!valid) {
+  const bool digits = !key.empty() && std::all_of(key.begin(), key.end(),
+                                                  [](char c) { return c >= '0' && c <= '9'; });
+  if (!digits) {
     throw std::invalid_argument("--metadata: telescope id '" + key + "' is not an integer");
   }
-  const std::size_t nonzero = digits.find_first_not_of('0');
-  digits.erase(0, nonzero == std::string::npos ? digits.size() - 1 : nonzero);
-  if (digits.size() > 5 || (negative && digits != "0") || std::stoul(digits) > 32767) {
+  const std::size_t nonzero = key.find_first_not_of('0');
+  const std::string trimmed = nonzero == std::string::npos ? "0" : key.substr(nonzero);
+  if (trimmed.size() > 5 || std::stoul(trimmed) > 32767) {
     throw std::invalid_argument("--metadata: telescope id " + key + " is outside 0 to 32767");
   }
-  return static_cast<std::uint32_t>(std::stoul(digits));
+  return static_cast<std::uint32_t>(std::stoul(trimmed));
 }
 
 // The key/value section of the metadata: scalar values as text, null values left out.

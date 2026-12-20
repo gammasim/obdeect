@@ -38,7 +38,7 @@ from obdeect.ray_tracing.importers.sim_telarray import (
     segmentation_from_record,
     signed_length_m,
 )
-from obdeect.ray_tracing.propagation import ambient_group_index
+from obdeect.ray_tracing.propagation import ambient_refractive_index
 
 MODEL_FORMAT = "obdeect.optical-model.v2"
 # Structure table (masts, quadrupods, dish frame); see
@@ -612,10 +612,24 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
         scales = [scales] * len(facets)
     if len(scales) != len(facets) or any(number(v, "mirror_f_scale") <= 0 for v in scales):
         raise ModelError("mirror_f_scale needs one positive scale per mirror")
+    # sim_telarray (common/sim_config.c, near "mirror_flen_scale[i] > 0") applies mirror_f_scale
+    # only to mirrors set up without a mirror list. With a mirror list (always the case here) it
+    # takes the focal lengths of the list as they are, so a scale other than 1 has no
+    # sim_telarray counterpart: refuse it rather than apply or drop it silently.
+    if any(number(v, "mirror_f_scale") != 1.0 for v in scales):
+        raise ModelError(
+            "mirror_f_scale other than 1 is not supported with a mirror list "
+            "(sim_telarray applies it only to mirrors defined without a list)"
+        )
     opt = [number(v, "mirror_opt") for v in p.value("mirror_opt", [0.0, 0.0, 0.0])]
     if len(opt) != 3:
         raise ModelError("mirror_opt needs three coefficients")
-    for facet, radius, scale in zip(facets, radii, scales, strict=True):
+    # Focal length rules of sim_telarray (common/sim_config.c, mirror list read; and
+    # tel_setup_primary in common/sim_imaging.c): a list value > 0 is used as it is, without
+    # random error; a value < 0 is the focal length |f| with the random error but without the
+    # grading; 0 takes mirror_focal_length (or the distance to the focus) with the grading and the
+    # random error.
+    for facet, radius in zip(facets, radii, strict=True):
         # Mirror-list z (see _nominal_placement): z > 0 fixes the height; z < 0 gives its magnitude
         # and a random distance error; z = 0 is the automatic prescription.
         z_file = facet["centre_m"][2]
@@ -639,11 +653,9 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
         facet["distance_m"] = distance
         catalogue = facet["catalogue_focal_length_m"]
         if catalogue > 0:
-            facet["focal_length_m"] = catalogue * scale
+            facet["focal_length_m"] = catalogue
             continue
-        nominal = (
-            abs(catalogue) * scale if catalogue < 0 else facet["focal_length_m"] or nominal_distance
-        )
+        nominal = abs(catalogue) if catalogue < 0 else facet["focal_length_m"] or nominal_distance
         if catalogue == 0 and largest > smallest:
             nominal += grading * (radius - 0.5 * (smallest + largest)) / (largest - smallest)
         rng = random.Random(f"obdeect-panel-focal-v1:{seed}:{facet['id']}")
@@ -959,7 +971,9 @@ def _dual_mirror_telescope(
     primary_surface = _asphere(p, "primary_mirror")
     secondary_surface = _asphere(p, "secondary_mirror")
     focal_surface = _asphere(p, "focal_surface", aperture=False)
-    # Rotate the secondary frame by pi about y; its sag changes sign.
+    # Rotate the secondary frame by pi about y; its sag changes sign. As sim_telarray
+    # (common/sim_config.c, "Secondary must always be in front of primary mirror"): a secondary
+    # offset below the primary offset is mirrored, so the secondary is always in front of it.
     coefficients = secondary_surface["coefficients_m"]
     if coefficients[0] < primary_surface["coefficients_m"][0]:
         coefficients[0] = -coefficients[0]
@@ -1382,7 +1396,7 @@ def _group_index(root: Path, versions: list[str], site: str | None) -> float | N
         / "atmospheric_profile"
         / _component(profile["value"])
     )
-    return ambient_group_index(path.read_text(encoding="utf-8"), float(level["value"]))
+    return ambient_refractive_index(path.read_text(encoding="utf-8"), float(level["value"]))
 
 
 def compile_telescope(

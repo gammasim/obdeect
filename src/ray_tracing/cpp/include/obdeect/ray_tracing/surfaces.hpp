@@ -49,6 +49,28 @@ enum class Aperture : std::uint8_t { circle, square, hexagon_flat_x, hexagon_fla
   return half_width;
 }
 
+// Bound of |sum c_i Z_i| over the circle of radius s * half_width for the eight Zernike terms
+// (Noll 4 to 11) of a facet or segment figure error. The one definition of these constants: the
+// tracer's rejection tests and the input-plane and support bounds (stream_trace.hpp) use it.
+[[nodiscard]] inline double zernike_figure_bound(const double *coefficients, double s) {
+  const double r2 = 2.0 * s * s, r4 = r2 * r2;
+  const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
+                                    std::sqrt(6.0) * r2,
+                                    std::sqrt(6.0) * r2,
+                                    std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                    std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
+                                    std::sqrt(8.0) * (4.0 * s * s * s),
+                                    std::sqrt(8.0) * (4.0 * s * s * s),
+                                    std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+  double bound = 0.0;
+  for (std::size_t i = 0; i < basis.size(); ++i)
+    bound += std::abs(coefficients[i]) * basis[i];
+  return bound;
+}
+
+// Conservative Catmull-Rom overshoot envelope of a residual height map: 4 |value| per node.
+[[nodiscard]] inline double residual_map_bound(double abs_value_sum) { return 4.0 * abs_value_sum; }
+
 struct SurfaceHit {
   double t{};
   Vec3 point;
@@ -221,22 +243,14 @@ struct Facet {
 
   [[nodiscard]] double compute_figure_error_bound() const {
     // Bound each polynomial on the aperture's enclosing circle, including square corners.
-    const double s = circumradius(shape, half_width) / half_width;
-    const double r2 = 2.0 * s * s, r4 = r2 * r2;
-    const std::array<double, 8> bounds{std::sqrt(3.0) * (2.0 * r2 + 1.0),
-                                       std::sqrt(6.0) * r2,
-                                       std::sqrt(6.0) * r2,
-                                       std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                       std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                       std::sqrt(8.0) * (4.0 * s * s * s),
-                                       std::sqrt(8.0) * (4.0 * s * s * s),
-                                       std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
-    double bound = 0.0;
-    for (std::size_t i = 0; i < bounds.size(); ++i)
-      bound += std::abs(figure_error_m[i]) * bounds[i];
-    if (residual_map)
+    double bound =
+        zernike_figure_bound(figure_error_m.data(), circumradius(shape, half_width) / half_width);
+    if (residual_map) {
+      double sum = 0.0;
       for (const double value : residual_map->values_m)
-        bound += 4.0 * std::abs(value); // Conservative Catmull-Rom overshoot envelope.
+        sum += std::abs(value);
+      bound += residual_map_bound(sum);
+    }
     return bound;
   }
 
@@ -495,11 +509,11 @@ public:
       z_low_ = std::min(z_low_, f.centre.z - height);
       z_high_ = std::max(z_high_, f.centre.z + height);
       diameters.push_back(2.0 * r);
-      const double margin = f.figure_error_bound();
-      x0_ = std::min(x0_, f.centre.x - r - margin);
-      y0_ = std::min(y0_, f.centre.y - r - margin);
-      x1 = std::max(x1, f.centre.x + r + margin);
-      y1 = std::max(y1, f.centre.y + r + margin);
+      const double reach = xy_reach(f, r);
+      x0_ = std::min(x0_, f.centre.x - reach);
+      y0_ = std::min(y0_, f.centre.y - reach);
+      x1 = std::max(x1, f.centre.x + reach);
+      y1 = std::max(y1, f.centre.y + reach);
     }
     // The median rather than the smallest facet: one tiny facet must not make the grid huge.
     const auto middle = diameters.begin() + static_cast<std::ptrdiff_t>(diameters.size() / 2);
@@ -514,14 +528,14 @@ public:
     for (std::uint32_t i = 0; i < facets.size(); ++i) {
       const auto &f = facets[i];
       const double r = circumradius(f.shape, f.half_width);
-      // The footprint lies within the circle of radius r (plus the sag of a
-      // curved facet) around the centre: skip the cells of the bounding square
-      // that this circle does not reach.
-      const double reach = r + cap_sag(f.radius, r);
-      for (std::size_t ix = index(f.centre.x - r, x0_, nx_); ix <= index(f.centre.x + r, x0_, nx_);
-           ++ix)
-        for (std::size_t iy = index(f.centre.y - r, y0_, ny_);
-             iy <= index(f.centre.y + r, y0_, ny_); ++iy) {
+      // The footprint lies within the circle of radius `reach` around the centre (r plus the sag
+      // of a curved facet and the figure error): skip the cells of the bounding square that this
+      // circle does not reach.
+      const double reach = xy_reach(f, r);
+      for (std::size_t ix = index(f.centre.x - reach, x0_, nx_);
+           ix <= index(f.centre.x + reach, x0_, nx_); ++ix)
+        for (std::size_t iy = index(f.centre.y - reach, y0_, ny_);
+             iy <= index(f.centre.y + reach, y0_, ny_); ++iy) {
           const double dx = std::max({x0_ + cell_ * static_cast<double>(ix) - f.centre.x,
                                       f.centre.x - x0_ - cell_ * static_cast<double>(ix + 1), 0.0});
           const double dy = std::max({y0_ + cell_ * static_cast<double>(iy) - f.centre.y,
@@ -572,6 +586,12 @@ public:
   }
 
 private:
+  // Bound of the distance in x-y from the centre of any point of a facet of circumradius r: the
+  // rim at r, displaced along the (tilted) normal by at most the sag and the figure error.
+  [[nodiscard]] static double xy_reach(const Facet &f, double r) {
+    return r + cap_sag(f.radius, r) + f.figure_error_bound();
+  }
+
   // Sag of a cap of radius of curvature `radius` at distance r from its vertex (0 if flat).
   [[nodiscard]] static double cap_sag(double radius, double r) {
     return radius > 0.0 ? radius - std::sqrt(std::max(0.0, radius * radius - r * r)) : 0.0;
@@ -688,24 +708,9 @@ struct Asphere {
   // band for an interval of t only reaches radii that are convex in t. Exact rejection, the
   // cheap first step of intersect() (its result is then "no hit" too).
   [[nodiscard]] bool may_meet(const Ray &ray, double t_min) const {
-    if (!std::isfinite(max_slope))
-      return true;
-    const double half = max_slope * outer_radius * (1.0 + 1e-9) + 1e-9;
-    // The band is centred on the sag at the axis (vertex_z plus the first coefficient).
-    const double dz = ray.direction.z, z0 = ray.origin.z - sag(0.0);
-    double t_lo = t_min, t_hi = std::numeric_limits<double>::infinity();
-    if (dz == 0.0) {
-      if (std::abs(z0) > half)
-        return false;
-    } else {
-      double ta = (-half - z0) / dz, tb = (half - z0) / dz;
-      if (ta > tb)
-        std::swap(ta, tb);
-      t_lo = std::max(t_lo, ta);
-      t_hi = std::min(t_hi, tb);
-      if (!(t_lo <= t_hi))
-        return false;
-    }
+    double t_lo = 0.0, t_hi = 0.0;
+    if (!band_interval(ray, t_min, t_lo, t_hi))
+      return false;
     if (!std::isfinite(t_hi))
       return true;
     const auto radius2 = [&](double t) {
@@ -713,6 +718,58 @@ struct Asphere {
       return x * x + y * y;
     };
     return std::max(radius2(t_lo), radius2(t_hi)) >= inner_radius2_margin();
+  }
+
+  // False only if the ray provably meets no point of the surface above the x-y `box`
+  // {x_min, x_max, y_min, y_max} at t > t_min: the part of the ray inside the height band of
+  // may_meet is a line segment, which must cross the box. Used to skip a posed segment, whose
+  // footprint is that box in its own (unposed) frame, without solving for its surface.
+  [[nodiscard]] bool may_meet_box(const Ray &ray, double t_min,
+                                  const std::array<double, 4> &box) const {
+    double t_lo = 0.0, t_hi = 0.0;
+    if (!band_interval(ray, t_min, t_lo, t_hi))
+      return false;
+    if (!std::isfinite(t_hi))
+      return true;
+    constexpr double slack = 1e-9;
+    const std::array<double, 2> origin{ray.origin.x, ray.origin.y},
+        direction{ray.direction.x, ray.direction.y};
+    for (std::size_t k = 0; k < 2; ++k) {
+      const double low = box[2 * k] - slack, high = box[2 * k + 1] + slack;
+      if (direction[k] == 0.0) {
+        if (origin[k] < low || origin[k] > high)
+          return false;
+        continue;
+      }
+      double ta = (low - origin[k]) / direction[k], tb = (high - origin[k]) / direction[k];
+      if (ta > tb)
+        std::swap(ta, tb);
+      t_lo = std::max(t_lo, ta);
+      t_hi = std::min(t_hi, tb);
+      if (!(t_lo <= t_hi))
+        return false;
+    }
+    return true;
+  }
+
+  // The interval [t_lo, t_hi] (t_hi may be infinite) of the ray inside the height band of the
+  // surface, |z - sag(0)| <= max_slope * outer_radius, at t >= t_min; false if it is empty.
+  [[nodiscard]] bool band_interval(const Ray &ray, double t_min, double &t_lo, double &t_hi) const {
+    t_lo = t_min;
+    t_hi = std::numeric_limits<double>::infinity();
+    if (!std::isfinite(max_slope))
+      return true;
+    const double half = max_slope * outer_radius * (1.0 + 1e-9) + 1e-9;
+    // The band is centred on the sag at the axis (vertex_z plus the first coefficient).
+    const double dz = ray.direction.z, z0 = ray.origin.z - sag(0.0);
+    if (dz == 0.0)
+      return std::abs(z0) <= half;
+    double ta = (-half - z0) / dz, tb = (half - z0) / dz;
+    if (ta > tb)
+      std::swap(ta, tb);
+    t_lo = std::max(t_lo, ta);
+    t_hi = std::min(t_hi, tb);
+    return t_lo <= t_hi;
   }
 
   // Squared inner radius, less a relative margin (rejections must be safe).
@@ -1106,23 +1163,14 @@ struct Segment {
 
   [[nodiscard]] double figure_error_bound() const {
     double bound = 0.0;
-    if (half_width > 0.0) {
-      const double s = figure_error_reach() / half_width;
-      const double r2 = 2.0 * s * s, r4 = r2 * r2;
-      const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
-                                        std::sqrt(6.0) * r2,
-                                        std::sqrt(6.0) * r2,
-                                        std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                        std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                        std::sqrt(8.0) * 4.0 * s * s * s,
-                                        std::sqrt(8.0) * 4.0 * s * s * s,
-                                        std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
-      for (std::size_t i = 0; i < basis.size(); ++i)
-        bound += std::abs(figure_error_m[i]) * basis[i];
-    }
-    if (residual_map)
+    if (half_width > 0.0)
+      bound = zernike_figure_bound(figure_error_m.data(), figure_error_reach() / half_width);
+    if (residual_map) {
+      double sum = 0.0;
       for (const double value : residual_map->values_m)
-        bound += 4.0 * std::abs(value);
+        sum += std::abs(value);
+      bound += residual_map_bound(sum);
+    }
     return bound;
   }
 
@@ -1246,9 +1294,11 @@ public:
                              [](double value) { return value != 0.0; });
         }))
       figure_error_order_ = by_id;
+    boxes_.resize(segments.size());
     std::vector<std::vector<std::uint32_t>> cells(kCells * kCells);
     for (const std::uint32_t i : by_id) {
       const auto box = bounding_box(segments[i], frames[i]);
+      boxes_[i] = box;
       // Hexagon, square and circle accept only points within sqrt(reach2) of
       // their centre: skip the corner cells of the box that are farther away.
       const bool round = segments[i].shape != Segment::Shape::polygon &&
@@ -1281,6 +1331,9 @@ public:
   }
 
   [[nodiscard]] bool has_poses() const { return has_poses_; }
+
+  // {x_min, x_max, y_min, y_max} of the points segment i can accept (without figure errors).
+  [[nodiscard]] const std::array<double, 4> &box(std::size_t i) const { return boxes_[i]; }
 
   // Id of the lowest-id segment that contains p, or nullopt if none does or p
   // lies outside the grid.
@@ -1549,6 +1602,7 @@ private:
 
   double outer_{}, inverse_cell_{1.0};
   bool has_poses_{};
+  std::vector<std::array<double, 4>> boxes_;
   std::vector<std::uint32_t> offsets_, members_;
   std::vector<Verdict> verdicts_;
   std::vector<std::uint32_t> figure_error_order_;

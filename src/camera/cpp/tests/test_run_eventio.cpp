@@ -49,6 +49,30 @@ void test_mc_truth_photons() {
   CHECK(truth->photons[2] == 0.0);  // pedestal event
 }
 
+// No MC truth keys at all: no MC truth. A partial set is an error naming the missing keys.
+void test_mc_truth_partial_keys() {
+  using Metadata = obdeect::camera::run::Metadata;
+  const std::vector<EventRecord> records{record_with(1.0, 1.0)};
+  const std::map<std::uint32_t, Metadata> none{{1U, {{"other", 1.0}}}};
+  CHECK(!mc_truth(1, records, {0}, none).has_value());
+  // Direction and core without the primary: event geometry, no MC truth.
+  const std::map<std::uint32_t, Metadata> geometry{{1U,
+                                                    {{"zenith_rad", 0.1},
+                                                     {"azimuth_rad", 0.0},
+                                                     {"first_interaction_m", 2.0e4},
+                                                     {"core_x_m", std::vector<double>{3.0}},
+                                                     {"core_y_m", std::vector<double>{0.0}}}}};
+  CHECK(!mc_truth(1, records, {0}, geometry).has_value());
+  const std::map<std::uint32_t, Metadata> energy_only{{1U, {{"energy_gev", 2.5}}}};
+  CHECK(throws_with([&] { mc_truth(1, records, {0}, energy_only); }, "missing primary_id"));
+  const std::map<std::uint32_t, Metadata> partial{{1U,
+                                                   {{"primary_id", std::int64_t{14}},
+                                                    {"energy_gev", 2.5},
+                                                    {"core_x_m", std::vector<double>{3.0}}}}};
+  CHECK(throws_with([&] { mc_truth(1, records, {0}, partial); },
+                    "missing zenith_rad, azimuth_rad, first_interaction_m, core_y_m"));
+}
+
 // A telescope event of the memory tests: with samples, trigger pixels, truth and group arrays;
 // triggered at `time` (NaN: not triggered).
 EventRecord full_record(std::uint32_t event, std::uint32_t telescope, bool triggered,
@@ -106,6 +130,7 @@ void test_release_unwritten() {
 int main() {
   return run_checks([&] {
     test_mc_truth_photons();
+    test_mc_truth_partial_keys();
     test_release_unwritten();
     CHECK(sim_telarray_event_number(3, 2) == 302U);
     CHECK(sim_telarray_event_number(1, 0) == 100U);

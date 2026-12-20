@@ -5,8 +5,8 @@
 `obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one `event` per
 shower, one `telescope` per telescope and array use, and `telescope_end` records. Conversion needs
 the optional PyArrow dependency: `pip install 'obdeect-stream[corsika8]'`. The command reads
-`DIRECTORY` and writes to standard output (via a temporary file, so it works on all platforms), or
-to the file given with `-o`. An output path that is one of the input files (`light.parquet`,
+`DIRECTORY` and writes to standard output (via a temporary file, so it works on all platforms; the
+file is as large as the stream, `--tmpdir` chooses its directory), or to the file given with `-o`. An output path that is one of the input files (`light.parquet`,
 `array_offsets.parquet`, `config.yaml`), also through a link, is rejected. Photons are read in
 batches, but one shower is held in memory at a time to group them by telescope; peak memory
 scales with the photon count of the largest shower.
@@ -44,7 +44,7 @@ $ obdeect stream from-corsika8 out/ > run.pst
 | `emissionAlt` | `zem` | altitude a.s.l. |
 | `weight` | `w` | |
 | `wavelength` | `wavelength` | zero in `none` mode, positive and within the configured band (nm) in `sampled` mode |
-| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | negated: C8 displaces observers by `+offset`, so the physical core is at `-offset` |
+| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | unchanged, as CORSIKA 7 TELOFF: C8 displaces observers by `+offset`, so the shower core in the array frame is at `-offset` |
 | `time_offset` | event `time_offset_ns` | one entry per use |
 
 Frames. The C8 observer plane is the horizontal plane through the observer centre, so the stream

@@ -233,6 +233,13 @@ t_in = 0 ns, emission -> point 15000 m  =>  t = 15000 / c = 50034.6 ns
   is applied instead ([](propagation.md)).
 - Scattered photons need wavelengths; assign them before this step.
 - The primary photon is not changed; its extinction is applied by the extinction step.
+- Memory: a chunk of up to 65 536 primaries holds `rows * points * telescopes` scattered photons
+  at 40 bytes each in a work buffer, plus the same number in the output chunks (for example
+  65 536 rows, 8 points and 64 telescopes: about 33 million photons, 2.6 GB). The records of an
+  event are held until its end. Reduce the chunk size of the input or the number of telescopes
+  for large arrays.
+- The random draws are keyed on the telescope of the primary block and the photon index in it, so
+  they do not depend on the order of the blocks or on `--scattering-primaries`.
 
 ## Python example
 

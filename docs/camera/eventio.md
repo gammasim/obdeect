@@ -74,10 +74,9 @@ Calibration types (hessio `extract_hess.c`, options `--dark`, `--pedestal`, `--l
 The reader decodes the array event of each calibration container with the array event reader and
 returns it in `calibration_events` (per event: `calibration_type`, `calibration_name` and the keys of an
 array event; `mc` is None). Calibration photo-electron lists (2034, a container of 1204 with the 1208
-lists) are skipped and counted in `skipped`. The native writer `write_calibration_event`
-(`eventio_output.hpp`) writes the container from the same inputs as `write_array_event`; the CLI does
-not write calibration events (see Command line). A test writes a calibration event by the writer, compares
-its bytes with the bytes built by hand from the layout above, and reads it back; another test reads a
+lists) are skipped and counted in `skipped`. The writer does not write calibration events
+and the CLI does not either (see Command line). A test builds a calibration event as a container of an
+array event, compares its bytes with the bytes built by hand from the layout above, and reads it back; another test reads a
 type-0 and a type-3 event and a 2028 of an unsupported version (rejected, or counted with
 `skip_unsupported`).
 

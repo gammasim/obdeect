@@ -218,6 +218,27 @@ def test_mc_truth_photons_use_the_weight_sum_without_photons_fiducial():
     assert cli._mc_truth(7, [nan_fiducial], {7: _record()})["photons"] == [12.5]
 
 
+def test_mc_truth_partial_keys_is_an_error_and_no_keys_is_no_truth():
+    """No primary: no MC truth, also with direction and core keys (event geometry). With the
+    primary, a missing key is an error naming it."""
+    assert cli._mc_truth(7, [_result(1, 0)], {7: {"other": 1.0}}) is None
+    geometry = {
+        "zenith_rad": 0.1,
+        "azimuth_rad": 0.0,
+        "first_interaction_m": 2.0e4,
+        "core_x_m": [3.0],
+        "core_y_m": [0.0],
+    }
+    assert cli._mc_truth(7, [_result(1, 0)], {7: geometry}) is None
+    with pytest.raises(ValueError, match="missing primary_id"):
+        cli._mc_truth(7, [_result(1, 0)], {7: {"energy_gev": 2.5}})
+    partial = {"primary_id": 14, "energy_gev": 2.5, "core_x_m": [3.0]}
+    with pytest.raises(
+        ValueError, match="missing zenith_rad, azimuth_rad, first_interaction_m, core_y_m"
+    ):
+        cli._mc_truth(7, [_result(1, 0)], {7: partial})
+
+
 # Reuse index and one shower core per reuse index.
 
 
@@ -299,10 +320,11 @@ def test_largest_reuse_index_is_accepted_by_the_simulation(model):
         "core_y_m",
     ],
 )
-def test_record_missing_a_shower_value_has_no_mc_truth(key):
+def test_record_missing_a_shower_value_is_an_error(key):
     record = _record()
     del record[key]
-    assert cli._mc_truth(7, [_result(1, 0)], {7: record}) is None
+    with pytest.raises(ValueError, match=f"missing {key}$"):
+        cli._mc_truth(7, [_result(1, 0)], {7: record})
 
 
 def test_record_without_array_rotation_uses_zero_rotation():
@@ -337,8 +359,9 @@ def test_mc_run_header_needs_every_shower_energy(tmp_path, events, headers):
     assert _mc_run_header_count(tmp_path / "header.simtel", events) == headers
 
 
-def test_mc_truth_with_energy_none_is_no_mc_truth():
-    assert cli._mc_truth(7, [_result(1, 0)], {7: _record(energy_gev=None)}) is None
+def test_mc_truth_with_energy_none_is_an_incomplete_record():
+    with pytest.raises(ValueError, match="missing energy_gev"):
+        cli._mc_truth(7, [_result(1, 0)], {7: _record(energy_gev=None)})
 
 
 @pytest.mark.parametrize(

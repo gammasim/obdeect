@@ -442,3 +442,52 @@ def test_point_source_telescope_list():
     assert [t["position_m"] for t in d["telescopes"]] == [[0.0, 0.0, 0.0], [100.0, 0.0, 2.0]]
     assert [t["radius_m"] for t in d["telescopes"]] == [12.0, 6.0]
     assert_normalizes(d)
+
+
+def test_beam_scan_includes_the_end_point_and_is_robust_to_rounding():
+    # 2.1 / 0.7 = 3.0000000000000004 and 1.4 / 0.7 = 2.0: the same rule gives the end point.
+    x = [p[0] for p in beam_scan.scan_positions((0.0, 0.0), 2.1, 0.0, 0.7)]
+    assert x == pytest.approx([0.0, 0.7, 1.4, 2.1])
+    x = [p[0] for p in beam_scan.scan_positions((0.0, 0.0), 1.4, 0.0, 0.7)]
+    assert x == pytest.approx([0.0, 0.7, 1.4])
+    assert beam_scan.scan_positions((1.0, 2.0), 0.0, 0.0, 0.5) == [(1.0, 2.0)]
+    y = beam_scan.scan_positions((0.0, 0.0), 0.0, 0.3, 0.1)
+    assert len(y) == 4  # 0.3 / 0.1 = 2.9999999999999996
+
+
+def test_flasher_secondary_rejects_inclination_with_an_isotropic_profile():
+    inclined = SECONDARY[: SECONDARY.index("--flasher-inclination") + 1] + ["2"]
+    inclined += SECONDARY[SECONDARY.index("--flasher-inclination") + 2 :]
+    with pytest.raises(ValueError, match="no effect with an isotropic"):
+        flasher.build(parse(flasher, inclined))
+    d = flasher.build(parse(flasher, [*inclined, "--angular", "cone:angle_deg=20"]))
+    assert d["events"][0]["emissions"][0]["axis"][2] > -1.0
+
+
+REAL_CAMERA = """\
+# excerpt in the form of sim_telarray camera files
+Rotate 0
+DefaultTrigger Majority
+FlipX
+Pixel 0 1 10.0 5.0
+Pixel 1 1 -10.0 5.0
+Trigger  * of 0 +1
+MajorityTrigger 2 of 0 1
+"""
+
+
+def test_led_camera_file_ignores_default_trigger_and_applies_flips(tmp_path):
+    path = tmp_path / "camera.dat"
+    path.write_text(REAL_CAMERA)
+    pixels, triggers = led.read_camera(str(path), keep_slaves=False)
+    assert triggers == ["0 +1", "0 1"]  # DefaultTrigger is not a group
+    assert pixels == {0: (-10.0, 5.0), 1: (10.0, 5.0)}  # FlipX acts on the Pixel lines after it
+    d = led.build(parse(led, ["--camera-file", str(path), "--use-trg-all"] + LED))
+    assert len(d["events"]) == 2
+
+
+def test_led_camera_file_rejects_a_camera_rotation(tmp_path):
+    path = tmp_path / "camera.dat"
+    path.write_text("Rotate 10.893\nPixel 0 1 1.0 1.0\n")
+    with pytest.raises(ValueError, match="rotates the camera by 10.893"):
+        led.read_camera(str(path), keep_slaves=False)

@@ -16,12 +16,12 @@
 // The primary photon itself is not changed; its extinction is applied by the extinction step.
 
 #include "obdeect/propagation/chord.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/streams.hpp"
 #include "obdeect/propagation/thinning.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
 #include "obdeect/stream/parse.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -297,7 +297,7 @@ private:
   }
 
   static long parse_wavelength(std::string_view token) {
-    const double wavelength = parse_number(token, "wavelength");
+    const double wavelength = detail::parse_number(token, "wavelength");
     if (wavelength != std::floor(wavelength) || wavelength < 1.0 ||
         wavelength > static_cast<double>(std::numeric_limits<int>::max())) {
       throw std::invalid_argument("scattering table: wavelengths must be integer nm in "
@@ -334,7 +334,7 @@ private:
       if (hash != std::string_view::npos) {
         line = line.substr(0, hash);
       }
-      const auto tokens = split_whitespace(line);
+      const auto tokens = detail::split_whitespace(line);
       if (tokens.empty()) {
         continue;
       }
@@ -348,7 +348,7 @@ private:
             throw std::invalid_argument("scattering table: angles_deg needs 2 to 721 values");
           }
           for (std::size_t i = 1; i < tokens.size(); ++i) {
-            angles_deg.push_back(parse_number(tokens[i], "angle"));
+            angles_deg.push_back(detail::parse_number(tokens[i], "angle"));
           }
           if (angles_deg.front() != 0.0 || angles_deg.back() != 180.0) {
             throw std::invalid_argument("scattering table: angles_deg must start at 0 and end "
@@ -365,9 +365,10 @@ private:
             throw std::invalid_argument("scattering table: phase needs wavelength, altitude "
                                         "and at least one value");
           }
-          PhaseEntry entry{parse_wavelength(tokens[1]), parse_number(tokens[2], "altitude"), {}};
+          PhaseEntry entry{
+              parse_wavelength(tokens[1]), detail::parse_number(tokens[2], "altitude"), {}};
           for (std::size_t i = 3; i < tokens.size(); ++i) {
-            entry.values.push_back(parse_number(tokens[i], "phase value"));
+            entry.values.push_back(detail::parse_number(tokens[i], "phase value"));
           }
           phase_entries.push_back(std::move(entry));
         } else if (keyword == "depolarization") {
@@ -377,7 +378,7 @@ private:
           if (tokens.size() != 2) {
             throw std::invalid_argument("scattering table: depolarization needs one value rho");
           }
-          rho = parse_number(tokens[1], "depolarization");
+          rho = detail::parse_number(tokens[1], "depolarization");
           if (!(rho >= 0.0 && rho < 0.5)) {
             throw std::invalid_argument("scattering table: depolarization rho must be in [0, 0.5)");
           }
@@ -392,9 +393,10 @@ private:
         throw std::invalid_argument("scattering table: each row needs 6 values "
                                     "(wavelength altitude tau_mol tau_aer ssa g)");
       }
-      entries.push_back({parse_wavelength(tokens[0]), parse_number(tokens[1], "altitude"),
-                         parse_number(tokens[2], "tau_mol"), parse_number(tokens[3], "tau_aer"),
-                         parse_number(tokens[4], "ssa"), parse_number(tokens[5], "g")});
+      entries.push_back(
+          {parse_wavelength(tokens[0]), detail::parse_number(tokens[1], "altitude"),
+           detail::parse_number(tokens[2], "tau_mol"), detail::parse_number(tokens[3], "tau_aer"),
+           detail::parse_number(tokens[4], "ssa"), detail::parse_number(tokens[5], "g")});
     }
     if (entries.empty()) {
       throw std::invalid_argument("scattering table: no data rows");
@@ -529,33 +531,6 @@ private:
     cos_nodes_ = std::move(cos_nodes);
     phase_ = std::move(phase);
     gamma_ = rho / (2.0 - rho); // 0 without a depolarization line
-  }
-
-  static std::vector<std::string_view> split_whitespace(std::string_view text) {
-    std::vector<std::string_view> tokens;
-    std::size_t i = 0;
-    while (i < text.size()) {
-      while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) {
-        ++i;
-      }
-      const std::size_t start = i;
-      while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i]))) {
-        ++i;
-      }
-      if (i > start) {
-        tokens.push_back(text.substr(start, i - start));
-      }
-    }
-    return tokens;
-  }
-
-  static double parse_number(std::string_view token, const char *what) {
-    double value = 0.0;
-    if (!obdeect::stream::parse::finite_number(token, value)) {
-      throw std::invalid_argument(std::string("scattering table: invalid ") + what + " '" +
-                                  std::string(token) + "'");
-    }
-    return value;
   }
 };
 
@@ -1055,7 +1030,8 @@ inline void scatter_primary(const ScatteringConfig &config, const ScatteringTabl
   if (primary.weight <= 0.0 || primary.h0 < primary.observation_level) {
     return;
   }
-  const obdeect::stream::DrawKey key{seed, stage_atmosphere, event, 0, photon, stream_scattering};
+  const obdeect::stream::DrawKey key{seed,   stage_atmosphere, event, chunk.telescope_id,
+                                     photon, stream_scattering};
   if (config.sphere_geometry && (cz_column == 0.0F || primary.abs_cz < near_horizontal_cos)) {
     primary.cz = cz_column == 0.0F ? 0.0 : (cz_column > 0.0F ? primary.abs_cz : -primary.abs_cz);
     scatter_horizontal(config, table, transmission, telescopes, primary, key, boundary, out);
@@ -1074,9 +1050,10 @@ inline void scatter_primary(const ScatteringConfig &config, const ScatteringTabl
 // Scatter the primary photons of a sky chunk towards every telescope sphere. Appends the
 // scattered photons to chunk_out[i] (one list per telescope, each chunk at most 2^16 rows,
 // frame sky, telescope_id = telescopes[i].id). first_index is the index of the chunk's first
-// photon among all primary photons of the event; draws are keyed on it, so the output does
-// not depend on how the photons are split into chunks, as long as the chunks are passed in
-// order. Output photons of each list are numbered from the rows already in that list.
+// photon in its telescope block (chunk.telescope_id is the primary's telescope); draws are keyed on
+// both, so the output does not depend on how the photons are split into chunks or on the order
+// of the telescope blocks. Output photons of each list are numbered from the rows already in that
+// list.
 //
 // Requires columns x y z cx cy t w wavelength (wavelength in nm within the scattering table,
 // interpolated between its integer rows: assign it before this step); cz and zem, if present, must

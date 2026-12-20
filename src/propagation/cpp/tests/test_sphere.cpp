@@ -9,13 +9,13 @@
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/ground_to_sky.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/ray_march.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/refraction_horizon.hpp"
 #include "obdeect/propagation/sky.hpp"
 #include "obdeect/propagation/sphere.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/photons.hpp"

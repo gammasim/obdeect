@@ -27,6 +27,10 @@ $ obdeect stream from-corsika < run.iact | obdeect stream to-simtel > sim.simtel
 - `tee` writes the same records to standard output and to each file.
 - Errors of the output (a full disk, a closed pipe) end the command with exit status 1, also
   when they come at the final flush or the close of a file.
+- `to-simtel`, `to-grisu` and `to-photons` refuse an output file that is the input file (also
+  through links) and write the output under `<name>.part`, renamed only when the conversion
+  succeeded. A failed conversion leaves no output and keeps an earlier file of the same name. Input
+  with a missing `stream_end` or with data after it is an error in all commands.
 - `obdeect --version` (the top-level command) prints the installed component versions and the
   photon-stream format version.
 
@@ -134,7 +138,8 @@ rotation only: the camera frame is not rotated by 180 deg about x first.
 $ cat cam.txt
 1 2 0.0
 $ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
-    --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
+    --flasher-inclination 2 --angular cone:angle_deg=20 --mirror-camera-distance 16 \
+    --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
     | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 | sim_telarray -c <config> -C Bypass_Optics=1 -
 obdeect stream to-simtel: telescope 1: telescope frame, mirror class 2, Bypass_Optics=1

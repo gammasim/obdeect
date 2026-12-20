@@ -8,9 +8,9 @@
 #include <nanobind/stl/string.h>
 
 #include "extinction_bindings.hpp" // to_numpy
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -76,13 +76,7 @@ inline void bind_profile(nb::module_ &module) {
           [](const AtmosphereProfile &p, const ConstArray &h) {
             return map_values(h, [&p](double x) { return p.refractive_index_minus_one(x); });
           },
-          nb::arg("height_m"), "n-1 at heights [m a.s.l.] (spline table lookup).")
-      .def(
-          "group_index",
-          [](const AtmosphereProfile &p, double observation_level_m) {
-            return obdeect::propagation::ambient_group_index(p, observation_level_m);
-          },
-          nb::arg("observation_level_m"), "Refractive index n at the observation level.");
+          nb::arg("height_m"), "n-1 at heights [m a.s.l.] (spline table lookup).");
 
   nb::class_<RefractionTables>(module, "RefractionTables")
       .def(nb::init<AtmosphereProfile, double>(), nb::arg("profile"),

@@ -560,9 +560,11 @@ GOLDEN_DUAL_NORMAL_Y = [0.0, 0.0, -0.08, 0.0, 0.12, 0.0, 0.0]
 GOLDEN_DUAL_HEIGHT = [0.0, 0.021, -0.034, 0.047, 0.012, -0.008, 0.026]
 # sha256 of the camera settings block (EventIO type 2002: sync tag, header and body) at focal
 # length FOCAL_LENGTH, recorded with the writer before the T-frame change (obdeect main at
-# 271317b). Only this block depends on the pixel orientation; the other blocks of the file change
-# with unrelated writer updates, so they are not part of the golden value.
-GOLDEN_DUAL_SHA256 = "6cef0068088bb03386d3b3957d0dd58d7e8655d3229460c37c6d7c74c585490e"
+# 271317b); the dual-mirror value was re-recorded when the normal slopes were rotated with the
+# pixel positions (the decoded slopes are checked independently in _assert_golden). Only this
+# block depends on the pixel orientation; the other blocks of the file change with unrelated
+# writer updates, so they are not part of the golden value.
+GOLDEN_DUAL_SHA256 = "e380e7e1f6e21d7f3b9d4e40f12219a1f0ed2a972cf70098a22992c64d247d31"
 GOLDEN_SINGLE_SHA256 = "8632fd17ec761314577cb2ae6ea84697cff0c516378da2ad14a9041a22eb9c83"
 # Decoded values written for the dual-mirror camera (pixel_x, pixel_y in m) at pixels 1, 3 and 5.
 GOLDEN_DUAL_PIXEL_X = {1: 0.1174667701125145, 3: 0.2088480293750763, 5: -0.19035604596138}
@@ -627,6 +629,13 @@ def _assert_golden(path, camera_in, expected_sha256):
     assert camera["n_pixels"] == N_PIXELS
     assert np.all(camera["pixel_shape"] == 3)
     assert camera["n_mirrors"] == 0
+    if camera["pixels_parallel"] == 0:
+        # Tilted pixels: the normal slopes are in the same rotated file frame as the positions.
+        nx = np.asarray(camera_in["pixels"]["nx"])
+        ny = np.asarray(camera_in["pixels"]["ny"])
+        nz = np.asarray(camera_in["pixels"]["nz"])
+        np.testing.assert_allclose(camera["pixel_nx"], (c * nx + s * ny) / nz, atol=1e-6)
+        np.testing.assert_allclose(camera["pixel_ny"], (-s * nx + c * ny) / nz, atol=1e-6)
     assert _camera_settings_sha256(path) == expected_sha256
 
 

@@ -7,10 +7,10 @@
 
 #include "obdeect/propagation/curved_refraction.hpp"
 #include "obdeect/propagation/dispersion.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <algorithm>
 #include <cmath>

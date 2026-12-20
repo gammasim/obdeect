@@ -21,7 +21,7 @@ Per component `src/<c>/`:
 
 - `cpp/include/obdeect/<c>/`: C++ core headers.
 - `cpp/bindings/core.cpp`: nanobind extension; the only C++ file that may depend on Python.
-- `cpp/tests/`: native tests (`test_*.cpp`), helpers (`check.hpp`), fixtures in `cpp/tests/data/`.
+- `cpp/tests/`: native tests (`test_*.cpp`), shared helper `tests/native/check.hpp`, fixtures in `cpp/tests/data/`.
 - `python/obdeect/<c>/`: Python boundary (API, CLI, optional plotting).
 - `python/tests/`: pytest suite.
 
@@ -118,10 +118,10 @@ python -m pip install "scikit-build-core>=0.11" "setuptools-scm>=8" "nanobind>=3
 python -m pip install --no-build-isolation -C editable.rebuild=true \
   -e src/stream -e src/propagation -e src/sources -e src/shower -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-ctest --test-dir build --output-on-failure -LE slow   # fast set; -L slow runs the rest
+cmake --preset release           # Release build as CI and the wheels; also: debug, sanitize, tsan, fma, tidy
+cmake --build --preset release
+ctest --preset release
+ctest --preset release -LE slow  # fast set; -L slow runs the rest
 python -m pytest src/<component>/python/tests   # e.g. src/ray_tracing
 ruff format --check src
 ruff check src

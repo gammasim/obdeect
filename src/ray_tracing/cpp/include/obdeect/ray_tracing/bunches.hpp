@@ -3,6 +3,7 @@
 #include "obdeect/ray_tracing/bounds.hpp"
 #include "obdeect/ray_tracing/source.hpp"
 #include "obdeect/ray_tracing/trace.hpp"
+#include "obdeect/stream/random.hpp"
 #include "obdeect/stream/wavelength.hpp"
 
 #include <algorithm>
@@ -108,8 +109,9 @@ inline void validate_acceptance(const Map2D &a) {
         throw std::invalid_argument("bunch acceptance: axes must be finite and increase");
 }
 
-// Largest bunch size: the sub-photon index is 32-bit.
-inline constexpr double kMaxBunchSize = 4.0e9;
+// Largest bunch size: the sub-photon index is the random-counter block, limited to
+// obdeect::stream::max_block (2^24 - 1), so a bunch holds at most 2^24 photons.
+inline constexpr double kMaxBunchSize = static_cast<double>(obdeect::stream::max_block) + 1.0;
 
 // Photons in a bunch of this size.
 [[nodiscard]] inline std::size_t sub_photons(float size) {
@@ -265,7 +267,7 @@ public:
         // The trace branch follows the direction in the traced frame: a photon that moves
         // towards +z there (also a G photon with cz < 0 at a large zenith angle, which arrives
         // from behind the dish) takes the first-hit path. The start plane follows cz.
-        const bool from_below = ray.direction.z >= 0.0;
+        const bool from_below = moves_up_from_below(ray.direction.z);
         const auto t = trace_photon(model_, ray, lambda, time, 1.0, id, seed_,
                                     {.incidence_angles = false,
                                      .classify_losses = options_.classify_losses,
@@ -364,7 +366,8 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
   });
   if (std::find(bad.begin(), bad.end(), char{1}) != bad.end())
     throw std::invalid_argument("bunches: invalid size, position, direction, time or wavelength "
-                                "(wavelength 0 needs a wavelength density or law)");
+                                "(wavelength 0 needs a wavelength density or law; a bunch size "
+                                "is at most 16777216)");
   for (std::size_t c = 0; c < chunks; ++c)
     start[c + 1] += start[c];
 

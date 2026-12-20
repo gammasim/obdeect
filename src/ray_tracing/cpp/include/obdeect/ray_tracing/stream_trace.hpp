@@ -152,15 +152,21 @@ using Vec = std::array<double, 3>;
   return false;
 }
 
-// Radius [m] of the circle that encloses a plate aperture of diameter_m. Square: side d, radius
-// d / sqrt(2). Hexagon: d across flats, radius d / sqrt(3). Otherwise (circular): d / 2.
+// Radius [m] of the circle that encloses an aperture of diameter_m (circle diameter, or flat to
+// flat width of a square or hexagon). Square: d / sqrt(2). Hexagon: d / sqrt(3). The one
+// definition for the Python bounds (obdeect.ray_tracing.bounds calls it through the binding).
+// A segment's "hexagon" is flat-to-flat like hexagon_flat_x.
 [[nodiscard]] inline double circumradius(const std::string &aperture, double diameter_m) {
-  const double half_width = 0.5 * diameter_m;
-  if (aperture == "square")
-    return half_width * std::sqrt(2.0);
-  if (aperture.rfind("hexagon", 0) == 0)
-    return half_width * 2.0 / std::sqrt(3.0);
-  return half_width;
+  Aperture shape{};
+  if (aperture == "circle")
+    shape = Aperture::circle;
+  else if (aperture == "square")
+    shape = Aperture::square;
+  else if (aperture == "hexagon" || aperture == "hexagon_flat_x" || aperture == "hexagon_flat_y")
+    shape = Aperture::hexagon_flat_x;
+  else
+    throw ModelError("unknown aperture shape '" + aperture + "'");
+  return obdeect::ray_tracing::circumradius(shape, 0.5 * diameter_m);
 }
 
 [[nodiscard]] inline std::array<double, 2> end_radii(const Value &obscurer) {
@@ -248,78 +254,63 @@ struct CameraPhoton {
 }
 
 // Conservative bound on the dot product over an asphere's aperture (defined below).
-[[nodiscard]] inline double asphere_support(const Value &asphere, const Vec &direction);
+[[nodiscard]] inline double asphere_support(const Value &asphere, const Vec &direction,
+                                            bool margin = true);
 
-[[nodiscard]] inline double facet_figure_error_bound(const Value &facet) {
+// Bound of the figure error of a facet or segment record: Zernike terms at `reach` (the radius of
+// the circle that encloses the element) in units of its half width, and the residual map. The
+// same bound the tracer uses (zernike_figure_bound, residual_map_bound in surfaces.hpp).
+[[nodiscard]] inline double figure_error_bound(const Value &element, double reach_of_half) {
   double bound = 0.0;
-  if (const Value *coefficients = facet.find("zernike_noll_4_11_m")) {
-    const double half = 0.5 * number(at(facet, "diameter_m"));
-    const std::string shape = text(at(facet, "shape"));
-    const double reach = circumradius(shape, 2.0 * half);
-    const double s = reach / half, r2 = 2.0 * s * s, r4 = r2 * r2;
-    const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
-                                      std::sqrt(6.0) * r2,
-                                      std::sqrt(6.0) * r2,
-                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                      std::sqrt(8.0) * 4.0 * s * s * s,
-                                      std::sqrt(8.0) * 4.0 * s * s * s,
-                                      std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
+  if (const Value *coefficients = element.find("zernike_noll_4_11_m")) {
     const auto &values = items(*coefficients);
-    for (std::size_t i = 0; i < values.size(); ++i)
-      bound += std::abs(number(values[i])) * basis[i];
+    if (values.size() != 8)
+      throw ModelError("optical model: zernike_noll_4_11_m needs eight coefficients");
+    std::array<double, 8> c{};
+    for (std::size_t i = 0; i < c.size(); ++i)
+      c[i] = number(values[i]);
+    bound += zernike_figure_bound(c.data(), reach_of_half);
   }
-  if (const Value *map = facet.find("residual_map")) {
-    double maximum = 0.0;
+  if (const Value *map = element.find("residual_map")) {
+    double sum = 0.0;
     for (const auto &row : items(at(*map, "values_m")))
       for (const auto &value : items(row))
-        maximum = std::max(maximum, std::abs(number(value)));
-    bound += 4.0 * maximum;
+        sum += std::abs(number(value));
+    bound += residual_map_bound(sum);
   }
   return bound;
+}
+
+[[nodiscard]] inline double facet_figure_error_bound(const Value &facet) {
+  if (facet.find("zernike_noll_4_11_m") == nullptr)
+    return figure_error_bound(facet, 0.0);
+  const double diameter = number(at(facet, "diameter_m"));
+  return figure_error_bound(facet,
+                            circumradius(text(at(facet, "shape")), diameter) / (0.5 * diameter));
 }
 
 [[nodiscard]] inline double segment_figure_error_bound(const Value &segment) {
-  double bound = 0.0;
-  if (const Value *coefficients = segment.find("zernike_noll_4_11_m")) {
-    const double half = 0.5 * number(at(segment, "diameter_m"));
-    const std::string shape = text(at(segment, "shape"));
-    double reach = 0.0;
-    if (shape == "annular_sector") {
-      reach = number(at(segment, "outer_radius_m"));
-    } else if (shape == "polygon") {
-      for (const auto &vertex : items(at(segment, "vertices_xy_m"))) {
-        const auto xy = items(vertex);
-        reach = std::max(reach, std::hypot(number(xy[0]), number(xy[1])));
-      }
-    } else {
-      reach = circumradius(shape, 2.0 * half);
+  if (segment.find("zernike_noll_4_11_m") == nullptr)
+    return figure_error_bound(segment, 0.0);
+  const double half = 0.5 * number(at(segment, "diameter_m"));
+  const std::string shape = text(at(segment, "shape"));
+  double reach = 0.0;
+  if (shape == "annular_sector") {
+    reach = number(at(segment, "outer_radius_m"));
+  } else if (shape == "polygon") {
+    for (const auto &vertex : items(at(segment, "vertices_xy_m"))) {
+      const auto xy = items(vertex);
+      reach = std::max(reach, std::hypot(number(xy[0]), number(xy[1])));
     }
-    const double s = reach / half, r2 = 2.0 * s * s, r4 = r2 * r2;
-    const std::array<double, 8> basis{std::sqrt(3.0) * (2.0 * r2 + 1.0),
-                                      std::sqrt(6.0) * r2,
-                                      std::sqrt(6.0) * r2,
-                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                      std::sqrt(8.0) * (3.0 * r2 * s + 2.0 * s),
-                                      std::sqrt(8.0) * 4.0 * s * s * s,
-                                      std::sqrt(8.0) * 4.0 * s * s * s,
-                                      std::sqrt(5.0) * (6.0 * r4 + 6.0 * r2 + 1.0)};
-    const auto &values = items(*coefficients);
-    for (std::size_t i = 0; i < values.size(); ++i)
-      bound += std::abs(number(values[i])) * basis[i];
+  } else {
+    reach = circumradius(shape, 2.0 * half);
   }
-  if (const Value *map = segment.find("residual_map")) {
-    double maximum = 0.0;
-    for (const auto &row : items(at(*map, "values_m")))
-      for (const auto &value : items(row))
-        maximum = std::max(maximum, std::abs(number(value)));
-    bound += 4.0 * maximum;
-  }
-  return bound;
+  return figure_error_bound(segment, reach / half);
 }
 
 // Conservative bound on the dot product with a direction over a mirror's surface.
-[[nodiscard]] inline double mirror_support(const Value &mirror, const Vec &direction) {
+[[nodiscard]] inline double mirror_support(const Value &mirror, const Vec &direction,
+                                           bool margin = true) {
   if (const Value *facets = mirror.find("facets")) {
     double best = -std::numeric_limits<double>::infinity();
     for (const auto &facet : items(*facets)) {
@@ -334,7 +325,7 @@ struct CameraPhoton {
     }
     return best;
   }
-  double support = asphere_support(at(mirror, "asphere"), direction);
+  double support = asphere_support(at(mirror, "asphere"), direction, margin);
   if (const Value *segments = mirror.find("segments")) {
     double figure = 0.0;
     for (const auto &segment : items(*segments))
@@ -345,8 +336,9 @@ struct CameraPhoton {
 }
 
 // Conservative bound on the dot product over an asphere's aperture (a mirror's or the focal
-// surface's `asphere` record).
-[[nodiscard]] inline double asphere_support(const Value &asphere, const Vec &direction) {
+// surface's `asphere` record). `margin` adds the interpolation error between the radial samples.
+[[nodiscard]] inline double asphere_support(const Value &asphere, const Vec &direction,
+                                            bool margin) {
   const double inner = number(at(asphere, "inner_radius_m"));
   const double outer = number(at(asphere, "outer_radius_m"));
   const double scale = number(at(asphere, "radial_scale_m"));
@@ -379,7 +371,172 @@ struct CameraPhoton {
   double best = -std::numeric_limits<double>::infinity();
   for (std::size_t k = 0; k < kAsphereSamples; ++k)
     best = std::max(best, radial * radii[k] + direction[2] * z[k]);
+  if (!margin)
+    return best;
   return best + (dz * curvature_bound * std::pow(step, 2.0) / 8.0 + rounding);
+}
+
+// Rigid pose of a mirror or segment record: true if it moves anything (as the compiled pose).
+[[nodiscard]] inline bool pose_enabled(const Value *pose) {
+  if (pose == nullptr || pose->kind() == Value::Kind::null)
+    return false;
+  for (const char *key : {"translation_m", "rotation_xyz_deg"}) {
+    const Vec v = vec3(at(*pose, key));
+    if (v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0)
+      return true;
+  }
+  return false;
+}
+
+// Position of an asphere segment's pose pivot in the telescope frame.
+[[nodiscard]] inline Vec segment_pivot(const Value &segment, const Value &asphere) {
+  constexpr double degree = kPi / 180.0;
+  const std::string shape = text(at(segment, "shape"));
+  double x = 0.0, y = 0.0;
+  if (shape == "annular_sector") {
+    const double radius =
+        0.5 * (number(at(segment, "inner_radius_m")) + number(at(segment, "outer_radius_m")));
+    const double angle =
+        (number(at(segment, "start_deg")) + 0.5 * number(at(segment, "span_deg"))) * degree;
+    x = radius * std::cos(angle);
+    y = radius * std::sin(angle);
+  } else if (shape == "polygon") {
+    const auto &vertices = items(at(segment, "vertices_xy_m"));
+    for (const auto &vertex : vertices) {
+      x += number(items(vertex)[0]) / static_cast<double>(vertices.size());
+      y += number(items(vertex)[1]) / static_cast<double>(vertices.size());
+    }
+  } else {
+    const auto &centre = items(at(segment, "centre_xy_m"));
+    x = number(centre[0]);
+    y = number(centre[1]);
+  }
+  const double scale = number(at(asphere, "radial_scale_m"));
+  double z = number(at(asphere, "vertex_z_m"));
+  const auto &coefficients = items(at(asphere, "coefficients_m"));
+  for (std::size_t i = 0; i < coefficients.size(); ++i)
+    z += number(coefficients[i]) * std::pow(std::hypot(x, y) / scale, 2.0 * static_cast<double>(i));
+  return {x, y, z};
+}
+
+// Conservative bound on the dot product with `direction` over a mirror record, poses included.
+// A sphere around the unposed mirror bounds every rigid placement of it. Segment poses rotate
+// around their declared pivots; adding twice the pivot radius and the translation bounds that
+// rotation even when the posed segment reaches the opposite side of the mirror.
+[[nodiscard]] inline double posed_mirror_support(const Value &mirror, const Vec &direction,
+                                                 bool margin = true) {
+  const double direct = mirror_support(mirror, direction, margin);
+  const Value *segments = mirror.find("segments");
+  bool posed = pose_enabled(mirror.find("pose"));
+  if (segments != nullptr)
+    for (const auto &segment : items(*segments))
+      posed = posed || pose_enabled(segment.find("pose"));
+  if (!posed)
+    return direct;
+  double radius2 = 0.0;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    Vec unit_axis{};
+    unit_axis[axis] = 1.0;
+    const double high = mirror_support(mirror, unit_axis, margin);
+    unit_axis[axis] = -1.0;
+    const double low = -mirror_support(mirror, unit_axis, margin);
+    const double reach = std::max(std::abs(high), std::abs(low));
+    radius2 += reach * reach;
+  }
+  const double base_radius = std::sqrt(radius2);
+  double radius = base_radius;
+  if (segments != nullptr)
+    for (const auto &segment : items(*segments)) {
+      const Value *pose = segment.find("pose");
+      if (!pose_enabled(pose))
+        continue;
+      const Vec pivot = segment_pivot(segment, at(mirror, "asphere"));
+      const Vec translation = vec3(at(*pose, "translation_m"));
+      radius = std::max(radius, base_radius + 2.0 * std::sqrt(dot(pivot, pivot)) +
+                                    std::sqrt(dot(translation, translation)));
+    }
+  if (pose_enabled(mirror.find("pose")))
+    return dot(vec3(at(*mirror.find("pose"), "translation_m")), direction) + radius;
+  return radius;
+}
+
+// ---- Supports of the optics record (shared by the plane checks and the Python bindings) ----
+
+[[nodiscard]] inline Vec axes_offset_of(const Value &optics) {
+  const Value *offset = optics.find("axes_offset_m");
+  return offset == nullptr ? Vec{0.0, 0.0, 0.0} : vec3(*offset);
+}
+
+[[nodiscard]] inline std::vector<const Value *> incoming_obscurers_of(const Value &optics) {
+  std::vector<const Value *> out;
+  for (const auto &obscurer : items(at(optics, "obscurers")))
+    if (has_leg(obscurer, "incoming"))
+      out.push_back(&obscurer);
+  return out;
+}
+
+// The primary, and the secondary if it blocks incoming light: (role, support).
+[[nodiscard]] inline std::vector<std::pair<std::string, double>>
+mirrors_support_of(const Value &optics, const Vec &direction) {
+  std::vector<std::string> roles = {"primary"};
+  if (truthy(optics.find("secondary_blocks_incoming")))
+    roles.emplace_back("secondary");
+  std::vector<std::pair<std::string, double>> out;
+  for (const auto &role : roles) {
+    const Value *mirror = optics.find(role);
+    if (mirror != nullptr && mirror->kind() != Value::Kind::null)
+      out.emplace_back(role, posed_mirror_support(*mirror, direction));
+  }
+  return out;
+}
+
+// Highest incoming obscurer top [m] and its name.
+[[nodiscard]] inline std::optional<std::pair<double, std::string>>
+incoming_top_of(const Value &optics) {
+  std::optional<std::pair<double, std::string>> top;
+  for (const Value *obscurer : incoming_obscurers_of(optics)) {
+    std::pair<double, std::string> item{obscurer_top_z(*obscurer), text(at(*obscurer, "name"))};
+    if (!top || item > *top)
+      top = std::move(item);
+  }
+  return top;
+}
+
+// Every obscurer (any leg) and the primary and secondary mirrors, with the lowest point of each
+// along `normal`: min n.p over the optic, from the support in direction -normal. Photons from
+// below meet all of them.
+[[nodiscard]] inline std::vector<std::pair<std::string, double>>
+optics_bottoms_of(const Value &optics, const Vec &normal) {
+  const Vec flipped = {-normal[0], -normal[1], -normal[2]};
+  std::vector<std::pair<std::string, double>> out;
+  for (const auto &obscurer : items(at(optics, "obscurers")))
+    out.emplace_back(text(at(obscurer, "name")), -obscurer_support(obscurer, flipped));
+  for (const std::string role : {"primary", "secondary"}) {
+    const Value *mirror = optics.find(role);
+    if (mirror != nullptr && mirror->kind() != Value::Kind::null)
+      out.emplace_back(role, -posed_mirror_support(*mirror, flipped));
+  }
+  return out;
+}
+
+// Highest z [m] of any optical element of an optics record: the mirrors (primary and secondary),
+// the focal surface and every obscurer on any leg. `margin` as in asphere_support.
+[[nodiscard]] inline double optics_top_z(const Value &optics, bool margin = true) {
+  const Vec up{0.0, 0.0, 1.0};
+  double top = -std::numeric_limits<double>::infinity();
+  for (const char *role : {"primary", "secondary"}) {
+    const Value *mirror = optics.find(role);
+    if (mirror != nullptr && mirror->kind() != Value::Kind::null)
+      top = std::max(top, posed_mirror_support(*mirror, up, margin));
+  }
+  const Value &focal = at(optics, "focal_surface");
+  const Value *asphere = focal.find("asphere");
+  top = std::max(top, asphere != nullptr && asphere->kind() != Value::Kind::null
+                          ? asphere_support(*asphere, up, margin)
+                          : number(at(focal, "plane_z_m")));
+  for (const auto &obscurer : items(at(optics, "obscurers")))
+    top = std::max(top, obscurer_top_z(obscurer));
+  return top;
 }
 
 // An optical model with the document facts that trace-stream reads (OpticalModel in Python).
@@ -391,86 +548,16 @@ struct StreamModel {
   std::optional<double> transmission_on_axis; // optics.telescope_transmission.on_axis
 
   [[nodiscard]] const Value &optics() const { return at(document, "optics"); }
-
-  [[nodiscard]] Vec axes_offset() const {
-    const Value *offset = optics().find("axes_offset_m");
-    return offset == nullptr ? Vec{0.0, 0.0, 0.0} : vec3(*offset);
-  }
-
+  [[nodiscard]] Vec axes_offset() const { return axes_offset_of(optics()); }
   [[nodiscard]] std::vector<const Value *> incoming_obscurers() const {
-    std::vector<const Value *> out;
-    for (const auto &obscurer : items(at(optics(), "obscurers")))
-      if (has_leg(obscurer, "incoming"))
-        out.push_back(&obscurer);
-    return out;
+    return incoming_obscurers_of(optics());
   }
-
-  // The primary, and the secondary if it blocks incoming light: (role, support).
   [[nodiscard]] std::vector<std::pair<std::string, double>>
   mirrors_support(const Vec &direction) const {
-    std::vector<std::string> roles = {"primary"};
-    if (truthy(optics().find("secondary_blocks_incoming")))
-      roles.emplace_back("secondary");
-    std::vector<std::pair<std::string, double>> out;
-    for (const auto &role : roles) {
-      const Value *mirror = optics().find(role);
-      if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-        out.emplace_back(role, posed_mirror_support(*mirror, role, direction));
-    }
-    return out;
+    return mirrors_support_of(optics(), direction);
   }
-
-  // A sphere around the unposed mirror bounds every rigid placement of it. Segment poses rotate
-  // around their declared pivots; adding twice the pivot radius and the translation bounds that
-  // rotation even when the posed segment reaches the opposite side of the mirror.
-  [[nodiscard]] double posed_mirror_support(const Value &mirror, const std::string &role,
-                                            const Vec &direction) const {
-    const double direct = mirror_support(mirror, direction);
-    const auto &compiled = role == "primary" ? model.primary : *model.secondary;
-    bool posed = compiled.pose.enabled;
-    double radius2 = 0.0;
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-      Vec unit_axis{};
-      unit_axis[axis] = 1.0;
-      const double high = mirror_support(mirror, unit_axis);
-      unit_axis[axis] = -1.0;
-      const double low = -mirror_support(mirror, unit_axis);
-      const double reach = std::max(std::abs(high), std::abs(low));
-      radius2 += reach * reach;
-    }
-    const double base_radius = std::sqrt(radius2);
-    double radius = base_radius;
-    for (const auto &segment : compiled.segments) {
-      if (!segment.pose.enabled)
-        continue;
-      posed = true;
-      const Vec3 pivot = segment.pose_pivot(*compiled.asphere);
-      radius = std::max(
-          radius, base_radius +
-                      2.0 * std::sqrt(pivot.x * pivot.x + pivot.y * pivot.y + pivot.z * pivot.z) +
-                      std::sqrt(segment.pose.translation.x * segment.pose.translation.x +
-                                segment.pose.translation.y * segment.pose.translation.y +
-                                segment.pose.translation.z * segment.pose.translation.z));
-    }
-    if (!posed)
-      return direct;
-    if (compiled.pose.enabled)
-      return dot({compiled.pose.translation.x, compiled.pose.translation.y,
-                  compiled.pose.translation.z},
-                 direction) +
-             radius;
-    return radius;
-  }
-
-  // Highest incoming obscurer top [m] and its name.
   [[nodiscard]] std::optional<std::pair<double, std::string>> incoming_top() const {
-    std::optional<std::pair<double, std::string>> top;
-    for (const Value *obscurer : incoming_obscurers()) {
-      std::pair<double, std::string> item{obscurer_top_z(*obscurer), text(at(*obscurer, "name"))};
-      if (!top || item > *top)
-        top = std::move(item);
-    }
-    return top;
+    return incoming_top_of(optics());
   }
 
   [[nodiscard]] std::optional<double> max_mirror_z() const {
@@ -510,9 +597,8 @@ enclosure_distances(const StreamModel &model) {
     const Value *mirror = model.optics().find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
       out.emplace_back(
-          role,
-          support_box_distance(
-              [&](const Vec &d) { return model.posed_mirror_support(*mirror, role, d); }, centre));
+          role, support_box_distance([&](const Vec &d) { return posed_mirror_support(*mirror, d); },
+                                     centre));
   }
   for (const auto &obscurer : items(at(model.optics(), "obscurers")))
     out.emplace_back(
@@ -652,49 +738,32 @@ enclosure_distances(const StreamModel &model) {
          kInputPlaneMarginM;
 }
 
-// Every obscurer (any leg) and the primary and secondary mirrors, with the lowest point of each
-// along `normal`: min n.p over the optic, from the support in direction -normal. Photons from
-// below meet all of them.
-[[nodiscard]] inline std::vector<std::pair<std::string, double>>
-optics_bottoms(const StreamModel &model, const Vec &normal) {
-  const Vec flipped = {-normal[0], -normal[1], -normal[2]};
-  std::vector<std::pair<std::string, double>> out;
-  for (const auto &obscurer : items(at(model.optics(), "obscurers")))
-    out.emplace_back(text(at(obscurer, "name")), -obscurer_support(obscurer, flipped));
-  for (const std::string role : {"primary", "secondary"}) {
-    const Value *mirror = model.optics().find(role);
-    if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      out.emplace_back(role, -model.posed_mirror_support(*mirror, role, flipped));
-  }
-  return out;
-}
-
 // Input plane of photons from below, in the input frame (the same coordinate as the upper
 // plane): the plane lies a margin below the lowest optic along `normal`, with the traced origin
 // offset `traced_offset` (offset - axes_offset) as for the upper plane.
 [[nodiscard]] inline double lower_input_plane_m(const StreamModel &model, const Vec &normal,
                                                 const Vec &traced_offset) {
   std::optional<double> bottom;
-  for (const auto &[name, lowest] : optics_bottoms(model, normal))
+  for (const auto &[name, lowest] : optics_bottoms_of(model.optics(), normal))
     bottom = bottom ? std::min(*bottom, lowest) : lowest;
   return bottom.value_or(0.0) - kInputPlaneMarginM - dot(normal, traced_offset);
 }
 
-// The input-plane checks of OpticalModel.trace_bunches (Python): the plane must lie above the
-// incoming obscurers and above the mirrors that photons meet first.
-inline void check_input_plane(const StreamModel &model, const std::array<double, 9> &rotation,
-                              const Vec &offset, double plane_z) {
-  const Vec axes = model.axes_offset();
-  const Vec traced_offset = minus(offset, axes);
+// The input-plane checks of trace-stream and OpticalModel.trace_bunches (Python calls this
+// through the binding): the plane must lie above the incoming obscurers and above the mirrors
+// that photons meet first. `plane_z` is in units of `length_unit_m`.
+inline void check_input_plane(const Value &optics, const std::array<double, 9> &rotation,
+                              const Vec &offset, double plane_z, double length_unit_m = 1.0) {
+  const Vec traced_offset = minus(offset, axes_offset_of(optics));
   const Vec normal = column(rotation, 2);
-  const Vec point = {traced_offset[0] + normal[0] * plane_z * 1.0,
-                     traced_offset[1] + normal[1] * plane_z * 1.0,
-                     traced_offset[2] + normal[2] * plane_z * 1.0};
+  const double scale = plane_z * length_unit_m;
+  const Vec point = {traced_offset[0] + normal[0] * scale, traced_offset[1] + normal[1] * scale,
+                     traced_offset[2] + normal[2] * scale};
   const double value = dot(normal, point);
-  if (const auto top = model.incoming_top()) {
+  if (const auto top = incoming_top_of(optics)) {
     std::vector<std::tuple<double, double, std::string>> checks;
     if (normal[2] > 0.0) {
-      for (const Value *obscurer : model.incoming_obscurers())
+      for (const Value *obscurer : incoming_obscurers_of(optics))
         checks.emplace_back(value / normal[2], obscurer_support(*obscurer, normal) / normal[2],
                             text(at(*obscurer, "name")));
     } else {
@@ -707,7 +776,7 @@ inline void check_input_plane(const StreamModel &model, const std::array<double,
                          "reaches " + format_3f(obscurer_top) +
                          " m; raise the input plane above it");
   }
-  for (const auto &[role, mirror_top] : model.mirrors_support(normal))
+  for (const auto &[role, mirror_top] : mirrors_support_of(optics, normal))
     if (value < mirror_top)
       throw ModelError("input plane below the " + role + " mirror: the plane is at n.p = " +
                        format_3f(value) + " m but the mirror reaches " + format_3f(mirror_top) +
@@ -715,14 +784,15 @@ inline void check_input_plane(const StreamModel &model, const std::array<double,
 }
 
 // The check of the plane for photons from below: it must lie below every optic (any leg).
-inline void check_lower_input_plane(const StreamModel &model, const std::array<double, 9> &rotation,
-                                    const Vec &offset, double plane_z) {
-  const Vec traced_offset = minus(offset, model.axes_offset());
+inline void check_lower_input_plane(const Value &optics, const std::array<double, 9> &rotation,
+                                    const Vec &offset, double plane_z, double length_unit_m = 1.0) {
+  const Vec traced_offset = minus(offset, axes_offset_of(optics));
   const Vec normal = column(rotation, 2);
-  const Vec point = {traced_offset[0] + normal[0] * plane_z, traced_offset[1] + normal[1] * plane_z,
-                     traced_offset[2] + normal[2] * plane_z};
+  const double scale = plane_z * length_unit_m;
+  const Vec point = {traced_offset[0] + normal[0] * scale, traced_offset[1] + normal[1] * scale,
+                     traced_offset[2] + normal[2] * scale};
   const double value = dot(normal, point);
-  for (const auto &[name, bottom] : optics_bottoms(model, normal))
+  for (const auto &[name, bottom] : optics_bottoms_of(optics, normal))
     if (value > bottom)
       throw ModelError("input plane above the " + name +
                        " for photons from below: the plane is "
@@ -1496,11 +1566,11 @@ private:
         rows - 1 > st::max_photon_index - chunk.first_index)
       throw ModelError("photon indices must lie below 2^40 (the random key)");
     if (downward && !sphere_rows && !input.upper_checked) {
-      check_input_plane(*optics.model, rotation, offset, plane);
+      check_input_plane(optics.model->optics(), rotation, offset, plane);
       input.upper_checked = true;
     }
     if (upward && !sphere_rows && !input.lower_checked) {
-      check_lower_input_plane(*optics.model, rotation, offset, lower);
+      check_lower_input_plane(optics.model->optics(), rotation, offset, lower);
       input.lower_checked = true;
     }
     const auto &x_in = chunk[Column::x];
@@ -1697,10 +1767,7 @@ inline StreamTraceCounts trace_stream(
   StreamTracer tracer(std::move(shared), std::move(per_telescope), writer, settings);
   while (reader.next(record))
     tracer.handle(record);
-  if (!reader.ended())
-    throw std::runtime_error("truncated photon stream (no stream_end record)");
-  if (!reader.at_clean_end())
-    throw std::runtime_error("data after stream_end");
+  reader.require_complete();
   writer.finish();
   return tracer.counts();
 }

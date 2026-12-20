@@ -193,6 +193,22 @@ def test_native_errors_name_the_json_path():
         OpticalModel(document)
 
 
+def test_star_disk_is_perpendicular_to_the_axis_for_an_off_axis_source():
+    # The sampled area (`sampling_area_m2`) is the disk perpendicular to the optical axis, so the
+    # effective area is the projection on that plane, not on the plane perpendicular to the source.
+    model = model_of(segmented())
+    sampling = model.document["sampling"]
+    alpha = math.radians(10.0)
+    towards = (math.sin(alpha), 0.0, math.cos(alpha))
+    photons = model.star_photons(20000, seed=4, towards_source=towards)
+    path = (sampling["disk_z_m"] - photons["position_m"][:, 2]) / photons["direction"][:, 2]
+    on_disk = photons["position_m"] + path[:, None] * photons["direction"]
+    radius = np.hypot(on_disk[:, 0], on_disk[:, 1])
+    assert radius.max() <= sampling["disk_radius_m"] * (1.0 + 1e-9)
+    assert np.mean(radius**2) == pytest.approx(0.5 * sampling["disk_radius_m"] ** 2, rel=0.03)
+    assert model.sampling_area_m2 == pytest.approx(math.pi * sampling["disk_radius_m"] ** 2)
+
+
 def test_on_axis_star():
     model = model_of(segmented())
     photons = model.star_photons(200000, seed=4)
@@ -903,7 +919,7 @@ def test_camera_frame_needs_matching_rows():
 
 
 @pytest.mark.parametrize("records_files", [segmented(), dual()], ids=["single", "dual"])
-def test_camera_frame_emitter_is_the_plane_projection_in_the_camera_frame(records_files):
+def test_camera_frame_emitter_keeps_the_hit_on_the_focal_surface(records_files):
     model = model_of(records_files)
     camera = model.focal_surface_z_m
     emitter = {
@@ -917,25 +933,17 @@ def test_camera_frame_emitter_is_the_plane_projection_in_the_camera_frame(record
     telescope = model.trace_emitter(2e6, **emitter)
     camera_photons = model.trace_emitter(2e6, frame="camera", **emitter)
     assert len(telescope["weight"]) > 0
-    # Oracle: move each telescope-frame photon along its direction to z = camera and add the
-    # flight time at the group index. The camera frame is T translated along z, so x, y and the
-    # direction are kept for single and dual mirrors (a dual-mirror photon has cz < 0).
-    path = (camera - telescope["position_m"][:, 2]) / telescope["direction"][:, 2]
-    position = telescope["position_m"] + path[:, None] * telescope["direction"]
-    speed_m_per_ns = 0.299792458
-    time_ns = telescope["time_ns"] + path * model.propagation_group_index / speed_m_per_ns
-    expected_position = np.column_stack([
-        position[:, 0],
-        position[:, 1],
-        0.0 * position[:, 2],
-    ])
+    # Oracle: the camera frame is T translated along z by the focal-surface vertex. The photon
+    # stays at its hit (no move to the vertex plane, as in trace-stream), so z is the sag of a
+    # curved focal surface; direction and time are kept for single and dual mirrors.
+    expected_position = telescope["position_m"] - np.array([0.0, 0.0, camera])
     expected_direction = telescope["direction"]
+    time_ns = telescope["time_ns"]
     np.testing.assert_allclose(camera_photons["position_m"], expected_position, rtol=0, atol=1e-12)
     np.testing.assert_allclose(camera_photons["direction"], expected_direction, rtol=0, atol=1e-12)
     np.testing.assert_allclose(camera_photons["time_ns"], time_ns, rtol=0, atol=1e-9)
     np.testing.assert_array_equal(camera_photons["weight"], telescope["weight"])
     np.testing.assert_array_equal(camera_photons["wavelength_nm"], telescope["wavelength_nm"])
-    np.testing.assert_array_equal(camera_photons["position_m"][:, 2], 0.0)
 
 
 def test_emitter_frame_must_be_known():

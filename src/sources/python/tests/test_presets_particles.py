@@ -108,7 +108,7 @@ def test_muon_build_structure():
     assert len(description["events"]) == 1
     event = description["events"][0]
     assert event["repeat"] == 3
-    assert event["metadata"]["primary_id"] == 6
+    assert "primary_id" not in event["metadata"]  # energy unknown (beta 1): no MC truth
     assert len(event["emissions"]) == 1
     line = event["emissions"][0]
     assert line["kind"] == "line"
@@ -174,11 +174,11 @@ def test_muon_core_scatter_events_are_separate_and_deterministic():
     first = muon.build(parse(muon, argv))
     second = muon.build(parse(muon, argv))
     assert len(first["events"]) == 5
-    cores = [(e["metadata"]["core_x_m"], e["metadata"]["core_y_m"]) for e in first["events"]]
+    cores = [(e["metadata"]["core_x_m"][0], e["metadata"]["core_y_m"][0]) for e in first["events"]]
     assert all(e["repeat"] == 3 for e in first["events"])
     assert all(math.hypot(x, y) <= 100.0 for x, y in cores)
     assert cores == [
-        (e["metadata"]["core_x_m"], e["metadata"]["core_y_m"]) for e in second["events"]
+        (e["metadata"]["core_x_m"][0], e["metadata"]["core_y_m"][0]) for e in second["events"]
     ]
     for event, (x, y) in zip(first["events"], cores):
         assert event["emissions"][0]["start_m"][:2] == pytest.approx([x, y])
@@ -265,3 +265,69 @@ def test_normalize_round_trip_if_available():
     for module, argv in ((muon, MUON_ARGV), (shower, SHOWER_ARGV)):
         normalized = normalize(module.build(parse(module, argv)))
         assert normalized["events"]
+
+
+MC_TRUTH_KEYS = {
+    "primary_id",
+    "energy_gev",
+    "zenith_rad",
+    "azimuth_rad",
+    "first_interaction_m",
+    "core_x_m",
+    "core_y_m",
+}
+
+
+def test_muon_metadata_has_the_camera_truth_keys():
+    argv = [*MUON_ARGV, "--zenith", "30", "--azimuth", "90", "--momentum", "10"]
+    metadata = muon.build(parse(muon, argv))["events"][0]["metadata"]
+    assert MC_TRUTH_KEYS <= metadata.keys()
+    assert metadata["zenith_rad"] == pytest.approx(math.radians(30.0))
+    # Azimuth 90 deg is -y (east): the light travels towards +y in the sky axes (atan2 = +pi/2).
+    assert metadata["azimuth_rad"] == pytest.approx(math.pi / 2.0)
+    assert metadata["first_interaction_m"] == pytest.approx(2150.0 + 3000.0)
+    assert metadata["core_x_m"] == [0.0]
+    assert metadata["energy_gev"] == pytest.approx(math.hypot(10.0, 0.105658))
+
+
+def test_muon_energy_is_omitted_when_unknown_and_not_a_sentinel():
+    metadata = muon.build(parse(muon, MUON_ARGV))["events"][0]["metadata"]
+    assert "energy_gev" not in metadata and "primary_id" not in metadata
+    beta = muon.build(parse(muon, [*MUON_ARGV, "--beta", "0.99999"]))["events"][0]["metadata"]
+    assert beta["energy_gev"] == pytest.approx(0.105658 / math.sqrt(1.0 - 0.99999**2))
+    total = muon.build(parse(muon, [*MUON_ARGV, "--energy", "20.0"]))
+    assert total["events"][0]["metadata"]["energy_gev"] == 20.0
+    assert total["events"][0]["metadata"]["primary_id"] == 6
+    assert total["events"][0]["emissions"][0]["beta"] == pytest.approx(
+        math.sqrt(1.0 - (0.105658 / 20.0) ** 2)
+    )
+    with pytest.raises(ValueError, match="exceed the mass"):
+        muon.build(parse(muon, [*MUON_ARGV, "--energy", "0.05"]))
+
+
+def test_shower_metadata_has_the_camera_truth_keys():
+    argv = [*SHOWER_ARGV, "--primary", "gamma", "--energy", "1000"]
+    metadata = shower.build(parse(shower, argv))["events"][0]["metadata"]
+    assert MC_TRUTH_KEYS <= metadata.keys()
+    assert metadata["primary_id"] == 1
+    assert metadata["energy_gev"] == 1000.0
+    # Slant depth X0 = 100 g/cm^2 at zenith 0: h = -H ln(X0 / X_vert0) above the observation level.
+    assert metadata["first_interaction_m"] == pytest.approx(
+        2150.0 - 8400.0 * math.log(100.0 / 1030.0)
+    )
+    without = shower.build(parse(shower, SHOWER_ARGV))["events"][0]["metadata"]
+    assert "energy_gev" not in without and "primary_id" not in without
+    with pytest.raises(ValueError, match="together"):
+        shower.build(parse(shower, [*SHOWER_ARGV, "--energy", "10"]))
+
+
+def test_preset_metadata_gives_the_camera_its_monte_carlo_truth():
+    camera_cli = pytest.importorskip("obdeect.camera.cli")
+    for module, argv in (
+        (shower, [*SHOWER_ARGV, "--primary", "gamma", "--energy", "1000"]),
+        (muon, [*MUON_ARGV, "--momentum", "10"]),
+    ):
+        metadata = module.build(parse(module, argv))["events"][0]["metadata"]
+        truth = camera_cli._mc_truth(1, [], {1: metadata})
+        assert truth is not None
+        assert truth["shower"]["first_interaction_m"] == metadata["first_interaction_m"]

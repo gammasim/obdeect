@@ -32,7 +32,6 @@ class AtmosphereProfile:
     def density(self, height_m: FloatArray) -> FloatArray: ...
     def thickness(self, height_m: FloatArray) -> FloatArray: ...
     def refractive_index_minus_one(self, height_m: FloatArray) -> FloatArray: ...
-    def group_index(self, observation_level_m: float) -> float: ...
 
 class RefractionTables:
     """Refraction tables for a profile and observation level."""
@@ -121,6 +120,7 @@ def scatter(
     event: int,
     first_index: int,
     n_points: int,
+    telescope: int = 0,
 ) -> dict:
     """Apply atmospheric scattering to photon columns."""
 

@@ -38,7 +38,7 @@ $$
 $$
 
 The table has one row per integer wavelength. Table rows are consecutive integer wavelengths below
-1000 nm; there are at most 100 heights including H2, and the H1 heights rise above H2. Two
+1000 nm; there are at most 100 heights including H2, and the H1 heights rise above H2. The optical depth of a row must not decrease with height. Two
 wavelength modes select the rows (`WavelengthInterpolation`):
 
 - `linear` (default; `--wavelength-interpolation linear`, Python `wavelength_interpolation="linear"`):
@@ -54,7 +54,8 @@ $$
 
 For example, at 400.25 nm, $\tau = 0.75\,\tau_{400} + 0.25\,\tau_{401}$. In both modes a wavelength
 below the first row uses the first row and one at or above the last row uses the last row (no
-extrapolation). At integer wavelengths the two modes are equal.
+extrapolation). A propagation run rejects a wavelength range (below 1000 nm) that is not covered
+by the table rows. At integer wavelengths the two modes are equal.
 
 Telescope optical depths, with h_T the telescope altitude and l the path inside the telescope:
 

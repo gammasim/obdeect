@@ -403,8 +403,9 @@ inline EventioBlock make_camera_settings_block(std::uint32_t telescope, const Ca
       if (!(nz[i] > 0.0)) {
         fail("camera '" + m.name + "': tilted pixel " + std::to_string(i) + " needs nz > 0");
       }
-      sx[i] = nx[i] / nz[i];
-      sy[i] = ny[i] / nz[i];
+      // The slopes are in the same (rotated) file frame as the pixel positions.
+      sx[i] = (c * nx[i] + s * ny[i]) / nz[i];
+      sy[i] = (-s * nx[i] + c * ny[i]) / nz[i];
     }
     for (std::size_t i = 0; i < n; ++i) {
       put_f32(w, sx[i], "pixel normal slope x");
@@ -664,26 +665,6 @@ inline EventioBlock make_adc_samples_block(const TelescopeReadout &r) {
   return make_block(adc_samples_type, adc_samples_version, adc_flags(r.telescope), std::move(body));
 }
 
-inline EventioBlock make_adc_sums_block(const TelescopeReadout &r) {
-  std::vector<std::uint8_t> body;
-  ByteWriter w{body};
-  w.i32(static_cast<std::int32_t>(r.n_pixels));
-  w.i16(static_cast<std::int16_t>(r.n_gains));
-  std::vector<std::int64_t> sums(r.n_pixels);
-  for (std::size_t g = 0; g < r.n_gains; ++g) {
-    for (std::size_t p = 0; p < r.n_pixels; ++p) {
-      std::int64_t sum = 0;
-      const std::size_t first = (g * r.n_pixels + p) * r.n_samples;
-      for (std::size_t s = 0; s < r.n_samples; ++s) {
-        sum += r.samples[first + s];
-      }
-      sums[p] = sum;
-    }
-    put_differential(w, sums.data(), r.n_pixels);
-  }
-  return make_block(adc_sums_type, adc_sums_version, adc_flags(r.telescope), std::move(body));
-}
-
 // Pixel list (2027, v0, hessio io_hess.c `write_simtel_pixel_list`) of a telescope, code 0: the
 // trigger pixels. The identifier is telescope + 1000000 * code; the body is an int16 count and the
 // int16 pixel ids, ascending.
@@ -805,36 +786,6 @@ inline EventioBlock make_tracking_block(std::uint32_t telescope, double azimuth_
 }
 
 } // namespace encoding
-
-// Builds one telescope readout from the camera's readout samples. `grid_origin` is the FADC grid
-// origin of the event (PixelPulses::grid_origin) and `trigger_time` the local trigger time (ns) the
-// window is anchored to, as passed to CompiledCamera readout().
-[[nodiscard]] inline TelescopeReadout make_readout(std::uint32_t telescope, const CameraModel &m,
-                                                   double grid_origin, double trigger_time,
-                                                   std::uint32_t local_count,
-                                                   std::vector<std::uint16_t> samples) {
-  encoding::require_finite(trigger_time, "trigger time");
-  encoding::require_finite(grid_origin, "grid origin");
-  const Electronics &e = m.electronics;
-  const double start = readout_start(e, grid_origin, trigger_time);
-  TelescopeReadout r;
-  r.telescope = telescope;
-  r.local_count = local_count;
-  r.n_gains = static_cast<std::uint32_t>(e.gains.size());
-  r.n_pixels = static_cast<std::uint32_t>(m.pixels.size());
-  r.n_samples = e.n_samples;
-  r.start_bin = static_cast<std::uint32_t>(std::llround((start - grid_origin) * e.sampling_rate));
-  r.readout_time = start;
-  r.relative_trigger_time = trigger_time - start;
-  const std::size_t expected = std::size_t{r.n_gains} * r.n_pixels * r.n_samples;
-  if (samples.size() != expected) {
-    encoding::fail("readout of telescope " + std::to_string(telescope) + " has " +
-                   std::to_string(samples.size()) + " samples, expected " +
-                   std::to_string(expected));
-  }
-  r.samples = std::move(samples);
-  return r;
-}
 
 // Run header (2000, v2) with the telescope ids and positions of the array.
 [[nodiscard]] inline obdeect::stream::EventioBlock make_run_header(const RunInfo &run) {
@@ -1398,29 +1349,6 @@ inline void write_array_event(std::ostream &out, std::uint32_t event_id,
                               const std::vector<TelescopeReadout> &readouts) {
   obdeect::stream::write_block(out,
                                make_array_event(event_id, config, decision, summaries, readouts));
-}
-
-// Calibration event (2028, v0, hessio `write_simtel_calib_event`): the array event (2010) of a
-// calibration run, wrapped in a container whose identifier is the calibration type (0 dark, 1
-// pedestal, 2 LED in the lid, 2 + n flat-field source n; see docs/camera/eventio.md). The payload
-// is the same array event as write_array_event writes.
-inline EventioBlock make_calibration_event(std::uint32_t calibration_type, std::uint32_t event_id,
-                                           const ArrayTriggerConfig &config,
-                                           const ArrayDecision &decision,
-                                           const std::vector<TelescopeSummary> &summaries,
-                                           const std::vector<TelescopeReadout> &readouts) {
-  return obdeect::stream::make_container(
-      calibration_event_type, 0, calibration_type,
-      {make_array_event(event_id, config, decision, summaries, readouts)});
-}
-
-inline void write_calibration_event(std::ostream &out, std::uint32_t calibration_type,
-                                    std::uint32_t event_id, const ArrayTriggerConfig &config,
-                                    const ArrayDecision &decision,
-                                    const std::vector<TelescopeSummary> &summaries,
-                                    const std::vector<TelescopeReadout> &readouts) {
-  obdeect::stream::write_block(out, make_calibration_event(calibration_type, event_id, config,
-                                                           decision, summaries, readouts));
 }
 
 } // namespace obdeect::camera::eventio_output

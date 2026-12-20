@@ -240,7 +240,7 @@ void segment_pose_is_loaded() {
                    "pose": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 90, 0]})");
   const auto posed_stream = stream_trace_detail::load_stream_model(signed_text(text));
   const auto &primary = stream_trace_detail::at(posed_stream->optics(), "primary");
-  CHECK(posed_stream->posed_mirror_support(primary, "primary", {1.0, 0.0, 0.0}) >=
+  CHECK(stream_trace_detail::posed_mirror_support(primary, {1.0, 0.0, 0.0}) >=
         stream_trace_detail::mirror_support(primary, {1.0, 0.0, 0.0}) + 3.0);
   const auto focal_bounds = stream_trace_detail::enclosure_distances(*posed_stream);
   CHECK(!focal_bounds.empty());

@@ -34,6 +34,18 @@ class Model:
     def __init__(self, json: str) -> None: ...
     @overload
     def __init__(self, document: dict) -> None: ...
+    def mirrors_support(self, direction: FloatArray) -> list[tuple[str, float]]: ...
+    def optics_bottoms(self, normal: FloatArray) -> list[tuple[str, float]]: ...
+    def incoming_top(self) -> tuple[float, str] | None: ...
+    def check_input_plane(
+        self,
+        rotation: FloatArray,
+        offset_m: FloatArray,
+        plane_z: float,
+        length_unit_m: float,
+        lower: bool,
+    ) -> None:
+        """Raise ValueError if the input plane cuts an optic photons must not start below."""
     def trace(
         self,
         position_m: FloatArray,
@@ -138,6 +150,26 @@ def camera_frame(
     cz > 0). z is measured from vertex_z_m; the camera plane is z = 0. Returns (position,
     direction).
     """
+
+def circumradius(aperture: str, diameter_m: float) -> float:
+    """Radius [m] of the circle that encloses an aperture (ValueError for an unknown shape)."""
+
+def obscurer_top_z(obscurer: dict[str, Any]) -> float:
+    """Highest z [m] of an obscurer record."""
+
+def obscurer_support(obscurer: dict[str, Any], direction: FloatArray) -> float:
+    """Maximum dot product with a direction over an obscurer record."""
+
+def asphere_support(
+    asphere: dict[str, Any], direction: FloatArray, *, margin: bool = True
+) -> float:
+    """Bound on the dot product over an asphere record."""
+
+def mirror_support(mirror: dict[str, Any], direction: FloatArray, *, margin: bool = True) -> float:
+    """Bound on the dot product over a mirror record, rigid poses included."""
+
+def optics_top_z(optics: dict[str, Any], *, margin: bool = True) -> float:
+    """Highest z [m] of any optical element of an optics record."""
 
 def input_planes(model: str, zenith_deg: float, azimuth_deg: float) -> tuple[float, float]:
     """Input planes of a model at a pointing."""

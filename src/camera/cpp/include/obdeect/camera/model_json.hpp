@@ -1,8 +1,9 @@
 #pragma once
 
-// Loads a camera model JSON file without Python (docs/camera/model.md). The steps follow
-// python/obdeect/camera/model.py: the key and schema checks (a port of check() there), then the
-// shared conversion obdeect::camera::source::to_model, the same code the nanobind loader runs.
+// Loads a camera model JSON file without Python (docs/camera/model.md): the key and schema checks
+// (check_model, the only definition of the key tables; the Python check() calls it through
+// _core.check_model), then the shared conversion obdeect::camera::source::to_model, the same code
+// the nanobind loader runs.
 //
 // Number rules (see JsonSection::to_integer): json::Value keeps every number as a double, and
 // json::Value::integer_literal tells whether the literal was an integer (no fraction or exponent).
@@ -338,7 +339,7 @@ inline bool contains(const Keys &keys, std::string_view key) {
   return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
-// Python _keys(): an object with every required key except the optional ones, and no key
+// An object with every required key except the optional ones, and no key
 // outside the required set. Missing keys are reported before unknown keys, both sorted.
 inline void check_keys(const json::Value &section, const std::string &where, const Keys &required,
                        const Keys &optional = {}) {
@@ -403,7 +404,7 @@ inline void check_variations(const json::Value &v) {
   check_keys(*v.find("voltage"), "model.variations.voltage", kVoltage);
 }
 
-// Mirrors check() in model.py, in the same order, so the first error is the same one.
+// Structure check of a model document: schema name and version, keys, enumerations.
 inline void check_model(const json::Value &model) {
   check_keys(model, "model", kTop, kTopOptional);
   const json::Value &schema = *model.find("schema");

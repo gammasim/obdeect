@@ -88,9 +88,9 @@ struct MirrorHit {
 
 // Nearest hit on a mirror (lowest id on exact ties). `failed` reports a
 // non-converged aspheric intersection.
-// With `any_side` a flat or curved facet is hit from its back too (photons from below).
+// A flat or curved facet is hit from its back too (photons from below), as an asphere is.
 inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, const Ray &ray,
-                                                       bool &failed, bool any_side = false) {
+                                                       bool &failed) {
   failed = false;
   if (mirror.asphere) {
     const auto &a = *mirror.asphere;
@@ -109,7 +109,10 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
         };
         const Ray local{local_point(ray.origin),
                         pose.enabled ? pose.inverse_rotate(ray.direction) : ray.direction};
-        if (!figure_error && !a.may_meet(local, kMinDistanceM))
+        // Cheap rejections before the surface solve (exact, without figure errors): the ray must
+        // meet the mirror's height band and the segment's footprint box in its own frame.
+        if (!figure_error && (!a.may_meet(local, kMinDistanceM) ||
+                              !a.may_meet_box(local, kMinDistanceM, mirror.segment_grid.box(i))))
           continue;
         bool segment_failed = false;
         const auto accept = [&](const Vec3 &p) {
@@ -286,8 +289,7 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
   mirror.grid.candidates(ray, mirror.facets.size(), [&](std::size_t i) {
     const auto &f = mirror.facets[i];
     bool unresolved = false;
-    const auto hit = any_side ? f.intersect_any_side(ray, kMinDistanceM, unresolved)
-                              : f.intersect(ray, kMinDistanceM, unresolved);
+    const auto hit = f.intersect_any_side(ray, kMinDistanceM, unresolved);
     failed = failed || unresolved;
     if (hit)
       if (!nearest || hit->t < nearest->hit.t ||
@@ -297,13 +299,13 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
   return nearest;
 }
 
-inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray, bool &failed,
-                                                 bool any_side = false) {
+inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray,
+                                                 bool &failed) {
   if (!mirror.pose.enabled)
-    return intersect_mirror_local(mirror, ray, failed, any_side);
+    return intersect_mirror_local(mirror, ray, failed);
   const Ray local{mirror.pose.inverse_rotate(ray.origin - mirror.pose.translation),
                   mirror.pose.inverse_rotate(ray.direction)};
-  auto hit = intersect_mirror_local(mirror, local, failed, any_side);
+  auto hit = intersect_mirror_local(mirror, local, failed);
   if (hit) {
     hit->hit.point = mirror.pose.translation + mirror.pose.rotate(hit->hit.point);
     hit->hit.normal = mirror.pose.rotate(hit->hit.normal);
@@ -411,6 +413,12 @@ inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double 
 }
 
 } // namespace detail
+
+// Whether a photon with this z direction (telescope frame) is traced as moving up from below the
+// optics (TraceOptions::from_below). Every caller (trace blocks and bunches) decides with this
+// function: a horizontal photon (z == 0) is not assumed to come from the sky, so it also meets the
+// secondary and the obscurers of the incoming leg.
+[[nodiscard]] constexpr bool moves_up_from_below(double direction_z) { return direction_z >= 0.0; }
 
 // Per-photon switches of trace_photon (see the comment there). `sub_photon` numbers the photons
 // that share one photon_id; `from_below` traces a photon that moves up from below the optics.
@@ -675,7 +683,7 @@ struct TraceOptions {
                                 !model.primary.segment_grid.has_poses() &&
                                 model.primary.asphere->single_crossing(ray.direction);
       if (!skip_primary) {
-        m1 = intersect_mirror(model.primary, ray, failed, true);
+        m1 = intersect_mirror(model.primary, ray, failed);
         if (failed)
           return finish(Status::numerical_failure, ray.origin, kNoSurface);
       }
@@ -687,7 +695,7 @@ struct TraceOptions {
                                   model.secondary->asphere->single_crossing(ray.direction);
       if (model.secondary && !skip_secondary &&
           (leg != Leg::incoming || model.secondary_blocks_incoming || from_below)) {
-        m2 = intersect_mirror(*model.secondary, ray, failed, true);
+        m2 = intersect_mirror(*model.secondary, ray, failed);
         if (failed)
           return finish(Status::numerical_failure, ray.origin, kNoSurface);
       }
@@ -1114,7 +1122,7 @@ private:
                          .direct = direct_,
                          .incidence_angles = wants_angles_,
                          .classify_losses = classify_losses_,
-                         .from_below = ray.direction.z > 0.0,
+                         .from_below = moves_up_from_below(ray.direction.z),
                          .window_transmission = out_.window_transmission != nullptr});
   }
 

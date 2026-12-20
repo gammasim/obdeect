@@ -559,6 +559,60 @@ int main() {
       }));
     }
 
+    // Integer bunch above 2048 photons: Binomial(w, p), not Poisson(w p). w = 5000, p = 0.4 has
+    // mean 2000 and variance 1200 (Poisson: 2000).
+    {
+      CameraModel m = camera_fixtures::hex7();
+      set_flat_qe(m, 0.4);
+      const auto lookup = disc_lookup(m, 0.024);
+      constexpr int events = 2000;
+      double sum = 0.0;
+      double square = 0.0;
+      for (int e = 0; e < events; ++e) {
+        PhotoElectrons out;
+        DetectionCounts counts;
+        const EventKey bunch_key{
+            .seed = 21, .event = static_cast<std::uint32_t>(e), .telescope = 1, .reuse = 0};
+        detect(m, lookup, make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5000.0, 400.0}}), bunch_key,
+               out, counts);
+        const auto n = static_cast<double>(out.size());
+        sum += n;
+        square += n * n;
+      }
+      const double mean = sum / events;
+      const double variance = (square - events * mean * mean) / (events - 1);
+      CHECK_NEAR(mean, 2000.0, 4.0 * std::sqrt(1200.0 / events) + 1.0);
+      CHECK(variance > 1000.0 && variance < 1400.0);
+      // Direct checks of the sampler: p = 0 and p = 1, and the inversion at the median.
+      CHECK(detail::binomial_inversion(5000, 0.0, 0.5) == 0);
+      CHECK(detail::binomial_inversion(5000, 1.0, 0.5) == 5000);
+      CHECK(std::abs(static_cast<double>(detail::binomial_inversion(5000, 0.4, 0.5)) - 2000.0) <=
+            1.0);
+    }
+
+    // weight_qe is corrected for the efficiency-bound thinning: a stream thinned by the bound
+    // gives the same photon sum as the unthinned stream.
+    {
+      CameraModel m = camera_fixtures::hex7();
+      const auto lookup = disc_lookup(m, 0.024);
+      const auto weight_qe = [&](const CameraModel &model, double w) {
+        PhotoElectrons out;
+        DetectionCounts counts;
+        detect(model, lookup, make_chunk(0, {{0.0, 0.0, 0.0, 0.0, 1.0, 0.0, w, 400.0}}), key, out,
+               counts);
+        return counts.weight_qe;
+      };
+      const double plain = weight_qe(m, 4.0);
+      CHECK_NEAR(plain, 4.0 * 0.3, 1e-12);
+      CameraModel bounded = m;
+      bounded.detection.quantum_efficiency_bound = Curve{.x = {300.0, 600.0}, .y = {0.5, 0.5}};
+      CHECK_NEAR(weight_qe(bounded, 4.0), plain / 0.5, 1e-12);
+      bounded.detection.filter =
+          Table2D{.u = {0.0, 1.0}, .v = {300.0, 600.0}, .values = {1.0, 1.0, 1.0, 1.0}};
+      bounded.detection.filter_bound = Curve{.x = {300.0, 600.0}, .y = {0.9, 0.9}};
+      CHECK_NEAR(weight_qe(bounded, 4.0), plain / 0.5 / 0.9, 1e-12);
+    }
+
     // Camera-axis filter angle: atan2(sqrt(cx^2 + cy^2), |cz|), the same for cz < 0 (dual mirror in
     // the T frame).
     CHECK_NEAR(camera_filter_angle_axis(std::sin(0.3), 0.0, -std::cos(0.3)), 0.3, 1e-12);

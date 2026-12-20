@@ -3,9 +3,9 @@
 import argparse
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from obdeect.shower.config import load
+from obdeect.shower.run import write_run
 from obdeect.stream.cli import Command, Group
 
 
@@ -14,24 +14,12 @@ def run(argv: list[str]) -> int:
     parser.add_argument("config", type=Path, help="versioned JSON shower configuration")
     parser.add_argument("-o", "--output", required=True, help="output .pst file or - for stdout")
     options = parser.parse_args(argv)
-    from obdeect.shower import _shower
-
     try:
         config = load(options.config)
-        inputs = config.pop("input_paths")
-        if options.output == "-":
-            _shower.write_run(config, "-")
-        else:
-            output = Path(options.output)
-            if output.resolve() in inputs:
-                raise ValueError("output must differ from the configuration and input artifacts")
-            with NamedTemporaryFile(dir=output.parent, prefix=".shower-", delete=False) as handle:
-                temporary = Path(handle.name)
-            try:
-                _shower.write_run(config, str(temporary))
-                temporary.replace(output)
-            finally:
-                temporary.unlink(missing_ok=True)
+        output = options.output
+        if output != "-" and Path(output).resolve() in config["input_paths"]:
+            raise ValueError("output must differ from the configuration and input artifacts")
+        write_run(config, output)
     except (OSError, ValueError, TypeError, RuntimeError, OverflowError) as error:
         print(f"{parser.prog}: {error}", file=sys.stderr)
         return 2

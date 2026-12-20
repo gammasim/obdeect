@@ -42,7 +42,8 @@ standard library.
    camera uses the model value for pending or absent and 1 when it is applied upstream; an envelope
    is an error (see [efficiency status](../stream/efficiency-status.md#camera-transmission)).
 2. Photoelectron counts: a row with integer weight n ≤ 2048 is a bunch of n photons with one
-   Bernoulli trial each (binomial). Other weights (efficiency-corrected) draw Poisson(w p). Unit
+   Bernoulli trial each (binomial); a larger integer weight draws the same binomial by inversion of
+   its cumulative distribution. Fractional (efficiency-corrected) weights draw Poisson(w p). Unit
    photons and bunches reproduce the binomial mean and variance. Thinned, efficiency-weighted
    photons keep the mean but add N p² (1 − f) / f to the variance (a factor of about 2.5 at
    p = 0.3 and f = 0.3, a few percent at p = 0.02), because of the upstream thinning. The telescope task therefore
@@ -94,8 +95,8 @@ sample. The rules below are fixed conventions of the camera model, not model fie
   therefore sits about 0.2 fadc_bins + 1.5 + photon_delay bins after the trace start, whatever its
   arrival time in the stream.
   - Median: odd n, the middle value; even n, the mean of the sorted values t[n/2] and t[n/2 + 1]
-    (0-based), i.e. the upper pair rather than the usual lower and upper pair; n = 2 takes the
-    mean of the two. The median is computed on the arrival times of the detected photoelectrons.
+    (0-based), i.e. the upper pair rather than the usual lower and upper pair (the rule of
+    sim_telarray, `sim_telarray.c`); n = 2 takes the mean of the two. The median is computed on the arrival times of the detected photoelectrons.
     Native: `median_arrival_time` and `event_time_origin` (`telescope.hpp`).
   - No photoelectrons: t0 = 0 and no phase is drawn.
   - Calibration (no-signal) events: t0 = -fadc_delay, with the phase.

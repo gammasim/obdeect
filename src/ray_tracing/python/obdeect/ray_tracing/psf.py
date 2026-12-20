@@ -46,10 +46,13 @@ def summary(
     """Status counts, effective area and focal-plane PSF of one traced source.
 
     The effective area is the sum of the optical weights over the sampled photons, times the
-    sampled area. `sampled` is the number of photons sampled: it is required for results of
-    ``detected_only`` tracing (identified by the ``index`` column), whose arrays hold the
-    detected photons only. Without detected photons, or with weights that sum to zero, no PSF
-    is given; ``detected_weight`` reports the weight on the focal surface.
+    sampled area. The sampled area is a disk perpendicular to the optical axis, so for a source at
+    a field angle alpha the effective area is the area projected on that plane; multiply by
+    cos(alpha) for the area perpendicular to the incoming direction. `sampled` is the number of
+    photons sampled: it is required for results of ``detected_only`` tracing (identified by the
+    ``index`` column), whose arrays hold the detected photons only. Without detected photons, or
+    with weights that sum to zero, no PSF is given; ``detected_weight`` reports the weight on the
+    focal surface.
     """
     status = arrivals["status"]
     if sampled is None:

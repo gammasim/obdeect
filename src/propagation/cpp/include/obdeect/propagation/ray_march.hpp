@@ -8,9 +8,9 @@
 // spherical geometry. The frame is frame sky (z above the observation level). Arithmetic is in
 // double; no allocation, no I/O. Inputs and outputs may be float or double.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/sky.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <array>
 #include <cmath>

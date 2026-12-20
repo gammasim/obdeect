@@ -48,6 +48,16 @@ Values are typed as the stream metadata (`i64`, `f64`, `vector<f64>`, string).
 | `wavelength_min_nm`, `wavelength_max_nm` | f64 | over all emissions (only if there is one) |
 | `ground_representation` | string | `sphere` in ground runs only (absent: sky, telescope, camera) |
 
+Telescopes of one run: a source run writes the same photons into every telescope block
+(`telescope_photons_identical`), each aimed at the target sphere of the whole array, so the
+blocks are fully correlated and the weight sums of an array are `n_telescopes` times the count of
+one block. `obdeect shower run` instead draws the photons of each telescope independently, each
+aimed at its own sphere.
+
+Time and precision: the photon columns are float32. A start distance of 100 km adds 3.3e5 ns,
+where the float32 spacing is 0.03 ns; sub-nanosecond pulse shapes on a large offset are quantised
+to that spacing. The offset is added in double before the rounding, so nothing accumulates.
+
 Run `metadata` entries are added to the run record. Writer keys take precedence.
 The Python layer also stores the normalized run description as `run_description` (JSON text).
 

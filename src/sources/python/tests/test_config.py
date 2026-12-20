@@ -300,7 +300,7 @@ ERROR_CASES = [
         lambda cfg: cfg["telescopes"].append({"id": 1, "radius_m": 5.0}),
         "telescopes[1].id: duplicate id 1 (also telescopes[0])",
     ),
-    (_set("events", 0, "repeat", -1), "events[0].repeat: must be >= 0"),
+    (_set("events", 0, "repeat", 0), "events[0].repeat: must be >= 1"),
     (
         _set("events", 0, "emissions", 0, "photons", -5.0),
         "events[0].emissions[0].photons: must be >= 0",

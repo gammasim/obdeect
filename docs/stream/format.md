@@ -101,10 +101,17 @@ CORSIKA numbering; 1 is the gamma ray), `energy_gev` (primary energy, GeV), `zen
 (zenith angle of the shower direction, rad, EVTH word 11), `azimuth_rad` (azimuth of the shower
 direction, rad, EVTH word 12), `array_rotation_rad` (rotation of the array x-direction, rad, EVTH
 word 93; sim_telarray `evth[92]`; the N->E azimuth of the shower is `180 deg - (azimuth_rad -
-array_rotation_rad)`), `first_interaction_m` (height of the first interaction, m), `core_x_m`,
-`core_y_m` (shower core on the observation level, m, sky axes) and `time_offset_ns` (float arrays,
-one entry per array reuse). One `event` record per shower; telescope records carry the
+array_rotation_rad)`), `first_interaction_m` (height of the first interaction, m, never negative: the sign of EVTH word 7,
+which marks a time start at the top of the atmosphere, stays in the EVTH blob), `core_x_m`,
+`core_y_m` (offset of the array relative to the shower core in the TELOFF convention, m, sky axes:
+CORSIKA 7 TELOFF / 100 and, from CORSIKA 8, `xOffset`, `yOffset`; the shower core in the array
+frame is minus this value) and `time_offset_ns` (float arrays, one entry per array reuse). One `event` record per shower; telescope records carry the
 `array_index`.
+
+The camera writes Monte Carlo truth for an event only when its record names the primary
+(`primary_id` or `energy_gev`); then `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`,
+`first_interaction_m`, `core_x_m` and `core_y_m` must all be present, and a missing one is an
+error. Without the primary, the direction and core keys are event geometry only.
 
 The azimuth is measured in the sky axes (x north, y west), so the same angle as `atan2(cy, cx)`
 of a direction in those axes; the stream stores the value that the producer wrote and does not

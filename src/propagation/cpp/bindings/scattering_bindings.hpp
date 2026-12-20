@@ -68,7 +68,7 @@ inline void bind_scatter(nb::module_ &module) {
       [](const nb::dict &columns, const obdeect::propagation::ScatteringTable &table,
          const obdeect::propagation::TransmissionTable &transmission,
          const std::vector<Telescope> &telescopes, std::uint64_t seed, std::uint32_t event,
-         std::uint64_t first_index, std::uint32_t n_points) {
+         std::uint64_t first_index, std::uint32_t n_points, std::uint32_t telescope) {
         std::vector<obdeect::propagation::ScatterTelescope> sphere;
         for (const auto &[id, x, y, z, radius] : telescopes) {
           sphere.push_back({id, x, y, z, radius});
@@ -88,6 +88,7 @@ inline void bind_scatter(nb::module_ &module) {
           obdeect::stream::PhotonChunk slice =
               slice_chunk(input, offset, rows, first_index + offset);
           slice.frame = obdeect::stream::Frame::sky; // primary photons of the sky frame
+          slice.telescope_id = telescope;            // part of the random key
           obdeect::propagation::scatter_chunk(config, table, transmission, sphere, slice, seed,
                                               event, first_index + offset, lists);
         }
@@ -112,7 +113,8 @@ inline void bind_scatter(nb::module_ &module) {
         return result;
       },
       nb::arg("columns"), nb::arg("table"), nb::arg("transmission"), nb::arg("telescopes"),
-      nb::arg("seed"), nb::arg("event"), nb::arg("first_index"), nb::arg("n_points"));
+      nb::arg("seed"), nb::arg("event"), nb::arg("first_index"), nb::arg("n_points"),
+      nb::arg("telescope") = 0);
 }
 
 } // namespace obdeect_propagation_bindings

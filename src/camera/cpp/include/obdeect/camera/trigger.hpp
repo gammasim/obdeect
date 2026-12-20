@@ -113,7 +113,9 @@ inline MajoritySteps majority_steps(const Trigger &t, double sampling_rate) {
   s.min_sigsum = t.sigsum_over_threshold / dt;
   s.min_n = steps_of(t.min_time, dt);
   s.q_min = t.output_amplitude != 0.0 ? t.min_sigsum / t.output_amplitude / dt : 0.0;
-  // Rise steps: (int)((rise_time x 4 + 0.5) / interval).
+  // Rise steps: (int)((rise_time x 4 + 0.5) / interval). This is sim_telarray's expression
+  // (sim_telarray/common/sim_config.c:5332-5337, disc_rise_steps and disc_fall_steps), kept for
+  // parity: the 0.5 is divided by the FADC interval, so it is half a step only at 1 GHz.
   s.rise = t.output_rise_time > 0.0
                ? static_cast<long long>((t.output_rise_time * disc_bins + 0.5) / interval)
                : 0;
@@ -350,44 +352,12 @@ inline bool majority_group(const MajoritySteps &s, const Pixels &pixels, const T
 // analog-sum shaping (asum_shape, empty = delta), offset by asum_offset (ns, truncated to whole
 // steps; the shaped sample k takes input k + offset/dt, minus the shape index), and
 // clipped per pixel after shaping (clipping, 0 = none). The group fires at the first step
-// where the sum is strictly above the threshold. Returns true and sets `time` (ns, delay not
-// added) if the group fires.
-inline bool analog_sum_group(const Trigger &t, const Pixels &pixels, const TriggerGroup &g,
-                             const TriggerInput &in, double &time) {
-  const auto offset_steps = static_cast<long long>(t.asum_offset / in.dt);
-  const std::size_t taps = t.asum_shape.empty() ? 1 : t.asum_shape.size();
-  const auto tap = [&t](std::size_t i) { return t.asum_shape.empty() ? 1.0 : t.asum_shape[i]; };
-  const auto n = static_cast<long long>(in.n_steps);
-  for (std::size_t k = 0; k < in.n_steps; ++k) {
-    double sum = 0.0;
-    for (const std::uint32_t p : g.pixels) {
-      if (!detail::sum_active(pixels, p)) {
-        continue;
-      }
-      const double *row = in.signal + p * in.n_steps;
-      double shaped = 0.0;
-      for (std::size_t i = 0; i < taps; ++i) {
-        const long long idx = static_cast<long long>(k) + offset_steps - static_cast<long long>(i);
-        if (idx >= 0 && idx < n) {
-          shaped += row[idx] * tap(i);
-        }
-      }
-      if (t.clipping > 0.0 && shaped > t.clipping) {
-        shaped = t.clipping;
-      }
-      sum += shaped;
-    }
-    if (sum > t.threshold) {
-      time = in.t0 + static_cast<double>(k) * in.dt + in.report_offset;
-      return true;
-    }
-  }
-  return false;
-}
-
+// where the sum is strictly above the threshold (analog_sum_group_rows); `time` (ns, delay not
+// added) is that step.
+//
 // Shaped (and clipped) analog-sum rows of all active pixels, row-major [pixel][step]: the per-pixel
-// part of analog_sum_group. The groups overlap, so shaping once per pixel instead of once per
-// group member gives the same values with far fewer operations.
+// part of the analog sum. The groups overlap, so the shaping is done once per pixel instead of
+// once per group member.
 inline void analog_sum_rows(const Trigger &t, const Pixels &pixels, const TriggerInput &in,
                             std::vector<double> &rows) {
   const auto offset_steps = static_cast<long long>(t.asum_offset / in.dt);
@@ -423,7 +393,7 @@ inline void analog_sum_rows(const Trigger &t, const Pixels &pixels, const Trigge
   }
 }
 
-// analog_sum_group on rows from analog_sum_rows (same sums in the same order).
+// Group sum of rows from analog_sum_rows; true and `time` when it fires.
 inline bool analog_sum_group_rows(const Trigger &t, const Pixels &pixels, const TriggerGroup &g,
                                   const TriggerInput &in, const std::vector<double> &rows,
                                   std::vector<double> &sum, double &time) {
@@ -456,12 +426,13 @@ inline bool analog_sum_group_rows(const Trigger &t, const Pixels &pixels, const 
 //   4. dsum_ignore_below > 0: s < ignore_below gives 0; otherwise dsum_zero_clip > 0: s < 0 gives 0
 //   5. dsum_prescale: s = (s x num) / den when num != den (truncated toward zero)
 //   6. clipping > 0: s = min(s, clipping)
-// Masked and trigger-disabled pixels give 0. Per group: with pre-summed
-// members (presum_from), the patch of member j is its sample plus the listed pixels; in the presum
-// path (dsum_presum_shift > 0, dsum_presum_max > 0 or dsum_zero_clip < 0) the patch is limited to
-// [0, presum_max] (presum_max 0 = 2^24 - 1) and shifted right by dsum_presum_shift. Without
-// pre-summation each pixel is shifted by dsum_presum_shift. The group fires at the first sample
-// whose sum is strictly above the threshold; time is the sample time t0 + k dt (no interpolation).
+// Masked pixels give 0 (trigger-disabled pixels still contribute to the sums). Per group: with
+// pre-summed members (presum_from), the patch of member j is its sample plus the listed pixels; in
+// the presum path (dsum_presum_shift > 0, dsum_presum_max > 0 or dsum_zero_clip < 0) the patch is
+// limited to [0, presum_max] (presum_max 0 = 2^24 - 1) and shifted right by dsum_presum_shift.
+// Without pre-summation each pixel is shifted by dsum_presum_shift. The group fires at the first
+// sample whose sum is strictly above the threshold; time is the sample time t0 + k dt (no
+// interpolation).
 
 // Digital-sum samples of all pixels, row-major [pixel][sample] (steps 1-6 above).
 inline void digital_samples(const Trigger &t, const Pixels &pixels, double sampling_rate,

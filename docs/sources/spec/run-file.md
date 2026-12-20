@@ -38,7 +38,7 @@ At least one.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `repeat` | int >= 0 | 1 | number of events written |
+| `repeat` | int >= 1 | 1 | number of events written |
 | `metadata` | table | `{}` | added to each event record |
 
 ## `[[events.emissions]]`

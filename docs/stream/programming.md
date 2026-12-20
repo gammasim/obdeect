@@ -76,7 +76,8 @@ Metadata values: `int`, `float`, `str`, or a list or array of floats. Photon col
 float32 arrays. Names: `obdeect.stream.COLUMNS`, `obdeect.stream.FRAMES`. `Reader("-")` reads
 stdin.
 `Reader(path, photon_telescopes)` with a list of telescope ids skips the photons of all other
-telescopes without decoding them: their records come back with `columns` empty.
+telescopes without decoding them: their records come back with `columns` empty; every photons
+record has `rows`, the number of photons in the chunk, also when its columns are skipped.
 
 The module also provides `obdeect.stream.corsika_to_stream`, `stream_to_simtel` and
 `stream_to_grisu`, the Python counterparts of the [commands](command-line.md).
@@ -105,13 +106,7 @@ consumers and build options: [](../user-guide/installation.md).
 The version comes from the git tag (setuptools-scm, passed by scikit-build-core as
 `SKBUILD_PROJECT_VERSION`). Other builds take the newest `v*` tag, or 0.0.0 without one.
 
-## Other languages and custom stages
-
-`libobdeect_stream_c` exposes the reader and writer through a plain C ABI
-(`obdeect/stream/obdeect_stream.h`, `obdeect::stream_c` in the CMake package). Rust (`bindgen` or
-`extern "C"`), Julia (`ccall`) and Go (cgo) can use it. Returned pointers, including photon
-columns, belong to the reader and are valid until the next `obdeect_stream_reader_next()`; nothing
-is copied. Errors are negative codes with a message in `obdeect_stream_last_error()`.
+## Custom stages
 
 The optics step, which turns ground-frame photons into camera-frame photons, is
 `obdeect ray-tracing trace-stream` ([](../ray-tracing/photon-stream.md)); the Python function
@@ -145,31 +140,6 @@ transform(
 `transform` copies all other records unchanged (records of unknown type are dropped), sets the
 frame of the output chunks and telescope records, and appends one `efficiency_status` record per
 run. It refuses a factor that is `applied` in any input efficiency status.
-
-The same in C (error handling shortened):
-
-```c
-#include <obdeect/stream/obdeect_stream.h>
-
-obdeect_stream_reader *in;  obdeect_stream_writer *out;
-obdeect_stream_reader_open("ground.pst", &in);
-obdeect_stream_writer_open("camera.pst", "my-tracer", &out);
-int type;
-while (obdeect_stream_reader_next(in, &type) == OBDEECT_STREAM_OK) {
-  if (type == OBDEECT_STREAM_RECORD_PHOTONS) {
-    uint32_t telescope, rows;  uint64_t first;
-    obdeect_stream_reader_photons(in, &telescope, NULL, &first, &rows, NULL);
-    const float *columns[OBDEECT_STREAM_N_COLUMNS];
-    for (int c = 0; c < OBDEECT_STREAM_N_COLUMNS; ++c)
-      columns[c] = obdeect_stream_reader_column(in, c);        /* NULL if absent; trace here */
-    obdeect_stream_writer_write_photons(out, telescope, OBDEECT_STREAM_FRAME_CAMERA, first, rows, columns);
-  }                       /* copy other records with obdeect_stream_reader_meta_* / write_record */
-}                         /* the loop ends with OBDEECT_STREAM_END, anything else is an error */
-obdeect_stream_writer_close(out);  obdeect_stream_reader_close(in);
-```
-
-Link with `-L$(python -m obdeect.stream --lib-dir) -lobdeect_stream_c`, or in CMake with
-`target_link_libraries(tracer PRIVATE obdeect::stream_c)`.
 
 ## Conformance streams
 
