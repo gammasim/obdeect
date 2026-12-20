@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
+
 from conftest import UPSTREAM_STATUS, native_run_program, run
 
 SYNC = b"\x37\x8a\x1f\xd4"  # EventIO sync tag, little-endian 0xD41F8A37

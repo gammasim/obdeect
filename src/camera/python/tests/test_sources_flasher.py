@@ -12,8 +12,9 @@ import os
 import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
-from conftest import UPSTREAM_STATUS, run
 from test_cli import model_file  # noqa: F401  (fixture: the hex7 camera model file)
+
+from conftest import UPSTREAM_STATUS, run
 
 
 def _dish_stream(tmp_path, position):

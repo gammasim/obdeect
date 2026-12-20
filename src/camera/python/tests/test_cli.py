@@ -11,9 +11,10 @@ from threading import Event
 import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
+from obdeect.camera import cli, eventio, simulate
+
 from conftest import UPSTREAM_STATUS, USAGE_ERROR, run
 from conftest import native_run_program as _native_run
-from obdeect.camera import cli, eventio, simulate
 
 
 def test_check(tmp_path, model, capsys):
