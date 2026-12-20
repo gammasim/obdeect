@@ -61,6 +61,18 @@ struct InverseSquareLaw {
 struct EfficiencyBound {
   std::vector<double> nodes_nm, values;
 
+  [[nodiscard]] bool valid() const {
+    if (nodes_nm.empty() || nodes_nm.size() != values.size())
+      return false;
+    for (std::size_t i = 0; i < nodes_nm.size(); ++i) {
+      if (!std::isfinite(nodes_nm[i]) || (i > 0 && nodes_nm[i] <= nodes_nm[i - 1]))
+        return false;
+      if (!(values[i] > 0.0 && values[i] <= 1.0))
+        return false;
+    }
+    return true;
+  }
+
   [[nodiscard]] double at(double lambda) const {
     if (nodes_nm.size() == 1 || lambda <= nodes_nm.front())
       return values.front();
@@ -380,6 +392,11 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
   detail::validate_frame(frame);
   if (options.acceptance)
     detail::validate_acceptance(*options.acceptance);
+  if (options.upstream_bounds)
+    for (const auto &bound : *options.upstream_bounds)
+      if (!bound.valid())
+        throw std::invalid_argument("upstream efficiency bound: expected nonempty, equally sized "
+                                    "finite increasing wavelengths and values in (0, 1]");
   if (options.wavelength_density && !(options.wavelength_density->lower() > 0.0))
     throw std::invalid_argument("bunch wavelength density: nodes must start above 0 nm");
   if (options.wavelength_law) {

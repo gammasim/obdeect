@@ -1572,6 +1572,26 @@ void bunch_direction_validation() {
   in.path_m = &nan_path;
   CHECK(run(in, frame));
   in.path_m = nullptr;
+
+  std::vector<EfficiencyBound> bounds{{{400.0}, {1.0}}};
+  const BunchOptions options{.upstream_bounds = &bounds};
+  const auto rejected = [&] {
+    return throws_invalid_argument(
+        [&] { trace_bunches(model, in, frame, options, 1, pool, allocate_all); });
+  };
+  CHECK(!rejected());
+  bounds.emplace_back();
+  for (const auto &invalid : std::vector<EfficiencyBound>{{},
+                                                          {{300, 400}, {1}},
+                                                          {{400, 400}, {1, 1}},
+                                                          {{std::nan("")}, {1}},
+                                                          {{400}, {0}},
+                                                          {{400}, {-1}},
+                                                          {{400}, {1.1}},
+                                                          {{400}, {std::nan("")}}}) {
+    bounds.back() = invalid;
+    CHECK(rejected());
+  }
 }
 
 // A photon that moves down in the input frame can move up in the telescope frame, arriving from

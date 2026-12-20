@@ -809,14 +809,9 @@ using Envelope = EfficiencyBound;
     throw ModelError("efficiency status factor '" + name + "' is 'envelope' but has no " + name +
                      ".wavelength_nm and " + name + ".value");
   Envelope table{as_array(*factor.wavelength_nm), as_array(*factor.value)};
-  bool valid = !table.nodes_nm.empty() && table.nodes_nm.size() == table.values.size();
-  for (std::size_t i = 1; valid && i < table.nodes_nm.size(); ++i)
-    valid = table.nodes_nm[i] - table.nodes_nm[i - 1] > 0.0;
-  for (std::size_t i = 0; valid && i < table.values.size(); ++i)
-    valid = table.values[i] > 0.0;
-  if (!valid)
+  if (!table.valid())
     throw ModelError("efficiency_status factor '" + name +
-                     "': the envelope needs increasing wavelengths and positive values of the "
+                     "': the envelope needs increasing wavelengths and values in (0, 1] of the "
                      "same length");
   return table;
 }
