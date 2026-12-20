@@ -1,6 +1,6 @@
 #pragma once
 
-// Sphere representation of frame G (docs/propagation/propagation.md, "Sphere representation"). A
+// Sphere representation of frame G (docs/propagation/output.md, "Sphere representation"). A
 // G row is the point where the photon's path inside the telescope sphere begins, relative to the
 // sphere centre C = (telescope x, y, z) of the sky frame, with radius R (telescope_r_m):
 //   emitted outside the sphere: the entry point (|r| = R);

@@ -3,8 +3,8 @@
 ## Camera model
 
 The camera model describes one telescope camera as JSON (schema `obdeect.camera.model`, version
-`0.1.0`; readers reject other major versions). simtools writes it from the simulation-model
-parameters. Every field is required unless marked optional; unknown keys are rejected.
+`0.1.0`; readers reject other major versions). [simtools](../simtools/index.md) writes it.
+Every field is required unless marked optional.
 `obdeect camera check camera.json` validates a model.
 
 | Quantity | Unit |
@@ -102,9 +102,7 @@ angle to the pixel normal.
 ```text
 spe
   amplitude_pdf   single-p.e. amplitude spectrum, amplitude in units of its mean; signal p.e.
-                  draw from it (`obdeect.camera.simulate.spe_mean` returns the sampled mean).
-                  Negligible negative values (|y| <= 1e-9 of the peak, such as the -1e-64 tails
-                  of measured tables) are read as 0; clearly negative values are rejected.
+                  draw from it.
   amplitude_pdf_nsb  optional curve, same units and checks: amplitude spectrum of NSB p.e.
                   (absent: amplitude_pdf). The NSB baselines (AC coupling, digital-sum
                   pedestal) use the mean of amplitude_pdf (signal, prompt spectrum), so with AC
@@ -121,11 +119,11 @@ electronics
   n_samples       samples per readout, at most trace_length x sampling_rate
   readout_offset  ns, readout window start relative to the telescope trigger time
   analog_step     ns, step of the oversampled analog signal
-  trace_start     ns, start of the simulated trace relative to the event time origin t0
-                  (exporter: 0); per event t0 = median p.e. time - fadc_delay ("Timing
+  trace_start     ns, start of the simulated trace relative to the event time origin t0;
+                  per event t0 = median p.e. time - fadc_delay ("Timing
                   conventions" in the physics model). The FADC grid starts at t0 + trace_start.
   trace_length    ns; trace_length x sampling_rate must be a whole number of FADC bins
-  photon_delay    optional ns, default 0 (a model value, not hard-coded); part of fadc_delay:
+  photon_delay    optional ns, default 0; part of fadc_delay:
                   the light arrives photon_delay later in the trace.
   gains           list, high gain first: {pulse_shape: curve (ns, peak 1), amplitude: counts
                   per mean photoelectron at the peak, pedestal: counts per sample, noise: counts,
@@ -135,21 +133,17 @@ electronics
   disc_ac_coupled optional boolean, default false: the same for the trigger input
   trigger_path_offset optional ns, default 0: start of the trigger-path window (length
                   trace_length) relative to trace_start. Negative: the discriminator window
-                  starts before the readout window; the exporter writes
-                  -disc_start / sampling_rate (disc_start in FADC bins). Analog and majority
+                  starts before the readout window. Analog and majority
                   trigger times are in the discriminator frame (trace time -
                   trigger_path_offset), and the readout is anchored to them ("Timing
                   conventions" in the physics model). Not allowed for digital sums.
   nsb_autoscale_airmass optional [a, e], default [0, 0] = off: NSB scaling with zenith angle z.
                   Airmass X = (1 - 0.96 sin^2 z)^(-1/2), scale ((1 - a) + a X) exp(-e (X - 1)).
-                  Applied when the camera is compiled with a zenith (`zenith`, `--zenith-deg`);
-                  not combined with an explicit NSB scale.
+                  Applied with `--zenith-deg`; not combined with `--nsb-scale`.
   pixel_current   optional, absent = off: pixel DC-current limit
                   {limit_ua: uA, pm_gain: photomultiplier gain,
                   spe_norm: achieved / expected mean single-p.e. signal,
-                  elementary_charge_c: C}. elementary_charge_c must be the exact SI value
-                  1.602176634e-19 C, passed by the exporter; the core checks only that it is
-                  finite and > 0. See "Pixel current limit" in the physics model.
+                  elementary_charge_c: C}. See "Pixel current limit" in the physics model.
 ```
 
 ### Local trigger
@@ -177,8 +171,7 @@ trigger
                   photoelectrons (after detection, before the electronics)
   store_photoelectrons  optional integer, default -1 = off: keep the primary photoelectron list
                   (pixel, time) of a telescope event with at least max(min_photoelectrons,
-                  store_photoelectrons) photoelectrons for the EventIO output (see the output page);
-                  values below -1 are rejected
+                  store_photoelectrons) photoelectrons for the EventIO output (see the output page)
 ```
 
 ### Optional trigger parameters
@@ -231,17 +224,15 @@ provenance
   telescope       string
   parameters      {name: {instrument, version, unit, sha256}} for model parameters, or
                   {source, ref, value} for values taken from defaults or constants
-  ignored         optional list of {name, value}: active simulation-model settings that the
-                  schema cannot represent and that the exporter dropped on explicit request
+  ignored         optional list of {name, value}: simulation-model settings not represented
+                  in the camera model
   applied_upstream  optional list of {name, applied_by, value}: factors of camera-frame photons
-                  that an upstream module applies, not the camera. The exporter (simtools) writes
-                  none; the constant camera transmission is detection.camera_transmission.
+                  that an upstream module applies, not the camera
 optics            optional; absent = not given. The EventIO camera settings need a focal length:
                   from here, or from the caller (`--focal-length`), which must then agree.
   focal_length            m, nominal focal length
-  effective_focal_length  m, effective focal length, 0 = unknown. Otherwise
-                  within [0.9, 1.25] x focal_length; the exporter writes 0 for a value outside
-                  that range.
+  effective_focal_length  m, effective focal length, 0 = unknown; otherwise within
+                  [0.9, 1.25] x focal_length.
 ```
 
 ### Channel variations
@@ -272,7 +263,8 @@ variations        optional; absent = no channel variation
 
 ### Defaults
 
-The loader uses the following defaults for absent keys. Active defaults affect the response. Inactive defaults disable an effect. Identity defaults leave a value unchanged.
+Defaults of absent keys: active defaults affect the response, inactive defaults disable an effect,
+identity defaults leave a value unchanged.
 
 | Key | Default | Status |
 | --- | --- | --- |
@@ -322,8 +314,7 @@ The loader uses the following defaults for absent keys. Active defaults affect t
 ## Array configuration
 
 `obdeect camera run --array-config ARRAY.json` (schema `obdeect.camera.array_trigger`, version
-`0.1.0`; readers accept major version 0 only). simtools writes it from the array-trigger model
-parameters. Unknown keys are rejected.
+`0.1.0`; readers accept major version 0 only). [simtools](../simtools/index.md) writes it.
 
 | Key | Type | Content |
 | --- | --- | --- |

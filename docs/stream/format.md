@@ -210,7 +210,7 @@ Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
 
 Sphere rows are not plane rows: a consumer that reads G rows must check the run's
 `ground_representation` and either handle `sphere` runs or reject them. `obdeect stream to-simtel`
-converts downward sphere rows on the sphere to plane rows ([sphere runs](simtelarray.md#sphere-runs-ground-frame)) and rejects
+converts downward sphere rows on the sphere to plane rows ([sphere runs](../simtools/sim-telarray.md#sphere-runs-ground-frame)) and rejects
 the others; `obdeect stream to-grisu` rejects sphere runs.
 
 (camera-frame-convention)=
@@ -231,7 +231,7 @@ lies below the secondary).
 - Directions: camera-frame photons keep their direction from T. A single-mirror photon travels
   towards the camera plane, cz > 0; a dual-mirror photon has cz < 0. Reflected photons from
   `obdeect ray-tracing` have cz > 0 (single mirror) or cz < 0 (dual mirror) in this frame
-  ([](../ray-tracing/photon-stream.md#output-frame-c)). Photons with the other sign are rejected:
+  ([](../ray-tracing/output.md#photon-stream)). Photons with the other sign are rejected:
   `obdeect stream to-simtel` checks cz against the mirror class of the camera map, and a camera
   model checks it against its `pixel_frame` and `mirror_class`
   ([](../camera/model.md#pixel-frame)). The rule has one
@@ -239,7 +239,7 @@ lies below the secondary).
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
   through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.
   `obdeect stream to-simtel` converts to the sim_telarray convention: single mirror, y and cy change
-  sign; dual mirror in mode 2, the camera rotation only (see [](simtelarray.md)).
+  sign; dual mirror in mode 2, the camera rotation only (see [](../simtools/sim-telarray.md)).
 - Consistency: a photon emitted at (x_s, y_s, z_s) with direction (cx, cy, cz) moves towards the
   plane z = 0 when z_s cz < 0: z_s < 0 and cz > 0 for a single mirror, z_s > 0 and cz < 0 for a
   dual mirror. It reaches the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the
@@ -248,7 +248,7 @@ lies below the secondary).
 - sim_telarray: `obdeect stream to-simtel` moves curved dual-mirror hits with
   `camera_focal_surface_group_index` back to the vertex plane. The move uses a signed path
   `-z/cz`, changes x, y and arrival time, and lets sim_telarray reconstruct the same ray from the
-  plane. Streams without the metadata retain their previous conversion. See [](simtelarray.md).
+  plane. Streams without the metadata retain their previous conversion. See [](../simtools/sim-telarray.md).
 
 Sources ([](../sources/presets.md#flasher)) and the camera ([](../camera/model.md)) follow this
 convention.

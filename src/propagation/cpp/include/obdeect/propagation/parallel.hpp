@@ -2,7 +2,7 @@
 
 // Row blocks of one chunk on several threads. Every block writes only its own rows and reads
 // the shared inputs, so the result does not depend on the thread count
-// (docs/propagation/propagation.md).
+// (docs/propagation/simulation.md).
 //
 // RowPool keeps its worker threads for a whole run: a run calls RowPool::run several times per
 // chunk, and starting threads for each call would cost more than the work of a small chunk.

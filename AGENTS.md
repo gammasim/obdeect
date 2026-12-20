@@ -45,7 +45,9 @@ Root `docs/changes/` is the Towncrier input for all components.
 - Terminology: call a compiled telescope geometry and optical-response artifact an "optical model".
   In documentation, say "efficiency status", never "ledger"; say "photons in the sky frame", not
   "sky photons"; call the `--envelope` tables "efficiency bounds". Photon-stream files use `.pst`,
-  never `.ps` (PostScript).
+  never `.ps` (PostScript). Never use "pose" (a robotics term); call the translation and rotation
+  of an optical element its "alignment". Never use "Russian roulette" or "roulette"; keeping a
+  traced photon with probability w/B at unit weight is "unweighting".
 - Keep it simple, efficient, deterministic and portable. Prefer small, explicit data
   structures and testable kernels over frameworks, global state, hidden defaults or
   abstraction in the hot path.
@@ -85,8 +87,7 @@ Root `docs/changes/` is the Towncrier input for all components.
   dispatch virtually. Terminology: "optical model", not telescope-specific names.
   When renaming a public concept, update implementation symbols, imports, exception
   types, serialized keys, fixture variables and test call sites together.
-  Use `docs/ray-tracing/VALIDATION.md` and `docs/ray-tracing/optical-models.md` for architectural
-  or scientific changes.
+  Use `docs/ray-tracing/optical-models.md` for architectural or scientific changes.
 - CLI commands with a native program: `obdeect <component> <command>` runs the native C++ program
   (`program=` of the `Command` in `python/obdeect/<c>/cli.py`), not the Python function. A new or
   changed option goes into the native tool (parser, usage text, validation) and the Python
@@ -170,4 +171,5 @@ sphinx-build -W --keep-going -b html docs docs/_build/html
 
 Autodoc imports `obdeect.ray_tracing`. CI runs
 `docs/build_versions.py`, which builds the same sources per release.
-Regenerate ray-tracing figures only from new validation results, via `docs/figures/make_figures.py`.
+Regenerate the telescope figures in `docs/_static/figures/` only with the simtools workflow
+`docs/figures/telescopes.yml`, and update `telescopes-provenance.json` with them.

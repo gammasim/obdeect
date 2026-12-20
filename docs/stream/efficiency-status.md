@@ -6,8 +6,8 @@ it to avoid counting a factor twice.
 
 | Stage | Physical effects |
 |---|---|
-| [Atmospheric propagation](../propagation/propagation.md#efficiency-status) | Extinction reduces direct light. Scattering can redirect light into the telescope. |
-| [Ray tracing](../ray-tracing/photon-stream.md#efficiency-status) | Obscuration, mirror reflectivity and optical transmission determine which photons reach the camera. |
+| [Atmospheric propagation](../propagation/output.md#efficiency-status) | Extinction reduces direct light. Scattering can redirect light into the telescope. |
+| [Ray tracing](../ray-tracing/output.md#efficiency-status) | Obscuration, mirror reflectivity and optical transmission determine which photons reach the camera. |
 | Camera entrance | A traced window or a camera filter changes transmission. |
 | [Detection](../camera/physics.md#photon-detection) | Quantum efficiency (QE) and the pixel response determine the photoelectron yield. |
 
@@ -51,7 +51,7 @@ The constant `camera_transmission` can enter at two points.
   uses `detection.camera_transmission` from the camera model.
 - A bound for this constant is invalid.
 
-For external detector simulations, see the [sim_telarray efficiency checks](simtelarray.md#efficiency-checks).
+For external detector simulations, see the [sim_telarray efficiency checks](../simtools/sim-telarray.md#efficiency-checks).
 
 ## Record fields and validation
 

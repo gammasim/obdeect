@@ -44,7 +44,7 @@ muons and simple air showers.
 :::
 
 :::{grid-item-card} {fas}`diagram-project;pst-color-primary` Use with sim_telarray
-:link: ../user-guide/pipelines
+:link: ../simtools/pipelines
 :link-type: doc
 :class-card: sd-shadow-sm
 

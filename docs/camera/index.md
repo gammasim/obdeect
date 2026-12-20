@@ -2,9 +2,9 @@
 
 `obdeect camera` simulates the response of an IACT camera to Cherenkov light: from photons on the
 focal plane to photoelectrons, telescope triggers, the array trigger and digitized signal traces.
-The camera is described by a camera model (simtools writes this from the simulation-model parameters).
+The camera is described by a camera model, written by [simtools](../simtools/index.md).
 
-## What is simulated
+## Overview
 
 ```text
 Cherenkov photons on the focal plane

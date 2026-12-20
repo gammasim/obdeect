@@ -81,12 +81,20 @@ independently.
 Install obdeect and assemble a simulation pipeline.
 :::
 
+:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
+:link: simtools/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Configuration written by simtools, export to sim_telarray and example pipelines.
+:::
+
 :::{grid-item-card} {fas}`stream;pst-color-primary` Photon stream
 :link: stream/index
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Streams of photons between simulation stages, with converters from CORSIKA and to sim_telarray and GrOptics.
+Streams of photons between simulation stages, with converters from CORSIKA and to GrOptics.
 :::
 
 :::{grid-item-card} {fas}`cloud;pst-color-primary` Atmospheric propagation
@@ -146,6 +154,14 @@ What changed in each release.
 :caption: User guide
 
 user-guide/index
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: simtools and sim_telarray
+
+simtools/index
 ```
 
 ```{toctree}

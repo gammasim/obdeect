@@ -66,7 +66,6 @@ python
 
 corsika7
 corsika8
-simtelarray
 grisu
 ```
 

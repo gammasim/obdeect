@@ -68,5 +68,5 @@ For example, a telescope pointing west at a zenith angle of 15° has azimuth 270
 In the ground frame its pointing vector is approximately `(0, 0.259, 0.966)`.
 An incoming on-axis ray has direction `(0, −0.259, −0.966)`, or `(0, 0, −1)` in T.
 
-Ray tracing requires the [telescope pointing](../ray-tracing/photon-stream.md#input-frames).
+Ray tracing requires the [telescope pointing](../ray-tracing/simulation.md#photon-streams).
 For external coordinate systems see [GrOptics and GrISU](grisu.md#coordinate-conversions).

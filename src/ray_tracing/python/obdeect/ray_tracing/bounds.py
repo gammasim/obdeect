@@ -156,26 +156,26 @@ def mirror_support(
         ) * float(np.linalg.norm(direction))
 
     # A rigid placement can rotate any point to the direction of interest. Bound the
-    # unposed mirror by the diagonal of its support box, then add the pose translation.
-    # For segment poses, rotation is about the segment pivot; twice its distance from the
+    # nominal mirror by the diagonal of its support box, then add the alignment translation.
+    # For segment alignments, rotation is about the segment pivot; twice its distance from the
     # origin bounds the displacement caused by any rotation about that pivot.
-    # Do not recurse through this function to compute the box: use the unposed primitive
-    # support above, with poses removed from a shallow copy.
-    unposed = dict(mirror)
-    unposed.pop("pose", None)
-    segments = unposed.get("segments", [])
-    unposed["segments"] = [dict(segment) for segment in segments]
-    has_segment_pose = any("pose" in segment for segment in unposed["segments"])
-    for segment in unposed["segments"]:
-        segment.pop("pose", None)
-    if "pose" not in mirror and not has_segment_pose:
+    # Do not recurse through this function to compute the box: use the nominal primitive
+    # support above, with alignments removed from a shallow copy.
+    nominal = dict(mirror)
+    nominal.pop("alignment", None)
+    segments = nominal.get("segments", [])
+    nominal["segments"] = [dict(segment) for segment in segments]
+    has_segment_alignment = any("alignment" in segment for segment in nominal["segments"])
+    for segment in nominal["segments"]:
+        segment.pop("alignment", None)
+    if "alignment" not in mirror and not has_segment_alignment:
         return direct
 
-    if "facets" in unposed:
+    if "facets" in nominal:
 
         def facet_support(d: np.ndarray) -> float:
             best = -math.inf
-            for facet in unposed["facets"]:
+            for facet in nominal["facets"]:
                 reach = circumradius(facet["shape"], facet["diameter_m"])
                 curve = float(facet.get("radius_of_curvature_m", 0.0))
                 sag = curve - math.sqrt(max(0.0, curve * curve - reach * reach)) if curve else 0.0
@@ -193,10 +193,10 @@ def mirror_support(
 
         def base_support(d: np.ndarray) -> float:
             figure = max(
-                (_segment_figure_error_bound(segment) for segment in unposed.get("segments", [])),
+                (_segment_figure_error_bound(segment) for segment in nominal.get("segments", [])),
                 default=0.0,
             )
-            return asphere_support(unposed["asphere"], d, margin=margin) + figure * float(
+            return asphere_support(nominal["asphere"], d, margin=margin) + figure * float(
                 np.linalg.norm(d)
             )
 
@@ -206,19 +206,19 @@ def mirror_support(
     )
     radius = base_radius
     for segment in segments:
-        pose = segment.get("pose")
-        if not pose:
+        alignment = segment.get("alignment")
+        if not alignment:
             continue
-        pivot = _segment_pivot(segment, unposed["asphere"])
+        pivot = _segment_pivot(segment, nominal["asphere"])
         radius = max(
             radius,
             base_radius
             + 2.0 * float(np.linalg.norm(pivot))
-            + float(np.linalg.norm(pose["translation_m"])),
+            + float(np.linalg.norm(alignment["translation_m"])),
         )
-    pose = mirror.get("pose")
-    if pose:
-        return float(np.dot(pose["translation_m"], direction)) + radius
+    alignment = mirror.get("alignment")
+    if alignment:
+        return float(np.dot(alignment["translation_m"], direction)) + radius
     return radius
 
 
@@ -283,7 +283,7 @@ def _segment_figure_error_bound(segment: Mapping[str, Any]) -> float:
 
 
 def _segment_pivot(segment: Mapping[str, Any], asphere: Mapping[str, Any]) -> np.ndarray:
-    """Position of an asphere segment's pose pivot in the telescope frame."""
+    """Position of an asphere segment's alignment pivot in the telescope frame."""
     shape = segment["shape"]
     if shape == "annular_sector":
         radius = 0.5 * (float(segment["inner_radius_m"]) + float(segment["outer_radius_m"]))

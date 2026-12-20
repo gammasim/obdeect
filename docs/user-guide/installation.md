@@ -45,8 +45,7 @@ Optional CMake switches:
   with `std::fma`. Use it only on hardware with fused multiply-add; elsewhere `std::fma` is
   emulated and slow. Results change at the rounding level.
 - Results also differ in the last bits between platforms, because `std::pow`, `std::hypot`
-  and the trigonometric functions differ. See
-  [Floating-point precision](../ray-tracing/VALIDATION.md#floating-point-precision).
+  and the trigonometric functions differ.
 
 ### Checks before a push
 

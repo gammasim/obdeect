@@ -23,7 +23,7 @@ namespace obdeect::ray_tracing {
 // BunchFrame::plane_z; one with cz > 0 moves up and starts on
 // BunchFrame::lower_plane_z, below the optics.
 //
-// With `z` (sphere rows, docs/ray-tracing/photon-stream.md) every bunch starts at its own
+// With `z` (sphere rows, docs/ray-tracing/simulation.md) every bunch starts at its own
 // point (x, y, z[i]) in the input frame, whatever its direction, so `cz` is required and may be
 // 0; then the input planes are not used and `time_ns` is the time at that point.
 struct BunchBlock {
@@ -55,14 +55,36 @@ struct InverseSquareLaw {
   double hi_nm{};
 };
 
+// An efficiency bound E(lambda) in (0, 1] with which the photons were thinned upstream, for a
+// factor that the trace applies: piecewise linear over increasing nodes [nm], constant outside
+// them (callers check that the wavelengths lie inside).
+struct EfficiencyBound {
+  std::vector<double> nodes_nm, values;
+
+  [[nodiscard]] double at(double lambda) const {
+    if (nodes_nm.size() == 1 || lambda <= nodes_nm.front())
+      return values.front();
+    if (lambda >= nodes_nm.back())
+      return values.back();
+    const auto above = std::upper_bound(nodes_nm.begin(), nodes_nm.end(), lambda);
+    const auto j = static_cast<std::size_t>(above - nodes_nm.begin()) - 1;
+    const double slope = (values[j + 1] - values[j]) / (nodes_nm[j + 1] - nodes_nm[j]);
+    return slope * (lambda - nodes_nm[j]) + values[j];
+  }
+};
+
 struct BunchOptions {
   // Acceptance outside the telescope as a function of wavelength [nm] (x) and
   // emission height [m] (y), values in [0, 1]; null means 1.
   const Map2D *acceptance{};
   const LinearDensity *wavelength_density{}; // Over nm, for bunches of wavelength 0.
-  bool roulette{true};                       // Survivors: integer weight (else the ratio).
+  bool unweighting{true};                    // Survivors: integer weight (else the ratio).
   bool classify_losses{true};
-  // Roulette weights and bound relative to the telescope transmission's on-axis value.
+  // Efficiency bounds already used upstream for factors the trace applies; null or empty: none.
+  // With their product D the photons are kept before tracing with min(1, B / D) instead of the
+  // response bound B, so that a factor is not thinned twice; the output weights stay unbiased.
+  const std::vector<EfficiencyBound> *upstream_bounds{};
+  // Output weights and bound relative to the telescope transmission's on-axis value.
   bool normalise_transmission{false};
   // Alternative to wavelength_density for bunches of wavelength 0 (not both).
   const InverseSquareLaw *wavelength_law{};
@@ -165,7 +187,7 @@ public:
   // Trace the bunches [begin, end), writing rows from `row` on; returns the
   // number of rows written.
   std::size_t run(std::size_t begin, std::size_t end, const BunchResult &out, std::size_t row,
-                  std::uint8_t *keep_flags, std::vector<double> &roulette_draws,
+                  std::uint8_t *keep_flags, std::vector<double> &unweighting_draws,
                   bool thinning) const {
     const std::size_t first = row;
     const double u = frame_.length_unit_m;
@@ -195,20 +217,29 @@ public:
                  {r[0] * cx + r[1] * cy + r[2] * cz, r[3] * cx + r[4] * cy + r[5] * cz,
                   r[6] * cx + r[7] * cy + r[8] * cz}};
     };
-    // Divisor of the bound and of the roulette weight: the on-axis transmission t0 if
+    // Divisor of the bound and of the output weight: the on-axis transmission t0 if
     // normalise_transmission is set, else 1. With normalisation, the weights and bounds are
     // relative to t0, so the caller multiplies the output weights by t0.
     const double norm = options_.normalise_transmission && model_.telescope_transmission &&
                                 model_.telescope_transmission->on_axis > 0.0
                             ? model_.telescope_transmission->on_axis
                             : 1.0;
-    // Bound (relative to norm) and acceptance of the last wavelength (and
-    // height): showers have many bunches of one wavelength.
-    double cached_lambda = -1.0, cached_zem = 0.0, cached_bound = 0.0, cached_acceptance = 1.0;
+    // Keep probability before tracing and the divisor of the traced weight (both relative to
+    // norm), and the acceptance of the last wavelength (and height): showers have many bunches
+    // of one wavelength. Without upstream bounds (D = 1) the keep probability is the response
+    // bound B and the divisor is B; with them it is q = min(1, B / D) and the divisor D q.
+    double cached_lambda = -1.0, cached_zem = 0.0, cached_keep = 0.0, cached_divisor = 0.0,
+           cached_acceptance = 1.0;
     const auto response = [&](double lambda, double zem_m) {
       if (lambda != cached_lambda) {
         cached_lambda = lambda;
-        cached_bound = bound_.at(lambda) / norm;
+        double upstream = 1.0;
+        if (options_.upstream_bounds)
+          for (const auto &table : *options_.upstream_bounds)
+            upstream *= table.at(lambda);
+        const double bound = bound_.at(lambda) / norm;
+        cached_keep = upstream == 1.0 ? bound : std::min(1.0, bound / upstream);
+        cached_divisor = upstream * cached_keep;
         cached_zem = std::numeric_limits<double>::quiet_NaN();
       }
       if (zem_m != cached_zem) {
@@ -246,18 +277,17 @@ public:
           }
           response(lambda, zem_m);
         }
-        const double bound = cached_bound;
-        const double keep = frac * cached_acceptance * bound;
+        const double keep = frac * cached_acceptance * cached_keep;
         if (thinning) {
           const auto draw = uniform4(seed_, id, Stream::thinning, sub);
           keep_flags[flag] = draw[0] < keep;
           if (keep_flags[flag]) {
-            roulette_draws.push_back(draw[1]);
+            unweighting_draws.push_back(draw[1]);
             ++row;
           }
           continue;
         }
-        const double roulette_draw = roulette_draws[survivor++];
+        const double unweighting_draw = unweighting_draws[survivor++];
         if (!placed) {
           ray = transform(i);
           placed = true;
@@ -276,12 +306,12 @@ public:
         // ratio = weight / bound may exceed one (see response_bound): such a photon is kept
         // with probability one and carries the excess in its weight, so the expected weight is
         // the traced weight (unbiased). Sequential photons have ratio <= 1: unchanged. With the
-        // roulette the excess is rounded stochastically to an integer weight (floor(ratio), plus
+        // unweighting the excess is rounded stochastically to an integer weight (floor(ratio), plus
         // one with probability ratio - floor(ratio)): the expectation is unchanged and the
-        // weights stay integers. The roulette draw is free for this: a photon with ratio >= 1
-        // passes the roulette whatever the draw.
-        const double ratio = (t.weight / norm) / cached_bound;
-        if (options_.roulette && !(roulette_draw < std::min(1.0, ratio)))
+        // weights stay integers. The unweighting draw is free for this: a photon with ratio >= 1
+        // passes the unweighting whatever the draw.
+        const double ratio = (t.weight / norm) / cached_divisor;
+        if (options_.unweighting && !(unweighting_draw < std::min(1.0, ratio)))
           continue;
         out.position_m[3 * row] = t.position.x;
         out.position_m[3 * row + 1] = t.position.y;
@@ -291,9 +321,10 @@ public:
         out.direction[3 * row + 2] = t.direction.z;
         out.time_ns[row] = t.time_ns;
         double output_weight = ratio;
-        if (options_.roulette) {
+        if (options_.unweighting) {
           const double whole = std::floor(ratio);
-          output_weight = ratio <= 1.0 ? 1.0 : whole + (roulette_draw < ratio - whole ? 1.0 : 0.0);
+          output_weight =
+              ratio <= 1.0 ? 1.0 : whole + (unweighting_draw < ratio - whole ? 1.0 : 0.0);
         }
         out.weight[row] = output_weight;
         out.wavelength_nm[row] = lambda;
@@ -321,9 +352,9 @@ private:
 // Trace photon bunches through the optical model. Each photon of a bunch is
 // kept with probability size-fraction x acceptance x response bound, traced
 // with its own random numbers (seed, bunch_id, sub-photon), and, with
-// `roulette`, kept again with probability min(1, weight / bound) and output
+// `unweighting`, kept again with probability min(1, weight / bound) and output
 // with weight 1, or, when weight / bound exceeds one, with that ratio rounded stochastically to
-// an integer (unbiased). Without `roulette` the output weight is
+// an integer (unbiased). Without `unweighting` the output weight is
 // weight / bound. Either way the expected output weight is the weight a full
 // trace would give, also for a photon whose weight exceeds the bound. The results do not depend on
 // the thread count, the chunking or the order of the bunches; bunch ids must be
@@ -378,12 +409,12 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
   for (std::size_t c = 0; c < chunks; ++c)
     start[c + 1] += start[c];
 
-  // Record thinning once, including the roulette draw needed after tracing.
+  // Record thinning once, including the unweighting draw needed after tracing.
   std::vector<std::uint8_t> keep_flags(start.back());
-  std::vector<std::vector<double>> roulette_draws(chunks);
+  std::vector<std::vector<double>> unweighting_draws(chunks);
   pool.run(chunks, [&](std::size_t c) {
     found[c] = task.run(c * kChunkSize, std::min(in.n, (c + 1) * kChunkSize), BunchResult{}, 0,
-                        keep_flags.data() + start[c], roulette_draws[c], true);
+                        keep_flags.data() + start[c], unweighting_draws[c], true);
   });
   std::vector<std::size_t> output_start(chunks + 1, 0);
   for (std::size_t c = 0; c < chunks; ++c)
@@ -393,7 +424,7 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
   // Trace survivors into their chunk's allocated range.
   pool.run(chunks, [&](std::size_t c) {
     found[c] = task.run(c * kChunkSize, std::min(in.n, (c + 1) * kChunkSize), out, output_start[c],
-                        keep_flags.data() + start[c], roulette_draws[c], false);
+                        keep_flags.data() + start[c], unweighting_draws[c], false);
   });
 
   std::vector<detail::Column> columns;

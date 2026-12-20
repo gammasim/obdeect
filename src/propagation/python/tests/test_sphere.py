@@ -1,4 +1,4 @@
-"""Sphere representation of frame G through the Python API (docs/propagation/propagation.md)."""
+"""Sphere representation of frame G through the Python API (docs/propagation/simulation.md)."""
 
 import tempfile
 from pathlib import Path

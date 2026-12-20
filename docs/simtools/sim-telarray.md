@@ -1,6 +1,6 @@
 # Export to sim_telarray
 
-Use `obdeect stream to-simtel` to feed photons into an external sim_telarray run.
+`obdeect stream to-simtel` writes photons as input for an external sim_telarray run.
 For native detector simulation, pass camera-frame photons directly to
 [obdeect camera](../camera/index.md). To write simulated camera events, see
 [camera EventIO output](../camera/output.md#eventio-output).
@@ -17,6 +17,7 @@ obdeect stream to-simtel ground.pst > input.iact
 
 Check the [efficiency settings](#efficiency-checks) before running sim_telarray.
 If atmospheric extinction has already been applied, avoid applying it a second time.
+Complete chains from each light source to sim_telarray are in [](pipelines.md).
 
 ## Camera map and telescope frames
 
@@ -65,6 +66,16 @@ $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 run.pst > sim.
 $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 3 run.pst > sim.simtel
 ```
 
+## Atmospheric transmission with bypassed optics
+
+- In the Bypass_Optics route of the simtools shower chain, sim_telarray evaluates the
+  atmospheric airmass of each bunch from its camera-frame direction instead of its sky direction.
+  The route multiplies each weight by the ratio of the transmission of this chain to the
+  transmission sim_telarray applies, so that the total equals the native chain.
+- Chains that use the [spherical extinction](../propagation/curvature.md) of obdeect propagation
+  give sim_telarray an all-zero optical-depth table; sim_telarray itself uses a plane-parallel
+  airmass.
+
 ## ATMPROF and synthesised headers
 
 `--atmprof FILE` reads a CORSIKA/sim_telarray atmospheric table (altitude [km], density, thickness,
@@ -89,7 +100,7 @@ Run(s) completed as expected after 3 events (3 showers).
 
 A telescope listed with `mirror_class` 2 may carry telescope-frame (T) photons instead of
 camera-frame photons, for example four flashers at the camera firing onto the secondary mirror
-([T frame](format.md#frame-definitions)). Each photon is an emission point (`x`, `y`, `z`) with direction (`cx`, `cy`, `cz`) and emission
+([T frame](../stream/format.md#frame-definitions)). Each photon is an emission point (`x`, `y`, `z`) with direction (`cx`, `cy`, `cz`) and emission
 time `t`. `obdeect stream to-simtel` writes one bunch per photon at the plane z = 0 of that frame,
 and needs `--bypass-optics 1`:
 
@@ -132,7 +143,7 @@ checked as for camera frame.
 
 ## Sphere runs (ground frame)
 
-A run with `ground_representation` `sphere` (format 1.2, [](format.md)) has ground-frame rows on
+A run with `ground_representation` `sphere` (format 1.2, [](../stream/format.md)) has ground-frame rows on
 or inside the telescope sphere instead of at the plane z = 0. `obdeect stream to-simtel` converts
 them to sim_telarray's plane rows, which need a downward `cz`:
 
@@ -176,7 +187,7 @@ holds the list of factors that sim_telarray models itself.
 `camera_window` is the transmission of a camera window traced by the ray tracing (Fresnel loss at
 both surfaces and bulk absorption). sim_telarray has no traced window: it applies the flat-window
 approximation `camera_filter` instead. The optical model that traces the window is compiled only
-when `camera_filter` is `none` (see [](../ray-tracing/optical-elements.md#refracting-elements)),
+when `camera_filter` is `none` (see [](../ray-tracing/physics.md#camera-window)),
 so the sim_telarray configuration written from the same model does not apply the window again.
 
 To accept a pending factor outside the table, name it explicitly with
@@ -192,7 +203,7 @@ missing status or any other state is an error.
 
 ### Diagnosing conversion errors
 
-`obdeect stream to-simtel` checks each telescope's [efficiency status](efficiency-status.md)
+`obdeect stream to-simtel` checks each telescope's [efficiency status](../stream/efficiency-status.md)
 against the frame of its photons. A violation names the factor and exits
 with status 1:
 
@@ -230,68 +241,3 @@ $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 --scaled-facto
 
 In Python: `allow_pending=[...]`, `allow_pending_atmosphere=True`, `scaled_factors=[...]` and `unity_factors=[...]` of
 `obdeect.stream.stream_to_simtel`.
-
-
-## Example pipelines
-
-`<config>` denotes the sim_telarray configuration file. The single-mirror examples use mode 1.
-
-### Dish flasher in front of the camera
-
-The dish flasher writes camera-frame photons (`--position` in the camera frame, z < 0, pointing at
-the telescope and towards the camera plane, cz > 0; for a single-mirror telescope, see
-[](format.md#camera-frame-convention)):
-
-```console
-$ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
-    --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
-```
-
-### Flasher at the camera corners (dual-mirror telescopes)
-
-The four flashers fire onto the secondary mirror. The photons are in the telescope frame, and
-`obdeect stream to-simtel` needs a camera map that marks the telescope as dual-mirror
-([details](#telescope-frame-photons-dual-mirror-telescopes)).
-`cam.txt` then contains the line `1 2 0.0`:
-
-```console
-$ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
-    --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
-    --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-    --delays 0 0 0 0 --fire all \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
-```
-
-### LED in front of camera pixels
-
-The LED source needs the pixel positions and trigger groups, so it reads the sim_telarray
-**camera definition** (`--camera-file cam.dat`). `obdeect stream to-simtel` does not read that
-file. It needs only the **camera map** (`--camera-map cam.txt`), a list of the telescopes with
-camera-frame photons:
-
-```console
-$ obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
-    --camera-radius 0.9 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 \
-    | sim_telarray -c <config> -C Bypass_Optics=1 -
-```
-
-### Point source, beam, laser, lidar, night sky, muon and shower
-
-These sources write sky-frame photons. If sim_telarray applies the extinction itself, run the
-atmosphere step with `--no-extinction`, which moves the photons to the telescope and nothing
-more:
-
-```console
-$ obdeect sources run point-source --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    --position 0,0,10000 --photons 1e8 --telescope-radius 12.5 \
-    | obdeect propagation run --no-extinction --site-altitude 2150 --seed 1 \
-    | obdeect stream to-simtel \
-    | sim_telarray -c <config> -
-```
-
-The same pipeline works for the other sky-frame presets (`beam-scan`, `laser-beam`, `lidar`,
-`night-sky`, `muon`, `shower`). Their options are in [presets](../sources/presets.md).

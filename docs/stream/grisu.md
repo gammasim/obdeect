@@ -6,7 +6,7 @@ read by GrOptics, allowing obdeect sources and propagation to feed that chain.
 
 `obdeect stream to-grisu` writes ground-frame photons as GrISU photon text. The
 atmosphere must be applied upstream and the wavelength assigned, for example by
-[`obdeect propagation run`](../propagation/propagation.md). The event needs the keys of a
+[`obdeect propagation run`](../propagation/index.md). The event needs the keys of a
 CORSIKA shower (`energy_gev`, `zenith_rad`, `azimuth_rad`, `first_interaction_m`): a stream
 without them is rejected unless the options below supply them, and so are sphere runs.
 

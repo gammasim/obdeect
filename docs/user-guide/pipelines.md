@@ -74,10 +74,10 @@ obdeect camera run high.json -i camera.pst --seed 7 --output high.npz
 - **Parametrized gamma-ray showers**. Start with [obdeect shower](../shower/index.md)
   and its propagation example. The photons start in the sky frame.
 - **Scattering**. For effects requiring emission coordinates, see
-  [Ground to sky](../propagation/ground-to-sky.md).
+  [Ground to sky](../propagation/simulation.md#corsika-photons-in-the-sky-frame).
 - **Point sources, beams, lasers, lidar, night sky and muons**. Use the appropriate
   [source preset](../sources/presets.md) and propagate from the sky frame.
-- **External simulators**. See [sim_telarray input and example pipelines](../stream/simtelarray.md)
+- **External simulators**. See [sim_telarray input](../simtools/sim-telarray.md) and [example pipelines ending in sim_telarray](../simtools/pipelines.md)
   or [GrOptics and GrISU](../stream/grisu.md).
 
 ## Dish flasher in front of the camera
@@ -91,6 +91,8 @@ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 |
   obdeect camera run camera.json -i - --seed 7 --output flasher.npz
 ```
+
+The same flasher through sim_telarray: [](../simtools/pipelines.md#dish-flasher-in-front-of-the-camera).
 
 ## Flasher at the camera corners (dual-mirror telescopes)
 
@@ -111,6 +113,7 @@ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-dept
   `atmosphere`, the [camera](../camera/index.md) rejects the stream.
 - For a direct camera test, use the [dish flasher](#dish-flasher-in-front-of-the-camera)
   or LED example with a compatible model.
+- The same flashers through sim_telarray: [](../simtools/pipelines.md#flasher-at-the-camera-corners-dual-mirror-telescopes).
 
 ## LED in front of camera pixels
 

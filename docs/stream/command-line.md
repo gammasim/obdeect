@@ -61,5 +61,5 @@ obdeect camera run camera.json -i camera.pst --seed 7 --output readout.npz
 | Import [CORSIKA 7 IACT EventIO](corsika7.md) | `obdeect stream from-corsika run.iact > run.pst` |
 | Import [CORSIKA 8 Parquet](corsika8.md) | `obdeect stream from-corsika8 out/ -o run.pst` |
 | Sample [unit-weight photons](grisu.md#unit-weight-photons-in-the-field-of-view) | `obdeect stream to-photons --seed 5 -o photons.pst weighted.pst` |
-| Export [sim_telarray input](simtelarray.md) from the ground frame | `obdeect stream to-simtel ground.pst > input.iact` |
+| Export [sim_telarray input](../simtools/sim-telarray.md) from the ground frame | `obdeect stream to-simtel ground.pst > input.iact` |
 | Export [GrISU photon text](grisu.md) | `obdeect stream to-grisu --telescope-config TLLOC.dat photons.pst > run.grisu` |
