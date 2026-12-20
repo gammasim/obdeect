@@ -419,19 +419,31 @@ def test_efficiency_status_pending_and_absent_apply_the_factors_in_full(
     assert np.array_equal(absent["x"], with_pending["x"])
 
 
-def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obdeect_stream):
-    photons = beam(3000, (0.0, 0.0))
-    _, plain, _ = focus(model, tmp_path, obdeect_stream, photons, pointing=(0, 0), name="plain")
-    # Envelope 2 at every wavelength: each photon stands for 1/2 of a photon, so about half of
-    # them are kept, each with unit weight.
+@pytest.fixture
+def reflecting():
+    records, files = segmented(
+        mirror_reflectivity=telescope_record("mirror_reflectivity", "ref.dat", file=True)
+    )
+    files["mirror_reflectivity"] = "wavelength reflectivity\n200 0.5\n800 0.5\n"
+    return optical_model_from_records(
+        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
+    )
+
+
+def test_efficiency_status_envelope_divides_by_the_envelope(reflecting, tmp_path, obdeect_stream):
+    photons = beam(20000, (0.0, 0.0))
+    _, plain, _ = focus(
+        reflecting, tmp_path, obdeect_stream, photons, pointing=(0, 0), name="plain"
+    )
+    # Reflectivity 0.5 divided by the bound 0.75 gives a survival probability of 2/3.
     flat = {
         "factors": "mirror_reflectivity",
         "mirror_reflectivity.state": "envelope",
         "mirror_reflectivity.wavelength_nm": np.array([300.0, 600.0]),
-        "mirror_reflectivity.value": np.array([2.0, 2.0]),
+        "mirror_reflectivity.value": np.array([0.75, 0.75]),
     }
     _, flat_out, _ = focus(
-        model,
+        reflecting,
         tmp_path,
         obdeect_stream,
         photons,
@@ -439,10 +451,10 @@ def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obd
         name="flat",
         run_efficiency_statuses=[flat],
     )
-    # The same envelope written as a steeper table: at 400 nm both give 1/2.
-    sloped = dict(flat, **{"mirror_reflectivity.value": np.array([1.0, 4.0])})
+    # At 400 nm the sloped bound interpolates to 0.75.
+    sloped = dict(flat, **{"mirror_reflectivity.value": np.array([0.625, 1.0])})
     _, sloped_out, _ = focus(
-        model,
+        reflecting,
         tmp_path,
         obdeect_stream,
         photons,
@@ -454,20 +466,15 @@ def test_efficiency_status_envelope_divides_by_the_envelope(model, tmp_path, obd
     assert np.array_equal(flat_out["w"], sloped_out["w"])
     assert np.all(flat_out["w"] == np.round(flat_out["w"]))
     # Unbiased: the weight sum matches the full application (unweighting) within statistics.
-    assert float(flat_out["w"].sum()) == pytest.approx(0.5 * plain["w"].sum(), rel=0.05)
+    assert float(flat_out["w"].sum()) == pytest.approx(plain["w"].sum() / 0.75, rel=0.05)
 
 
-def test_efficiency_status_envelope_does_not_thin_a_factor_twice(tmp_path, obdeect_stream):
+def test_efficiency_status_envelope_does_not_thin_a_factor_twice(
+    reflecting, tmp_path, obdeect_stream
+):
     # Reflectivity 0.5 and photons thinned upstream with the reflectivity bound E = 0.6. The
     # trace keeps a photon with min(1, B / E) before tracing, not with B again: about 1 / E as
     # many photons as without the bound reach the camera, all with unit weight.
-    records, files = segmented(
-        mirror_reflectivity=telescope_record("mirror_reflectivity", "ref.dat", file=True)
-    )
-    files["mirror_reflectivity"] = "wavelength reflectivity\n200 0.5\n800 0.5\n"
-    reflecting = optical_model_from_records(
-        records, files.__getitem__, configuration_seed=1, propagation_group_index=1.0
-    )
     photons = beam(20000, (0.0, 0.0))
     bound = 0.6
     envelope = {
@@ -568,14 +575,14 @@ def test_efficiency_status_applied_is_rejected(model, tmp_path, obdeect_stream):
 
 
 def test_telescope_efficiency_status_overrides_the_run_efficiency_status(
-    model, tmp_path, obdeect_stream
+    reflecting, tmp_path, obdeect_stream
 ):
     run_pending = {"factors": "mirror_reflectivity", "mirror_reflectivity.state": "pending"}
     tel_envelope = {
         "factors": "mirror_reflectivity",
         "mirror_reflectivity.state": "envelope",
         "mirror_reflectivity.wavelength_nm": np.array([300.0, 600.0]),
-        "mirror_reflectivity.value": np.array([2.0, 2.0]),
+        "mirror_reflectivity.value": np.array([0.75, 0.75]),
     }
     source = write_stream(
         tmp_path / "tel.pst",
@@ -584,16 +591,16 @@ def test_telescope_efficiency_status_overrides_the_run_efficiency_status(
         telescope_efficiency_statuses={1: tel_envelope},
     )
     output = tmp_path / "tel.out.pst"
-    trace_stream(model, source, output, seed=SEED, pointing=(0, 0))
+    trace_stream(reflecting, source, output, seed=SEED, pointing=(0, 0))
     plain_source = write_stream(
         tmp_path / "run.pst", {1: beam(2000, (0.0, 0.0))}, run_efficiency_statuses=[run_pending]
     )
     plain_output = tmp_path / "run.out.pst"
-    trace_stream(model, plain_source, plain_output, seed=SEED, pointing=(0, 0))
-    # The telescope envelope 2 halves the weight sum; the run status alone does not.
+    trace_stream(reflecting, plain_source, plain_output, seed=SEED, pointing=(0, 0))
+    # Only the telescope status corrects for upstream thinning.
     weight = camera_photons(output, obdeect_stream)["w"].sum()
     plain = camera_photons(plain_output, obdeect_stream)["w"].sum()
-    assert weight == pytest.approx(0.5 * plain, rel=0.1)
+    assert weight == pytest.approx(plain / 0.75, rel=0.1)
 
 
 def test_efficiency_status_output_marks_own_factors_and_keeps_others(
@@ -635,7 +642,7 @@ def test_invalid_envelope_table_is_rejected(model, tmp_path, obdeect_stream):
         "factors": "mirror_reflectivity",
         "mirror_reflectivity.state": "envelope",
         "mirror_reflectivity.wavelength_nm": np.array([600.0, 300.0]),
-        "mirror_reflectivity.value": np.array([2.0, 2.0]),
+        "mirror_reflectivity.value": np.array([0.75, 0.75]),
     }
     with pytest.raises(ModelError, match="increasing"):
         focus(

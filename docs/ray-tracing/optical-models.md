@@ -16,7 +16,9 @@ other major versions.
 
 | Key | Content |
 |---|---|
-| `format`, `sha256` | Format version; hash of the document without this key |
+| `schema` | Optical-model identifier (`obdeect.optical-model`) |
+| `schema_version` | Schema version written by the compiler (`0.1.0`) |
+| `sha256` | Hash of the document excluding the `sha256` field |
 | `provenance`, `notes` | Parameter versions, file hashes, seed, zenith angle; compiler notes |
 | `sampling` | Star-light disk: `disk_radius_m`, `disk_z_m`, `start_z_m` |
 | `optics.primary`, `optics.secondary` | `facets` or an `asphere` with `segments`; `reflectivity` table, `scatter`, optional `degradation` map; facets and segments may override reflectivity and scatter |
@@ -36,6 +38,15 @@ other major versions.
   `residual_map` (height map on a regular x–y grid, bicubic).
 - **In-telescope path.** Segmented primaries store the dish vertex `vertex_z_m`, used for the
   [atmospheric path inside the telescope](../propagation/extinction.md#in-telescope-path).
+
+## Migration from optical-model v2
+
+The reader rejects older JSON documents with `"format": "obdeect.optical-model.v2"`.
+To reproduce the telescope configuration, rerun [the compile command](simulation.md)
+with the original simulation-model revision, telescope, configuration seed, zenith angle
+and other compiler options. The compiler writes the new schema fields, serializes optical
+element placements under `alignment` and recomputes `sha256`. Editing the header alone
+leaves the old structure and an invalid hash.
 
 ## Compiling from simulation models
 
