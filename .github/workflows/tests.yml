@@ -6,9 +6,15 @@ on:
     branches:
       - main
   pull_request:
+  schedule:
+    - cron: '17 3 * * 0'  # Sunday at 03:17 UTC
+
+# Exercise clean builds independently of the caches used for pushes and PRs.
+env:
+  PIP_NO_CACHE_DIR: ${{ github.event_name == 'schedule' && '1' || '' }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -27,6 +33,7 @@ jobs:
         with:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
         with:
           configuration: native
       - name: Configure and build all components
@@ -56,13 +63,14 @@ jobs:
         with:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
         with:
           configuration: python-${{ matrix.python-version }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
-          cache: pip
+          cache: ${{ github.event_name != 'schedule' && 'pip' || '' }}
           cache-dependency-path: src/*/pyproject.toml
       # Build tools once instead of once per component (build isolation).
       - name: Install all components and test dependencies
@@ -87,6 +95,7 @@ jobs:
           CHECK_CTAPIPE: ${{ matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14' }}
         run: bash .github/run-python-tests.sh
       - name: Show compiler cache statistics
+        if: github.event_name != 'schedule'
         run: ccache --show-stats
       # The type stubs (.pyi) must match the compiled bindings.
       - name: Check type stubs against the bindings
@@ -121,6 +130,7 @@ jobs:
         with:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
         with:
           configuration: asan-${{ matrix.component }}${{ matrix.test }}
       - name: Install a decimal-comma locale
@@ -146,6 +156,7 @@ jobs:
         with:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
         with:
           configuration: fma
       - name: Configure, build, and test ray tracing with OBDEECT_RAY_TRACING_USE_FMA
@@ -167,6 +178,7 @@ jobs:
         with:
           fetch-depth: 0  # component versions come from the repository tags
       - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
         with:
           configuration: tsan-${{ matrix.component }}${{ matrix.test }}
       # GCC 13 reports a false free-nonheap-object warning in std::vector under TSan.
