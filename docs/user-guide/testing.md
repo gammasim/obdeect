@@ -1,44 +1,56 @@
 # Testing and validation
 
-Analytical tests establish expected values. Property tests check whether physical and
-geometric relationships hold across many inputs. Both matter for coordinate transformations.
-A rotation can preserve lengths and map the optical axis correctly while rotating the
-camera image by 180°. Checking both transverse axes reveals that error.
+Across all six components, tests cover individual C++ kernels, Python interfaces,
+command-line tools and the exchange of simulation data. Scientific validation compares
+calculated quantities with analytical predictions and independent reference data.
+For stochastic simulations, the tests distinguish reproducibility at a fixed seed from
+agreement with the expected probability distribution.
 
 ## Continuous integration coverage
 
-| Check | Components | What it detects |
+| Check | Components | Scope |
 |---|---|---|
-| Ruff, ty, clang-format, clang-tidy | All six | Formatting, type errors and suspicious code patterns |
-| Native tests (CTest) | All six | C++ kernel, file format and tool regressions |
-| Python tests (pytest) | All six | API, command-line and integration failures, including mismatches between bindings and type stubs |
-| AddressSanitizer (ASan) | All six | Invalid memory access, including buffer overruns and use after free |
-| UndefinedBehaviorSanitizer (UBSan) | All six | Undefined operations such as signed integer overflow |
-| ThreadSanitizer (TSan) | Propagation, ray tracing | Data races in threaded execution |
-| Fused multiply-add (FMA) build | Ray tracing | Sensitivity of aspheric mirror calculations to changes in rounding |
+| Static analysis and formatting | All six | Ruff and ty for Python, clang-format and clang-tidy for C++ |
+| Native tests (CTest) | All six | Release builds on Linux and macOS, with fast and slow tests run separately |
+| Python tests (pytest) | All six | Public APIs, command-line tools, file formats and agreement between type stubs and compiled bindings |
+| AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) | All six | Invalid memory access and undefined operations in native tests |
+| ThreadSanitizer (TSan) | Propagation, ray tracing | Data races during threaded execution |
+| Fused multiply-add (FMA) | Ray tracing | Numerical accuracy of aspheric mirror calculations under different rounding |
 
-CI runs the native tests in Release mode on Linux and macOS. Separate Linux Debug builds
-run the native tests with ASan and UBSan together, or with TSan alone. UBSan findings
-fail the test. Sanitizers cover only the execution paths exercised by the tests.
+CI reruns the native tests in separate Linux Debug builds with ASan and UBSan together
+or TSan alone. UBSan findings fail the test. Sanitizers can detect defects only on
+execution paths that the tests exercise.
 
-## Physical and numerical checks
+## Unit and integration tests
 
-- **Unit tests** compare individual kernels with analytical solutions or independent
-  reference values, for example [atmospheric extinction](../propagation/extinction.md).
-- **Property tests** use deterministic inputs. The `vec3` test checks float and double
-  precision near the poles and across the basis selection boundary. The `sphere_rows`
-  test moves a mirror and ray together. The intersection distance must stay constant,
-  and the hit point and normal must follow the rigid transformation.
-- **Reproducibility tests** compare results bit for bit on the same platform with fixed
-  [random seeds](../stream/random-numbers.md) while varying thread count, chunk size or
-  photon order. Across platforms, mathematical libraries can differ in the last bits.
-- **Integration tests** follow data across component boundaries. For example, an
-  independent EventIO reader checks camera output. Comparisons with sim_telarray
-  require matched inputs, coordinate conventions and efficiency settings.
+C++ unit tests in `src/<component>/cpp/tests` isolate individual calculations and
+check boundary conditions. Python tests in `src/<component>/python/tests` exercise
+the bindings and installed commands, including rejection of invalid input.
 
-New tests should record the input or seed on failure and justify numerical tolerances
-from the precision and physical scale of the quantity. Reference fixtures need a
-documented origin and generation method.
+Integration tests check the data passed between stages. For example, camera tests
+read EventIO output with an independent reader and compare the recorded values with
+expectations calculated from the input photons and camera model. This can expose a
+format error shared by the project's reader and writer.
+
+## Scientific and numerical validation
+
+| Method | Example |
+|---|---|
+| Analytical and reference tests | [Atmospheric transmission](../propagation/extinction.md) is checked against exponential attenuation at known optical depth and against independently calculated values for a tabulated atmosphere. |
+| Statistical tests | A chi-square test compares counts from the ray-tracing random generator with the expected counts in equal-width bins. |
+| Reproducibility tests | With fixed inputs and [random seeds](../stream/random-numbers.md), results on one platform must agree bit for bit when thread count, chunk size or photon order changes. |
+| Property tests | Moving a mirror and a ray together must preserve the distance to the intersection. The hit point follows the full transformation, while the normal follows only the rotation. |
+
+Numerical tolerances depend on the precision and physical scale of the quantity.
+Reference fixtures require a documented origin and generation method. Comparisons
+with sim_telarray also require matched inputs, coordinate conventions and efficiency
+settings.
+
+## Performance measurements
+
+The CMake options `OBDEECT_STREAM_BUILD_BENCH` and `OBDEECT_RAY_TRACING_BUILD_BENCH`
+enable `bench_stream` and `bench_trace`, respectively. Throughput comparisons require
+the same input, compiler flags, hardware and thread count. CI sets no throughput threshold.
 
 ## Local checks
 
@@ -55,11 +67,11 @@ bash .github/run-python-tests.sh
 python -m pytest tests/test_stubs.py
 ```
 
-The geometry properties run as part of the ordinary suites and can also run separately.
+CTest labels select a component, and pytest accepts individual test files.
 
 ```sh
-ctest --preset release -R '^(vec3|sphere_rows)$'
-python -m pytest src/ray_tracing/python/tests/test_stream.py -k ground_rotation
+ctest --preset release -L propagation
+python -m pytest src/camera/python/tests/test_eventio_independent.py
 ```
 
 A separate build directory keeps sanitizer instrumentation out of the Release build.
@@ -71,9 +83,3 @@ cmake -S src/ray_tracing -B build/testing-ray-sanitize -DCMAKE_BUILD_TYPE=Debug 
 cmake --build build/testing-ray-sanitize --parallel 4
 ctest --test-dir build/testing-ray-sanitize --output-on-failure
 ```
-
-## Performance measurements
-
-The CMake options `OBDEECT_STREAM_BUILD_BENCH` and `OBDEECT_RAY_TRACING_BUILD_BENCH`
-enable `bench_stream` and `bench_trace`, respectively. Compare throughput with the same
-input, compiler flags, hardware and thread count. CI sets no throughput threshold.

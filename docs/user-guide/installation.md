@@ -49,7 +49,7 @@ Optional CMake switches:
 
 ### Checks before a push
 
-[Testing and validation](testing.md) describes CI coverage, property tests and sanitizer builds.
+[Testing and validation](testing.md) describes CI coverage, scientific validation and local test commands.
 
 Run these from the checkout, after the build above:
 
