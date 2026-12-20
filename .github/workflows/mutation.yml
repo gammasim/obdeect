@@ -68,9 +68,9 @@ jobs:
         run: |
           prefix="src/${COMPONENT}/cpp/include/obdeect/"
           if [ -n "${PATHS}" ]; then
-            candidates=$(printf '%s\n' ${PATHS})
+            candidates=$(printf '%s\n' "${PATHS}" | tr -s ' ' '\n')
           else
-            candidates=$(git diff --name-only --diff-filter=AM "${BASE}...HEAD")
+            candidates=$(git diff --name-only --diff-filter=ACMR "${BASE}...HEAD")
           fi
           printf '%s\n' "${candidates}" | grep "^${prefix}" | grep -E '\.hpp$' > headers.txt || true
           cat headers.txt
@@ -113,49 +113,64 @@ jobs:
           cat mull.yml
 
       # Every test is a ctest command; the fast set is used unless include_slow is set. The
-      # tests that run a native executable are passed to mull-runner one by one.
+      # build tree holds one component, so no label filter is needed. mull-runner sees only the
+      # executable and its arguments, not the CTest assertions (pass/fail regular expressions,
+      # WILL_FAIL); tests that depend on them are skipped and listed in the summary.
       - name: Run mutation testing
         if: steps.headers.outputs.found == 'true'
         env:
           INCLUDE_SLOW: ${{ inputs.include_slow }}
           COMPONENT: ${{ matrix.component }}
         run: |
-          label_args=(-L "${COMPONENT}")
+          label_args=()
           if [ "${INCLUDE_SLOW}" != "true" ]; then label_args+=(-LE slow); fi
           ctest --test-dir build-mull --show-only=json-v1 "${label_args[@]}" > tests.json
           python3 - <<'PY'
-          import json, shlex
+          import json
+          import os
+          import subprocess
+          import sys
+
+          ctest_assertions = {
+              "PASS_REGULAR_EXPRESSION",
+              "FAIL_REGULAR_EXPRESSION",
+              "WILL_FAIL",
+              "SKIP_REGULAR_EXPRESSION",
+              "SKIP_RETURN_CODE",
+          }
           with open("tests.json") as handle:
               tests = json.load(handle)["tests"]
-          with open("commands.txt", "w") as out:
-              for test in tests:
-                  command = test["command"]
-                  if "/build-mull/" in command[0]:
-                      out.write(shlex.join(command) + "\n")
+          os.makedirs("mull-reports", exist_ok=True)
+          env = dict(os.environ, MULL_CONFIG=os.path.abspath("mull.yml"))
+          ran, skipped, failed = [], [], []
+          for test in tests:
+              command = test["command"]
+              properties = {p["name"] for p in test.get("properties", [])}
+              if "/build-mull/" not in command[0] or properties & ctest_assertions:
+                  skipped.append(test["name"])
+                  continue
+              name = test["name"]
+              with open(f"mull-reports/{name}.txt", "w") as log:
+                  result = subprocess.run(
+                      ["mull-runner", "--reporters=Elements", "--report-dir=mull-reports",
+                       f"--report-name={name}", command[0], "--", *command[1:]],
+                      env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
+                  )
+              (ran if result.returncode == 0 else failed).append(name)
+              print(f"{name}: exit {result.returncode}", flush=True)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Mutation testing: {os.environ['COMPONENT']}\n\n")
+              summary.write(f"Executables run: {len(ran)}, failed: {len(failed)}, ")
+              summary.write(f"skipped: {len(skipped)}\n\n")
+              if failed:
+                  summary.write("Failed (mull-runner error): " + ", ".join(failed) + "\n\n")
+              if skipped:
+                  summary.write("Skipped (no executable, or CTest assertions that mull-runner ")
+                  summary.write("cannot represent): " + ", ".join(skipped) + "\n\n")
+              summary.write("Reports are in the `mull-" + os.environ["COMPONENT"])
+              summary.write("` artifact.\n")
+          sys.exit(1 if failed else 0)
           PY
-          mkdir -p mull-reports
-          status=0
-          while read -r exe args; do
-            name=$(basename "${exe}")
-            # shellcheck disable=SC2086
-            "mull-runner-${LLVM_VERSION}" --config=mull.yml \
-              --reporters=Elements --report-dir=mull-reports --report-name="${name}" \
-              "${exe}" -- ${args} | tee "mull-reports/${name}.txt" || status=1
-          done < commands.txt
-          {
-            echo "### Mutation testing: ${COMPONENT}"
-            echo
-            echo "Headers:"
-            sed 's/^/- `/; s/$/`/' headers.txt
-            echo
-            echo "Surviving mutants and scores per test executable:"
-            echo
-            echo '```'
-            grep -hE "Survived mutants|Mutation score|Total execution time|\[warning\]" \
-              mull-reports/*.txt | sort | uniq -c | sort -rn | head -200
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
-          exit "${status}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: always() && steps.headers.outputs.found == 'true'
