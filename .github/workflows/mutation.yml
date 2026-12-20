@@ -156,7 +156,8 @@ jobs:
               name = test["name"]
               with open(f"mull-reports/{name}.txt", "w") as log:
                   result = subprocess.run(
-                      ["mull-runner", "--reporters=Elements", "--report-dir=mull-reports",
+                      ["mull-runner", "--workers=2", "--reporters=Elements",
+                       "--report-dir=mull-reports",
                        f"--report-name={name}", command[0], "--", *command[1:]],
                       env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
                   )
