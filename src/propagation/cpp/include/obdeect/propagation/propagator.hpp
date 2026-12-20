@@ -1,6 +1,6 @@
 #pragma once
 
-// Atmosphere stage of a photon stream (docs/propagation/propagation.md). Records are read with
+// Atmosphere stage of a photon stream (docs/propagation/simulation.md). Records are read with
 // obdeect::stream::Reader, passed to Propagator::process, and written with obdeect::stream::Writer.
 //
 // Per photon chunk, in this order (Propagator::photons):
@@ -84,7 +84,7 @@ inline Curvature parse_curvature(std::string_view text) {
                               std::string(text) + "'");
 }
 
-// Ground representation of the output (docs/propagation/propagation.md, "Sphere representation"):
+// Ground representation of the output (docs/propagation/output.md, "Sphere representation"):
 // plane (default, rows at z = 0 relative to the telescope) or sphere (rows on the telescope sphere,
 // columns path and cz). "plane" or "sphere"; throws std::invalid_argument for other text.
 inline obdeect::stream::GroundRepresentation parse_ground_representation(std::string_view text) {
@@ -151,7 +151,7 @@ struct PropagatorConfig {
   // Ground representation of the output (see parse_ground_representation). Sphere needs the run key
   // telescope_r_m (one radius per telescope). Input sphere runs are kept as sphere rows and need
   // this setting too. Sphere rows take extinction and scattering (docs/propagation/extinction.md,
-  // "Sphere rows"; docs/propagation/scattering.md, "Sphere runs").
+  // "Sphere rows"; docs/propagation/scattering.md, "Next-event estimation").
   obdeect::stream::GroundRepresentation ground_representation{
       obdeect::stream::GroundRepresentation::plane};
   // Threads for the extinction of each chunk and for the curved tables (1: in place). The output
@@ -168,8 +168,8 @@ struct PropagatorConfig {
   std::optional<std::vector<std::uint32_t>> scattering_primaries;
 };
 
-// Counts of a run. Every photon of the input has one fate (docs/propagation/propagation.md,
-// "Accounting"): the primaries are written, dropped by reason, or removed by the acceptance
+// Counts of a run. Every photon of the input has one fate (docs/propagation/output.md,
+// "Photon accounting"): the primaries are written, dropped by reason, or removed by the acceptance
 // (thinned_out); the scattered photons are written, dropped by reason or removed by the acceptance
 // (scattered_thinned_out).
 struct PropagationSummary {
@@ -801,7 +801,7 @@ private:
   }
 
   // Merges an efficiency status `add` into `base` (one run status record,
-  // docs/propagation/propagation.md, "Efficiency status"): a factor that `base` has in the same
+  // docs/propagation/output.md, "Efficiency status"): a factor that `base` has in the same
   // state is not written again; a factor that advances (pending -> envelope -> applied) takes the
   // keys of `add` (its own keys in `base` are replaced); a factor in a backward state is an error.
   // Factors of `base` that `add` does not name are kept.

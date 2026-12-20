@@ -340,7 +340,7 @@ class OpticalModel:
 
         `towards_source` is the unit vector to the source in the telescope frame
         (+z along the optical axis, towards the sky; a negative z gives a source below
-        the telescope and photons moving up, see docs/ray-tracing/light-sources.md);
+        the telescope and photons moving up, see docs/ray-tracing/physics.md);
         `distance_m` is the source distance from the dish vertex, the centre of the
         sampled disk.
         Times are zero for the wavefront at that point. Optional `spectrum` gives
@@ -355,7 +355,7 @@ class OpticalModel:
             bottom = min((b for _, b in self.optics_bottoms(_UP)), default=0.0)
             start_z_m = bottom - _LOWER_START_MARGIN_M
         else:
-            # A user supplied or compiled start plane can predate an optical pose. Move it
+            # A user supplied or compiled start plane can predate an optical alignment. Move it
             # above the placed mirrors and incoming obscurers so no generated photon starts
             # inside an optic and silently misses its surface.
             tops = [support for _, support in self.mirrors_support(_UP)]
@@ -391,7 +391,7 @@ class OpticalModel:
         classify_losses: bool = True,
         pool: ThreadPool | None = None,
     ) -> dict[str, np.ndarray]:
-        """Trace photons; returns per-photon arrays (see docs/ray-tracing/python-guide.md).
+        """Trace photons; returns per-photon arrays (see docs/ray-tracing/output.md).
 
         `photons` holds position_m (n, 3), direction (n, 3), wavelength_nm,
         time_ns, weight and photon_id. With apply_responses False only geometry
@@ -535,13 +535,13 @@ class OpticalModel:
         acceptance: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
         wavelength_density: tuple[np.ndarray, np.ndarray] | None = None,
         wavelength_law: tuple[float, float] | None = None,
-        roulette: bool = True,
+        unweighting: bool = True,
         classify_losses: bool = True,
         normalise_transmission: bool = False,
         pool: ThreadPool | None = None,
         threads: int = 0,
     ) -> dict[str, np.ndarray]:
-        """Trace photon bunches of an air shower (see docs/ray-tracing/batch-tracing.md).
+        """Trace photon bunches of an air shower (see docs/ray-tracing/physics.md).
 
         `bunches` holds x, y, cx, cy, time_ns, zem, size, wavelength_nm (all
         float32; wavelength 0 means "sample one from `wavelength_density` or
@@ -575,14 +575,14 @@ class OpticalModel:
         most one of `wavelength_density` and `wavelength_law`.
 
         Each photon of a bunch is thinned by the acceptance and the model's
-        response bound, traced, and, with `roulette`, kept with the probability
+        response bound, traced, and, with `unweighting`, kept with the probability
         min(1, weight / bound) (survivors have weight 1, except photons with weight / bound
         above one, such as direct hits: they are kept and get that ratio rounded stochastically to
-        an integer, unbiased; without roulette every survivor carries weight / bound).
+        an integer, unbiased; without unweighting every survivor carries weight / bound).
         Returns the surviving photons as columns position_m, direction, time_ns, weight,
         wavelength_nm, bunch_index (input row) and sub_photon, in input order.
         Invalid input raises ``ValueError`` before any tracing. With
-        `normalise_transmission` the roulette weight and bound are relative to the
+        `normalise_transmission` the output weights and bound are relative to the
         telescope transmission's on-axis value (the caller applies that value itself).
         The result does not depend on `threads` or `pool`.
         """
@@ -714,7 +714,7 @@ class OpticalModel:
             wavelength_law=None
             if wavelength_law is None
             else (float(wavelength_law[0]), float(wavelength_law[1])),
-            roulette=roulette,
+            unweighting=unweighting,
             classify_losses=classify_losses,
             normalise_transmission=normalise_transmission,
             pool=pool if pool is not None else self._shared_pool(threads),

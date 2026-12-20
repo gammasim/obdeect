@@ -1,41 +1,43 @@
 # obdeect
 
 <p align="center">
-  <img src="docs/_static/images/obdeect_21ratio_small.jpg" alt="Obdeect optical ray tracing for imaging atmospheric Cherenkov telescopes" width="800">
+  <img src="docs/_static/images/obdeect_21ratio_small.jpg" alt="obdeect simulation chain for imaging atmospheric Cherenkov telescopes" width="800">
 </p>
 
 [![DOI](https://zenodo.org/badge/1376945125.svg)](https://doi.org/10.5281/zenodo.23942573)
 
-obdeect is a simulation chain for imaging atmospheric Cherenkov telescopes.
+obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
-The chain is made of modules that exchange photons as photon streams:
+Its C++20 components provide Python interfaces and command-line tools. They exchange photon streams and run independently or in pipelines. obdeect supports CORSIKA7, CORSIKA8, and sim_telarray. [simtools](https://github.com/gammasim/simtools) configures and runs the chain with CTAO [simulation models](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models).
 
-| Component | Package | Command |
-|---|---|---|
-| atmospheric propagation | `obdeect-propagation` | `obdeect propagation ...` |
-| gamma-ray showers | `obdeect-shower` | `obdeect shower ...` |
-| light sources | `obdeect-sources` | `obdeect sources ...` |
-| ray tracing | `obdeect-ray-tracing` | `obdeect ray-tracing ...` |
-| camera simulation (in development) | `obdeect-camera` | `obdeect camera ...` |
-| photon stream | `obdeect-stream` | `obdeect stream ...` |
+[Documentation](https://gammasim.github.io/obdeect/) · [Quick start](docs/user-guide/quickstart.md) · [Installation](docs/user-guide/installation.md)
 
-[simtools](https://github.com/gammasim/simtools) configures and runs the chain.
+## Components
+
+| Component | Command |
+|---|---|
+| Gamma-ray showers | `obdeect shower` |
+| Artificial light sources | `obdeect sources` |
+| Atmospheric propagation | `obdeect propagation` |
+| Optical ray tracing | `obdeect ray-tracing` |
+| Camera simulation | `obdeect camera` |
+| Photon stream inspection and conversion | `obdeect stream` |
 
 ## Install
 
+Requires Python 3.14 or later. To install all components and check their versions, run
+
 ```sh
-pip install obdeect             # all components at one version
-pip install obdeect-sources     # one component (also installs obdeect-stream)
-obdeect --version               # installed components and photon-stream format version
+python -m pip install obdeect
+obdeect --version
 ```
 
-Requires Python 3.14 or higher.
+For a single component, use its package name instead (e.g. `python -m pip install obdeect-sources`). See [Build from source](docs/user-guide/installation.md#from-source) for development instructions.
 
 ## Example
 
-Light of a point source 10 km above the telescope, propagated through the atmosphere, traced
-through a telescope optical model, and simulated by the native camera or written as sim_telarray
-input:
+This pipeline simulates a point source 10 km above a telescope, from emission to camera readout.
+Supply an [atmospheric transmission table](docs/propagation/extinction.md) for 2156 m (`atm.dat`) and use simtools to export the [optical model](docs/ray-tracing/optical-models.md) (`telescope.json`) and [camera model](docs/camera/model.md) (`camera.json`) for the same telescope.
 
 ```sh
 obdeect sources run point-source --observation-level 2156 --spectrum fixed:wavelength_nm=400 \
@@ -47,34 +49,12 @@ obdeect sources run point-source --observation-level 2156 --spectrum fixed:wavel
   > light.pst
 obdeect camera run camera.json light.pst --seed 3 --nsb --output events.npz \
     --pointing-zenith-deg 0 --pointing-azimuth-deg 0 --eventio events.simtel
-obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 light.pst > sim.simtel
 ```
 
-`telescope.json` is an optical model (`obdeect ray-tracing compile`) and `camera.json` a native
-camera model (`obdeect camera check` validates it); simtools writes both. Sources that emit inside
-the telescope skip the stages before their frame; a flasher on the dish writes camera-frame
-photons, which go straight to the camera:
+## Generative AI disclosure
 
-```sh
-obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
-    --observation-level 2156 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
-  | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 > flasher.simtel
-```
+The authors used generative AI tools, primarily Codex and Claude Code, to write all project code. Authors handle planning, testing and validation.
 
-`--bypass-optics` selects the sim_telarray `Bypass_Optics` mode the file is written for: 1 for
-single-mirror and 2 for dual-mirror telescopes (camera-frame photons), 3 for the camera-only mode,
-which keeps the telescope heights. `obdeect stream to-simtel` prints the mode of each telescope. See `docs/user-guide/pipelines.md` for the other sources and CORSIKA input.
-
-## Build from source
-
-```sh
-cmake -S . -B build && cmake --build build && ctest --test-dir build
-pip install ./src/stream ./src/propagation ./src/shower ./src/sources ./src/ray_tracing ./src/camera
-for c in stream propagation shower sources ray_tracing camera; do pytest src/$c/python/tests; done
-```
-
-Requires Python 3.14 or higher, a C++20 compiler, and CMake 3.20 or higher.
-
-## License
+## License and citation
 
 BSD-3-Clause. See [LICENSE](LICENSE) and [CITATION.cff](CITATION.cff).

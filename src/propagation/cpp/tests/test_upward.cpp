@@ -2,7 +2,7 @@
 // category of DropCounts, bend_upward against a midpoint integration of Snell's law, reciprocity
 // with bend_quadrature, the round trip through ground_to_sky, extinction of upward photons (flat
 // and spherical), and independence of the output from chunking, row order and threads. See
-// docs/propagation/refraction.md ("Upward photons") and docs/propagation/extinction.md.
+// docs/propagation/refraction.md ("Ray bending") and docs/propagation/extinction.md.
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 

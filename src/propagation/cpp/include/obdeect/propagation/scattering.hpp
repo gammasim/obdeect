@@ -576,11 +576,11 @@ struct ScatteringConfig {
   // time at a scattering point adds the air delay of the straight path from the point up to the
   // emission height at the primary's zenith angle (straight_path_air_delay_ns).
   const AtmosphereProfile *air_profile{nullptr};
-  // Sphere runs (docs/propagation/scattering.md, "Sphere runs"): a scattered photon whose path to
-  // the telescope centre is near horizontal (|h_s - h_c| / distance < near_horizontal_cos) takes
-  // the chord integral of the extinction for its transmission (no h_s == h_c skip), and a primary
-  // with |cz| < near_horizontal_cos is scattered along its straight path (scatter_horizontal).
-  // Plane runs: false (unchanged behaviour).
+  // Sphere runs (docs/propagation/scattering.md, "Next-event estimation"): a scattered photon whose
+  // path to the telescope centre is near horizontal (|h_s - h_c| / distance < near_horizontal_cos)
+  // takes the chord integral of the extinction for its transmission (no h_s == h_c skip), and a
+  // primary with |cz| < near_horizontal_cos is scattered along its straight path
+  // (scatter_horizontal). Plane runs: false (unchanged behaviour).
   bool sphere_geometry{false};
 };
 

@@ -1,9 +1,9 @@
 # Quick start
 
-Three steps: create photons, look at them, move them through the atmosphere. Install obdeect
-first ([Installation](installation.md)).
+This example covers photon emission, stream inspection and atmospheric propagation.
+It requires an [obdeect installation](installation.md).
 
-## 1. Create photons
+## 1. Photon emission
 
 A point light source 10 km above the telescope, 50 events:
 
@@ -21,15 +21,15 @@ The result is a [photon stream](../stream/format.md): a binary file of runs, eve
 telescopes and photons. The extension `.pst` is only a convention. Stream-processing commands
 can use standard input and output, so they can be combined with pipes.
 
-## 2. Look inside
+## 2. Stream inspection
 
 ```console
 $ obdeect stream cat --summary point-source.pst
 ```
 
-The summary lists the records per type and the photons and weight per telescope.
+The summary lists the records per type and the row count and weight sum per telescope.
 
-## 3. Propagate through the atmosphere
+## 3. Atmospheric propagation
 
 `obdeect propagation run` moves the photons to the telescope and applies timing and extinction.
 It needs an atmospheric transmission table for the observation level (2150 m, the observation
@@ -41,10 +41,10 @@ $ obdeect propagation run --transmission atm_trans.dat --site-altitude 2150 --pa
     -i point-source.pst -o ground.pst
 ```
 
-## Next
+## Related topics
 
-- [Pipelines](pipelines.md): combine components, and feed sim_telarray.
-- [Light sources](../sources/index.md): what you can simulate besides a point source.
+- [Pipelines](pipelines.md): simulation stages from emission to camera readout.
+- [Light sources](../sources/index.md): source geometries and emission profiles.
 - [Ray tracing](../ray-tracing/index.md): trace the photons through a telescope.
 - [Gamma-ray showers](../shower/index.md): generate parametrized shower emission.
 - [Camera](../camera/index.md): simulate detection, triggering and readout.

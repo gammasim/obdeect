@@ -82,7 +82,8 @@ def test_fixed_optical_model_loads():
     """Load a model compiled from the synthetic segmented telescope records."""
     path = Path(__file__).parent / "data" / "optical-models" / "segmented.json"
     model = OpticalModel.load(path)
-    assert model.document["format"] == "obdeect.optical-model.v2"
+    assert model.document["schema"] == "obdeect.optical-model"
+    assert model.document["schema_version"] == "0.1.0"
     assert model.sampling_area_m2 > 0
 
 
@@ -173,9 +174,9 @@ def test_star_launch_height_does_not_change_wavefront_time():
         np.testing.assert_allclose(arrival_a, arrival_b, rtol=0.0, atol=1e-6)
 
 
-def test_star_launch_plane_clears_a_raised_mirror_pose():
+def test_star_launch_plane_clears_a_raised_mirror_alignment():
     document = model_of(segmented()).document
-    document["optics"]["primary"]["pose"] = {
+    document["optics"]["primary"]["alignment"] = {
         "translation_m": [0.0, 0.0, 100.0],
         "rotation_xyz_deg": [0.0, 0.0, 0.0],
     }

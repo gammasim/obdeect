@@ -11,7 +11,8 @@ import numpy as np
 import numpy.typing as npt
 
 #: Model format version written by this core.
-MODEL_FORMAT: str
+MODEL_SCHEMA: str
+MODEL_SCHEMA_VERSION: str
 
 #: Photon status id -> status name.
 STATUS_NAMES: tuple[str, ...]
@@ -74,7 +75,7 @@ class Model:
         acceptance: tuple[FloatArray, FloatArray, FloatArray] | None = None,
         wavelength_density: tuple[FloatArray, FloatArray] | None = None,
         wavelength_law: tuple[float, float] | None = None,
-        roulette: bool = True,
+        unweighting: bool = True,
         classify_losses: bool = True,
         normalise_transmission: bool = False,
         cz: Float32Array | None = None,

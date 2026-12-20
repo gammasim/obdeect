@@ -1,6 +1,6 @@
 #pragma once
 
-// Reader of the EventIO instrument objects in the hessio layout (docs/camera/eventio.md):
+// Reader of the EventIO instrument objects in the hessio layout (docs/camera/output.md):
 // run header, telescope descriptions (2002-2008, 2022, 2023), array events (2010) with the central
 // event (2009), telescope events (2200 + id) with header (2011), ADC sums (2012) and ADC samples
 // (2013), calibration events (2028: dark, pedestal, LED and flat-field laser runs, each wrapping
@@ -18,7 +18,7 @@
 // InstrumentFile::unsupported instead. Payloads that do not match their layout (counts beyond the
 // payload, trailing bytes, inconsistent sums) always throw std::runtime_error.
 //
-// Versions read and their sources are listed in docs/camera/eventio.md ("Objects read").
+// The versions read are those accepted by the decoders below; docs/camera/output.md.
 
 #include "obdeect/camera/eventio_output.hpp"
 

@@ -74,7 +74,7 @@ Output run(const OpticalModel &model, const Columns &in, const BunchFrame &frame
   Output out;
   ThreadPool pool(threads);
   BunchOptions options;
-  options.roulette = false;
+  options.unweighting = false;
   const auto allocate = [&](std::size_t rows) {
     out.position.resize(3 * rows);
     out.direction.resize(3 * rows);

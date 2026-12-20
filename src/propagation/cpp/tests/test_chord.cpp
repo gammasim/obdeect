@@ -1,10 +1,11 @@
-// Chord integrals and the extinction of sphere rows (docs/propagation/extinction.md, "Chord
-// integral" and "Sphere rows"): closed forms of the chord quadrature (constant and exponential
-// extinction, split at table heights), the table's exact extinction coefficient against finite
-// differences, the flat chord against the plane formula, the spherical chord against an independent
-// integral and its dip in closed form, continuity at the switch |u| = near_horizontal_cos (100 km
-// chords), sphere rows against the plane rows (flat and spherical, same photon: Q at the telescope
-// centre), zero-path rows, input checks, and independence of row order and ranges.
+// Chord integrals and the extinction of sphere rows (docs/propagation/extinction.md,
+// "Near-horizontal paths" and "Sphere rows"): closed forms of the chord quadrature (constant and
+// exponential extinction, split at table heights), the table's exact extinction coefficient against
+// finite differences, the flat chord against the plane formula, the spherical chord against an
+// independent integral and its dip in closed form, continuity at the switch |u| =
+// near_horizontal_cos (100 km chords), sphere rows against the plane rows (flat and spherical, same
+// photon: Q at the telescope centre), zero-path rows, input checks, and independence of row order
+// and ranges.
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 

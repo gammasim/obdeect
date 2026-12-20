@@ -1,43 +1,72 @@
-# Frames and angle conventions
+# Photon properties and coordinate frames
 
-Three conventions meet in a chain from obdeect sources to GrOptics and CARE. Mixing them gives
-photons that miss the telescope or point the wrong way, without an error.
+Each row is a photon bunch: position, direction and time on a reference surface. Compare streams
+only in the same frame, on the same surface and with the same
+[efficiency status](efficiency-status.md).
 
-| | obdeect streams, sim_telarray, CORSIKA | sources presets and GrOptics pointing | GrISU `P` and `S` lines | GrOptics ground (TLLOC, `arrayConfig`) |
-|---|---|---|---|---|
-| x axis | north | | east | east |
-| y axis | west | | south | north |
-| z axis | up | | down | up |
-| azimuth | counterclockwise from north (shower and photon direction of travel) | clockwise from north (astronomical) | `az_g = 3 pi / 2 - az_c` for a direction of travel | |
-| zenith | from up | from up | from up | |
+## Physical quantities in a photon row
 
-GrOptics reads `P` and `S` lines in the GrISU (KASCADE) frame and flips y and z into its ground
-frame (GrOptics `README/coordinateSystems.txt`, `GReadPhotonGrISU.cpp`).
+| Column | Unit | Physical meaning |
+|---|---|---|
+| `x`, `y`, `z` | m | Position relative to the frame origin |
+| `cx`, `cy`, `cz` | dimensionless | Components of the unit vector along the direction of travel |
+| `t` | ns | Time at the recorded position |
+| `wavelength` | nm | Photon wavelength. Zero means unassigned. |
+| `w` | photons | Bunch size (photons represented by this row) |
+| `zem` | m above sea level | Emission altitude |
+| `path` | m | Distance travelled since emission |
+| `p` | dimensionless | Acceptance probability already applied, for reweighting |
 
-## Conversions
+- A bunch with `w = 10` contributes ten times as much as a unit-weight row to
+  [a wavelength histogram](python.md).
+- The same photon has different positions and times at emission and at the camera.
+  Arrival-time differences include the flight time between these positions.
+- Optional columns depend on the producer. See the [column specification](format.md#photon-chunk)
+  for required fields and the convention when `cz` is absent.
 
-- Position: `x_g = -y_c`, `y_g = -x_c` (the mapping is its own inverse). `obdeect stream to-grisu`
-  applies it to photons and shower cores. The TLLOC file of `--telescope-config` is in the GrOptics
-  ground frame (x east, y north): a stream telescope at `(x_c, y_c)` is matched to the line within
-  0.5 m of `(x_t, y_t) = (-y_c, x_c)`.
-- Direction: a unit vector of zenith `z` and astronomical azimuth `a`, in the stream frame, is
-  `(sin z cos a, -sin z sin a, cos z)` ([](../sources/presets.md)).
-- Pointing and shower direction: a telescope that points to zenith `z` and astronomical azimuth `a`
-  receives light that travels opposite to it. In shower terms that is zenith `z` and CORSIKA
-  azimuth `180 deg - a` (mod 360). Both `to-photons` and `to-grisu` take the telescope pointing
-  (`--telescope-zenith`, `--telescope-azimuth`) and do this themselves.
-- `--qe` of `to-grisu` is a factor, not a detector efficiency: use the fraction of photons kept
-  upstream (the `photon_fraction` that `to-photons` writes), because CARE scales its efficiency by it.
+## Frame origins and axes
 
-## Example
+| Frame | Origin | Surface of the bunch | Typical use |
+|---|---|---|---|
+| Sky (0) | Array centre at observation level | Emission point | Showers and light sources |
+| Ground (G, 1) | Centre of each telescope's fiducial sphere | Fiducial sphere, or horizontal plane through its centre | Light arriving at a telescope |
+| Telescope (T, 2) | Telescope reference point of the optical model | — | Rays along the telescope axes |
+| Camera (C, 3) | Focal-surface vertex | Focal plane | Light entering the camera |
 
-A telescope at stream position `(x, y) = (-8.61, -135.48)` m pointing west at zenith 15 degrees:
+```text
+Sky                  G                     T                    C
+Array axes ──▶ telescope centre ──▶ telescope axes ──▶ focal surface
+               shift origin         rotate axes        shift along optical axis
+```
 
-| Item | Value |
-|---|---|
-| position in the TLLOC file (GrOptics ground, x east, y north) | `135.48 -8.61` |
-| `--telescope-zenith`, `--telescope-azimuth` | `15`, `270` |
-| `AzTel`, `ZnTel` of GrOptics | `270`, `15` |
-| light direction in the stream (unit vector) | `(0, -0.259, -0.966)` |
-| shower azimuth in the `to-grisu` header | `270` |
-| direction cosines of the `S` line | `(0.259, 0)` |
+These are coordinate changes. Propagation and ray tracing also change the physical
+position, arrival time and, where applicable, the direction of the ray.
+
+- **Sky and G** use x north, y west and z up (the CORSIKA axes). For CORSIKA input, x is
+  CORSIKA's x-axis: magnetic north, rotated by ARRANG (event key `array_rotation_rad`) when set.
+  A sky-frame height is relative to the observation level; `zem` is above sea level.
+- **G, plane** records the crossing of the horizontal plane through the sphere centre.
+  Here z is zero even for telescopes at different altitudes.
+- **G, sphere** records the first point inside the sphere, including the emission point
+  for light produced inside it. The run key `ground_representation` distinguishes
+  sphere and plane coordinates. An absent key means plane.
+- **T and C** share axes. Positive z points towards the sky along the optical axis.
+  At the camera, light travels with positive `cz` for a single mirror and negative
+  `cz` for a dual mirror. A curved focal surface can have nonzero z.
+  See [camera geometry](format.md#camera-frame-convention).
+
+## Pointing, shower axis and photon direction
+
+- **Pointing** (horizontal coordinates): zenith angle θ from the vertical, azimuth A from north
+  through east.
+- **Shower direction**: CORSIKA's φ (`azimuth_rad`) is the azimuth of the momentum, counted from
+  x (north) towards y (west). A shower arriving from azimuth A has φ = 180° − A (without array
+  rotation; see [event metadata](format.md#metadata)).
+- **Photon direction** is the direction of travel: an on-axis photon moves along −(pointing vector).
+
+For example, a telescope pointing west at a zenith angle of 15° has azimuth 270°.
+In the ground frame its pointing vector is approximately `(0, 0.259, 0.966)`.
+An incoming on-axis ray has direction `(0, −0.259, −0.966)`, or `(0, 0, −1)` in T.
+
+Ray tracing requires the [telescope pointing](../ray-tracing/simulation.md#photon-streams).
+For external coordinate systems see [GrOptics and GrISU](grisu.md#coordinate-conversions).

@@ -1,18 +1,12 @@
 # Random numbers
 
-All obdeect components use the same generator and random-number conventions.
-
-## What you can rely on
-
-- **Same seed, same result.** A run with the same input, options and `--seed` gives the same
-  output, bit for bit on one platform.
-- **No dependence on how the work is split.** The result does not depend on chunk size, photon
-  order or the number of threads.
-- **Independent modules.** Each module uses its own stage id, so the atmosphere and the optics
-  never draw the same numbers, even with the same seed.
-- **Independent emissions.** Each emission of a run has its own seed, `source_seed(run seed, k)`
-  for emission `k` in event order, so emissions never share draws. Presets draw their random
-  choices from `stage_programs` (see below).
+Results are bit-identical on one platform for the same input streams, model and software
+versions, command options and `--seed`. They do not depend on thread count, chunk size or photon
+order. Each module (atmosphere, optics, camera, …) draws from its own stage, so equal seeds never
+correlate stages; each emission `k` of a source run (in event order) has its own seed
+`source_seed(run seed, k)`. Vary only the camera seed at fixed focal-plane photons to isolate the
+fluctuations of photon detection, night-sky background and electronics
+([camera comparisons](../user-guide/pipelines.md#comparison-of-camera-configurations)).
 
 ## Generator
 
@@ -63,5 +57,5 @@ A new module takes the next free value and adds it to `stage_ids`.
 |---|---|---|
 | propagation | 1 wavelength, 2 thinning, 3 scattering | Thinning draws one Bernoulli trial per photon, so bunches are limited to 2048 photons; split larger bunches upstream. |
 | sources | 1 direction, 2 target, 3 wavelength, 4 pulse, 5 count | The assignment is part of the [specification](../sources/spec/conventions.md). |
-| camera | 1 detection, 2 single-photoelectron amplitude, 3 night-sky background, 4 transit-time jitter, 5 electronic noise | See [camera random numbers](../camera/random-numbers.md). |
+| camera | 1 detection, 2 single-photoelectron amplitude, 3 night-sky background, 4 transit-time jitter, 5 electronic noise, 6 pixel variations per run, 7 event pedestal offset, 8 event transit-time spread, 9 FADC clock phase | Stream 6 is keyed on the run instead of the event. |
 | ray tracing | one seed per (event, telescope) block, derived from `--seed` | The photon id is `(event_number << 32) \| photon_index`. |
