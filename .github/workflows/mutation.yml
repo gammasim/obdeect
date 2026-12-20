@@ -19,6 +19,10 @@ on:
         description: "Space-separated core headers to mutate (overrides base), or all"
         type: string
         default: ""
+      timeout:
+        description: "Seconds allowed for one test run, the warm-up run included"
+        type: number
+        default: 600
       include_slow:
         description: "Also run the tests labelled slow"
         type: boolean
@@ -106,12 +110,15 @@ jobs:
 
       - name: Write the mull configuration
         if: steps.headers.outputs.found == 'true'
+        env:
+          TIMEOUT_S: ${{ inputs.timeout }}
         run: |
           python3 - <<'PY'
+          import os
           import re
           paths = [line.strip() for line in open("headers.txt") if line.strip()]
           lines = ["includePaths:"] + [f"  - .*/{re.escape(p)}" for p in paths]
-          lines += ["excludePaths:", "  - .*/tests/.*", "  - .*/_deps/.*", "timeout: 60000"]
+          lines += ["excludePaths:", "  - .*/tests/.*", "  - .*/_deps/.*", f"timeout: {int(float(os.environ['TIMEOUT_S'])) * 1000}"]
           open("mull.yml", "w").write("\n".join(lines) + "\n")
           PY
           cat mull.yml
