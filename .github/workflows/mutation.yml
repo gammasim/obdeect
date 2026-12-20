@@ -16,7 +16,7 @@ on:
         type: string
         default: origin/main
       paths:
-        description: "Space-separated core headers to mutate (overrides base), repository-relative"
+        description: "Space-separated core headers to mutate (overrides base), or all"
         type: string
         default: ""
       include_slow:
@@ -67,7 +67,9 @@ jobs:
           PATHS: ${{ inputs.paths }}
         run: |
           prefix="src/${COMPONENT}/cpp/include/obdeect/"
-          if [ -n "${PATHS}" ]; then
+          if [ "${PATHS}" = "all" ]; then
+            candidates=$(git ls-files "${prefix}")
+          elif [ -n "${PATHS}" ]; then
             candidates=$(printf '%s\n' "${PATHS}" | tr -s ' ' '\n')
           else
             candidates=$(git diff --name-only --diff-filter=ACMR "${BASE}...HEAD")
