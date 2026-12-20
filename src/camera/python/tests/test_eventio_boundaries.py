@@ -233,10 +233,20 @@ def test_mc_truth_partial_keys_is_an_error_and_no_keys_is_no_truth():
     with pytest.raises(ValueError, match="missing primary_id"):
         cli._mc_truth(7, [_result(1, 0)], {7: {"energy_gev": 2.5}})
     partial = {"primary_id": 14, "energy_gev": 2.5, "core_x_m": [3.0]}
-    with pytest.raises(
-        ValueError, match="missing zenith_rad, azimuth_rad, first_interaction_m, core_y_m"
-    ):
+    with pytest.raises(ValueError, match="missing zenith_rad, azimuth_rad, core_y_m$"):
         cli._mc_truth(7, [_result(1, 0)], {7: partial})
+
+
+def test_mc_truth_without_first_interaction_has_unknown_height():
+    """CORSIKA 8 streams have no first_interaction_m: the MC truth keeps the other values and
+    has the height None (written as NaN)."""
+    record = _record()
+    del record["first_interaction_m"]
+    truth = cli._mc_truth(7, [_result(1, 0)], {7: record})
+    assert truth["shower"]["first_interaction_m"] is None
+    expected = cli._mc_truth(7, [_result(1, 0)], {7: _record()})
+    expected["shower"]["first_interaction_m"] = None
+    assert truth == expected
 
 
 # Reuse index and one shower core per reuse index.
@@ -315,7 +325,6 @@ def test_largest_reuse_index_is_accepted_by_the_simulation(model):
         "energy_gev",
         "zenith_rad",
         "azimuth_rad",
-        "first_interaction_m",
         "core_x_m",
         "core_y_m",
     ],

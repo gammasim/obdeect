@@ -110,8 +110,9 @@ frame is minus this value) and `time_offset_ns` (float arrays, one entry per arr
 
 The camera writes Monte Carlo truth for an event only when its record names the primary
 (`primary_id` or `energy_gev`); then `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`,
-`first_interaction_m`, `core_x_m` and `core_y_m` must all be present, and a missing one is an
-error. Without the primary, the direction and core keys are event geometry only.
+`core_x_m` and `core_y_m` must all be present, and a missing one is an error. A missing
+`first_interaction_m` (CORSIKA 8 has none) is written as an unknown height (NaN). Without the
+primary, the direction and core keys are event geometry only.
 
 The azimuth is measured in the sky axes (x north, y west), so the same angle as `atan2(cy, cx)`
 of a direction in those axes; the stream stores the value that the producer wrote and does not

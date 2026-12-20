@@ -1496,10 +1496,12 @@ void test_same_file() {
 // The input must end with stream_end and nothing may follow it.
 void test_rejects_incomplete_stream() {
   const auto input = ground_stream(4, 4);
-  CHECK(throws_with([&] { propagate(input + "trailing", config_for(zero_table())); },
-                    "data after stream_end"));
-  CHECK(throws_with([&] { propagate(input.substr(0, input.size() - 1), config_for(zero_table())); },
-                    "stream"));
+  // The stream reader reports these as stream format errors, not as configuration errors.
+  CHECK(throws_with<obdeect::stream::MalformedStreamError>(
+      [&] { propagate(input + "trailing", config_for(zero_table())); }, "data after stream_end"));
+  CHECK(throws_with<obdeect::stream::TruncatedStreamError>(
+      [&] { propagate(input.substr(0, input.size() - 1), config_for(zero_table())); },
+      "truncated"));
 }
 
 // The transmission table's H2 must match the configured site altitude (25 m tolerance).

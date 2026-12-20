@@ -55,8 +55,9 @@ horizontal axes are used without rotation: `c8_air_shower.cpp` defines the showe
 identity is inferred from the code, not checked against a CORSIKA 7 run. The C8 Cherenkov
 module emits downward photons only (`dirZ = -cos`, `Cherenkov.inl`), so `cz` is implied.
 
-Not in the C8 output, so not written: the event key `first_interaction_m`, and the run keys
-`atmosphere_id` and `spectral_index`. The producer keys `area_weight` (event) and
+Not in the C8 output, so not written: the event key `first_interaction_m` (the camera writes its
+MC truth with the first interaction height unknown, NaN), and the run keys `atmosphere_id` and
+`spectral_index`. The producer keys `area_weight` (event) and
 `cherenkov_wavelength_mode` (run) are written; readers keep unknown keys. The run has a single
 energy. The `photons` and `photons_fiducial` of `telescope_end` are both the sum of the stored
 weights, since the C8 output holds only the photons that reach an observer.

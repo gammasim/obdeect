@@ -70,7 +70,26 @@ void test_mc_truth_partial_keys() {
                                                     {"energy_gev", 2.5},
                                                     {"core_x_m", std::vector<double>{3.0}}}}};
   CHECK(throws_with([&] { mc_truth(1, records, {0}, partial); },
-                    "missing zenith_rad, azimuth_rad, first_interaction_m, core_y_m"));
+                    "missing zenith_rad, azimuth_rad, core_y_m"));
+}
+
+// Without first_interaction_m (CORSIKA 8 has none) the MC truth keeps the other values and has the
+// height NaN, "unknown".
+void test_mc_truth_without_first_interaction() {
+  const std::map<std::uint32_t, obdeect::camera::run::Metadata> events{
+      {1U,
+       {{"primary_id", std::int64_t{1}},
+        {"energy_gev", 2.5},
+        {"zenith_rad", 0.3},
+        {"azimuth_rad", 0.5},
+        {"core_x_m", std::vector<double>{3.0}},
+        {"core_y_m", std::vector<double>{4.0}}}}};
+  const std::vector<EventRecord> records{record_with(1.0, 1.0)};
+  const auto truth = mc_truth(1, records, {0}, events);
+  CHECK(truth.has_value());
+  CHECK(std::isnan(truth->shower.first_interaction_m));
+  CHECK(truth->shower.energy_gev == 2.5);
+  CHECK(truth->shower.core_x_m == -3.0);
 }
 
 // A telescope event of the memory tests: with samples, trigger pixels, truth and group arrays;
@@ -131,6 +150,7 @@ int main() {
   return run_checks([&] {
     test_mc_truth_photons();
     test_mc_truth_partial_keys();
+    test_mc_truth_without_first_interaction();
     test_release_unwritten();
     CHECK(sim_telarray_event_number(3, 2) == 302U);
     CHECK(sim_telarray_event_number(1, 0) == 100U);

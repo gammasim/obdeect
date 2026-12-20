@@ -554,6 +554,36 @@ def test_output_aliasing_input_rejected(tmp_path, name):
     assert target.read_bytes() == before
 
 
+def test_failed_conversion_keeps_earlier_output(tmp_path):
+    c8 = _write_c8(tmp_path / "c8", 2, 1, 1, "none")
+    table = pq.read_table(c8 / "cherenkov" / "array_offsets.parquet")
+    table = table.filter(pc.not_equal(table.column("shower"), 1))
+    pq.write_table(table, c8 / "cherenkov" / "array_offsets.parquet")
+    output = tmp_path / "out.pst"
+    output.write_bytes(b"previous output")
+    with pytest.raises(ValueError, match="light.parquet has shower 1"):
+        corsika8.corsika8_to_stream(c8, output)
+    assert output.read_bytes() == b"previous output"
+    with pytest.raises(ValueError, match="light.parquet has shower 1"):
+        corsika8.corsika8_to_stream(c8, tmp_path / "new.pst")
+    assert not (tmp_path / "new.pst").exists()
+    assert list(tmp_path.glob("*.part")) == []
+
+
+def test_output_link_target_is_replaced(tmp_path):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none")
+    direct = tmp_path / "direct.pst"
+    corsika8.corsika8_to_stream(c8, direct)
+    target = tmp_path / "target.pst"
+    target.write_bytes(b"old")
+    link = tmp_path / "link.pst"
+    link.symlink_to(target)
+    corsika8.corsika8_to_stream(c8, link)
+    assert link.is_symlink()
+    assert target.read_bytes() == direct.read_bytes()
+    assert list(tmp_path.glob("*.part")) == []
+
+
 def test_cli_stdout_matches_file(tmp_path, capfdbinary):
     c8 = _write_c8(tmp_path / "c8", 2, 2, 2, "none")
     api = tmp_path / "api.pst"

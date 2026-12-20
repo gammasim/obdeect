@@ -1037,10 +1037,15 @@ _EVENT_KEYS = (
     "energy_gev",
     "zenith_rad",
     "azimuth_rad",
-    "first_interaction_m",
     "core_x_m",
     "core_y_m",
 )
+
+
+def _first_interaction_m(record) -> float | None:
+    """hessio first-interaction height, abs(EVTH word 7); None (written as NaN) without it."""
+    value = record.get("first_interaction_m")
+    return None if value is None else abs(float(value))
 
 
 def _hessio_primary(corsika_id: int) -> int:
@@ -1112,8 +1117,9 @@ def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
     None without an event record or when it has neither primary_id nor energy_gev (direction and
     core keys alone are event geometry); a missing or None value counts as absent. With the
     primary, a missing key of _EVENT_KEYS raises ValueError naming it (the native tool does the
-    same). A missing array rotation
-    is 0 (older streams). The
+    same). A missing first_interaction_m (CORSIKA 8 has none) gives the height None, written as
+    NaN ("unknown"); a
+    missing array rotation is 0 (older streams). The
     shower takes the record's values in hessio units (azimuth N->E, height as an absolute value in
     m, core -TELOFF in m), its core at the array index of the reuse of the array event (``reuse``
     for a reuse without telescope events, which has no event results).
@@ -1145,7 +1151,7 @@ def _mc_truth(event, event_results, events, reuse=None) -> dict | None:
             "energy_gev": float(record["energy_gev"]),
             "azimuth_rad": _hessio_azimuth(float(record["azimuth_rad"]), _array_rotation(record)),
             "altitude_rad": math.pi / 2.0 - float(record["zenith_rad"]),
-            "first_interaction_m": abs(float(record["first_interaction_m"])),
+            "first_interaction_m": _first_interaction_m(record),
             "core_x_m": -_core_at_reuse(record, "core_x_m", reuse, event),
             "core_y_m": -_core_at_reuse(record, "core_y_m", reuse, event),
         },

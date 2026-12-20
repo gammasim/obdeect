@@ -28,8 +28,8 @@ $ obdeect stream from-corsika < run.iact | obdeect stream to-simtel > sim.simtel
 - Errors of the output (a full disk, a closed pipe) end the command with exit status 1, also
   when they come at the final flush or the close of a file.
 - `to-simtel`, `to-grisu` and `to-photons` refuse an output file that is the input file (also
-  through links) and write the output under `<name>.part`, renamed only when the conversion
-  succeeded. A failed conversion leaves no output and keeps an earlier file of the same name. Input
+  through links) and write the output to a new partial file `<name>.<random>.part`, renamed only
+  when the conversion succeeded. A failed conversion leaves no output and keeps an earlier file of the same name. Input
   with a missing `stream_end` or with data after it is an error in all commands.
 - `obdeect --version` (the top-level command) prints the installed component versions and the
   photon-stream format version.

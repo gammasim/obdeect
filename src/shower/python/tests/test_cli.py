@@ -169,3 +169,23 @@ def test_uncalibrated_model_is_flagged_in_the_stream_and_on_stderr(tmp_path, cap
     assert "not calibrated" not in capsys.readouterr().err
     run_record = next(r["metadata"] for r in Reader(str(output)) if r["type"] == "run")
     assert run_record["shower_model_calibrated"] == 1
+
+
+@pytest.mark.parametrize("artifact", ["run.json", "model.json", "atmosphere.dat"])
+def test_write_run_refuses_to_overwrite_an_input_artifact(tmp_path, artifact):
+    from obdeect.shower.config import load
+    from obdeect.shower.run import write_run
+
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(_config(tmp_path)))
+    config = load(path)
+    target = tmp_path / artifact
+    before = target.read_bytes()
+    link = tmp_path / "link.pst"
+    link.symlink_to(target)
+    for output in (target, link):
+        with pytest.raises(ValueError, match="must differ from the configuration"):
+            write_run(config, output)
+        assert target.read_bytes() == before
+    assert run([str(path), "-o", str(link)]) == 2
+    assert target.read_bytes() == before

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -1220,6 +1221,12 @@ int main() {
       CHECK(f32_at(shower_body, 4) == 2.0F);                                 // energy, TeV
       CHECK(f32_at(shower_body, 8) == static_cast<float>(std::numbers::pi)); // azimuth, rad
       CHECK(f32_at(shower_body, 20) == 17836.63F);                           // first interaction, m
+      // An unknown height (NaN) is written as NaN; an infinite one is rejected.
+      McShower unknown = s;
+      unknown.first_interaction_m = std::numeric_limits<double>::quiet_NaN();
+      CHECK(std::isnan(f32_at(make_mc_shower_block(unknown).body, 20)));
+      unknown.first_interaction_m = std::numeric_limits<double>::infinity();
+      CHECK(throws_with([&] { (void)make_mc_shower_block(unknown); }, "first interaction height"));
       const auto event_body = make_mc_event_block(7, s).body;
       CHECK(f32_at(event_body, 4) == 17.26F);   // core x, m
       CHECK(f32_at(event_body, 8) == -124.05F); // core y, m

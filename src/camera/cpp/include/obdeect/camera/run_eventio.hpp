@@ -250,9 +250,10 @@ inline std::int64_t hessio_primary(std::int64_t corsika_id) {
 
 // The event-record fields of the MC truth that must be present (Python _EVENT_KEYS). The array
 // rotation is optional: streams without it (older producers) use a rotation of 0.
-inline constexpr std::array<const char *, 7> mc_event_keys{
-    "primary_id",          "energy_gev", "zenith_rad", "azimuth_rad",
-    "first_interaction_m", "core_x_m",   "core_y_m"};
+// first_interaction_m is not among them: without it (CORSIKA 8 has no such output) the MC truth
+// has the height NaN, "unknown".
+inline constexpr std::array<const char *, 6> mc_event_keys{
+    "primary_id", "energy_gev", "zenith_rad", "azimuth_rad", "core_x_m", "core_y_m"};
 
 inline const obdeect::stream::Value &metadata_value(const Metadata &record, const char *key,
                                                     std::uint32_t event) {
@@ -318,7 +319,7 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
   const Metadata &record = it->second;
   // The primary (primary_id or energy_gev) makes an event record MC truth; without both it has
   // none, even with direction or core keys (event geometry, also read by other converters).
-  // With the primary, a missing key of the full set is an error naming the missing keys.
+  // With the primary, a missing key of mc_event_keys is an error naming the missing keys.
   if (record.count("primary_id") == 0 && record.count("energy_gev") == 0) {
     return std::nullopt;
   }
@@ -347,9 +348,12 @@ inline std::optional<McTruth> mc_truth(std::uint32_t event, const std::vector<Ev
   truth.shower.azimuth_rad =
       eventio_output::hessio_azimuth(metadata_number(record, "azimuth_rad", event), array_rotation);
   truth.shower.altitude_rad = std::numbers::pi / 2.0 - metadata_number(record, "zenith_rad", event);
-  // hessio: the height is the absolute value of EVTH word 7 (sim_conv2hess.c: h1int).
+  // hessio: the height is the absolute value of EVTH word 7 (sim_conv2hess.c: h1int); NaN when
+  // the record has none.
   truth.shower.first_interaction_m =
-      std::fabs(metadata_number(record, "first_interaction_m", event));
+      record.count("first_interaction_m") == 0
+          ? std::numeric_limits<double>::quiet_NaN()
+          : std::fabs(metadata_number(record, "first_interaction_m", event));
   // hessio: the core is -0.01 * TELOFF (sim_skeleton.c:1003); the stream keeps TELOFF / 100.
   truth.shower.core_x_m = -core_at_reuse(record, "core_x_m", reuse, event);
   truth.shower.core_y_m = -core_at_reuse(record, "core_y_m", reuse, event);

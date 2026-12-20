@@ -1253,7 +1253,10 @@ inline EventioBlock make_mc_shower_block(const McShower &s) {
   // hessio stores the primary energy in TeV (the stream carries GeV).
   encoding::require_finite(s.azimuth_rad, "MC shower azimuth");
   encoding::require_finite(s.altitude_rad, "MC shower altitude");
-  encoding::require_finite(s.first_interaction_m, "MC shower first interaction height");
+  // NaN marks a height the producer does not know (CORSIKA 8); ctapipe reads NaN as unknown.
+  if (!std::isnan(s.first_interaction_m)) {
+    encoding::require_finite(s.first_interaction_m, "MC shower first interaction height");
+  }
   std::vector<std::uint8_t> body;
   obdeect::stream::ByteWriter w(body);
   w.i32(s.primary_id);
@@ -1261,7 +1264,7 @@ inline EventioBlock make_mc_shower_block(const McShower &s) {
   encoding::put_f32(w, s.azimuth_rad, "MC shower azimuth");
   encoding::put_f32(w, s.altitude_rad, "MC shower altitude");
   encoding::put_f32(w, 0.0, "MC shower depth");
-  encoding::put_f32(w, s.first_interaction_m, "MC shower first interaction height");
+  w.f32(static_cast<float>(s.first_interaction_m)); // finite or NaN, checked above
   encoding::put_f32(w, 0.0, "MC shower xmax");
   encoding::put_f32(w, 0.0, "MC shower hmax");
   encoding::put_f32(w, 0.0, "MC shower emax");

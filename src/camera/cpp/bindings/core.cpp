@@ -643,7 +643,8 @@ public:
 
   // MC truth of the event before its array event (see eventio_output.hpp): ``mc`` is None, or a
   // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad (N->E), altitude_rad,
-  // first_interaction_m, core_x_m, core_y_m (hessio frame)}, "telescopes": telescope ids, "npe",
+  // first_interaction_m (None: unknown), core_x_m, core_y_m (hessio frame)}, "telescopes":
+  // telescope ids, "npe",
   // "photons" (fiducial-sphere photons), "photons_atm_qe"} with one value per listed telescope. The
   // photo-electron sum (written when pe_sum) has one entry per telescope of the array (config
   // order); a telescope of the array that is not listed gets zeros. A listed telescope that is not
@@ -660,7 +661,11 @@ public:
     shower.energy_gev = sh.real("energy_gev");
     shower.azimuth_rad = sh.real("azimuth_rad");
     shower.altitude_rad = sh.real("altitude_rad");
-    shower.first_interaction_m = sh.real("first_interaction_m");
+    // The key is required; None means an unknown height (no first_interaction_m in the stream),
+    // written as NaN.
+    const nb::object height = sh.get("first_interaction_m");
+    shower.first_interaction_m = height.is_none() ? std::numeric_limits<double>::quiet_NaN()
+                                                  : sh.real("first_interaction_m");
     shower.core_x_m = sh.real("core_x_m");
     shower.core_y_m = sh.real("core_y_m");
     const std::vector<std::uint32_t> ids = top.integers<std::uint32_t>("telescopes");

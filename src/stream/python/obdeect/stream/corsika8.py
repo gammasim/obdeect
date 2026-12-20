@@ -50,7 +50,8 @@ import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -465,11 +466,35 @@ def _reject_input_alias(
         reject_same_file(directory / name, output_path)
 
 
+@contextmanager
+def _staged_output(output_path: str | os.PathLike) -> Generator[Path]:
+    """Path to write in place of ``output_path``, moved to it only when the block succeeds.
+
+    As the native converters (``FileOutput``): the stream is written in a new private directory
+    ``.<name>.<random>.part`` next to the output, so a failed conversion leaves no partial file
+    under the final name and keeps an earlier one. A link as output has its target replaced; an
+    existing output that is not a regular file (``/dev/null``, a pipe) is written directly.
+    """
+    output = Path(output_path)
+    if output.exists() and not output.resolve().is_file():
+        yield output
+        return
+    final = output.resolve() if output.exists() else output
+    scratch = Path(tempfile.mkdtemp(prefix=f".{final.name}.", suffix=".part", dir=final.parent))
+    try:
+        staged = scratch / final.name
+        yield staged
+        os.replace(staged, final)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathLike) -> None:
     """Convert the ``cherenkov`` output of a CORSIKA 8 run in ``directory`` to a photon stream file.
 
-    Raises ImportError without PyArrow, FileNotFoundError for missing files and ValueError for
-    missing or inconsistent metadata and invalid values.
+    The file appears under ``output_path`` only when the conversion succeeded. Raises ImportError
+    without PyArrow, FileNotFoundError for missing files and ValueError for missing or inconsistent
+    metadata and invalid values.
     """
     pa = _import_optional()
     import pyarrow.parquet as pq  # noqa: PLC0415
@@ -496,7 +521,8 @@ def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathL
     columns = tuple(LIGHT_TYPES)
     groups = _hit_groups(light, columns)
     pending = next(groups, None)
-    with Writer(str(output_path), f"obdeect stream from-corsika8 {__version__}") as writer:
+    producer = f"obdeect stream from-corsika8 {__version__}"
+    with _staged_output(output_path) as staged, Writer(str(staged), producer) as writer:
         _write_run(writer, config)
         for shower in sorted(offsets):
             hits = None

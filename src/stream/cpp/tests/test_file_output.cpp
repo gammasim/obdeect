@@ -22,6 +22,15 @@ void write_file(const fs::path &path, const std::string &text) {
   out << text;
 }
 
+// Partial files ("*.part") in `dir`.
+int partial_files(const fs::path &dir) {
+  int count = 0;
+  for (const auto &entry : fs::directory_iterator(dir)) {
+    count += entry.path().extension() == ".part" ? 1 : 0;
+  }
+  return count;
+}
+
 // The output appears under its name only after commit(); the partial file never does.
 void commit_publishes_and_failure_leaves_nothing(const fs::path &dir) {
   const fs::path target = dir / "out.bin";
@@ -29,9 +38,10 @@ void commit_publishes_and_failure_leaves_nothing(const fs::path &dir) {
     FileOutput output{target.string()};
     output.stream() << "partial";
     CHECK(!fs::exists(target));
+    CHECK(partial_files(dir) == 1);
   } // destroyed without commit
   CHECK(!fs::exists(target));
-  CHECK(!fs::exists(target.string() + ".part"));
+  CHECK(partial_files(dir) == 0);
 
   {
     FileOutput output{target.string()};
@@ -40,7 +50,22 @@ void commit_publishes_and_failure_leaves_nothing(const fs::path &dir) {
     output.commit();
   }
   CHECK(read_file(target) == "complete");
-  CHECK(!fs::exists(target.string() + ".part"));
+  CHECK(partial_files(dir) == 0);
+
+  // Output larger than the buffer goes through the direct write path.
+  const std::string large(3000, 'x');
+  {
+    FileOutput output{target.string(), 1024};
+    output.stream() << "a" << large << "b";
+    output.stream().write(large.data(), static_cast<std::streamsize>(large.size()));
+    output.commit();
+  }
+  CHECK(read_file(target) == "a" + large + "b" + large);
+  {
+    FileOutput output{target.string()};
+    output.stream() << "complete";
+    output.commit();
+  }
 
   // A failed replacement keeps the earlier output.
   {
@@ -63,6 +88,26 @@ void symbolic_link_output_is_followed(const fs::path &dir) {
   }
   CHECK(fs::is_symlink(link));
   CHECK(read_file(target) == "new");
+}
+
+// The partial file is created exclusively under a fresh name: a symbolic link planted under the
+// old predictable name "<name>.part" (or any other existing file) is not written through.
+void planted_partial_link_is_not_followed(const fs::path &dir) {
+  const fs::path target = dir / "planted.bin";
+  const fs::path victim = dir / "victim.bin";
+  const fs::path planted = dir / "planted.bin.part";
+  write_file(victim, "victim");
+  fs::create_symlink(victim, planted);
+  {
+    FileOutput output{target.string()};
+    output.stream() << "output";
+    output.commit();
+  }
+  CHECK(read_file(target) == "output");
+  CHECK(read_file(victim) == "victim");
+  CHECK(fs::is_symlink(planted));
+  fs::remove(planted);
+  CHECK(partial_files(dir) == 0);
 }
 
 // An existing output that is not a regular file (here /dev/null) is written directly.
@@ -107,6 +152,7 @@ int main() {
     fs::create_directories(dir);
     commit_publishes_and_failure_leaves_nothing(dir);
     symbolic_link_output_is_followed(dir);
+    planted_partial_link_is_not_followed(dir);
     special_file_is_written_directly();
     same_file_is_rejected(dir);
     fs::remove_all(dir);

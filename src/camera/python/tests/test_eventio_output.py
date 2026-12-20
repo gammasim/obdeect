@@ -460,6 +460,10 @@ MC_PHOTONS_QE = [30.0, 11.0]
 def written_with_mc(tmp_path_factory, model):
     """The fixture run with the MC truth of its first event (shower, photo-electron sums)."""
     path = tmp_path_factory.mktemp("eventio_mc") / "instrument_output_mc.simtel"
+    return _write_with_mc(path, model, MC_SHOWER)
+
+
+def _write_with_mc(path, model, shower):
     config = _config()
     lit = [
         {
@@ -484,7 +488,7 @@ def written_with_mc(tmp_path_factory, model):
         for t in (1, 2)
     ]
     mc = {
-        "shower": MC_SHOWER,
+        "shower": shower,
         "telescopes": [1, 2],
         "npe": MC_NPE,
         "photons": MC_PHOTONS,
@@ -508,6 +512,44 @@ def test_mc_truth_is_written_and_read_back(written_with_mc):
     np.testing.assert_array_equal(mc["pe_sum"]["num_pe"], MC_NPE)
     np.testing.assert_allclose(mc["pe_sum"]["photons"], MC_PHOTONS, rtol=1e-6)
     np.testing.assert_allclose(mc["pe_sum"]["photons_atm_qe"], MC_PHOTONS_QE, rtol=1e-6)
+
+
+def _top_level_bodies(path, object_type):
+    """Bodies of the top-level EventIO objects of a type (little-endian, as the writer)."""
+    data = path.read_bytes()
+    bodies, at = [], 0
+    while at < len(data):
+        sync, type_word, _ident, length = struct.unpack_from("<IIII", data, at)
+        assert sync == 0xD41F8A37
+        at += 16
+        if length & (1 << 31):  # extended length
+            (extension,) = struct.unpack_from("<I", data, at)
+            at += 4
+            length = (length & 0x3FFFFFFF) | ((extension & 0xFFF) << 30)
+        else:
+            length &= 0x3FFFFFFF
+        if type_word & 0xFFFF == object_type:
+            bodies.append(data[at : at + length])
+        at += length
+    return bodies
+
+
+def test_unknown_first_interaction_height_is_written_as_nan(tmp_path, model):
+    """A stream without first_interaction_m (CORSIKA 8) gives MC truth with the height None,
+    written as NaN in the MC shower (2020), ctapipe's value for an unknown height."""
+    known = _top_level_bodies(_write_with_mc(tmp_path / "known.simtel", model, MC_SHOWER), 2020)
+    unknown = _write_with_mc(
+        tmp_path / "unknown.simtel", model, {**MC_SHOWER, "first_interaction_m": None}
+    )
+    (body,) = _top_level_bodies(unknown, 2020)
+    assert struct.unpack_from("<f", known[0], 20)[0] == pytest.approx(2.5e4)
+    assert math.isnan(struct.unpack_from("<f", body, 20)[0])
+    np.testing.assert_array_equal(
+        eventio.read(unknown)["events"][0]["mc"]["pe_sum"]["num_pe"], MC_NPE
+    )
+    without_key = {key: value for key, value in MC_SHOWER.items() if key != "first_interaction_m"}
+    with pytest.raises(ValueError, match="first_interaction_m"):
+        _write_with_mc(tmp_path / "missing.simtel", model, without_key)
 
 
 def test_pyeventio_reads_mc_event_as_data_event_with_pe_sums(written_with_mc):
