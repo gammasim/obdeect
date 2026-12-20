@@ -92,7 +92,9 @@ jobs:
             | sudo -E bash
           sudo apt-get install -y "clang-${LLVM_VERSION}" "mull-${LLVM_VERSION}" python3
 
-      # Debug info and the command line are what mull needs to find the mutation sites.
+      # Debug info and the command line are what mull needs to find the mutation sites. The
+      # build is limited to two jobs: with -g and the plugin, an unbounded parallel build of the
+      # camera tests was killed by the out-of-memory killer on the 4-core runner.
       - name: Configure and build with the mull plugin
         if: steps.headers.outputs.found == 'true'
         run: >-
@@ -100,7 +102,7 @@ jobs:
           -DCMAKE_CXX_COMPILER="clang++-${LLVM_VERSION}"
           -DCMAKE_C_COMPILER="clang-${LLVM_VERSION}"
           -DCMAKE_CXX_FLAGS="-O1 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-${LLVM_VERSION}"
-          && cmake --build build-mull --parallel
+          && cmake --build build-mull --parallel 2
 
       - name: Write the mull configuration
         if: steps.headers.outputs.found == 'true'
