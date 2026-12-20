@@ -6,9 +6,15 @@ on:
     branches:
       - main
   pull_request:
+  schedule:
+    - cron: '17 3 * * 0'  # Sunday at 03:17 UTC
+
+# Exercise clean builds independently of the caches used for pushes and PRs.
+env:
+  PIP_NO_CACHE_DIR: ${{ github.event_name == 'schedule' && '1' || '' }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +32,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # component versions come from the repository tags
+      - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
+        with:
+          configuration: native
       - name: Configure and build all components
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -52,10 +62,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # component versions come from the repository tags
+      - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
+        with:
+          configuration: python-${{ matrix.python-version }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
+          cache: ${{ github.event_name != 'schedule' && 'pip' || '' }}
+          cache-dependency-path: src/*/pyproject.toml
       # Build tools once instead of once per component (build isolation).
       - name: Install all components and test dependencies
         run: >-
@@ -74,26 +90,13 @@ jobs:
           -DOBDEECT_SHOWER_BUILD_PYTHON_API=ON
           -DOBDEECT_RAY_TRACING_BUILD_PYTHON_API=ON
           -DOBDEECT_CAMERA_BUILD_PYTHON_API=ON
-      # One run per component (test modules of different components share file names).
-      # Tests that need the native tools fail instead of skipping when OBDEECT_REQUIRE_TOOLS is set.
-      - name: Run Python tests
+      - name: Run Python tests in parallel by component
         env:
-          OBDEECT_REQUIRE_TOOLS: "1"
-        run: |
-          status=0
-          for component in stream propagation sources ray_tracing shower camera; do
-            pytest "src/${component}/python/tests" || status=1
-          done
-          exit "${status}"
-      # ctapipe is an external reader of the camera EventIO output; it is installed only here,
-      # after the main test run, and only for this test (it is not a package dependency).
-      - name: Check that ctapipe reads the camera EventIO output
-        if: matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14'
-        env:
-          OBDEECT_REQUIRE_CTAPIPE: "1"
-        run: >-
-          python -m pip install 'ctapipe[eventio]'
-          && pytest src/camera/python/tests/test_eventio_ctapipe.py
+          CHECK_CTAPIPE: ${{ matrix.runner == 'ubuntu-26.04' && matrix.python-version == '3.14' }}
+        run: bash .github/run-python-tests.sh
+      - name: Show compiler cache statistics
+        if: github.event_name != 'schedule'
+        run: ccache --show-stats
       # The type stubs (.pyi) must match the compiled bindings.
       - name: Check type stubs against the bindings
         run: pytest tests/test_stubs.py
@@ -116,12 +119,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [stream, propagation, sources, ray_tracing, shower, camera]
+        component: [stream, sources, ray_tracing, shower, camera]
+        include: &propagation-tests
+          - {component: propagation}
+          - {component: propagation, test: curvature_modes}
+          - {component: propagation, test: dispersion}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # component versions come from the repository tags
+      - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
+        with:
+          configuration: asan-${{ matrix.component }}${{ matrix.test }}
       - name: Install a decimal-comma locale
         run: sudo locale-gen de_DE.UTF-8
       # -O1 keeps the sanitizers effective; at -O0 the propagation table builds alone took
@@ -135,9 +146,7 @@ jobs:
           -DCMAKE_C_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
-          && cmake --build build-sanitize --parallel
-          && ctest --test-dir build-sanitize --output-on-failure --parallel 4 -LE slow
-          && ctest --test-dir build-sanitize --output-on-failure --parallel 4 -L slow
+          && bash .github/run-sanitizer-tests.sh build-sanitize "${{ matrix.component }}" "${{ matrix.test }}"
 
   # Ray tracing only: the only component with an FMA option and with threads.
   fma:
@@ -146,23 +155,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # component versions come from the repository tags
+      - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
+        with:
+          configuration: fma
       - name: Configure, build, and test ray tracing with OBDEECT_RAY_TRACING_USE_FMA
         run: >-
           cmake -S src/ray_tracing -B build-fma -DCMAKE_BUILD_TYPE=Release
           -DOBDEECT_RAY_TRACING_USE_FMA=ON
           && cmake --build build-fma --parallel
-          && ctest --test-dir build-fma --output-on-failure
+          && ctest --test-dir build-fma --output-on-failure --parallel 4
   # The components with threads (ray tracing and propagation, which uses parallel.hpp).
   thread-sanitizer:
     strategy:
       fail-fast: false
       matrix:
-        component: [ray_tracing, propagation]
+        component: [ray_tracing]
+        include: *propagation-tests
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # component versions come from the repository tags
+      - uses: ./.github/actions/ccache
+        if: github.event_name != 'schedule'
+        with:
+          configuration: tsan-${{ matrix.component }}${{ matrix.test }}
       # GCC 13 reports a false free-nonheap-object warning in std::vector under TSan.
       # -O1 as in the sanitizers job (Debug adds no optimisation flag of its own).
       - name: Configure, build, and test with ThreadSanitizer
@@ -170,9 +188,7 @@ jobs:
           cmake -S src/${{ matrix.component }} -B build-tsan -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_FLAGS="-O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-free-nonheap-object"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
-          && cmake --build build-tsan --parallel
-          && ctest --test-dir build-tsan --output-on-failure --parallel 4 -LE slow
-          && ctest --test-dir build-tsan --output-on-failure --parallel 4 -L slow
+          && bash .github/run-sanitizer-tests.sh build-tsan "${{ matrix.component }}" "${{ matrix.test }}"
   clang-tidy:
     runs-on: ubuntu-26.04
     steps:
