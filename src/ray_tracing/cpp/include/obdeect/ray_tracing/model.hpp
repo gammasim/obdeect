@@ -21,7 +21,7 @@ struct ModelError : std::runtime_error {
 };
 
 struct Mirror {
-  RigidPose pose; // Optional placement of the complete optical surface in the telescope frame.
+  Alignment alignment; // Optional placement of the complete optical surface in the telescope frame.
   std::vector<Facet> facets; // Segmented mirror, or ...
   FacetGrid grid;
   std::optional<Asphere> asphere; // ... a continuous asphere with optional segments.
@@ -66,7 +66,7 @@ struct Mirror {
 
 // Direction-dependent transmission T = on_axis / (1 + amplitude (sin(theta) /
 // scale)^power)^outer_power, theta measured from the optical axis (documented in
-// docs/ray-tracing/optical-models.md#telescope-transmission).
+// docs/ray-tracing/physics.md#optical-responses).
 struct TelescopeTransmission {
   double on_axis{1.0}, amplitude{}, angular_scale_rad{1.0}, power{2.0}, outer_power{1.0};
 
@@ -86,12 +86,12 @@ struct FocalSurface {
   std::uint32_t id{};
   double plane_z{};
   std::optional<Asphere> asphere;
-  RigidPose pose;
+  Alignment alignment;
 
   FocalSurface() = default;
   FocalSurface(std::uint32_t surface_id, double z, std::optional<Asphere> shape,
-               RigidPose placement = {})
-      : id(surface_id), plane_z(z), asphere(shape), pose(placement) {}
+               Alignment placement = {})
+      : id(surface_id), plane_z(z), asphere(shape), alignment(placement) {}
 };
 
 // Optional refractive camera window. Spherical radii are measured from the

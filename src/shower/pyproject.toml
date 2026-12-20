@@ -1,16 +1,17 @@
 [build-system]
 build-backend = "scikit_build_core.build"
-requires = [ "nanobind>=3.1", "scikit-build-core>=0.11", "setuptools-scm>=8" ]
+requires = [ "nanobind>=3.1", "scikit-build-core>=1", "setuptools-scm>=8" ]
 
 [project]
 name = "obdeect-shower"
 description = "Fast simulation of Cherenkov light from gamma-ray air showers"
 readme = "README.md"
 license = "BSD-3-Clause"
-authors = [ { name = "obdeect contributors" } ]
+license-files = [ "LICENSE" ]
+authors = [ { name = "Gernot Maier (DESY)" }, { name = "obdeect contributors" } ]
 requires-python = ">=3.14"
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Programming Language :: C++",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.14",
@@ -18,6 +19,11 @@ classifiers = [
 ]
 dynamic = [ "dependencies", "version" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
+urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
+urls.Documentation = "https://gammasim.github.io/obdeect/"
+urls.DOI = "https://doi.org/10.5281/zenodo.23942573"
+urls.Issues = "https://github.com/gammasim/obdeect/issues"
+urls.Repository = "https://github.com/gammasim/obdeect"
 entry-points."obdeect.commands".shower = "obdeect.shower.cli:group"
 
 [tool.setuptools_scm]
@@ -35,6 +41,7 @@ sdist.include = [
   "models/**",
   "examples/**",
   "README.md",
+  "LICENSE",
   "shared-cmake/**",
   "stream-src/**",
 ]

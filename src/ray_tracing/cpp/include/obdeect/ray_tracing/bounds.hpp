@@ -139,7 +139,7 @@ inline void validate_bound_support(const OpticalModel &model) {
 // and the telescope transmission. Throws ModelError for a transmission whose
 // maximum is not known.
 //
-// The bound is the scale of the bunch roulette: a photon is kept with probability
+// The bound is the scale of the bunch unweighting: a photon is kept with probability
 // weight / bound (at most one). A photon whose weight exceeds the bound (a direct
 // detection without reflection, or a detection that reflects on fewer mirrors than
 // the sequence) is kept with probability one and carries the excess in its weight,

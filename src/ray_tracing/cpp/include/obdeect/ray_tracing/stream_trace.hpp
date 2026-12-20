@@ -4,7 +4,7 @@
 // `obdeect-ray-tracing-trace-stream` and the Python API (`_core.trace_stream`): ground-frame (G)
 // or telescope-frame (T) photons in, camera-frame (C) photons out. Records pass through,
 // telescopes not selected are dropped and the efficiency status is updated
-// (docs/ray-tracing/photon-stream.md).
+// (docs/ray-tracing/output.md).
 
 #include "obdeect/ray_tracing/bunches.hpp"
 #include "obdeect/ray_tracing/json.hpp"
@@ -57,21 +57,6 @@ using Vec = std::array<double, 3>;
 
 [[nodiscard]] inline double dot(const Vec &a, const Vec &b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-// numpy.interp-like linear interpolation of (nodes, values) at x, nodes increasing, x inside
-// [nodes.front(), nodes.back()] (checked by the caller).
-[[nodiscard]] inline double interpolate(double x, const std::vector<double> &nodes,
-                                        const std::vector<double> &values) {
-  const std::size_t n = nodes.size();
-  if (n == 1)
-    return values[0];
-  const auto above = std::upper_bound(nodes.begin(), nodes.end(), x);
-  const std::size_t j = static_cast<std::size_t>(above - nodes.begin()) - 1;
-  if (j == n - 1 || nodes[j] == x)
-    return values[j];
-  const double slope = (values[j + 1] - values[j]) / (nodes[j + 1] - nodes[j]);
-  return slope * (x - nodes[j]) + values[j];
 }
 
 [[nodiscard]] inline std::string format_g(double value) {
@@ -376,19 +361,19 @@ struct CameraPhoton {
   return best + (dz * curvature_bound * std::pow(step, 2.0) / 8.0 + rounding);
 }
 
-// Rigid pose of a mirror or segment record: true if it moves anything (as the compiled pose).
-[[nodiscard]] inline bool pose_enabled(const Value *pose) {
-  if (pose == nullptr || pose->kind() == Value::Kind::null)
+// Alignment of a mirror or segment record: true if it moves anything (as the compiled alignment).
+[[nodiscard]] inline bool alignment_enabled(const Value *alignment) {
+  if (alignment == nullptr || alignment->kind() == Value::Kind::null)
     return false;
   for (const char *key : {"translation_m", "rotation_xyz_deg"}) {
-    const Vec v = vec3(at(*pose, key));
+    const Vec v = vec3(at(*alignment, key));
     if (v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0)
       return true;
   }
   return false;
 }
 
-// Position of an asphere segment's pose pivot in the telescope frame.
+// Position of an asphere segment's alignment pivot in the telescope frame.
 [[nodiscard]] inline Vec segment_pivot(const Value &segment, const Value &asphere) {
   constexpr double degree = kPi / 180.0;
   const std::string shape = text(at(segment, "shape"));
@@ -419,19 +404,19 @@ struct CameraPhoton {
   return {x, y, z};
 }
 
-// Conservative bound on the dot product with `direction` over a mirror record, poses included.
-// A sphere around the unposed mirror bounds every rigid placement of it. Segment poses rotate
+// Conservative bound on the dot product with `direction` over a mirror record, alignments included.
+// A sphere around the nominal mirror bounds every rigid placement of it. Segment alignments rotate
 // around their declared pivots; adding twice the pivot radius and the translation bounds that
-// rotation even when the posed segment reaches the opposite side of the mirror.
-[[nodiscard]] inline double posed_mirror_support(const Value &mirror, const Vec &direction,
-                                                 bool margin = true) {
+// rotation even when the aligned segment reaches the opposite side of the mirror.
+[[nodiscard]] inline double aligned_mirror_support(const Value &mirror, const Vec &direction,
+                                                   bool margin = true) {
   const double direct = mirror_support(mirror, direction, margin);
   const Value *segments = mirror.find("segments");
-  bool posed = pose_enabled(mirror.find("pose"));
+  bool aligned = alignment_enabled(mirror.find("alignment"));
   if (segments != nullptr)
     for (const auto &segment : items(*segments))
-      posed = posed || pose_enabled(segment.find("pose"));
-  if (!posed)
+      aligned = aligned || alignment_enabled(segment.find("alignment"));
+  if (!aligned)
     return direct;
   double radius2 = 0.0;
   for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -447,16 +432,16 @@ struct CameraPhoton {
   double radius = base_radius;
   if (segments != nullptr)
     for (const auto &segment : items(*segments)) {
-      const Value *pose = segment.find("pose");
-      if (!pose_enabled(pose))
+      const Value *alignment = segment.find("alignment");
+      if (!alignment_enabled(alignment))
         continue;
       const Vec pivot = segment_pivot(segment, at(mirror, "asphere"));
-      const Vec translation = vec3(at(*pose, "translation_m"));
+      const Vec translation = vec3(at(*alignment, "translation_m"));
       radius = std::max(radius, base_radius + 2.0 * std::sqrt(dot(pivot, pivot)) +
                                     std::sqrt(dot(translation, translation)));
     }
-  if (pose_enabled(mirror.find("pose")))
-    return dot(vec3(at(*mirror.find("pose"), "translation_m")), direction) + radius;
+  if (alignment_enabled(mirror.find("alignment")))
+    return dot(vec3(at(*mirror.find("alignment"), "translation_m")), direction) + radius;
   return radius;
 }
 
@@ -485,7 +470,7 @@ mirrors_support_of(const Value &optics, const Vec &direction) {
   for (const auto &role : roles) {
     const Value *mirror = optics.find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      out.emplace_back(role, posed_mirror_support(*mirror, direction));
+      out.emplace_back(role, aligned_mirror_support(*mirror, direction));
   }
   return out;
 }
@@ -514,7 +499,7 @@ optics_bottoms_of(const Value &optics, const Vec &normal) {
   for (const std::string role : {"primary", "secondary"}) {
     const Value *mirror = optics.find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      out.emplace_back(role, -posed_mirror_support(*mirror, flipped));
+      out.emplace_back(role, -aligned_mirror_support(*mirror, flipped));
   }
   return out;
 }
@@ -527,7 +512,7 @@ optics_bottoms_of(const Value &optics, const Vec &normal) {
   for (const char *role : {"primary", "secondary"}) {
     const Value *mirror = optics.find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
-      top = std::max(top, posed_mirror_support(*mirror, up, margin));
+      top = std::max(top, aligned_mirror_support(*mirror, up, margin));
   }
   const Value &focal = at(optics, "focal_surface");
   const Value *asphere = focal.find("asphere");
@@ -597,8 +582,8 @@ enclosure_distances(const StreamModel &model) {
     const Value *mirror = model.optics().find(role);
     if (mirror != nullptr && mirror->kind() != Value::Kind::null)
       out.emplace_back(
-          role, support_box_distance([&](const Vec &d) { return posed_mirror_support(*mirror, d); },
-                                     centre));
+          role, support_box_distance(
+                    [&](const Vec &d) { return aligned_mirror_support(*mirror, d); }, centre));
   }
   for (const auto &obscurer : items(at(model.optics(), "obscurers")))
     out.emplace_back(
@@ -629,7 +614,7 @@ enclosure_distances(const StreamModel &model) {
   if (asphere != nullptr && asphere->kind() != Value::Kind::null)
     out.emplace_back(
         "focal surface",
-        model.model.focal_surface.pose.enabled
+        model.model.focal_surface.alignment.enabled
             ? ([&] {
                 double radius2 = 0.0;
                 const double vertex = model.model.focal_surface.asphere->vertex_z;
@@ -646,7 +631,7 @@ enclosure_distances(const StreamModel &model) {
                 return std::sqrt(radius2);
               }() +
                [&] {
-                 const auto &t = model.model.focal_surface.pose.translation;
+                 const auto &t = model.model.focal_surface.alignment.translation;
                  const double vertex = model.model.focal_surface.asphere->vertex_z;
                  return std::sqrt((t.x - centre[0]) * (t.x - centre[0]) +
                                   (t.y - centre[1]) * (t.y - centre[1]) +
@@ -654,13 +639,13 @@ enclosure_distances(const StreamModel &model) {
                }())
             : support_box_distance([&](const Vec &d) { return asphere_support(*asphere, d); },
                                    centre));
-  else if (!model.model.focal_surface.pose.enabled)
+  else if (!model.model.focal_surface.alignment.enabled)
     out.emplace_back("focal surface (plane)", std::abs(number(at(focal, "plane_z_m")) - centre[2]));
   else {
-    const auto &pose = model.model.focal_surface.pose;
+    const auto &alignment = model.model.focal_surface.alignment;
     const Vec3 pivot{0.0, 0.0, number(at(focal, "plane_z_m"))};
-    const Vec3 point = pivot + pose.translation;
-    const Vec3 normal = pose.rotate({0.0, 0.0, 1.0});
+    const Vec3 point = pivot + alignment.translation;
+    const Vec3 normal = alignment.rotate({0.0, 0.0, 1.0});
     out.emplace_back("focal surface (plane)",
                      std::abs(normal.x * (centre[0] - point.x) + normal.y * (centre[1] - point.y) +
                               normal.z * (centre[2] - point.z)));
@@ -887,23 +872,16 @@ struct Factor {
   throw ModelError("could not convert string to float: '" + std::get<std::string>(value) + "'");
 }
 
-struct Envelope {
-  std::vector<double> nodes, values;
-};
+using Envelope = EfficiencyBound;
 
 [[nodiscard]] inline Envelope envelope_table(const std::string &name, const Factor &factor) {
   if (!factor.wavelength_nm || !factor.value)
     throw ModelError("efficiency status factor '" + name + "' is 'envelope' but has no " + name +
                      ".wavelength_nm and " + name + ".value");
   Envelope table{as_array(*factor.wavelength_nm), as_array(*factor.value)};
-  bool valid = !table.nodes.empty() && table.nodes.size() == table.values.size();
-  for (std::size_t i = 1; valid && i < table.nodes.size(); ++i)
-    valid = table.nodes[i] - table.nodes[i - 1] > 0.0;
-  for (std::size_t i = 0; valid && i < table.values.size(); ++i)
-    valid = table.values[i] > 0.0;
-  if (!valid)
+  if (!table.valid())
     throw ModelError("efficiency_status factor '" + name +
-                     "': the envelope needs increasing wavelengths and positive values of the "
+                     "': the envelope needs increasing wavelengths and values in (0, 1] of the "
                      "same length");
   return table;
 }
@@ -1039,8 +1017,9 @@ make_optics(std::shared_ptr<const StreamModel> model, TransmissionPart part,
   throw ModelError("run record: " + key + " is not a number");
 }
 
+// Efficiency bounds with which the photons of a telescope were thinned upstream, for factors the
+// trace applies (state envelope in the efficiency status).
 struct Config {
-  bool roulette{true};
   std::vector<Envelope> envelopes;
 };
 
@@ -1446,7 +1425,6 @@ private:
                            "pending), not as an envelope");
         config.envelopes.push_back(envelope_table(name, found->second));
       }
-      config.roulette = config.envelopes.empty();
       telescope.config = std::move(config);
     }
     return *telescope.config;
@@ -1628,8 +1606,23 @@ private:
     frame.length_unit_m = 1.0;
     frame.plane_z = plane;
     frame.lower_plane_z = lower;
+    // The input wavelengths (fixed, or the range of the drawn ones) must lie inside every
+    // efficiency bound.
+    for (const auto &table : config.envelopes) {
+      const auto outside = [&](double lambda) {
+        return lambda < table.nodes_nm.front() || lambda > table.nodes_nm.back();
+      };
+      bool bad = false;
+      for (std::size_t i = 0; i < rows && !bad; ++i)
+        bad = wavelength[i] > 0.0F ? outside(wavelength[i])
+                                   : law_ && (outside(law_->lo_nm) || outside(law_->hi_nm));
+      if (bad)
+        throw ModelError("photon wavelengths lie outside the efficiency status envelope [" +
+                         format_g(table.nodes_nm.front()) + ", " + format_g(table.nodes_nm.back()) +
+                         "] nm");
+    }
     BunchOptions options;
-    options.roulette = config.roulette;
+    options.upstream_bounds = &config.envelopes;
     options.normalise_transmission = optics.normalise();
     if (law_)
       options.wavelength_law = &*law_;
@@ -1658,29 +1651,12 @@ private:
     counts_.photons_in += rows;
 
     // Camera-frame columns.
-    if (!config.envelopes.empty()) {
-      std::vector<double> inverse(traced, 1.0);
-      for (const auto &table : config.envelopes) {
-        if (traced > 0) {
-          const auto [lo, hi] =
-              std::minmax_element(wavelength_out.begin(), wavelength_out.begin() + traced);
-          if (*lo < table.nodes.front() || *hi > table.nodes.back())
-            throw ModelError("photon wavelengths lie outside the efficiency status envelope [" +
-                             format_g(table.nodes.front()) + ", " + format_g(table.nodes.back()) +
-                             "] nm");
-        }
-        for (std::size_t i = 0; i < traced; ++i)
-          inverse[i] /= interpolate(wavelength_out[i], table.nodes, table.values);
-      }
-      for (std::size_t i = 0; i < traced; ++i)
-        weight[i] = weight[i] * inverse[i];
-    }
     const bool with_zem = chunk.has(Column::zem);
     const auto &model = optics.model->model;
     const auto &asphere = model.focal_surface.asphere;
     const bool with_sag = model.secondary && asphere;
     const double vertex_z =
-        with_sag ? asphere->vertex_z + model.focal_surface.pose.translation.z : 0.0;
+        with_sag ? asphere->vertex_z + model.focal_surface.alignment.translation.z : 0.0;
     for (std::size_t start = 0; start < traced; start += obdeect::stream::max_chunk_rows) {
       const std::size_t n = std::min<std::size_t>(obdeect::stream::max_chunk_rows, traced - start);
       std::uint32_t mask = 0;

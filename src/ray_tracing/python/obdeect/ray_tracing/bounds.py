@@ -63,10 +63,11 @@ def asphere_support(
 def mirror_support(
     mirror: Mapping[str, Any], direction: np.ndarray, *, margin: bool = True
 ) -> float:
-    """Conservative bound on the dot product over a mirror's surface, rigid poses included.
+    """Conservative bound on the dot product over a mirror's surface, alignments included.
 
     A facet's footprint lies within its circumradius plus its sag about the centre, so that
-    bound is used. A pose is bounded by a sphere around the unposed mirror plus the translation.
+    bound is used. An alignment is bounded by a sphere around the nominal mirror plus the
+    translation.
     `margin` is passed to `asphere_support`.
     """
     return _call(_core.mirror_support, dict(mirror), _direction(direction), margin=margin)

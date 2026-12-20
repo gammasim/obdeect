@@ -123,9 +123,9 @@ struct GainChannel {
   double max_signal{}; // largest count (saturation)
 };
 
-// Pixel DC (anode) current limit. The DC current of a pixel
-// in uA is nsb_rate (GHz) x 1e9 x gain_scale x pm_gain x elementary_charge (C) x 1e6 x spe_norm
-// (with the realized rate and gain). A pixel whose current is at or above the
+// Pixel DC (anode) current limit. The DC current of a pixel in uA is
+// pixel_nsb_rate (GHz) x 1e9 x gain_scale x pm_gain x elementary_charge (C) x 1e6 x spe_norm,
+// with the effective (realized) NSB rate and gain. A pixel whose current is at or above the
 // limit cannot trigger: realize_run sets Trigger::pixel_trigger_disabled. Inactive when `active`
 // is false.
 struct PixelCurrentLimit {
@@ -717,8 +717,9 @@ inline void CameraModel::validate() const {
 
 // Effective NSB photoelectron rate of pixel p (GHz): the nightsky rate of the model times the
 // collection efficiency of the detection times the pixel QE scale.
-// The model's nsb_rate is the rate before the QE; realize_run changes qe_scale (the QE draw), so
-// the realized rate follows it without a second factor.
+// The model's nsb_rate already includes the QE (averaged over the NSB spectrum); it is the rate
+// before the collection efficiency and the relative QE qe_scale. realize_run changes qe_scale
+// (the QE draw), so the realized rate follows it without a second factor.
 [[nodiscard]] inline double pixel_nsb_rate(const CameraModel &m, std::size_t p) {
   return m.pixels.nsb_rate[p] * m.detection.collection_efficiency * m.pixels.qe_scale[p];
 }

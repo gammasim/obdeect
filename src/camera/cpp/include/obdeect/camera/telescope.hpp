@@ -1,6 +1,6 @@
 #pragma once
 
-// Telescope task (docs/camera/architecture.md): the camera of one telescope for one event and
+// Telescope task (docs/camera/physics.md): the camera of one telescope for one event and
 // reuse, from photons in the C frame to the local trigger, and the readout of the same signal
 // and noise realization after the array decision.
 //

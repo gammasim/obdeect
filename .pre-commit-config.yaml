@@ -16,13 +16,13 @@ repos:
   - id: trailing-whitespace
   - id: no-commit-to-branch
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.17.6
+  rev: v0.17.8
   hooks:
   - id: ruff-check
     args: [--fix]
   - id: ruff-format
 - repo: https://github.com/astral-sh/ty-pre-commit
-  rev: v1.1.0
+  rev: v1.5.0
   hooks:
   - id: ty
     args: [--no-project]
@@ -35,7 +35,7 @@ repos:
     args: ["-ignore", "label \"ubuntu-26.04\" is unknown", "-ignore", "label \"ubuntu-26.04-arm\" is unknown"]
 # https://pyproject-fmt.readthedocs.io/en/latest/
 - repo: https://github.com/tox-dev/pyproject-fmt
-  rev: "v2.31.4"
+  rev: "v2.31.6"
   hooks:
   - id: pyproject-fmt
     args: ["--max-supported-python", "3.15"]
@@ -73,6 +73,6 @@ repos:
     args: ['--keep']
 # shellcheck
 - repo: https://github.com/shellcheck-py/shellcheck-py
-  rev: v0.11.0.1-1
+  rev: v0.12.0.1
   hooks:
   - id: shellcheck

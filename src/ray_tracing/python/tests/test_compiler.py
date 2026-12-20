@@ -413,10 +413,11 @@ def test_traced_window_with_camera_filter_none_compiles(value):
 def test_no_camera_window_preserves_model_hash():
     # Without window parameters the model is the one of the compiler on main (hash of this
     # fixture since main e3ec3fe, which changed how test fixtures compile; production models kept
-    # their hashes there).
+    # their hashes there). Re-pinned when "format": "obdeect.optical-model.v2" became "schema" and
+    # "schema_version": with the old header the document still hashes to 3d8036d2...f6d6d.
     model = build(segmented())
     assert "camera_window" not in model["optics"]
-    assert model["sha256"] == "3d8036d24c6c6a9dd74812c9db8e5cb9ef78bc95190b9ce013a266c1615f6d6d"
+    assert model["sha256"] == "53140186d44fa4de85621199e290747e4497329e5cca4cb0ac4d38dfbed2901c"
 
 
 def test_random_errors_follow_the_seed():
@@ -533,8 +534,10 @@ def test_convex_hull():
 
 # Hash of segmented(telescope_structure=STRUCTURE), compiled with the original cubic convex_hull
 # (obdeect commit 614c9c9, before the faster hull of issue #84). The hull planes are part of the
-# hashed model, so the faster hull must give the same planes in the same order.
-STRUCTURE_MODEL_HASH = "e43f4dac7aba382f4083588b52c8d3c9c4e0389566457a1d07bb21868362a7f9"
+# hashed model, so the faster hull must give the same planes in the same order. Re-pinned when
+# "format": "obdeect.optical-model.v2" became "schema" and "schema_version": with the old header
+# the document still hashes to e43f4dac...62a7f9.
+STRUCTURE_MODEL_HASH = "f1f0f55ee36ef77b8a2a80367017e1989ca5bb92a8ce055139c03929c1013744"
 
 
 def test_structure_model_hash_is_the_original_hull_hash():

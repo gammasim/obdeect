@@ -78,7 +78,7 @@ struct ArrayDecision {
   std::vector<std::uint8_t> in_coincidence; // triggered member of a satisfied group
   // Per expected telescope, NaN if not triggered: the central time relative to the earliest
   // triggered telescope of the event (that telescope is at 0 ns). Reported in this frame, as the
-  // central event of sim_telarray (EventIO interop, docs/camera/eventio.md, central event).
+  // central event of sim_telarray (EventIO interop, docs/camera/output.md).
   std::vector<double> central_time;
   std::vector<std::uint32_t> missing; // expected ids with no summary or status failed
 };

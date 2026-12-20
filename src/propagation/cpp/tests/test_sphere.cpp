@@ -1,4 +1,4 @@
-// Sphere representation of frame G (docs/propagation/propagation.md, "Sphere representation"):
+// Sphere representation of frame G (docs/propagation/output.md, "Sphere representation"):
 // profile slope and straight-line air delay (analytic), the straight sphere entry (many directions,
 // horizontal and upward), inside emission, misses_sphere, below_ground, the 3D ray integrator
 // (constant index: exact; downward against bend_quadrature; upward against bend_upward; a turning

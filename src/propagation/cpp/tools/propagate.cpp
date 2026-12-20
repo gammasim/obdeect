@@ -1,5 +1,5 @@
 // obdeect propagation run: the atmosphere stage on a photon stream
-// (docs/propagation/propagation.md). Reads a stream from a file or stdin, writes the processed
+// (docs/propagation/simulation.md). Reads a stream from a file or stdin, writes the processed
 // stream to a file or stdout, and prints a summary to stderr.
 
 #include "obdeect/propagation/propagator.hpp"

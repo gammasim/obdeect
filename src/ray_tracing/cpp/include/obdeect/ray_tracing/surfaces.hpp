@@ -82,9 +82,9 @@ struct AlwaysStableFootprint {
   [[nodiscard]] int operator()(double, double) const { return 1; }
 };
 
-// Rotation and translation of a rigid part in the telescope frame. Rotations
-// use the active XYZ convention: Rz * Ry * Rx.
-struct RigidPose {
+// Alignment of an optical element: translation and rotation relative to its nominal position
+// in the telescope frame. Rotations use the active XYZ convention: Rz * Ry * Rx.
+struct Alignment {
   Vec3 translation{};
   std::array<double, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
   bool enabled{};
@@ -722,8 +722,8 @@ struct Asphere {
 
   // False only if the ray provably meets no point of the surface above the x-y `box`
   // {x_min, x_max, y_min, y_max} at t > t_min: the part of the ray inside the height band of
-  // may_meet is a line segment, which must cross the box. Used to skip a posed segment, whose
-  // footprint is that box in its own (unposed) frame, without solving for its surface.
+  // may_meet is a line segment, which must cross the box. Used to skip an aligned segment, whose
+  // footprint is that box in its own (nominal) frame, without solving for its surface.
   [[nodiscard]] bool may_meet_box(const Ray &ray, double t_min,
                                   const std::array<double, 4> &box) const {
     double t_lo = 0.0, t_hi = 0.0;
@@ -1078,9 +1078,9 @@ struct Segment {
   ElementOptics optics{};
   std::array<double, 8> figure_error_m{}; // RMS-normalized Noll Z4-Z11 heights [m].
   std::optional<BicubicHeightMap> residual_map{};
-  RigidPose pose; // Optional tip/tilt and displacement about the nominal segment centre.
+  Alignment alignment; // Optional tip/tilt and displacement about the nominal segment centre.
 
-  [[nodiscard]] Vec3 pose_pivot(const Asphere &mirror) const {
+  [[nodiscard]] Vec3 alignment_pivot(const Asphere &mirror) const {
     double x = centre_x, y = centre_y;
     if (shape == Shape::annular_sector) {
       const double radius = 0.5 * (inner_radius + outer_radius);
@@ -1280,8 +1280,8 @@ public:
               const std::vector<Segment::TangentFrame> &frames, const Asphere &mirror)
       : outer_(mirror.outer_radius),
         inverse_cell_(static_cast<double>(kCells) / (2.0 * mirror.outer_radius)) {
-    has_poses_ = std::any_of(segments.begin(), segments.end(),
-                             [](const Segment &segment) { return segment.pose.enabled; });
+    has_alignments_ = std::any_of(segments.begin(), segments.end(),
+                                  [](const Segment &segment) { return segment.alignment.enabled; });
     std::vector<std::uint32_t> by_id(segments.size());
     for (std::uint32_t i = 0; i < by_id.size(); ++i)
       by_id[i] = i;
@@ -1330,7 +1330,7 @@ public:
                       [](const Verdict &v) { return v.kind != Kind::undecided; }));
   }
 
-  [[nodiscard]] bool has_poses() const { return has_poses_; }
+  [[nodiscard]] bool has_alignments() const { return has_alignments_; }
 
   // {x_min, x_max, y_min, y_max} of the points segment i can accept (without figure errors).
   [[nodiscard]] const std::array<double, 4> &box(std::size_t i) const { return boxes_[i]; }
@@ -1601,7 +1601,7 @@ private:
   }
 
   double outer_{}, inverse_cell_{1.0};
-  bool has_poses_{};
+  bool has_alignments_{};
   std::vector<std::array<double, 4>> boxes_;
   std::vector<std::uint32_t> offsets_, members_;
   std::vector<Verdict> verdicts_;

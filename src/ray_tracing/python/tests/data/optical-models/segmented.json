@@ -1,5 +1,6 @@
 {
- "format": "obdeect.optical-model.v2",
+ "schema": "obdeect.optical-model",
+ "schema_version": "0.1.0",
  "sampling": {
   "disk_radius_m": 2.1004866410601597,
   "disk_z_m": 0.5,
@@ -258,5 +259,5 @@
   },
   "propagation_group_index": 1.0
  },
- "sha256": "ebd56b8945f4bcf5e7d2bffc8c9cbb9374d35af13455b91ec6457784853e739c"
+ "sha256": "2111c056be8391a5a4d08e3805ba5bb1843e96961b1a7b802b76d25ffc0ff560"
 }

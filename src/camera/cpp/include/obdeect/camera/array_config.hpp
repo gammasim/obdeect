@@ -1,7 +1,7 @@
 #pragma once
 
-// Array configuration of `obdeect camera run --array-config` (docs/camera/array-trigger.md; schema
-// obdeect.camera.array_trigger, major 0).
+// Array configuration of `obdeect camera run --array-config` (docs/camera/model.md, array
+// configuration; schema obdeect.camera.array_trigger, major 0).
 // The file is read with the shared JSON reader (obdeect/stream/json.hpp). Errors are
 // std::invalid_argument (a file that cannot be opened is std::runtime_error).
 //

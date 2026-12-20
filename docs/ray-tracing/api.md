@@ -1,17 +1,13 @@
 # Python API
 
-The package exports the optical model and the helpers below; everything else is
-internal. Units are metres, nanoseconds and nanometres. For frames, see
-[Optical models](optical-models.md#frames-and-units).
+Units are metres, nanoseconds and nanometres. For frames, see
+[Optical models](optical-models.md#units-and-frames).
 
 ## Optical models
 
-Create an optical model with `optical_model_from_records` from validated parameter records (pass the
-air group index `propagation_group_index`; without it 1.0 is used with a DeprecationWarning), or `optical_model_from_simulation_models`
-from a simulation-models checkout (the index comes from the site; a telescope without a site needs
-it). The C++ core validates the resulting structured Python object directly. `load` reads an
-optical-model JSON file and checks its `sha256`; the native loader also accepts JSON text, which
-it checks the same way.
+`optical_model_from_simulation_models` compiles an optical model from a simulation-models
+checkout, `optical_model_from_records` from parameter records; `OpticalModel.load` reads a
+compiled optical model.
 
 ```{eval-rst}
 .. autoclass:: obdeect.ray_tracing.model.OpticalModel

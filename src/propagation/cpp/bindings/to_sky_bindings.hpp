@@ -40,7 +40,8 @@ inline void bind_to_sky(nb::module_ &module) {
       },
       nb::arg("input_path"), nb::arg("output_path"), nb::arg("profile_path"),
       "Convert the frame G photons of a stream to frame sky (the inverse of the atmosphere stage's "
-      "sky-to-G step; docs/propagation/ground-to-sky.md). profile_path: the run's atmospheric "
+      "sky-to-G step; docs/propagation/refraction.md, \"Inverse transport\"). profile_path: the "
+      "run's atmospheric "
       "profile (the air delay is inverted; the run needs refraction_applied = 1 with a profile). "
       "Returns photons_in, photons_out and dropped.");
 }

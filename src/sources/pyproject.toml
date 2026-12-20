@@ -1,16 +1,17 @@
 [build-system]
 build-backend = "scikit_build_core.build"
-requires = [ "nanobind>=3.1", "scikit-build-core>=0.11", "setuptools-scm>=8" ]
+requires = [ "nanobind>=3.1", "scikit-build-core>=1", "setuptools-scm>=8" ]
 
 [project]
 name = "obdeect-sources"
 description = "Artificial light sources for Cherenkov telescopes"
 readme = "README.md"
 license = "BSD-3-Clause"
-authors = [ { name = "obdeect contributors" } ]
+license-files = [ "LICENSE" ]
+authors = [ { name = "Gernot Maier (DESY)" }, { name = "obdeect contributors" } ]
 requires-python = ">=3.14"
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Programming Language :: C++",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.14",
@@ -18,8 +19,12 @@ classifiers = [
 ]
 dynamic = [ "dependencies", "version" ]
 optional-dependencies.dev = [ "nanobind>=3.1", "pre-commit", "pytest", "ruff==0.17.6" ]
-optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx" ]
 optional-dependencies.plot = [ "matplotlib>=3.8" ]
+urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
+urls.Documentation = "https://gammasim.github.io/obdeect/"
+urls.DOI = "https://doi.org/10.5281/zenodo.23942573"
+urls.Issues = "https://github.com/gammasim/obdeect/issues"
+urls.Repository = "https://github.com/gammasim/obdeect"
 entry-points."obdeect.commands".sources = "obdeect.sources.cli:group"
 
 [tool.setuptools_scm]
@@ -30,7 +35,7 @@ fallback_version = "0.1.0"
 build-dir = "build/{wheel_tag}"
 cmake.args = [ "-DOBDEECT_SOURCES_BUILD_TESTING=OFF" ]
 cmake.build-type = "Release"
-sdist.include = [ "cpp/**", "CMakeLists.txt", "python/**", "README.md", "shared-cmake/**", "stream-src/**" ]
+sdist.include = [ "cpp/**", "CMakeLists.txt", "python/**", "README.md", "LICENSE", "shared-cmake/**", "stream-src/**" ]
 wheel.packages = { "obdeect/sources" = "python/obdeect/sources" }
 wheel.platlib = true
 # Editable installs rebuild the extension when the C++ sources change.

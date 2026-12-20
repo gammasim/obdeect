@@ -598,7 +598,7 @@ eventio_output::HistoryValues history_values(const nb::dict &d) {
   return values;
 }
 
-// EventIO file of a run (hessio layout, docs/camera/eventio.md): write_run once, then
+// EventIO file of a run (hessio layout, docs/camera/output.md): write_run once, then
 // write_telescope for each telescope, then write_event per array event. Errors are ValueError.
 class PyEventioWriter {
 public:
@@ -763,7 +763,7 @@ private:
 };
 
 // EventIO reader (eventio_input.hpp) as nested dictionaries. Fields keep the names of the file's
-// objects in snake case (docs/camera/eventio.md); arrays are NumPy arrays, and an object that is
+// objects in snake case (docs/camera/output.md); arrays are NumPy arrays, and an object that is
 // absent from the file is None. The reader's errors are RuntimeError.
 namespace eventio_read {
 
@@ -1303,7 +1303,7 @@ NB_MODULE(_core, mod) {
           "Array trigger decision from the compact per-telescope summaries.");
 
   nb::class_<PyEventioWriter>(mod, "EventioWriter",
-                              "EventIO file writer (hessio layout, see eventio.md).")
+                              "EventIO file writer (hessio layout, see docs/camera/output.md).")
       .def(nb::init<std::string>(), nb::arg("path"))
       .def("write_run", &PyEventioWriter::write_run, nb::arg("run"), nb::arg("time"),
            nb::arg("target"), nb::arg("observer"), nb::arg("config"),

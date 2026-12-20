@@ -170,7 +170,7 @@ inline void bind_propagator(nb::module_ &module) {
       nb::arg("scattering_primaries"), nb::arg("wavelength_interpolation"),
       nb::arg("dispersion_reference_nm"), nb::arg("ground_representation"),
       "Run the atmosphere stage on a photon stream file (geometry_only: no extinction, see "
-      "docs/propagation/propagation.md). envelope_paths: (name, file) pairs of two-column text "
+      "docs/propagation/simulation.md). envelope_paths: (name, file) pairs of two-column text "
       "tables (nm, value). scattering_path: optional scattering table (single scattering of the "
       "primaries, off when None). pathlen_m: path inside each telescope [m]; telescope_pathlen_m: "
       "{telescope_id (1-based): metres} overrides. curvature: none, corsika or spherical (see "

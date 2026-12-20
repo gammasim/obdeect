@@ -6,22 +6,19 @@
 :class: homepage-logo
 ```
 
-obdeect simulates how light travels from its source to the camera of an imaging
-atmospheric Cherenkov telescope. The light comes from CORSIKA or parametrized gamma-ray
-showers, or from artificial sources such as flashers, LEDs and lasers. It can be propagated
-through the atmosphere, traced through telescope optics and simulated in the camera. Streams
-can also be converted for use with sim_telarray or GrOptics.
+obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
-The stages exchange **photon streams**, allowing them to be combined in pipelines or used
+The stages exchange photon streams, allowing them to be combined in pipelines or used
 independently.
 
 :::{container} homepage-actions
 
-```{button-link} user-guide/index
+```{button-ref} user-guide/index
+:ref-type: doc
 :color: primary
 :shadow:
 
-{fas}`bolt` Start with the user guide
+{fas}`bolt` User guide
 ```
 
 ```{button-link} https://github.com/gammasim/obdeect
@@ -71,7 +68,7 @@ independently.
 </svg>
 ```
 
-## Where to go
+## Documentation overview
 
 ::::{grid} 1 2 2 2
 :gutter: 3
@@ -84,12 +81,20 @@ independently.
 Install obdeect and assemble a simulation pipeline.
 :::
 
+:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
+:link: simtools/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Configuration written by simtools, export to sim_telarray and example pipelines.
+:::
+
 :::{grid-item-card} {fas}`stream;pst-color-primary` Photon stream
 :link: stream/index
 :link-type: doc
 :class-card: sd-shadow-sm
 
-The format that connects the steps, with converters from CORSIKA and to sim_telarray and GrOptics.
+Streams of photons between simulation stages, with converters from CORSIKA and to GrOptics.
 :::
 
 :::{grid-item-card} {fas}`cloud;pst-color-primary` Atmospheric propagation
@@ -105,7 +110,7 @@ Extinction, refraction, timing and scattering between the emission point and the
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Flashers, LEDs, point sources, laser beams, satellite lidar, night-sky background,
+Flashers, point sources, laser beams, satellite lidar, night-sky background,
 muon tracks and simple air showers.
 :::
 
@@ -114,7 +119,7 @@ muon tracks and simple air showers.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Parametrized Cherenkov emission from gamma-ray air showers, with explicit model limitations.
+Parametrized Cherenkov emission from gamma-ray air showers.
 :::
 
 :::{grid-item-card} {fas}`eye;pst-color-primary` Ray tracing
@@ -122,7 +127,7 @@ Parametrized Cherenkov emission from gamma-ray air showers, with explicit model 
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Mirrors, shadowing and optical responses, from the telescope entrance to the camera.
+Ray tracing including reflections, refractions and shadowing.
 :::
 
 :::{grid-item-card} {fas}`camera;pst-color-primary` Camera
@@ -130,7 +135,7 @@ Mirrors, shadowing and optical responses, from the telescope entrance to the cam
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Photon detection, electronics, triggers and readout using a versioned camera model.
+Simulation of photon detection, electronics, triggers and readout.
 :::
 
 :::{grid-item-card} {fas}`clock-rotate-left;pst-color-primary` Changelog
@@ -149,9 +154,14 @@ What changed in each release.
 :caption: User guide
 
 user-guide/index
-user-guide/installation
-user-guide/quickstart
-user-guide/pipelines
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: simtools and sim_telarray
+
+simtools/index
 ```
 
 ```{toctree}

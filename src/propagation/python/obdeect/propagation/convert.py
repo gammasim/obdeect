@@ -5,7 +5,7 @@ altitude. The optical depth between an observation level h_obs and an emission h
 c(h_e) - c(h_obs), with c linearly interpolated in height and in wavelength. The converter
 writes tau(lambda, h) = c(lambda, h) - c(lambda, h_obs) for integer wavelengths (1 nm steps)
 on a height grid above h_obs; the absolute offset of c does not matter. See
-docs/propagation/legacy-tables.md.
+docs/propagation/formats.md, "Legacy tables".
 """
 
 import argparse

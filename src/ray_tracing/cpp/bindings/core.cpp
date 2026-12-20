@@ -338,7 +338,7 @@ public:
       std::uint32_t event, std::uint32_t telescope,
       const std::optional<std::tuple<In1<double>, In1<double>, In1<double>>> &acceptance,
       const std::optional<std::tuple<In1<double>, In1<double>>> &density,
-      const std::optional<std::tuple<double, double>> &wavelength_law, bool roulette,
+      const std::optional<std::tuple<double, double>> &wavelength_law, bool unweighting,
       bool classify_losses, bool normalise_transmission, const std::optional<In1<float>> &cz,
       std::optional<double> lower_plane_z, const std::optional<In1<float>> &z,
       const std::optional<In1<double>> &path, obdeect::ray_tracing::ThreadPool &pool) const {
@@ -368,7 +368,7 @@ public:
     obdeect::ray_tracing::LinearDensity wavelength_density;
     obdeect::ray_tracing::InverseSquareLaw law;
     obdeect::ray_tracing::BunchOptions options;
-    options.roulette = roulette;
+    options.unweighting = unweighting;
     options.classify_losses = classify_losses;
     options.normalise_transmission = normalise_transmission;
     try {
@@ -877,7 +877,7 @@ NB_MODULE(_core, module) {
            "zem"_a, "size"_a, "wavelength_nm"_a, "bunch_id"_a, "rotation"_a, "offset_m"_a,
            "length_unit_m"_a, "plane_z"_a, nb::kw_only(), "seed"_a, "event"_a = 0,
            "telescope"_a = 0, "acceptance"_a = nb::none(), "wavelength_density"_a = nb::none(),
-           "wavelength_law"_a = nb::none(), "roulette"_a = true, "classify_losses"_a = true,
+           "wavelength_law"_a = nb::none(), "unweighting"_a = true, "classify_losses"_a = true,
            "normalise_transmission"_a = false, "cz"_a = nb::none(), "lower_plane_z"_a = nb::none(),
            "z"_a = nb::none(), "path"_a = nb::none(), "pool"_a)
       .def("obscurer_crossings", &Model::obscurer_crossings, "start"_a, "end"_a, "leg"_a)
@@ -922,7 +922,7 @@ NB_MODULE(_core, module) {
       "mirror_support",
       [](nb::dict mirror, In1<double> direction, bool margin) {
         return guarded([&] {
-          return sd::posed_mirror_support(python_value(mirror), direction_of(direction), margin);
+          return sd::aligned_mirror_support(python_value(mirror), direction_of(direction), margin);
         });
       },
       "mirror"_a, "direction"_a, nb::kw_only(), "margin"_a = true);
@@ -959,5 +959,6 @@ NB_MODULE(_core, module) {
         std::string(obdeect::ray_tracing::to_string(static_cast<obdeect::ray_tracing::Status>(i)))
             .c_str()));
   module.attr("STATUS_NAMES") = nb::tuple(names);
-  module.attr("MODEL_FORMAT") = std::string(obdeect::ray_tracing::kModelFormat);
+  module.attr("MODEL_SCHEMA") = std::string(obdeect::ray_tracing::kModelSchema);
+  module.attr("MODEL_SCHEMA_VERSION") = std::string(obdeect::ray_tracing::kModelSchemaVersion);
 }

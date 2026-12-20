@@ -1449,12 +1449,13 @@ std::string exponential_transmission_text(double k, double scale_m) {
   return text.str();
 }
 
-// Sphere runs, horizontal primaries (docs/propagation/scattering.md, "Sphere runs"). A horizontal
-// beam (weight 1) at the telescope's height h0, emitted at the origin along +x. Its extinction is
-// the scattering table's (central difference at h0), alpha; the scattering probability per metre
-// is alpha exp(-alpha s), truncated at exp(-D) = 1e-9. The scattered photon goes to the telescope
-// centre at (3000, 2000) m, horizontal, so its transmission is the chord integral alpha_T d with
-// alpha_T the transmission table's coefficient at h0. The expected weight per primary is
+// Sphere runs, horizontal primaries (docs/propagation/scattering.md, "Next-event estimation"). A
+// horizontal beam (weight 1) at the telescope's height h0, emitted at the origin along +x. Its
+// extinction is the scattering table's (central difference at h0), alpha; the scattering
+// probability per metre is alpha exp(-alpha s), truncated at exp(-D) = 1e-9. The scattered photon
+// goes to the telescope centre at (3000, 2000) m, horizontal, so its transmission is the chord
+// integral alpha_T d with alpha_T the transmission table's coefficient at h0. The expected weight
+// per primary is
 //   W = int_0^{s_end} alpha exp(-alpha s) P(cos theta) Omega(d) exp(-alpha_T d) ds,
 // with P the Rayleigh phase (no aerosol), cos theta = (3000 - s) / d, d(s) the distance to the
 // centre, Omega the solid angle of the sphere and s_end = 20.72 / alpha. The per-primary totals of

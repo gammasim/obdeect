@@ -1,95 +1,51 @@
 # Ray tracing
 
-This component traces photons through a compiled **optical model** of the mirrors, obscuring
-structures, focal surface and optical responses such as mirror reflectivity. It records photons
-arriving at the camera entrance and where photons are lost.
+Ray-racing of photons through the telescope optics, from the telescope sphere to the camera entrance.
+The telescope is described by an [optical model](optical-models.md): mirrors, focal surface,
+obscuring structure, optional camera window and the optical responses (mirror reflectivity,
+telescope transmission).
 
-You can compile from structured simulation-model records or a simulation-models checkout, then
-trace stars, point sources, calibration light and photon streams. The native C++ loader accepts
-validated structured input from Python or JSON text without depending on the source database.
-Camera-frame streams can feed the obdeect camera component or be converted for sim_telarray.
+## Overview
 
-::::{grid} 1 2 2 2
-:gutter: 3
+```text
+photons at the telescope (frame G) or from a test source (star, flasher, illuminator)
+  │
+  ├─ shadowing on the way in: camera body, secondary, masts and dish structure
+  ├─ primary mirror: reflection, reflectivity, mirror scattering (PSF)
+  ├─ secondary mirror (dual-mirror telescopes), shadowing between the mirrors
+  ├─ camera window (optional): refraction, Fresnel and bulk transmission
+  └─ focal surface: position, direction and arrival time
+  │
+  ▼
+photons on the focal surface (camera frame C), input of the camera simulation
+```
 
-:::{grid-item-card} {fas}`bolt;pst-color-primary` Command line
-:link: usage
-:link-type: doc
-:class-card: sd-shadow-sm
+Each photon is either detected on the focal surface or lost, with the place and cause of the loss.
+Mirror reflectivity and telescope transmission enter the photon weights or thin the photons.
 
-Compile an optical model, trace a star and plot the result.
-:::
+## Inputs and outputs
 
-:::{grid-item-card} {fas}`code;pst-color-primary` Python
-:link: python-guide
-:link-type: doc
-:class-card: sd-shadow-sm
+| Data | Content |
+|---|---|
+| Optical model | Compiled from the simulation-model parameters of a telescope (JSON) |
+| Input | Photon stream in frame G or T, test sources (stars, point sources, flashers, illuminators), or Cherenkov photon bunches |
+| Output | Photons on the focal surface in the camera frame, with the efficiency status; per-photon arrival data and loss status in Python |
 
-Trace photon arrays and analyse the arrivals.
-:::
+## Example
 
-:::{grid-item-card} {fas}`lightbulb;pst-color-primary` Light sources
-:link: light-sources
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Stars, point sources, flashers and air-shower photons as input.
-:::
-
-:::{grid-item-card} {fas}`stream;pst-color-primary` Photon streams
-:link: photon-stream
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Trace a photon stream from the atmosphere to the camera.
-:::
-
-:::{grid-item-card} {fas}`eye;pst-color-primary` Optics
-:link: optics
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Mirrors, photon paths, optical responses and shadowing.
-:::
-
-:::{grid-item-card} {fas}`check-circle;pst-color-primary` Validation
-:link: VALIDATION
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Analytic and regression tests, and cross-tool validation.
-:::
-
-:::{grid-item-card} {fas}`book;pst-color-primary` Python API
-:link: api
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Optical-model methods and analysis helpers.
-:::
-
-::::
-
-```{toctree}
-:hidden:
-:maxdepth: 2
-:caption: User guide
-
-usage
-python-guide
-light-sources
-photon-stream
-batch-tracing
-air-shower-photons
-optical-models
+```sh
+obdeect ray-tracing compile --simulation-models ../simulation-models --model LSTN-01 \
+    --version 7.0.0 --seed 1 --output lst.json
+obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg 0.5 0
+obdeect ray-tracing trace-stream --model lst.json --seed 7 -i ground.pst -o camera.pst
 ```
 
 ```{toctree}
-:hidden:
-:maxdepth: 2
-:caption: Reference
+:maxdepth: 1
 
-optics
-VALIDATION
+simulation
+physics
+output
+optical-models
 api
 ```

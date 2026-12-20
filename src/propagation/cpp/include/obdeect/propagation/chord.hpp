@@ -3,7 +3,7 @@
 // Optical depth along a straight chord through the atmosphere: the integral of the extinction
 // coefficient k(h(s)) = |d tau / dh| over the path length s. Used where the plane formula
 // |tau(h_1) - tau(h_2)| / |cos| is ill-conditioned (near-horizontal paths, cos -> 0). See
-// docs/propagation/extinction.md, "Chord integral".
+// docs/propagation/extinction.md, "Near-horizontal paths".
 
 #include "obdeect/propagation/transmission.hpp"
 

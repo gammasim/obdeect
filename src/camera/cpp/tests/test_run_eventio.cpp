@@ -222,8 +222,8 @@ void test_mc_truth_azimuth_and_record_keys() {
   without_rotation.erase("array_rotation_rad");
   CHECK_NEAR(mc_truth(7, one, {0}, {{7U, without_rotation}})->shower.azimuth_rad, pi - 0.5, 1e-12);
   CHECK(!mc_truth(3, one, {0}, {{7U, shower_record()}}).has_value());
-  for (const char *key : {"primary_id", "energy_gev", "zenith_rad", "azimuth_rad", "core_x_m",
-                          "core_y_m"}) {
+  for (const char *key :
+       {"primary_id", "energy_gev", "zenith_rad", "azimuth_rad", "core_x_m", "core_y_m"}) {
     Metadata record = shower_record();
     record.erase(key);
     CHECK(
