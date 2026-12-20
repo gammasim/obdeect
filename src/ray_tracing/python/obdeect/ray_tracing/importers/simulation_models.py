@@ -40,9 +40,10 @@ from obdeect.ray_tracing.importers.sim_telarray import (
 )
 from obdeect.ray_tracing.propagation import ambient_group_index
 
-MODEL_FORMAT = "obdeect.optical-model.v2"
+MODEL_SCHEMA = "obdeect.optical-model"
+MODEL_SCHEMA_VERSION = "0.1.0"
 # Structure table (masts, quadrupods, dish frame); see
-# docs/ray-tracing/optical-elements.md#telescope-structure.
+# docs/ray-tracing/optical-models.md#telescope-structure.
 STRUCTURE_PARAMETER = "telescope_structure"
 ALL_LEGS = ["incoming", "after_primary", "after_secondary"]
 REFRACTIVE_INDEX_RANGE = (1.0, 3.0)  # Plausible bounds for a window material.
@@ -197,7 +198,8 @@ def compile_model(
     if any(axes_offset):
         optics["axes_offset_m"] = axes_offset
     model = {
-        "format": MODEL_FORMAT,
+        "schema": MODEL_SCHEMA,
+        "schema_version": MODEL_SCHEMA_VERSION,
         "sampling": _sampling(p, optics),
         "provenance": {
             **(provenance or {}),

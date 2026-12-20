@@ -1,6 +1,6 @@
 #pragma once
 
-// EventIO instrument output in the hessio layout (docs/camera/eventio.md).
+// EventIO instrument output in the hessio layout (docs/camera/output.md).
 //
 // Written per file: run header 2000 (v2), and per telescope camera settings 2002 (v4), camera
 // organisation 2003 (v1), pixel settings 2004 (v1), disabled pixels 2005 (v0), camera software
@@ -56,7 +56,7 @@ namespace obdeect::camera::eventio_output {
 using obdeect::stream::EventioBlock;
 using obdeect::stream::make_block;
 
-// Object types (hessio layout, see docs/camera/eventio.md for the references).
+// Object types (hessio layout, `io_hess.h`).
 inline constexpr std::uint32_t run_header_type = 2000;
 inline constexpr std::uint32_t camera_settings_type = 2002;
 inline constexpr std::uint32_t camera_organisation_type = 2003;
@@ -1402,7 +1402,7 @@ inline void write_array_event(std::ostream &out, std::uint32_t event_id,
 
 // Calibration event (2028, v0, hessio `write_simtel_calib_event`): the array event (2010) of a
 // calibration run, wrapped in a container whose identifier is the calibration type (0 dark, 1
-// pedestal, 2 LED in the lid, 2 + n flat-field source n; see docs/camera/eventio.md). The payload
+// pedestal, 2 LED in the lid, 2 + n flat-field source n). The payload
 // is the same array event as write_array_event writes.
 inline EventioBlock make_calibration_event(std::uint32_t calibration_type, std::uint32_t event_id,
                                            const ArrayTriggerConfig &config,

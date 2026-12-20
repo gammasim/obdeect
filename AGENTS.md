@@ -10,7 +10,7 @@
 - `src/shower`: simulation of Cherenkov light from gamma-ray air showers.
 - `src/sources`: artificial light sources.
 - `src/ray_tracing`: optical ray tracer for telescope optics and structure.
-- `src/camera`: camera response, electronics, local and array triggers, readout (development).
+- `src/camera`: camera response, electronics, local and array triggers, readout.
 
 Read the relevant code and tests first. Use the component pages under `docs/<component>/`
 for architecture and science changes.
@@ -29,8 +29,6 @@ Documentation: the Sphinx sources of all components are the root `docs/` tree (o
 component, plus `docs/user-guide/`); there are no per-component docs folders.
 
 Python packages: `obdeect.stream`, `.propagation`, `.sources`, `.shower`, `.ray_tracing`, `.camera`.
-Wheels: `obdeect-stream`, `obdeect-propagation`, `obdeect-sources`, `obdeect-shower`,
-`obdeect-ray-tracing`, `obdeect-camera`.
 `pip install obdeect` installs all. CLI: `obdeect <component> <command>`.
 Root `docs/changes/` is the Towncrier input for all components.
 
@@ -40,10 +38,16 @@ Root `docs/changes/` is the Towncrier input for all components.
   instead of applying them.
 - Keep documentation focused on durable guidance and limitations; do not include transient status,
   historical progress reports or one-off validation results.
+- Use an impersonal scientific style throughout the documentation, including component READMEs.
+  Avoid direct address and second-person pronouns such as "you" and "your".
+  Use descriptive headings that name the subject. Never phrase a heading as a question.
+  Prefer short bullet points and tables to long paragraphs.
 - Terminology: call a compiled telescope geometry and optical-response artifact an "optical model".
   In documentation, say "efficiency status", never "ledger"; say "photons in the sky frame", not
   "sky photons"; call the `--envelope` tables "efficiency bounds". Photon-stream files use `.pst`,
-  never `.ps` (PostScript).
+  never `.ps` (PostScript). Never use "pose" (a robotics term); call the translation and rotation
+  of an optical element its "alignment". Never use "Russian roulette" or "roulette"; keeping a
+  traced photon with probability w/B at unit weight is "unweighting".
 - Keep it simple, efficient, deterministic and portable. Prefer small, explicit data
   structures and testable kernels over frameworks, global state, hidden defaults or
   abstraction in the hot path.
@@ -83,8 +87,7 @@ Root `docs/changes/` is the Towncrier input for all components.
   dispatch virtually. Terminology: "optical model", not telescope-specific names.
   When renaming a public concept, update implementation symbols, imports, exception
   types, serialized keys, fixture variables and test call sites together.
-  Use `docs/ray-tracing/VALIDATION.md` and `docs/ray-tracing/optical-models.md` for architectural
-  or scientific changes.
+  Use `docs/ray-tracing/optical-models.md` for architectural or scientific changes.
 - CLI commands with a native program: `obdeect <component> <command>` runs the native C++ program
   (`program=` of the `Command` in `python/obdeect/<c>/cli.py`), not the Python function. A new or
   changed option goes into the native tool (parser, usage text, validation) and the Python
@@ -114,7 +117,7 @@ Run from the repository root. One combined build covers all components:
 ```bash
 # The root pyproject has no dev extra. Editable installs of the six components (-C
 # editable.rebuild=true rebuilds the C++ on import), then the dev tools:
-python -m pip install "scikit-build-core>=0.11" "setuptools-scm>=8" "nanobind>=3.1"
+python -m pip install "scikit-build-core>=1.0" "setuptools-scm>=8" "nanobind>=3.1"
 python -m pip install --no-build-isolation -C editable.rebuild=true \
   -e src/stream -e src/propagation -e src/sources -e src/shower -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
@@ -133,8 +136,7 @@ pre-commit run --all-files
 If the repository's git state changes, the dev versions the components pin against each
 other move with it; reinstall all six in one command instead of a single component.
 
-Ruff uses a 100-character line limit (root `pyproject.toml`). Run `ruff format` before
-`ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
+Run `ruff format` before `ruff check`. A clean handoff needs both `ruff format --check src` and `ruff check src`.
 Before a push, run the checks under "Checks before a push" in `docs/user-guide/installation.md`.
 After renames, grep the Python files for removed symbols and run the focused tests first.
 
@@ -144,8 +146,7 @@ configure step. Set `OBDEECT_REQUIRE_TOOLS=1` (CI does) so that Python tests whi
 native tools fail instead of being skipped.
 
 Run `clang-tidy -p build <changed-file>` for changed C++ files when available.
-`pre-commit run --all-files` runs ruff, codespell, markdownlint, yamllint, actionlint,
-pyproject-fmt, shellcheck and the towncrier check. Run the full checks for shared kernels,
+Run the full checks for shared kernels,
 interfaces, configuration or tooling changes.
 
 CI also builds a ray-tracing Release with `-DOBDEECT_RAY_TRACING_USE_FMA=ON` and an
@@ -163,10 +164,12 @@ ctest --test-dir build-sanitize --output-on-failure
 Docs build with warnings as errors (one site for all components; `docs/_build/` is ignored):
 
 ```bash
+python -m pip install ".[docs]" -e ./src/stream -e ./src/propagation -e ./src/sources \
+  -e ./src/shower -e ./src/ray_tracing -e ./src/camera
 sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
-The sphinx extras are those of `src/ray_tracing[docs]` (`myst-parser`, `pydata-sphinx-theme`,
-`pyyaml`, `sphinx`, `sphinx-design`); autodoc imports `obdeect.ray_tracing`. CI runs
+Autodoc imports `obdeect.ray_tracing`. CI runs
 `docs/build_versions.py`, which builds the same sources per release.
-Regenerate ray-tracing figures only from new validation results, via `docs/figures/make_figures.py`.
+Regenerate the telescope figures in `docs/_static/figures/` only with the simtools workflow
+`docs/figures/telescopes.yml`, and update `telescopes-provenance.json` with them.

@@ -1,6 +1,6 @@
 # User guide
 
-Install obdeect, run a first simulation and assemble the pipeline for your application.
+This guide covers installation, a first simulation and the assembly of simulation pipelines.
 
 ::::{grid} 1 2 2 2
 :gutter: 3

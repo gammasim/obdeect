@@ -496,7 +496,7 @@ int main() {
     }
 
     // Layouts that the hessio writers produce and this writer does not: bytes built here from the
-    // hessio writers (see docs/camera/eventio.md), read back by the native reader.
+    // hessio writers (see docs/camera/output.md), read back by the native reader.
     {
       using obdeect::stream::ByteWriter;
       auto half = [](std::uint16_t bits, ByteWriter &w) { w.put(bits, 2); };

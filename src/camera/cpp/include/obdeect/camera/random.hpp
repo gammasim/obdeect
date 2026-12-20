@@ -1,6 +1,6 @@
 #pragma once
 
-// Random-number keys of the camera (docs/camera/random-numbers.md). Every draw uses the Philox
+// Random-number keys of the camera (docs/stream/random-numbers.md). Every draw uses the Philox
 // generator of obdeect stream with stage `stage_camera`, keyed on
 // (seed, event, telescope, reuse, stream, identity). The identity is the photon index for
 // detection draws and (pixel, draw) for per-pixel draws, so results do not depend on worker
@@ -24,7 +24,7 @@ enum class Stream : std::uint32_t {
   // Run-level channel variations (realize_run): event = run, identity = (pixel << 8) | index.
   run_variation = 6,
   // Event-level channel variations: pedestal offset per gain (pixel 0, draw = gain) and
-  // transit-time jitter per pixel (pixel, draw 0). See docs/camera/random-numbers.md.
+  // transit-time jitter per pixel (pixel, draw 0). See docs/stream/random-numbers.md.
   pedestal_event = 7,
   transit_random = 8,
   // Per-event sub-sample phase of the FADC clock (one draw per telescope event, identity 0).

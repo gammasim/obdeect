@@ -605,7 +605,7 @@ inline void accumulate_fadc_pulses(const PixelPulses &pulses, std::uint32_t pixe
 // o = origin + floor((t - origin) / interval) * interval, and the sample at time tau takes
 // shape(tau - o + onset), with onset = discriminator_shape_onset(shape, dt). This is the
 // Placement on the FADC grid: the pulse is quantised to whole FADC bins, and the trigger-path
-// offset cancels in the trigger time (see docs/camera/architecture.md). `out` has n entries and
+// offset cancels in the trigger time (see docs/camera/physics.md). `out` has n entries and
 // is overwritten. Throws std::invalid_argument for a pixel outside the pulses or non-positive
 // steps.
 inline void accumulate_discriminator_pulses(const PixelPulses &pulses, std::uint32_t pixel,
