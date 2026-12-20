@@ -44,7 +44,7 @@ endif()
 
 if(OBDEECT_SOURCES_BUILD_TESTING)
   enable_testing()
-  foreach(test_name version density source emit run stream_contract)
+  foreach(test_name properties_emission version density source emit run stream_contract)
     add_executable(obdeect_sources_test_${test_name} cpp/tests/test_${test_name}.cpp)
     target_link_libraries(obdeect_sources_test_${test_name} PRIVATE obdeect_sources_core)
     # check.hpp lives with the stream tests; tests are built from the repository only, never from an sdist.

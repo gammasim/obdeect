@@ -85,7 +85,7 @@ endif()
 
 if(OBDEECT_SHOWER_BUILD_TESTING)
   enable_testing()
-  foreach(test_name particles sampling run)
+  foreach(test_name particles sampling run properties_cherenkov properties_sampling)
     add_executable(obdeect_shower_test_${test_name} cpp/tests/test_${test_name}.cpp)
     target_link_libraries(obdeect_shower_test_${test_name} PRIVATE obdeect_shower_core)
     # check.hpp lives with the stream tests; tests are built from the repository only, never from an sdist.
