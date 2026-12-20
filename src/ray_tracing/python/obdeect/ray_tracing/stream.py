@@ -5,7 +5,7 @@ hands the optical models and the file paths to ``_core.trace_stream``, which rel
 it runs. The command and the function therefore write the same bytes. Ground-frame (G) or
 telescope-frame (T) photons go in; camera-frame (C) photons come out. Records pass through
 unchanged, except that telescopes not selected are dropped and the efficiency status is updated
-(docs/ray-tracing/photon-stream.md).
+(docs/ray-tracing/output.md).
 """
 
 from __future__ import annotations

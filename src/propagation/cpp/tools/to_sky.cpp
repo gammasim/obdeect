@@ -1,7 +1,7 @@
 // obdeect propagation to-sky: converts the frame G photons of a photon stream (CORSIKA, after
 // `obdeect stream from-corsika`) to frame sky, the inverse of the atmosphere stage's sky-to-G step
-// (docs/propagation/ground-to-sky.md). Reads a stream from a file or stdin, writes the converted
-// stream to a file or stdout, and prints a summary to stderr.
+// (docs/propagation/refraction.md, "Inverse transport"). Reads a stream from a file or stdin,
+// writes the converted stream to a file or stdout, and prints a summary to stderr.
 
 #include "obdeect/propagation/ground_to_sky.hpp"
 #include "obdeect/propagation/profile.hpp"

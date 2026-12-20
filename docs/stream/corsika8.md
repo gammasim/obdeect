@@ -1,19 +1,19 @@
 # CORSIKA 8 Cherenkov output
 
-`obdeect stream from-corsika8 DIRECTORY` converts the `cherenkov` output of a CORSIKA 8 run
-(`light.parquet`, `array_offsets.parquet`) to a photon stream. The stream has the records of
-`obdeect stream from-corsika` for a CORSIKA 1205 run: ground-frame plane photons, one `event` per
-shower, one `telescope` per telescope and array use, and `telescope_end` records. Conversion needs
-the optional PyArrow dependency: `pip install 'obdeect-stream[corsika8]'`. The command reads
-`DIRECTORY` and writes to standard output (via a temporary file, so it works on all platforms), or
-to the file given with `-o`. An output path that is one of the input files (`light.parquet`,
-`array_offsets.parquet`, `config.yaml`), also through a link, is rejected. Photons are read in
-batches, but one shower is held in memory at a time to group them by telescope; peak memory
-scales with the photon count of the largest shower.
+Conversion of a CORSIKA 8 output directory requires the optional PyArrow dependency.
 
-```console
-$ obdeect stream from-corsika8 out/ > run.pst
+```sh
+python -m pip install 'obdeect-stream[corsika8]'
+obdeect stream from-corsika8 out/ -o run.pst
+obdeect stream cat --summary run.pst
 ```
+
+- The output uses the same ground plane as [CORSIKA 7 block 1205](corsika7.md).
+- Each shower produces one event, with a telescope block for each telescope and array reuse.
+- Without `-o`, the stream goes to standard output. The converter uses a temporary file in this case.
+- The output cannot overwrite an input file, even through a symbolic link.
+- Input is read in batches. Grouping by telescope keeps one shower in memory,
+  so peak memory depends on the largest shower.
 
 ## Inputs
 

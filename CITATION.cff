@@ -1,10 +1,11 @@
 cff-version: 1.2.0
 message: "If you use obdeect, please cite it using the metadata below."
-title: "obdeect: Photon streams, atmospheric propagation, light sources and ray tracing for imaging atmospheric Cherenkov telescopes"
+title: "obdeect: a simulation chain for imaging atmospheric Cherenkov telescopes"
 version: 0.18.0
 date-released: 2026-12-14
 license: BSD-3-Clause
 type: software
+doi: "10.5281/zenodo.23942573"
 repository-code: "https://github.com/gammasim/obdeect"
 authors:
   - given-names: Gernot
@@ -19,4 +20,13 @@ keywords:
   - light sources
   - ray tracing
   - simulation
-abstract: "Photon-level simulation for imaging atmospheric Cherenkov telescopes: a versioned photon-stream format with EventIO adapters to CORSIKA and sim_telarray, atmospheric propagation (extinction, refraction, timing, single scattering), artificial light sources, and optical ray tracing through telescope optics and structure. Standard-library-only C++20 cores with Python APIs."
+abstract: >-
+  obdeect simulates the response of imaging atmospheric Cherenkov telescopes
+  to light from gamma-ray air showers and artificial sources. It follows photons
+  through the atmosphere and telescope optics and simulates the camera response
+  and readout.
+
+
+  Its C++20 components exchange photon streams and can run
+  independently or in pipelines through Python interfaces and command-line
+  tools. obdeect supports CORSIKA7, CORSIKA8, and sim_telarray.

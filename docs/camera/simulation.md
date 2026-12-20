@@ -1,0 +1,78 @@
+# Running simulations
+
+## Inputs
+
+| Input | Requirement |
+|---|---|
+| Photons | One run of photons on the focal plane, in the [camera frame](../stream/format.md#camera-frame-convention), with `x y cx cy cz t w wavelength` and, for a curved focal surface, `z` |
+| Camera model | A [camera model](model.md) per telescope; `obdeect camera check camera.json` validates it |
+| Seed | `--seed N` |
+| Run number | In the run record of the photon stream, if the model has pixel-to-pixel variations |
+
+If the photons carry an [efficiency status](../stream/efficiency-status.md#camera-input-validation),
+it must show the atmosphere and the other upstream factors applied, and QE and camera filter not
+applied (pending, or thinned with an efficiency bound): the camera applies them.
+
+## Trigger efficiency
+
+```sh
+obdeect camera run camera.json -i camera.pst --seed 7 --telescope 1 \
+    --nsb --trigger-only --output triggers.npz
+```
+
+Simulates telescope 1 with NSB and stores the trigger results only. The fraction of triggered
+telescope events is the trigger efficiency; with the simulated area and spectrum it gives the
+effective area.
+
+| Option | Effect |
+|---|---|
+| `--telescope ID` | Simulate only this telescope (repeat for several) |
+| `--nsb` | Add NSB with the pixel rates of the camera model |
+| `--nsb-scale X` | Scale the NSB rates by X (not with `--zenith-deg`) |
+| `--zenith-deg Z` | Scale the NSB with the airmass law of the camera model for zenith angle Z |
+| `--nominal` | No pixel-to-pixel variations |
+| `--allow-weighted` | Accept fractional bunch sizes ([statistics](physics.md#photoelectron-statistics)) |
+
+## Readout
+
+| Mode | Telescopes with signal traces |
+|---|---|
+| Default | Triggered telescopes |
+| `--array-config array.json` | Telescopes read out by the [array trigger](physics.md#array-trigger) |
+| `--readout-all` | All telescopes; non-triggered ones read out at a fixed time |
+| `--trigger-only` | None |
+
+## Array trigger
+
+```sh
+obdeect camera run camera.json -i camera.pst --seed 7 \
+    --array-config array.json --output events.npz
+```
+
+The [array configuration](model.md#array-configuration) gives the telescope positions and the
+coincidence groups. One pointing applies to all telescopes, zenith from the vertical, azimuth from
+north through east. It is given in the array configuration or with `--pointing-zenith-deg` and
+`--pointing-azimuth-deg` (not both), else taken from the run record of the photon stream.
+
+## Pedestal events
+
+```sh
+obdeect camera run camera.json -i camera.pst --seed 7 --telescope 1 \
+    --nsb --pedestal-events 100 --output pedestals.npz
+```
+
+Adds 100 events without Cherenkov light (NSB and electronic noise only) for telescope 1 (needs
+`--telescope`), read out at a fixed time (`--forced-readout-time`, default: start of the trace).
+
+## Several camera types
+
+`--telescope-model ID=MODEL.json` assigns a camera model to a telescope; several camera types
+need [EventIO output](output.md#eventio-output).
+
+## Reproducibility and parallel processing
+
+- Seed, run number and telescope ID fix the pixel-to-pixel variations of a run; the noise is
+  drawn per event. The results do not depend on the chunk size of the photon stream or on
+  `--workers N` (telescope events simulated in parallel).
+- With `--array-config`, the telescope blocks of a shower must be consecutive in the photon stream
+  (or use `--buffered`).

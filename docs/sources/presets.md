@@ -51,7 +51,7 @@ Camera flasher, with `--type`:
 - `dish` (default): one point emission at `--position` in the camera frame, on the optical side
   of the camera plane (z < 0), aimed at the telescope and emitting towards the camera (cz > 0).
   It is for single-mirror telescopes: `obdeect stream to-simtel` rejects its photons (cz > 0) for a
-  dual-mirror telescope.
+  dual-mirror telescope ([](../simtools/sim-telarray.md)).
   Frame `camera`, target `auto` with the sphere of `--camera-radius`. The camera-frame convention
   is in [](../stream/format.md#camera-frame-convention). `--emission-altitude M` (m a.s.l.) writes
   the emission altitude as `zem` of every photon; to-simtel then uses it. Without the option the
@@ -89,7 +89,7 @@ camera-file frame translated along z, so a pixel is at its camera-file position 
 classes ([](../stream/format.md#camera-frame-convention)). Class 1 (single mirror): the LED is at
 z = -M and the light goes along +z (cz = 1). Class 2 (dual mirror): the LED is at z = +M and the
 light goes along -z (cz = -1), the natural direction of a dual-mirror photon. `obdeect stream
-to-simtel` rejects photons with cz > 0 for a dual-mirror telescope.
+to-simtel` rejects photons with cz > 0 for a dual-mirror telescope ([](../simtools/sim-telarray.md)).
 
 Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
 `--spectrum`.
