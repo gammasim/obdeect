@@ -584,13 +584,47 @@ def test_secondary_below_the_primary_is_mirrored_in_front_of_it():
     assert flipped["secondary"] == build((records, files), zenith_deg=20.0)["optics"]["secondary"]
 
 
-def test_mirror_f_scale_other_than_one_is_rejected_with_a_mirror_list():
-    # sim_telarray applies mirror_f_scale only to mirrors set up without a mirror list.
-    scale = record("mirror_f_scale", 1.0)
-    unscaled = build(segmented(mirror_f_scale=scale))
-    assert unscaled["optics"]["primary"] == build(segmented())["optics"]["primary"]
-    with pytest.raises(ModelError, match="mirror_f_scale other than 1"):
-        build(segmented(mirror_f_scale=record("mirror_f_scale", 1.1)))
+def _mirror_radii(focal_cm: float, extra=None, scale=None) -> np.ndarray:
+    """Radii of curvature of the facets of `segmented` with the given mirror-list focal length."""
+    records, files = segmented(**(extra or {}))
+    files["mirror_list"] = files["mirror_list"].replace("100.0  0.0  0", f"100.0  {focal_cm}  0")
+    if scale is not None:
+        records["mirror_f_scale"] = scale
+    facets = build((records, files))["optics"]["primary"]["facets"]
+    return np.array([f["radius_of_curvature_m"] for f in facets])
+
+
+def test_mirror_f_scale_scales_every_facet_focal_length_with_a_mirror_list():
+    # Deliberately unlike sim_telarray, which ignores the scale for mirrors from a mirror list.
+    scale = record("mirror_f_scale", 1.1)
+    assert (
+        _mirror_radii(0.0, scale=record("mirror_f_scale", 1.0)).tolist()
+        == _mirror_radii(0.0).tolist()
+    )
+    # List value 0 with the geometric distance to the focus.
+    assert _mirror_radii(0.0, scale=scale) == pytest.approx(1.1 * _mirror_radii(0.0))
+    # List value 0 with the mirror_focal_length fallback.
+    fallback = {"mirror_focal_length": record("mirror_focal_length", 750.0, "cm")}
+    assert _mirror_radii(0.0, fallback) == pytest.approx(15.0)
+    assert _mirror_radii(0.0, fallback, scale) == pytest.approx(1.1 * 15.0)
+    # List value > 0 (no random error).
+    assert _mirror_radii(900.0, scale=scale) == pytest.approx(1.1 * 18.0)
+    # List value < 0: the scale applies to the nominal value, the random error stays absolute.
+    random_f = {"random_focal_length": record("random_focal_length", [5.0, 0.0], ["cm", "cm"])}
+    plain = _mirror_radii(-900.0, random_f)
+    assert np.ptp(plain) > 0.0
+    assert _mirror_radii(-900.0, random_f, scale) - plain == pytest.approx(2 * 0.1 * 9.0)
+
+
+def test_mirror_f_scale_per_mirror_and_invalid_values():
+    base = _mirror_radii(900.0)
+    scales = [1.0, 1.1, 0.9, 1.0, 1.0, 1.0, 1.0]
+    scaled = _mirror_radii(900.0, scale=record("mirror_f_scale", scales))
+    assert scaled == pytest.approx(base * np.array(scales))
+    with pytest.raises(ModelError, match="mirror_f_scale"):
+        _mirror_radii(900.0, scale=record("mirror_f_scale", [1.1, 1.0]))
+    with pytest.raises(ModelError, match="mirror_f_scale"):
+        _mirror_radii(900.0, scale=record("mirror_f_scale", 0.0))
 
 
 def test_secondary_baffle_wall_thickness_or_outer_radius():

@@ -119,6 +119,9 @@ def _num(lo=None, strict=False):
 
 _any_num = _num()
 
+#: States of an efficiency factor (docs/stream/efficiency-status.md).
+_EFFICIENCY_STATES = ("applied", "envelope", "pending")
+
 
 def _vec3(value, path):
     if not isinstance(value, (list, tuple)) or len(value) != 3:
@@ -172,6 +175,27 @@ def _metadata_value(item, path):
 
 def _metadata(value, path):
     return {k: _metadata_value(v, _join(path, k)) for k, v in _mapping(value, path).items()}
+
+
+def _efficiency_status(value, path):
+    """Factor name -> ``{state, source}`` of the run-level efficiency status record."""
+    result = {}
+    for name, entry in _mapping(value, path).items():
+        if not isinstance(name, str) or not name or "," in name or "." in name:
+            _fail(path, f"invalid efficiency status factor name {name!r}")
+        where = _join(path, name)
+        result[name] = _fields(
+            _mapping(entry, where),
+            where,
+            {"state": (_choice(_EFFICIENCY_STATES), REQUIRED), "source": (_str, REQUIRED)},
+        )
+    return result
+
+
+def _str(value, path):
+    if not isinstance(value, str):
+        _fail(path, f"expected a string, got {_type_name(value)}")
+    return value
 
 
 def _mapping(value, path):
@@ -377,6 +401,7 @@ _RUN = {
     "frame": (_choice(_FRAMES), "sky"),
     "emission_altitude_m": (_any_num, ABSENT),
     "metadata": (_metadata, {}),
+    "efficiency_status": (_efficiency_status, ABSENT),
 }
 _TELESCOPE = {
     "id": (_int(1), REQUIRED),

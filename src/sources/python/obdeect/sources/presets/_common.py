@@ -196,6 +196,26 @@ def run_section(args: argparse.Namespace, frame: str = "sky", **metadata) -> dic
     return run
 
 
+_INSIDE_SOURCE = "not on the light path (source inside the telescope)"
+#: Telescope-level factors upstream of the camera entrance (efficiency_policy.hpp, PathStage).
+_TELESCOPE_FACTORS = (
+    "mirror_reflectivity",
+    "telescope_transmission",
+    "telescope_transmission_constant",
+)
+
+
+def inside_telescope_status(frame: str) -> dict[str, dict[str, str]]:
+    """Run-level efficiency status of a source inside the telescope.
+
+    Factors that are not on its light path are a factor 1 that is already applied: the atmosphere
+    always, and for the camera frame (photons already at the camera entrance) also the telescope
+    factors. In the telescope frame the mirrors are left to the ray tracer.
+    """
+    names = ["atmosphere", *(_TELESCOPE_FACTORS if frame == "camera" else ())]
+    return {name: {"state": "applied", "source": _INSIDE_SOURCE} for name in names}
+
+
 def choice_rng(seed: int) -> np.random.Generator:
     """Generator of a preset's random choices (pixels, core positions), never of photons.
 

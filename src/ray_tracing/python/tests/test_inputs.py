@@ -395,7 +395,12 @@ def test_detected_only_summary_needs_the_sample_size_and_reports_zero_weight():
         summary(arrivals, 2.0)
     result = summary(arrivals, 2.0, sampled=10)
     assert result["photons"] == 10
-    assert result["effective_area_m2"] == pytest.approx(0.5 / 10 * 2.0)
+    assert result["effective_area_axis_plane_m2"] == pytest.approx(0.5 / 10 * 2.0)
+    assert result["effective_area_source_plane_m2"] == result["effective_area_axis_plane_m2"]
+    tilted = summary(arrivals, 2.0, sampled=10, field_angle_deg=10.0)
+    assert tilted["effective_area_source_plane_m2"] == pytest.approx(
+        math.cos(math.radians(10.0)) * tilted["effective_area_axis_plane_m2"]
+    )
     zero = {k: v for k, v in arrivals.items() if k != "index"} | {"weight": np.zeros(1)}
     no_psf = summary(zero, 2.0)
     assert "radius_m" not in no_psf and "d80_m" not in no_psf

@@ -612,24 +612,20 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
         scales = [scales] * len(facets)
     if len(scales) != len(facets) or any(number(v, "mirror_f_scale") <= 0 for v in scales):
         raise ModelError("mirror_f_scale needs one positive scale per mirror")
-    # sim_telarray (common/sim_config.c, near "mirror_flen_scale[i] > 0") applies mirror_f_scale
-    # only to mirrors set up without a mirror list. With a mirror list (always the case here) it
-    # takes the focal lengths of the list as they are, so a scale other than 1 has no
-    # sim_telarray counterpart: refuse it rather than apply or drop it silently.
-    if any(number(v, "mirror_f_scale") != 1.0 for v in scales):
-        raise ModelError(
-            "mirror_f_scale other than 1 is not supported with a mirror list "
-            "(sim_telarray applies it only to mirrors defined without a list)"
-        )
+    # mirror_f_scale multiplies the focal length of every mirror facet, whatever the source of
+    # that focal length (mirror list value > 0 or < 0, or the fallback for 0). This deliberately
+    # differs from sim_telarray (common/sim_config.c, near "mirror_flen_scale[i] > 0"), which
+    # ignores the scale for mirrors that come from a mirror list.
     opt = [number(v, "mirror_opt") for v in p.value("mirror_opt", [0.0, 0.0, 0.0])]
     if len(opt) != 3:
         raise ModelError("mirror_opt needs three coefficients")
     # Focal length rules of sim_telarray (common/sim_config.c, mirror list read; and
-    # tel_setup_primary in common/sim_imaging.c): a list value > 0 is used as it is, without
-    # random error; a value < 0 is the focal length |f| with the random error but without the
-    # grading; 0 takes mirror_focal_length (or the distance to the focus) with the grading and the
-    # random error.
-    for facet, radius in zip(facets, radii, strict=True):
+    # tel_setup_primary in common/sim_imaging.c): a list value > 0 is used without random error; a
+    # value < 0 is the focal length |f| with the random error but without the grading; 0 takes
+    # mirror_focal_length (or the distance to the focus) with the grading and the random error.
+    # The mirror_f_scale of each facet then multiplies the nominal focal length (before the
+    # random error, which is absolute).
+    for facet, radius, scale in zip(facets, radii, scales, strict=True):
         # Mirror-list z (see _nominal_placement): z > 0 fixes the height; z < 0 gives its magnitude
         # and a random distance error; z = 0 is the automatic prescription.
         z_file = facet["centre_m"][2]
@@ -653,7 +649,7 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
         facet["distance_m"] = distance
         catalogue = facet["catalogue_focal_length_m"]
         if catalogue > 0:
-            facet["focal_length_m"] = catalogue
+            facet["focal_length_m"] = catalogue * scale
             continue
         nominal = abs(catalogue) if catalogue < 0 else facet["focal_length_m"] or nominal_distance
         if catalogue == 0 and largest > smallest:
@@ -671,7 +667,8 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
             error = sigma * NormalDist().inv_cdf(u)
         else:
             error = 0.0
-        facet["focal_length_m"] = nominal + error
+        # The scale applies to the nominal focal length; the random error is absolute.
+        facet["focal_length_m"] = nominal * scale + error
         if not facet["focal_length_m"] > 0:
             raise ModelError("a mirror's focal length must be positive")
 

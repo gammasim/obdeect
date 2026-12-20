@@ -33,7 +33,7 @@ def scatter(
     event: int,
     first_index: int,
     n_points: int,
-    telescope: int = 0,
+    telescope: int,
 ) -> dict[int, dict[str, np.ndarray]]:
     """Single scattering of primary photons (frame sky) towards telescope spheres.
 

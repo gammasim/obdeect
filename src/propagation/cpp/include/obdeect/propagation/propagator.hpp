@@ -922,7 +922,7 @@ private:
     }
     wavelengths.validate();
     if (config_.transmission) {
-      // Lookups clamp to the edge rows: refuse a run range that would use them silently.
+      // A lookup outside the table rows is an error: refuse a run range that would need one.
       const auto &table = *config_.transmission;
       const double lowest = std::floor(wavelengths.lo_nm);
       const double highest = std::min(std::ceil(wavelengths.hi_nm), double(max_lambda - 1));
@@ -930,7 +930,8 @@ private:
         throw std::invalid_argument(
             "the wavelength range is not covered by the transmission table (" +
             std::to_string(table.first_wavelength_nm()) + " to " +
-            std::to_string(table.last_wavelength_nm()) + " nm)");
+            std::to_string(table.last_wavelength_nm()) +
+            " nm): align the run wavelength range with the table (no clamping)");
       }
     }
     if (config_.dispersion_reference_nm) {

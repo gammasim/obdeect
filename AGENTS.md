@@ -100,6 +100,8 @@ Root `docs/changes/` is the Towncrier input for all components.
 
 - Make the narrowest complete change and preserve unrelated work.
 - Add a Towncrier fragment under root `docs/changes/` for changes that belong in the release notes.
+  Fragments describe the major changes a user needs to know on release (new behaviour, changed
+  results or interfaces), usually one per pull request; do not list every small fix or refactoring.
 - Add or update a focused test for every behavioural change. Analytic kernel and primitive
   tests come before optical-model, cross-tool or performance tests.
 - Results must not depend on photon ordering, block or chunk size, or thread count.

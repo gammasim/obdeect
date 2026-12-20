@@ -12,7 +12,10 @@ their weights; scattering perturbs the reflected direction.
 shape (`parabolic_dish`, `dish_shape_length`) unless a z is given. Each mirror is a
 sphere. Its focal length is the catalogue value or, if zero, the automatic prescription
 (distance to the focus or `mirror_focal_length`), with `random_focal_length` errors
-(clipped Gaussian or uniform). Alignment follows `mirror_align_random_distance`,
+(clipped Gaussian or uniform). `mirror_f_scale` multiplies the nominal focal length of every
+mirror, whatever its source (the scale is applied before the random error). This deliberately
+differs from sim_telarray, which ignores `mirror_f_scale` for mirrors from a mirror list.
+Alignment follows `mirror_align_random_distance`,
 `_horizontal` and `_vertical`, with zenith-dependent widths
 `sqrt(r0² + d0²(cos θ - cos θ0)² + e0²(sin θ - sin θ0)²)` at the telescope zenith θ.
 Mirror apertures: circle, hexagon (both orientations), square.

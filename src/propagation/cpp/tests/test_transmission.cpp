@@ -104,8 +104,9 @@ void test_constant_optical_depth() {
     CHECK_NEAR(table.transmission<double>(400.0, 6000.0, airmass), std::exp(-0.5 * airmass), 1e-15);
   }
   CHECK_NEAR(table.optical_depth<double>(400.0, 5000.0), 0.5, 1e-15);
-  // Wavelengths outside the table are clamped to its first row.
-  CHECK_NEAR(table.optical_depth<double>(350.0, 5000.0), 0.5, 1e-15);
+  // Wavelengths outside the table rows are an error, not clamped to the edge row.
+  CHECK(throws_with([&] { (void)table.optical_depth<double>(350.0, 5000.0); },
+                    "outside the transmission table rows"));
   // Below the observation level there is no transmission.
   CHECK_NEAR(table.transmission<double>(400.0, 1000.0, 1.0), 0.0, 0.0);
 }
@@ -289,7 +290,7 @@ void test_non_finite_tables_rejected() {
 }
 
 // Wavelengths are floating point in the API: NaN throws; values far outside the table
-// are clamped to its edge rows without converting them to int first.
+// throw too, without converting them to int first.
 void test_wavelength_lookup_bounds() {
   const auto table = constant_table();
   CHECK(throws_with([&] { (void)table.transmission<double>(std::nan(""), 3500.0, 1.0); },
@@ -300,9 +301,10 @@ void test_wavelength_lookup_bounds() {
                                           0.0);
       },
       "wavelength must be finite"));
-  const double at_table = table.transmission<double>(400.0, 3500.0, 1.0);
-  CHECK_NEAR(table.transmission<double>(1e300, 3500.0, 1.0), at_table, 0.0);
-  CHECK_NEAR(table.transmission<double>(-1e300, 3500.0, 1.0), at_table, 0.0);
+  CHECK(throws_with([&] { (void)table.transmission<double>(1e300, 3500.0, 1.0); },
+                    "outside the transmission table rows"));
+  CHECK(throws_with([&] { (void)table.transmission<double>(-1e300, 3500.0, 1.0); },
+                    "outside the transmission table rows"));
 }
 
 void test_transmission2_parameters() {
@@ -389,22 +391,29 @@ void test_linear_halfway() {
   CHECK_NEAR(floor_table.optical_depth<double>(400.5, height), row_400, 1e-15);
 }
 
-// Wavelengths below the first and above the last row take the edge row (no extrapolation).
-void test_linear_clamping() {
+// Wavelengths below the first and above the last row are an error (no clamping, no
+// extrapolation); the edge rows themselves are valid.
+void test_wavelength_outside_rows_rejected() {
   using obdeect::propagation::TransmissionTable;
   using obdeect::propagation::WavelengthInterpolation;
   const TransmissionTable floor_table(two_rows, 2000.0,
                                       obdeect::propagation::WavelengthInterpolation::floor);
   const TransmissionTable linear_table(two_rows, 2000.0, WavelengthInterpolation::linear);
   for (const double height : {2500.0, 4000.0, 9000.0}) {
-    CHECK_NEAR(linear_table.optical_depth<double>(350.0, height),
+    CHECK(throws_with([&] { (void)linear_table.optical_depth<double>(350.0, height); },
+                      "outside the transmission table rows"));
+    CHECK(throws_with([&] { (void)floor_table.optical_depth<double>(350.0, height); },
+                      "outside the transmission table rows"));
+    CHECK_NEAR(linear_table.optical_depth<double>(400.0, height),
                floor_table.optical_depth<double>(400.0, height), 1e-15);
     CHECK_NEAR(linear_table.optical_depth<double>(401.0, height),
                floor_table.optical_depth<double>(401.0, height), 1e-15);
-    CHECK_NEAR(linear_table.optical_depth<double>(401.7, height),
+    CHECK(throws_with([&] { (void)linear_table.optical_depth<double>(401.7, height); },
+                      "outside the transmission table rows"));
+    CHECK_NEAR(linear_table.optical_depth<double>(401.0, height),
                floor_table.optical_depth<double>(401.0, height), 1e-15);
-    CHECK_NEAR(linear_table.optical_depth<double>(450.0, height),
-               floor_table.optical_depth<double>(401.0, height), 1e-15);
+    CHECK(throws_with([&] { (void)linear_table.optical_depth<double>(450.0, height); },
+                      "outside the transmission table rows"));
   }
 }
 
@@ -468,7 +477,7 @@ int main() {
     test_linear_mode_selection();
     test_linear_integer_wavelengths_equal_floor();
     test_linear_halfway();
-    test_linear_clamping();
+    test_wavelength_outside_rows_rejected();
     test_linear_non_finite_rejected();
     test_linear_telescope_depths();
   });

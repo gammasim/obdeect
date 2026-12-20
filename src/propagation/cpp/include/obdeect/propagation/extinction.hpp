@@ -57,7 +57,10 @@ template <class T> [[nodiscard]] T airmass(T cx, T cy) {
   return cz2 > 0.0 ? static_cast<T>(1.0 / std::sqrt(cz2)) : static_cast<T>(unlimited_airmass);
 }
 
-// p[row] = atmospheric transmission of every row; 0 for wavelengths at or above max_lambda.
+// p[row] = atmospheric transmission of every row; 0 for wavelengths at or above max_lambda and
+// for a downward photon emitted below the telescope (zem < depths.telescope_altitude_m; it moves
+// away from the telescope; the same rule as the curved and sphere variants). A row is upward if
+// the chunk has a cz column with cz > 0.
 // The telescope depths follow the table's wavelength mode (TransmissionTable::telescope_depths_at).
 // Rows [begin, end) only (default: all rows).
 template <class T>
@@ -74,12 +77,20 @@ void atmospheric_acceptance(const obdeect::stream::PhotonChunk &chunk,
   const auto &cy = chunk[Column::cy];
   const auto &zem = chunk[Column::zem];
   const auto &wavelength = chunk[Column::wavelength];
+  const bool has_cz = chunk.has(Column::cz);
+  const std::vector<float> no_cz;
+  const auto &cz_column = has_cz ? chunk[Column::cz] : no_cz;
   end = std::min(end, rows);
   for (std::size_t row = begin; row < end; ++row) {
     check_wavelength(static_cast<double>(wavelength[row]));
     const int iwl = table_wavelength(static_cast<double>(wavelength[row]));
     if (iwl < 0) {
       p[row] = T(0);
+      continue;
+    }
+    const bool upward = has_cz && cz_column[row] > 0.0F;
+    if (!upward && static_cast<double>(zem[row]) < depths.telescope_altitude_m) {
+      p[row] = T(0); // downward photon emitted below the telescope: moving away
       continue;
     }
     const auto od = table.telescope_depths_at(depths, static_cast<double>(wavelength[row]));
@@ -92,7 +103,8 @@ void atmospheric_acceptance(const obdeect::stream::PhotonChunk &chunk,
 // Spherical-atmosphere variant of atmospheric_acceptance (frame ground). Per row the direction is
 // d = (cx, cy, cz) with cz = -sqrt(1 - cx^2 - cy^2), and the zenith cosine relative to the local
 // vertical n is cos_zenith = -(d . n). A photon moving away from the ground (cos_zenith clearly
-// negative) gets p = 0; rounding-size negatives are taken as 0. An upward photon (cz > 0 in the
+// negative) gets p = 0, as does a downward photon emitted below the telescope (zem < telescope
+// altitude); rounding-size negatives are taken as 0. An upward photon (cz > 0 in the
 // cz column, which is then used) has cos_zenith = d . n with d = (cx, cy, cz), and its slant depth
 // is the integral over [zem, h_t] (transmission_curved_upward). Wavelengths are handled as in
 // atmospheric_acceptance. Per-row pure: the result does not depend on row order or chunking.
@@ -141,7 +153,9 @@ void atmospheric_acceptance_curved(const obdeect::stream::PhotonChunk &chunk,
     } else {
       // -(d . n) with d = (x, y, -sqrt(1 - x^2 - y^2)).
       cos_zenith = std::sqrt(std::max(cz2, 0.0)) * path.nz - x * path.nx - y * path.ny;
-      if (cos_zenith < -detail::curved_cos_tolerance) {
+      if (cos_zenith < -detail::curved_cos_tolerance ||
+          static_cast<double>(zem[row]) < path.telescope_altitude_m) {
+        // Moving away from the ground, or emitted below the telescope while moving down.
         p[row] = T(0);
         continue;
       }
@@ -185,10 +199,11 @@ struct SphereGeometry {
 //     (chord.hpp; flat or spherical), which stays finite for u -> 0.
 // Both forms get the in-telescope depth od_focus of the run's telescope depths, and the same
 // limits as the plane rows (zero below the observation level, zero for tau(h_Q) above
-// max_telescope_depth and for a total depth above max_total_depth). A row with L = 0 (emitted
-// inside the sphere) has no atmospheric depth: p = exp(-od_focus) with the same limits.
-// Spherical rows need a cz column (the sphere representation always has one). Per row pure:
-// the result does not depend on row order or chunking.
+// max_telescope_depth and for a total depth above max_total_depth; zero for a downward row (cz <=
+// 0) emitted below Q, h_E < h_Q: it moves away from Q). A row with L = 0 (emitted inside the
+// sphere) has no atmospheric depth: p = exp(-od_focus) with the same limits. Spherical rows need a
+// cz column (the sphere representation always has one). Per row pure: the result does not depend on
+// row order or chunking.
 template <class T>
 void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
                                    const TransmissionTable &table, const TelescopeDepths &depths,
@@ -267,6 +282,10 @@ void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
       // Emitted inside the sphere: no atmospheric depth.
       const double depth = od_focus;
       p[row] = depth > max_total_depth ? T(0) : static_cast<T>(std::exp(-depth));
+      continue;
+    }
+    if (dz <= 0.0 && emission < h_q) {
+      p[row] = T(0); // downward photon emitted below Q: moving away (as plane and curved)
       continue;
     }
     // u: cosine between d and the local vertical at Q (signed: positive upward).

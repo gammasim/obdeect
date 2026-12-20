@@ -66,20 +66,20 @@ def test_zero_optical_depth_gives_no_photons(tmp_path, transmission):
     path = tmp_path / "zero.dat"
     path.write_text("\n".join(lines) + "\n")
     zero = ScatteringTable(str(path))
-    out = scatter(_primaries(10), zero, transmission, [TELESCOPE], 1, 1, 0, 8)
+    out = scatter(_primaries(10), zero, transmission, [TELESCOPE], 1, 1, 0, 8, 1)
     assert all(len(values) == 0 for values in out[TELESCOPE[0]].values())
 
 
 def test_primaries_at_the_observation_level(table, transmission):
     """Height 0 (a laser on the ground): an upward primary is scattered, a downward one is not."""
     up = scatter(
-        _primaries(200, z_m=0.0, cz=np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8
+        _primaries(200, z_m=0.0, cz=np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8, 1
     )[TELESCOPE[0]]
     assert len(up["w"]) > 0
     assert np.all(up["zem"] >= OBSERVATION_LEVEL_M)
     assert np.all(np.isfinite(up["t"])) and np.all(up["w"] > 0.0)
     down = scatter(
-        _primaries(200, z_m=0.0, cz=-np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8
+        _primaries(200, z_m=0.0, cz=-np.ones(200)), table, transmission, [TELESCOPE], 3, 1, 0, 8, 1
     )[TELESCOPE[0]]
     assert len(down["w"]) == 0
 
@@ -93,8 +93,13 @@ def test_draws_are_keyed_on_the_telescope_of_the_primaries(table, transmission):
     assert not np.array_equal(first["cx"], other["cx"])
 
 
+def test_telescope_is_required(table, transmission):
+    with pytest.raises(TypeError):
+        scatter(_primaries(5), table, transmission, [TELESCOPE], 1, 1, 0, 8)
+
+
 def test_output_structure_and_bounds(table, transmission):
-    out = scatter(_primaries(20, weight=2.0), table, transmission, [TELESCOPE], 7, 1, 0, 8)
+    out = scatter(_primaries(20, weight=2.0), table, transmission, [TELESCOPE], 7, 1, 0, 8, 1)
     photons = out[TELESCOPE[0]]
     assert set(photons) == {"x", "y", "z", "cx", "cy", "cz", "t", "zem", "w", "wavelength"}
     n = len(photons["w"])
@@ -115,11 +120,11 @@ def test_chunk_split_is_identical(table, transmission):
     cx = np.linspace(-0.2, 0.2, 90)
     cy = np.linspace(0.1, -0.1, 90)
     full = _primaries(90, cx=cx, cy=cy)
-    whole = scatter(full, table, transmission, [TELESCOPE], 11, 2, 0, 16)[TELESCOPE[0]]
+    whole = scatter(full, table, transmission, [TELESCOPE], 11, 2, 0, 16, 1)[TELESCOPE[0]]
     parts = []
     for begin, end in ((0, 30), (30, 90)):
         piece = {k: v[begin:end] for k, v in full.items()}
-        parts.append(scatter(piece, table, transmission, [TELESCOPE], 11, 2, begin, 16)[1])
+        parts.append(scatter(piece, table, transmission, [TELESCOPE], 11, 2, begin, 16, 1)[1])
     for name in whole:
         joined = np.concatenate([p[name] for p in parts])
         assert np.array_equal(joined, whole[name]), name
@@ -153,7 +158,7 @@ def test_yield_agrees_with_analytic_integral(table, transmission):
     n = 1000
     totals = np.array(
         [
-            scatter(_primaries(1), table, transmission, [TELESCOPE], 5, 3, i, 128)[TELESCOPE[0]][
+            scatter(_primaries(1), table, transmission, [TELESCOPE], 5, 3, i, 128, 1)[TELESCOPE[0]][
                 "w"
             ].sum()
             for i in range(n)
@@ -228,6 +233,7 @@ def test_upward_primary_yield_agrees_with_lidar_integral(table, transmission):
             3,
             i,
             128,
+            1,
         )[TELESCOPE_ABOVE_GROUND[0]]
         totals[i] = out["w"].sum()
         below += int(np.sum(out["zem"] < OBSERVATION_LEVEL_M + 500.7))
@@ -243,7 +249,7 @@ def test_time_is_at_scattering_point(table, transmission):
     """t = t_in + (emission -> point) / c; the path from the point to the telescope is not added."""
     primaries = _primaries(20, z_m=48000.0, weight=1.0)
     primaries["t"] = np.full(20, 5.0, dtype=np.float32)
-    photons = scatter(primaries, table, transmission, [TELESCOPE], 9, 1, 0, 16)[TELESCOPE[0]]
+    photons = scatter(primaries, table, transmission, [TELESCOPE], 9, 1, 0, 16, 1)[TELESCOPE[0]]
     assert len(photons["t"]) > 0
     # Vertical beam from h = 50000 m a.s.l. (z 48000 m above the observation level).
     expected = (
@@ -260,12 +266,12 @@ def test_rejects_missing_columns_and_non_finite_values(table, transmission):
         primaries = _primaries(5)
         del primaries[name]
         with pytest.raises(ValueError, match="lacks a required column"):
-            scatter(primaries, table, transmission, [TELESCOPE], 1, 1, 0, 8)
+            scatter(primaries, table, transmission, [TELESCOPE], 1, 1, 0, 8, 1)
     for name, value in (("x", np.nan), ("y", np.inf), ("t", np.nan)):
         primaries = _primaries(5)
         primaries[name][2] = value
         with pytest.raises(ValueError, match="weights, positions and times must be finite"):
-            scatter(primaries, table, transmission, [TELESCOPE], 1, 1, 0, 8)
+            scatter(primaries, table, transmission, [TELESCOPE], 1, 1, 0, 8, 1)
 
 
 def test_profile_rejects_bad_altitude_and_wavelength(table):

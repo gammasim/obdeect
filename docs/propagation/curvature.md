@@ -55,8 +55,10 @@ $$
 \tau_{\text{slant}} = \int_{h_t}^{z_{em}} \frac{1}{\cos\theta(h)}\,\frac{d\tau}{dh}\,dh \qquad (z_{em} \ge h_t,\ \text{downward}).
 $$
 
-For a downward photon below the telescope ($z_{em} < h_t$) the slant depth is zero (the transmission is
-$\exp(-\tau_{\text{focus}})$). An upward photon ($z_{em} < h_t$, cz > 0) crosses the slab between its
+A downward photon emitted below the telescope ($z_{em} < h_t$) moves away from it and cannot arrive:
+the acceptance kernels (plane, spherical and sphere rows alike) give it $p = 0$, as for a photon moving
+away from the ground (the transmission functions themselves return $\exp(-\tau_{\text{focus}})$ for
+a zero slant depth). An upward photon ($z_{em} < h_t$, cz > 0) crosses the slab between its
 emission and the telescope: `slant_optical_depth_upward` integrates $|d\tau/dh|/\cos\theta(h)$ over
 $[z_{em}, h_t]$, with the same $\cos\theta(h)$ (the straight line with the cosine $\cos\theta_t$ of the
 upward direction at the telescope), and `transmission_curved_upward` uses it. The first segment is at

@@ -175,8 +175,10 @@ than candidates; in the run example above the 1e5-photon line has an expected we
   way as `not_on_plane`: reported by the CLI, the Python summary and the `run_end` record.
 - `not_on_plane` counts the dropped photons of the whole run (all events, counted once for all
   telescopes). It is reported by `obdeect sources run` (summary line), by the Python `run.write`
-  summary and in the `run_end` record. It is not an efficiency factor: no efficiency status
-  record is written, since the record is written before the photons exist. `expected` still counts
+  summary and in the `run_end` record. It is not an efficiency factor. The run-level
+  efficiency status is written before the photons exist, from the optional run key
+  `efficiency_status` (see [](spec/run-file.md)); the presets for a source outside the
+  telescope write none. `expected` still counts
   all emitted candidates, so `expected - weight` is the weight of the dropped photons plus the
   weight lost to targets.
 

@@ -1,8 +1,7 @@
 #pragma once
 
 // The telescope blocks of a camera-frame photon stream and the efficiency bounds that the stream's
-// efficiency status asks of the camera (docs/stream/efficiency-status.md). The C++ counterpart of
-// _telescope_blocks, _envelopes and _photon_arrays of python/obdeect/camera/cli.py.
+// efficiency status asks of the camera (docs/stream/efficiency-status.md).
 
 #include "obdeect/camera/simulate.hpp"
 #include "obdeect/stream/eventio.hpp"
@@ -229,7 +228,7 @@ template <class Range>
   return std::any_of(range.begin(), range.end(), [&](const char *n) { return s == n; });
 }
 
-// Efficiency bounds of the camera factors of one telescope event (the Python _envelopes):
+// Efficiency bounds of the camera factors of one telescope event:
 // {factor: (wavelength_nm, bound)} for the camera factors in state envelope. Throws for a status
 // the camera cannot apply.
 [[nodiscard]] inline EfficiencyBounds

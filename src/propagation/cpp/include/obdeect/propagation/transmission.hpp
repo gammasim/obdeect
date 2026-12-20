@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -41,7 +42,8 @@ inline void check_wavelength(double wavelength_nm) {
 //             floor(lambda)+1; the telescope depths and the efficiency bound are interpolated the
 //             same way, so every lookup is continuous in lambda.
 //   floor:  the row at floor(lambda), as sim_telarray does (for comparisons with sim_telarray).
-// Both clamp to the first and last row.
+// A wavelength below the first or above the last table row is an error (no clamping, no
+// extrapolation).
 enum class WavelengthInterpolation { floor, linear };
 
 // "linear" or "floor"; throws std::invalid_argument for any other text.
@@ -125,6 +127,9 @@ inline constexpr double curved_cos_tolerance = 1e-9;
 
 // Optical depth inside the telescope for every integer wavelength.
 struct TelescopeDepths {
+  // Altitude [m a.s.l.] the depths are for: a downward photon emitted below it cannot reach the
+  // telescope (atmospheric_acceptance drops it). -infinity: unknown, nothing is dropped.
+  double telescope_altitude_m{-std::numeric_limits<double>::infinity()};
   std::array<double, max_lambda> od_tel{};   // vertical depth observation level to telescope
   std::array<double, max_lambda> od_focus{}; // vertical depth over the path inside the telescope
 };
@@ -170,7 +175,8 @@ public:
   // Vertical optical depth from the observation level to height_m; linear in log10(height)
   // between the table heights, zero at and below the observation level, constant above the
   // last table height. The wavelength selects the rows as set by wavelength_interpolation()
-  // (floor: truncated to integer nm; linear: interpolated) and is clamped to the table.
+  // (floor: truncated to integer nm; linear: interpolated). It must lie within the table rows
+  // (first_wavelength_nm() to last_wavelength_nm()); otherwise std::invalid_argument.
   template <class T> [[nodiscard]] T optical_depth(T wavelength_nm, T height_m) const {
     const Lookup at = lookup_of(static_cast<double>(wavelength_nm));
     const double h = static_cast<double>(height_m);
@@ -321,10 +327,15 @@ public:
       throw std::invalid_argument("telescope altitude and path length must be finite, path >= 0");
     }
     TelescopeDepths depths;
-    if (optical_depth<double>(400.0, telescope_altitude_m) > max_telescope_depth) {
+    depths.telescope_altitude_m = telescope_altitude_m;
+    // Reference wavelength 400 nm, or the nearest table row if the table does not cover it.
+    const double reference =
+        std::clamp(400.0, static_cast<double>(first_), static_cast<double>(last_wavelength_nm()));
+    if (optical_depth<double>(reference, telescope_altitude_m) > max_telescope_depth) {
       return depths;
     }
-    for (int wavelength = 0; wavelength < max_lambda; ++wavelength) {
+    // Only the table rows: a lookup outside them is an error (lookup_of).
+    for (int wavelength = first_; wavelength <= last_wavelength_nm(); ++wavelength) {
       const double w = static_cast<double>(wavelength);
       const double at_telescope = optical_depth<double>(w, telescope_altitude_m);
       depths.od_tel[static_cast<std::size_t>(wavelength)] = at_telescope;
@@ -341,9 +352,9 @@ public:
 
   // Telescope depths at a wavelength [nm] from the per-integer-nm arrays of telescope_depths():
   // the array entry in floor mode, the linear blend of the entries at floor(lambda) and
-  // floor(lambda)+1 in linear mode (clamped to the table). The same mode as optical_depth, so
-  // od_tel equals optical_depth(lambda, h_T) and od_focus the in-telescope part, in both modes.
-  // Floor mode returns the array entries exactly.
+  // floor(lambda)+1 in linear mode (the wavelength must lie within the table rows). The same mode
+  // as optical_depth, so od_tel equals optical_depth(lambda, h_T) and od_focus the in-telescope
+  // part, in both modes. Floor mode returns the array entries exactly.
   [[nodiscard]] TelescopeDepthValues telescope_depths_at(const TelescopeDepths &depths,
                                                          double wavelength_nm) const {
     const Lookup at = lookup_of(wavelength_nm);
@@ -365,18 +376,25 @@ private:
     double frac;
   };
 
-  // Validates the wavelength and selects its rows (absolute nm, clamped to the table).
+  // Validates the wavelength and selects its rows (absolute nm). A wavelength outside the table
+  // rows is an error: the lookup never clamps to the edge rows.
   [[nodiscard]] Lookup lookup_of(double wavelength_nm) const {
     if (!std::isfinite(wavelength_nm)) {
       throw std::invalid_argument("wavelength must be finite");
     }
-    const double clamped = std::clamp(wavelength_nm, static_cast<double>(first_),
-                                      static_cast<double>(last_wavelength_nm()));
-    const int lower = static_cast<int>(clamped);
+    if (wavelength_nm < static_cast<double>(first_) ||
+        wavelength_nm > static_cast<double>(last_wavelength_nm())) {
+      throw std::invalid_argument("wavelength " + std::to_string(wavelength_nm) +
+                                  " nm is outside the transmission table rows (" +
+                                  std::to_string(first_) + " to " +
+                                  std::to_string(last_wavelength_nm()) +
+                                  " nm): align the wavelength range of the run with the table");
+    }
+    const int lower = static_cast<int>(wavelength_nm);
     if (mode_ == WavelengthInterpolation::floor || lower >= last_wavelength_nm()) {
       return {lower, lower, 0.0};
     }
-    return {lower, lower + 1, clamped - static_cast<double>(lower)};
+    return {lower, lower + 1, wavelength_nm - static_cast<double>(lower)};
   }
 
   // Optical depth at log10(height) [m] of the rows of `at`, blended by frac.

@@ -1,4 +1,6 @@
-"""Sources-to-camera: a dish flasher stream goes into ``obdeect camera run`` unchanged.
+"""Sources-to-camera: a dish flasher stream goes into ``obdeect camera run``.
+
+The flasher preset writes the efficiency status of a source inside the telescope.
 
 Camera-frame photons travel towards the camera plane (cz > 0 at z = 0). The dish of
 ``obdeect sources run flasher --type dish`` sits at z < 0 and emits along +z, so the camera
@@ -10,7 +12,7 @@ import os
 import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
-from obdeect.camera import cli
+from conftest import UPSTREAM_STATUS, run
 from test_cli import model_file  # noqa: F401  (fixture: the hex7 camera model file)
 
 
@@ -42,9 +44,40 @@ def _dish_stream(tmp_path, position):
 def test_dish_stream_runs_in_the_camera(tmp_path, model_file):  # noqa: F811
     stream = _dish_stream(tmp_path, "0,0,-1.6")
     output = tmp_path / "out.npz"
-    assert cli.run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 0
+    assert run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 0
     with np.load(output) as data:
         # Light from the dish reaches the central pixels: primary photoelectrons are produced.
+        assert int(np.sum(data["photoelectrons_primary"])) > 0
+
+
+def test_led_stream_runs_in_the_camera(tmp_path, model_file):  # noqa: F811
+    try:
+        from obdeect.sources.presets import led
+        from obdeect.sources.run import write
+    except ImportError:
+        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
+            raise
+        pytest.skip("obdeect sources is not installed")
+    camera_file = tmp_path / "camera.dat"
+    camera_file.write_text("Pixel 0 1 0.0 0.0\nPixel 1 1 1.0 0.0\nTrigger of 0 1\n")
+    parser = argparse.ArgumentParser()
+    led.add_arguments(parser)
+    argv = [
+        "--observation-level", "2150",
+        "--spectrum", "fixed:wavelength_nm=400",
+        "--camera-file", str(camera_file),
+        "--use", "0 1",
+        "--mirror-class", "1",
+        "--distance-to-camera", "1.6",
+        "--photons", "2e4",
+        "--events", "2",
+        "--camera-radius", "0.3",
+    ]  # fmt: skip
+    stream = tmp_path / "led.pst"
+    write(led.build(parser.parse_args(argv)), stream, seed=11)
+    output = tmp_path / "out.npz"
+    assert run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 0
+    with np.load(output) as data:
         assert int(np.sum(data["photoelectrons_primary"])) > 0
 
 
@@ -63,6 +96,7 @@ def test_camera_rejects_photons_travelling_away(tmp_path, model_file, capsys):  
     stream = tmp_path / "away.pst"
     with obdeect_stream.Writer(str(stream), "pytest") as writer:
         writer.write("run", {"run_number": 1})
+        writer.write("efficiency_status", UPSTREAM_STATUS)
         writer.write("event", {"event_number": 1})
         writer.write("telescope", {"telescope_id": 1, "frame": 3})
         writer.write_photons(1, "camera", 0, columns)
@@ -70,5 +104,5 @@ def test_camera_rejects_photons_travelling_away(tmp_path, model_file, capsys):  
         writer.write("event_end", {})
         writer.write("run_end", {})
     output = tmp_path / "out.npz"
-    assert cli.run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 1
+    assert run([str(model_file), str(stream), "--seed", "2", "--output", str(output)]) == 1
     assert "cz" in capsys.readouterr().err

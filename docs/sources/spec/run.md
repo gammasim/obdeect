@@ -10,7 +10,7 @@ run file (TOML or JSON) is converted to a `Run` by the Python layer ([run file](
 - `Emission{source, bunch_size (default 1), time_offset_ns (0), to_plane_z0 (false)}`.
 - `Event{repeat (default 1), emissions, metadata}`.
 - `Run{number (1), seed (1), observation_level_m, atmosphere_id (-1), frame (sky),
-  emission_altitude_m (none), telescopes, events, metadata, producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
+  emission_altitude_m (none), telescopes, events, metadata, efficiency_status (none), producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
 - `RunSummary{events, rows, weight, expected, not_on_plane, misses_sphere}`: rows written, sum of
   weights, expected sum of weights, all telescopes; photons dropped by `to_plane_z0` (once per
   event); photons of a ground run that miss the telescope sphere (once per event).
@@ -47,6 +47,10 @@ Values are typed as the stream metadata (`i64`, `f64`, `vector<f64>`, string).
 | `telescope_x_m`, `_y_m`, `_z_m`, `_r_m` | vector f64 | one entry per telescope |
 | `wavelength_min_nm`, `wavelength_max_nm` | f64 | over all emissions (only if there is one) |
 | `ground_representation` | string | `sphere` in ground runs only (absent: sky, telescope, camera) |
+
+`efficiency_status` record: only when `Run::efficiency_status` (factor, state, source) is not empty;
+written once, right after the `run` record, with the keys of
+[](../../stream/efficiency-status.md). The states are checked (`applied`, `envelope`, `pending`).
 
 Telescopes of one run: a source run writes the same photons into every telescope block
 (`telescope_photons_identical`), each aimed at the target sphere of the whole array, so the

@@ -2,15 +2,27 @@
 
 import math
 import os
+import subprocess
+import sys
 
 import pytest
 from obdeect.camera import model as camera_model
+from obdeect.stream.cli import find_program
 
 # The ctapipe test needs ctapipe, which only its own CI step installs: it is not collected
 # in the normal runs, only when OBDEECT_REQUIRE_CTAPIPE=1.
 collect_ignore = []
 if os.environ.get("OBDEECT_REQUIRE_CTAPIPE") != "1":
     collect_ignore.append("test_eventio_ctapipe.py")
+
+
+# Efficiency status of the streams of the tests: the atmosphere is applied upstream, as for the
+# camera-frame photons of the ray tracing. A stream without an efficiency status is rejected.
+UPSTREAM_STATUS = {"factors": "atmosphere", "atmosphere.state": "applied"}
+
+
+# Exit status of `obdeect camera run` for a wrong or conflicting option (other errors: 1).
+USAGE_ERROR = 2
 
 
 def _pulse():
@@ -97,3 +109,30 @@ def camera_filter() -> dict:
         for j in range(len(wavelengths))
     ]
     return {"u": angles, "v": wavelengths, "values": values}
+
+
+def native_run_program() -> str:
+    """Path of the native `obdeect-camera-run`.
+
+    Missing: skipped, or failed with OBDEECT_REQUIRE_TOOLS=1.
+    """
+    exe = find_program("obdeect.camera", "obdeect-camera-run")
+    if exe is None:
+        message = "obdeect-camera-run not installed"
+        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    return exe
+
+
+def run(argv: list[str]) -> int:
+    """`obdeect camera run ARGV` (the native program); returns its exit status.
+
+    Its output and messages go to this process's stdout and stderr, so ``capsys`` sees them.
+    """
+    done = subprocess.run(
+        [native_run_program(), *argv], capture_output=True, text=True, check=False
+    )
+    sys.stdout.write(done.stdout)
+    sys.stderr.write(done.stderr)
+    return done.returncode

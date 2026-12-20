@@ -53,9 +53,12 @@ $$
 $$
 
 For example, at 400.25 nm, $\tau = 0.75\,\tau_{400} + 0.25\,\tau_{401}$. In both modes a wavelength
-below the first row uses the first row and one at or above the last row uses the last row (no
-extrapolation). A propagation run rejects a wavelength range (below 1000 nm) that is not covered
-by the table rows. At integer wavelengths the two modes are equal.
+below the first row or above the last row is an error: there is no clamping and no extrapolation.
+The wavelength range of the run and the table rows must be aligned. A propagation run rejects a
+wavelength range (below 1000 nm) that is not covered by the table rows, before any photon is
+processed. A lookup of a single photon outside the rows (for example the acceptance kernels
+called without a run range) fails with an error naming the wavelength and the table rows. At
+integer wavelengths the two modes are equal.
 
 Telescope optical depths, with h_T the telescope altitude and l the path inside the telescope:
 
@@ -186,7 +189,9 @@ $\tau_{\text{focus}}$ is the in-telescope depth of the run (`od_focus`: $\tau(h_
 for the telescope path $\ell$), as for the plane rows. The depth at Q is taken as the table value at
 $h_Q$ in place of the telescope altitude; the limits are those of the plane rows: zero below H2, zero
 for $\tau(h_Q) > 1000$ and for a total depth above 100. A row with a cosine clearly pointing away from
-the ground at Q (spherical) gets $p = 0$, as in the spherical plane mode.
+the ground at Q (spherical) gets $p = 0$, as in the spherical plane mode, and so does a downward
+row emitted below Q ($z_{em} < h_Q$, $c_z \le 0$): it moves away from Q. The plane rows apply the
+same rule with the telescope altitude of the depths (`TelescopeDepths.telescope_altitude_m`).
 
 Rows emitted inside the sphere ($L = 0$) have no atmospheric depth: $p = \exp(-\tau_{\text{focus}})$
 with the same limits. Rows with a wavelength at or above 1000 nm get $p = 0$.

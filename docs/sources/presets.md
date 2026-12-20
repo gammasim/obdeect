@@ -67,6 +67,13 @@ Camera flasher, with `--type`:
   Frame `telescope`, target `auto` with `--fiducial-radius`. `--fire` picks the flashers of an
   event and `--delays` sets their time offsets.
 
+The light source of `dish` and `secondary` is inside the telescope, so factors that are not on its
+light path are a factor 1 that is already applied. Both write a run-level
+[efficiency status](../stream/efficiency-status.md) with source `not on the light path (source
+inside the telescope)`: `dish` (camera frame) has `atmosphere`, `mirror_reflectivity`,
+`telescope_transmission` and `telescope_transmission_constant` applied; `secondary` (telescope
+frame, ray traced next) only `atmosphere`.
+
 Each value of `--photons` is one event. Required: `--spectrum`, `--photons`; for `dish`
 `--position` and `--camera-radius` (`--emission-altitude` is optional); for `secondary` the `--flasher-*`, `--mirror-camera-distance`
 and `--fiducial-radius` options.
@@ -94,6 +101,10 @@ classes ([](../stream/format.md#camera-frame-convention)). Class 1 (single mirro
 z = -M and the light goes along +z (cz = 1). Class 2 (dual mirror): the LED is at z = +M and the
 light goes along -z (cz = -1), the natural direction of a dual-mirror photon. `obdeect stream
 to-simtel` rejects photons with cz > 0 for a dual-mirror telescope.
+
+The stream has the same run-level efficiency status as the `dish` flasher (`atmosphere`,
+`mirror_reflectivity`, `telescope_transmission`, `telescope_transmission_constant` applied, source
+`not on the light path (source inside the telescope)`), so `obdeect camera run` accepts it.
 
 Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
 `--spectrum`.

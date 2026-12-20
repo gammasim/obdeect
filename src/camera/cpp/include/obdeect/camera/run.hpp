@@ -1,8 +1,7 @@
 #pragma once
 
 // The run of `obdeect camera run`: the telescope events of a camera-frame photon stream through
-// the camera model(s). The C++ counterpart of _simulate_stream, _simulate_pedestals and
-// _compiled_camera of python/obdeect/camera/cli.py. No command line and no output format here.
+// the camera model(s). No command line and no output format here.
 
 #include "obdeect/camera/run_stream.hpp"
 #include "obdeect/camera/simulate.hpp"
@@ -212,10 +211,13 @@ public:
       const auto pointing = this->pointing();
       const std::optional<double> zenith =
           pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
-      if (block.status.empty() && !warned_no_status_) {
-        warned_no_status_ = true;
-        std::cerr << "warning: the stream has no efficiency status; the camera cannot check that "
-                     "the atmosphere and mirror efficiencies were applied to its photons\n";
+      if (block.status.empty()) {
+        throw std::invalid_argument(
+            "telescope " + std::to_string(block.telescope) +
+            ": the stream has no efficiency_status record; without it the camera cannot tell "
+            "whether extinction (atmosphere) and mirror reflectivity were applied to the photons "
+            "and they would be silently missing. Write the efficiency status upstream "
+            "(docs/stream/efficiency-status.md)");
       }
       const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
       const bool upstream = upstream_camera_transmission(block.status);
@@ -379,7 +381,6 @@ private:
   std::map<CameraKey, Camera> cameras_;
   std::map<std::uint32_t, std::array<double, 3>> positions_;
   std::set<std::uint32_t> stream_telescopes_;
-  bool warned_no_status_{false};
   std::size_t stream_records_{0};
 };
 

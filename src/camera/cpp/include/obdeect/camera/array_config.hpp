@@ -1,13 +1,11 @@
 #pragma once
 
 // Array configuration of `obdeect camera run --array-config` (docs/camera/array-trigger.md; schema
-// obdeect.camera.array_trigger, major 0). The C++ counterpart of _ArrayConfig and
-// load_array_config in python/obdeect/camera/cli.py: the same key and value checks and messages.
+// obdeect.camera.array_trigger, major 0).
 // The file is read with the shared JSON reader (obdeect/stream/json.hpp). Errors are
 // std::invalid_argument (a file that cannot be opened is std::runtime_error).
 //
-// Integers: a telescope id, group member or multiplicity must be an integer from 0 to 2^32 - 1
-// (Python accepts any integer here and the decision rejects it later; the message differs).
+// Integers: a telescope id, group member or multiplicity must be an integer from 0 to 2^32 - 1.
 
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/model_json.hpp"
@@ -245,7 +243,7 @@ inline ArrayConfig parse_array_config(std::string_view text, const std::string &
   return config;
 }
 
-// Reads and validates an array configuration file (Python load_array_config).
+// Reads and validates an array configuration file.
 inline ArrayConfig load_array_config(const std::string &path) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {

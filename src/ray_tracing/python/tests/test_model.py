@@ -218,7 +218,7 @@ def test_on_axis_star():
     # camera shadow (inside the central mirror).
     normals = [f["normal"][2] for f in model.document["optics"]["primary"]["facets"]]
     expected = math.pi * 0.25 * sum(normals) - 0.6**2
-    assert result["effective_area_m2"] == pytest.approx(expected, rel=0.005)
+    assert result["effective_area_axis_plane_m2"] == pytest.approx(expected, rel=0.005)
     assert abs(result["centroid_x_m"]) < 1e-4 and abs(result["centroid_y_m"]) < 1e-4
     detected = arrivals["status"] == DETECTED
     assert np.allclose(arrivals["position_m"][detected, 2], 8.5)
@@ -579,7 +579,7 @@ def test_dual_mirror_focus():
     detected = arrivals["status"] == DETECTED
     assert np.all(np.isfinite(arrivals["secondary_point_m"][detected]))
     assert np.count_nonzero(arrivals["status"] == STATUS_NAMES.index("numerical_failure")) == 0
-    assert 6.0 < result["effective_area_m2"] < 10.0
+    assert 6.0 < result["effective_area_axis_plane_m2"] < 10.0
 
 
 def test_reflections_count_the_bounces_of_each_photon():
@@ -685,6 +685,29 @@ def test_trace_commands(tmp_path, capsys):
     capsys.readouterr()
     assert main(f"obscurers --model {model_path} --seed 1 --photons 2000".split()) == 0
     assert "camera-front" in capsys.readouterr().out
+
+
+def test_summary_reports_the_effective_area_perpendicular_to_the_source(tmp_path, capsys):
+    # A source 10 degrees off axis: the area perpendicular to the incoming direction is the area
+    # projected on the plane perpendicular to the axis times cos(10 deg).
+    model = model_of(segmented())
+    alpha = math.radians(10.0)
+    photons = model.star_photons(
+        20000, seed=3, towards_source=(math.sin(alpha), 0.0, math.cos(alpha))
+    )
+    arrivals = model.trace(photons, seed=3, apply_responses=False)
+    result = summary(arrivals, model.sampling_area_m2, field_angle_deg=10.0)
+    assert result["effective_area_axis_plane_m2"] > 0.0
+    assert result["effective_area_source_plane_m2"] / result[
+        "effective_area_axis_plane_m2"
+    ] == pytest.approx(math.cos(alpha), rel=1e-12)
+    path = tmp_path / "model.json"
+    model.save(path)
+    assert main(f"trace --model {path} --seed 1 --photons 2000 --field-deg 10 0".split()) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["effective_area_source_plane_m2"] / report[
+        "effective_area_axis_plane_m2"
+    ] == pytest.approx(math.cos(alpha), rel=1e-9)
 
 
 def _photons_and_full_trace(count=30_000):

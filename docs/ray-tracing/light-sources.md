@@ -26,10 +26,13 @@ photons = model.star_photons(100_000, seed=2, distance_m=10_000.0)
 arrivals = model.trace(photons, seed=2)
 ```
 
-The photons are sampled on a disk perpendicular to the optical axis. The effective area of
-`summary` is therefore the area projected on that plane: for a source at field angle $\alpha$,
-multiply it by $\cos\alpha$ for the area perpendicular to the incoming direction (0.985 at
-10 degrees). A finite-distance source gives every photon weight 1 and does not include the
+The photons are sampled on a disk perpendicular to the optical axis. `summary` reports two
+effective areas: `effective_area_axis_plane_m2`, the area projected on that plane, and
+`effective_area_source_plane_m2`, the area perpendicular to the incoming direction (the usual
+definition for flux calibration). They differ by $\cos\alpha$ for a source at field angle
+$\alpha$ (0.985 at 10 degrees); pass `field_angle_deg` to `summary` (the command line does it
+from `--field-deg`), otherwise the field angle is 0 and the two are equal.
+A finite-distance source gives every photon weight 1 and does not include the
 $1/r^2$ fluence variation across the disk, a relative effect of order $(R/d)^2$ for a disk of
 radius $R$ at distance $d$ (about 1 % at 150 m for $R$ = 15 m); it is negligible for stars.
 

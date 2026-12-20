@@ -4,7 +4,8 @@ Dish: one flasher at ``--position`` in the camera frame (z < 0: on the optical s
 plane z = 0), aimed at the telescope and emitting towards the camera (cz > 0), into the camera
 plane (``to_plane_z0``). Secondary: four flashers in the telescope frame; flasher ``i``
 sits at ``(+-offset, +-offset, mirror_camera_distance + depth)`` and points at altitude
-``-90 deg + inclination``, towards its azimuth. Camera-frame convention: docs/stream/format.md.
+``-90 deg + inclination``, towards its azimuth (as sim_telarray ff-gct.cc:227; a positive depth
+is towards +z). Camera-frame convention: docs/stream/format.md.
 """
 
 import argparse
@@ -76,8 +77,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--flasher-depth",
         type=float,
         metavar="M",
-        help="z offset [m] added to --mirror-camera-distance for the flasher position "
-        "(telescope frame, z up; positive is towards +z)",
+        help="z offset [m] added to --mirror-camera-distance for the flasher position, as "
+        "--flasher-depth of sim_telarray ff-gct.cc:227 (z = distance + depth; telescope frame, z "
+        "up, so a positive depth is towards +z, not below the mirror plane)",
     )
     sec.add_argument(
         "--flasher-inclination",
@@ -175,6 +177,7 @@ def _dish(args: argparse.Namespace) -> dict:
         for photons in args.photons
     ]
     run = _common.run_section(args, frame="camera")
+    run["efficiency_status"] = _common.inside_telescope_status("camera")
     if args.emission_altitude is not None:
         run["emission_altitude_m"] = args.emission_altitude
     return {
@@ -239,8 +242,10 @@ def _secondary(args: argparse.Namespace) -> dict:
                 "metadata": {"flashers": [float(i + 1) for i in fired]},
                 "emissions": [emission(i, photons) for i in fired],
             })
+    run = _common.run_section(args, frame="telescope")
+    run["efficiency_status"] = _common.inside_telescope_status("telescope")
     return {
-        "run": _common.run_section(args, frame="telescope"),
+        "run": run,
         "telescopes": _common.single_telescope(radius),
         "events": events,
     }

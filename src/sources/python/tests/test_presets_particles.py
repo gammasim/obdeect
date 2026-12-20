@@ -321,13 +321,24 @@ def test_shower_metadata_has_the_camera_truth_keys():
         shower.build(parse(shower, [*SHOWER_ARGV, "--energy", "10"]))
 
 
+# The event-record fields that `obdeect camera run` needs for the MC truth of its EventIO output
+# (`mc_event_keys` in src/camera/cpp/include/obdeect/camera/run_eventio.hpp).
+CAMERA_MC_KEYS = (
+    "primary_id",
+    "energy_gev",
+    "zenith_rad",
+    "azimuth_rad",
+    "first_interaction_m",
+    "core_x_m",
+    "core_y_m",
+)
+
+
 def test_preset_metadata_gives_the_camera_its_monte_carlo_truth():
-    camera_cli = pytest.importorskip("obdeect.camera.cli")
     for module, argv in (
         (shower, [*SHOWER_ARGV, "--primary", "gamma", "--energy", "1000"]),
         (muon, [*MUON_ARGV, "--momentum", "10"]),
     ):
         metadata = module.build(parse(module, argv))["events"][0]["metadata"]
-        truth = camera_cli._mc_truth(1, [], {1: metadata})
-        assert truth is not None
-        assert truth["shower"]["first_interaction_m"] == metadata["first_interaction_m"]
+        assert set(CAMERA_MC_KEYS) <= set(metadata)
+        assert metadata["first_interaction_m"] > 0.0

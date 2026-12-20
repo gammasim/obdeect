@@ -225,7 +225,7 @@ int main(int argc, char **argv) {
           throw UsageError("--seed is required");
         }
         options.seed = *seed;
-        // Option checks (the same as the Python command).
+        // Option checks.
         if (metadata_path && !eventio_path) {
           throw UsageError(
               "--metadata needs --eventio: the metadata is written to the EventIO file");
@@ -307,7 +307,7 @@ int main(int argc, char **argv) {
           models.set_default(load(*model_path));
         }
         // The array configuration; its pointing is the telescope pointing unless the command line
-        // gives one (Python _explicit_pointing).
+        // gives one.
         std::optional<cam::ArrayConfig> array;
         if (array_config) {
           array = cam::load_array_config(*array_config);
@@ -352,7 +352,7 @@ int main(int argc, char **argv) {
             }
           }
         }
-        // The array decision (Python _run): the telescopes of the stream must be in the array; the
+        // The array decision: the telescopes of the stream must be in the array; the
         // stream's own array (positions of the stream) when there is no --array-config.
         const std::size_t n_stream = run.stream_records();
         if (array) {

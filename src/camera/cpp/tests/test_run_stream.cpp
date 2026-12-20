@@ -116,5 +116,15 @@ int main() {
       CHECK(info.atmospheric_profiles.size() == 1);
       CHECK(info.atmospheric_profiles.at(0) == profile);
     }
+
+    // The run pointing keys come in pairs.
+    {
+      CHECK(!run::run_pointing({}).has_value());
+      const auto both = run::run_pointing(
+          {{"telescope_pointing_zenith_rad", 0.1}, {"telescope_pointing_azimuth_rad", 0.2}});
+      CHECK(both.has_value() && (*both)[0] == 0.1 && (*both)[1] == 0.2);
+      CHECK(throws_with([] { (void)run::run_pointing({{"telescope_pointing_zenith_rad", 0.1}}); },
+                        "telescope_pointing_azimuth_rad"));
+    }
   });
 }

@@ -120,7 +120,7 @@ def scatter(
     event: int,
     first_index: int,
     n_points: int,
-    telescope: int = 0,
+    telescope: int,
 ) -> dict:
     """Apply atmospheric scattering to photon columns."""
 

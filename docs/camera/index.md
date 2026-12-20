@@ -29,9 +29,11 @@ input. The camera checks the stream's [efficiency status](../stream/efficiency-s
 it applies quantum efficiency and camera filter transmission itself, including any recorded
 efficiency bounds, and rejects these factors if already applied. It applies the constant camera
 transmission when absent or pending, and skips it when already applied upstream. Named upstream
-factors must be applied; if an efficiency status exists, it must include applied atmosphere. A
-stream without any efficiency status is accepted with a warning, because the camera cannot check
-that extinction and mirror reflectivity were applied.
+factors must be applied, and the status must include applied atmosphere. A stream without any
+efficiency status is rejected: the camera cannot tell whether extinction and mirror reflectivity
+were applied, and they would be silently missing from the result.
+The camera-frame source presets (`flasher --type dish`, `led`) write the status of a source inside
+the telescope (atmosphere and the telescope factors applied), so their streams run as they are.
 Unknown factors and unsupported bounds are rejected.
 
 `--readout-all` also reads out untriggered telescope events; `--pedestal-events N` adds
@@ -65,18 +67,16 @@ the end and after an error.
 
 Every shower and every reuse of it has an MC shower and an MC event in the EventIO file, also
 without a telescope event. `--output OUT.npz` and `--keep-all-events` keep every measurement of
-every telescope event, also of events that are not triggered, as the Python reference does; they do
-not hold them in memory with `--array-config`. Without them the native program also drops, while a
+every telescope event, also of events that are not triggered; they do not hold them in memory with `--array-config`. Without them the native program also drops, while a
 shower is simulated, what the EventIO file does not read: the per-pixel truth and the per-group
 trigger arrays, the samples of events that are not triggered; it conflicts with `--trigger-only`.
 
 Without `--array-config` the array of the stream (all its telescopes and positions) is known only
 at the end, and with `--buffered` the native program holds all telescope events and writes after the
-run, as the Python reference does. Use `--buffered` also for a stream whose telescope events of one
+run. Use `--buffered` also for a stream whose telescope events of one
 shower do not follow each other (the streaming output stops with an error that says so). The
 memory of the buffered run grows with the number of telescope events (about gains x pixels x samples
-x 2 bytes per read-out event). The Python reference accepts `--keep-all-events`, `--buffered` and
-`--tmpdir` and always holds everything.
+x 2 bytes per read-out event).
 
 `obdeect camera run` starts the native program `obdeect-camera-run` (installed in the package's `bin`
 folder), which reads the camera model JSON itself and needs no Python. It can be called directly

@@ -114,7 +114,7 @@ inline void bind_scatter(nb::module_ &module) {
       },
       nb::arg("columns"), nb::arg("table"), nb::arg("transmission"), nb::arg("telescopes"),
       nb::arg("seed"), nb::arg("event"), nb::arg("first_index"), nb::arg("n_points"),
-      nb::arg("telescope") = 0);
+      nb::arg("telescope"));
 }
 
 } // namespace obdeect_propagation_bindings

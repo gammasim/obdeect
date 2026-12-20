@@ -133,7 +133,7 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
     m.detection.light_guide = det.curve("light_guide");
   m.detection.collection_efficiency = det.real("collection_efficiency");
   // Optional constant camera transmission (absent = 1); the efficiency status decides whether the
-  // camera applies it (see the Python camera CLI).
+  // camera applies it (see docs/camera/index.md).
   if (det.has_value("camera_transmission"))
     m.detection.camera_transmission = det.real("camera_transmission");
   // Optional SiPM cells per pixel (absent = 0: no cell saturation).

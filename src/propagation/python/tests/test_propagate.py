@@ -432,6 +432,37 @@ def test_executable_rejects_earth_radius_without_curvature(tmp_path):
     assert "earth_radius_m needs curvature corsika or spherical" in result.stderr
 
 
+def test_executable_rejects_wavelength_range_outside_the_table(tmp_path):
+    lines = [
+        line
+        for line in TABLE_PATH.read_text().splitlines()
+        if line.startswith("#") or not line.strip() or 300 <= int(line.split()[0]) <= 600
+    ]
+    short = tmp_path / "short.dat"
+    short.write_text("\n".join(lines) + "\n")
+    source = tmp_path / "in.pst"
+    source.write_bytes(ground_stream(10, seed=1))
+    command = [
+        _executable(),
+        "--transmission",
+        str(short),
+        "--site-altitude",
+        str(SITE_M),
+        "--pathlen",
+        "0",
+        "--seed",
+        "1",
+        "-i",
+        str(source),
+        "-o",
+        str(tmp_path / "out.pst"),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "not covered by the transmission table (300 to 600 nm)" in result.stderr
+    assert "no clamping" in result.stderr
+
+
 def test_wavelength_range_outside_the_table_is_rejected(tmp_path):
     lines = [
         line

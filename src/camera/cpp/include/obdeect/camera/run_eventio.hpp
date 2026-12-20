@@ -1,11 +1,7 @@
 #pragma once
 
 // The array part of `obdeect camera run`: the array decision of each array event, the readout
-// mask of --array-config, the MC truth and the EventIO output. The C++ counterpart of
-// _stream_array_config, _check_array_telescopes, _require_pointing, _summaries, _decide_events,
-// _array_fields, _apply_readout_mask, _hessio_primary, _core_at_reuse, _mc_truth,
-// _write_mc_run_header and _write_eventio in python/obdeect/camera/cli.py. Errors are
-// std::invalid_argument (the messages follow the Python ones).
+// mask of --array-config, the MC truth and the EventIO output. Errors are std::invalid_argument.
 
 #include "obdeect/camera/array_config.hpp"
 #include "obdeect/camera/array_trigger.hpp"
@@ -248,7 +244,7 @@ inline std::int64_t hessio_primary(std::int64_t corsika_id) {
   }
 }
 
-// The event-record fields of the MC truth that must be present (Python _EVENT_KEYS). The array
+// The event-record fields of the MC truth that must be present. The array
 // rotation is optional: streams without it (older producers) use a rotation of 0.
 // first_interaction_m is not among them: without it (CORSIKA 8 has no such output) the MC truth
 // has the height NaN, "unknown".
@@ -290,7 +286,7 @@ inline double core_at_reuse(const Metadata &record, const char *key, std::uint32
   throw std::invalid_argument("event " + std::to_string(event) + ": " + key + " must be a list");
 }
 
-// MC truth of an array event (shower and photo-electron sums; Python _mc_truth). Absent without an
+// MC truth of an array event (shower and photo-electron sums). Absent without an
 // event record of the stream that has all the EVTH values. `array_index` selects the reuse of an
 // event without telescope events (no indices).
 struct McTruth {
@@ -378,7 +374,7 @@ inline std::uint32_t reuse_count(const Metadata &record) {
 }
 
 // The MC run header (2001) with the shower count, energy range (TeV) and reuse factor of all event
-// records of the stream; not written without the shower energies (Python _write_mc_run_header).
+// records of the stream; not written without the shower energies.
 inline void write_mc_run_header(std::ostream &out,
                                 const std::map<std::uint32_t, Metadata> &events) {
   if (events.empty()) {
@@ -464,8 +460,7 @@ photoelectron_records(const ArrayTriggerConfig &config, const std::vector<EventR
 }
 
 // Event number of an array event as sim_telarray writes it (sim_skeleton.c: shower * 100 + array
-// index): the shower number (stream event) and the array index (reuse) of the array event. Python
-// _sim_telarray_event_number.
+// index): the shower number (stream event) and the array index (reuse) of the array event.
 inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32_t reuse) {
   constexpr std::uint32_t max_number = 2147483647U; // identifiers are written as signed 32-bit
   if (reuse >= 100) {
@@ -480,57 +475,28 @@ inline std::uint32_t sim_telarray_event_number(std::uint32_t shower, std::uint32
   return 100U * shower + reuse;
 }
 
-// Python repr() of a finite double: the shortest digits that round-trip, in fixed notation for a
-// decimal exponent from -4 to 15 and in scientific notation (1e+16, 1e-05) otherwise; -0.0 keeps
-// its sign.
-inline std::string python_float_repr(double value) {
-  char buffer[64];
-  const auto result =
-      std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
-  const std::string scientific(buffer, result.ptr); // [-]d[.ddd]e(+|-)XX
-  const std::size_t e = scientific.find('e');
-  const bool negative = scientific.front() == '-';
-  std::string digits;
-  for (std::size_t i = negative ? 1 : 0; i < e; ++i) {
-    if (scientific[i] != '.') {
-      digits += scientific[i];
-    }
-  }
-  const int exponent = std::stoi(scientific.substr(e + 1));
-  std::string text = negative ? "-" : "";
-  if (exponent < -4 || exponent >= 16) {
-    text += digits.substr(0, 1);
-    if (digits.size() > 1) {
-      text += "." + digits.substr(1);
-    }
-    text += scientific.substr(e, 2); // 'e' and the sign
-    const std::string magnitude = std::to_string(std::abs(exponent));
-    text += (magnitude.size() < 2 ? "0" : "") + magnitude;
-  } else if (exponent < 0) {
-    text += "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
-  } else if (digits.size() <= static_cast<std::size_t>(exponent) + 1) {
-    text +=
-        digits + std::string(static_cast<std::size_t>(exponent) + 1 - digits.size(), '0') + ".0";
-  } else {
-    text += digits.substr(0, static_cast<std::size_t>(exponent) + 1) + "." +
-            digits.substr(static_cast<std::size_t>(exponent) + 1);
-  }
-  return text;
-}
-
-// The text of a scalar history value, as Python str() writes it (the Python _read_history): a
-// string is itself, true and false are True and False, an integer literal its digits (exact, also
-// above 2^53), any other number its Python float repr (2.0, 1.5, 1e+16, -0.0).
+// The text of a scalar history value: a string is itself, true and false are written as such, an
+// integer literal keeps its digits (exact, also above 2^53), any other number is written with the
+// shortest digits that read back to the same value.
 inline std::string history_text(const json::Value &value) {
-  if (value.kind() == json::Value::Kind::number) {
-    if (!value.integer_literal) {
-      return python_float_repr(std::get<double>(value.data));
-    }
-    if (!value.integer_text.empty()) {
+  switch (value.kind()) {
+  case json::Value::Kind::string:
+    return std::get<std::string>(value.data);
+  case json::Value::Kind::boolean:
+    return std::get<bool>(value.data) ? "true" : "false";
+  case json::Value::Kind::number:
+    if (value.integer_literal && !value.integer_text.empty()) {
       return value.integer_text;
     }
+    {
+      char buffer[64];
+      const auto result =
+          std::to_chars(buffer, buffer + sizeof buffer, std::get<double>(value.data));
+      return std::string(buffer, result.ptr);
+    }
+  default:
+    throw std::invalid_argument("--metadata: a history value must be a string, number or boolean");
   }
-  return json_model::py_str(value);
 }
 
 // A telescope id of the metadata: decimal digits only, 0 to 32767 (the EventIO small-id range; none
@@ -541,12 +507,12 @@ inline std::uint32_t history_telescope_id(const std::string &key) {
   if (!digits) {
     throw std::invalid_argument("--metadata: telescope id '" + key + "' is not an integer");
   }
-  const std::size_t nonzero = key.find_first_not_of('0');
-  const std::string trimmed = nonzero == std::string::npos ? "0" : key.substr(nonzero);
-  if (trimmed.size() > 5 || std::stoul(trimmed) > 32767) {
+  std::uint32_t id = 0;
+  const auto result = std::from_chars(key.data(), key.data() + key.size(), id);
+  if (result.ec != std::errc() || id > 32767) {
     throw std::invalid_argument("--metadata: telescope id " + key + " is outside 0 to 32767");
   }
-  return static_cast<std::uint32_t>(std::stoul(trimmed));
+  return id;
 }
 
 // The key/value section of the metadata: scalar values as text, null values left out.
@@ -570,7 +536,7 @@ inline eventio_output::HistoryValues history_values(const json::Value &section,
   return values;
 }
 
-// Reads the simulation metadata of --metadata (Python _read_history): JSON
+// Reads the simulation metadata of --metadata: JSON
 // {"global": {key: value}, "telescopes": {telescope id: {key: value}}} with exactly these two
 // sections.
 inline eventio_output::HistoryMetadata load_history(const std::string &path) {
@@ -613,7 +579,7 @@ inline ArrayTriggerConfig decision_config(const ArrayConfig &array,
   return config;
 }
 
-// Everything of the EventIO file before the events: the history (first, as in the Python writer),
+// Everything of the EventIO file before the events: the history (first),
 // the run header, the MC run header (of all event records of the stream), the input card and the
 // atmospheric profiles of the CORSIKA file, verbatim (none if absent), and the camera and the
 // telescope description of each telescope of the array.
@@ -774,7 +740,7 @@ inline void write_slot(std::ostream &out, const Slot &slot, bool shower_block,
   }
 }
 
-// Writes the array events as EventIO (hessio layout; Python _write_eventio). `records` are the
+// Writes the array events as EventIO (hessio layout). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
 // An event without a triggered telescope writes its MC blocks only (no array event). Returns the

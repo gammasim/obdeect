@@ -26,10 +26,10 @@
 // mirror_class 2), e.g. flashers at the camera firing onto the secondary mirror. Each photon
 // is written as a bunch at the plane z = 0 of the T frame (through its origin): the
 // crossing point of the photon's line with that plane (x, y), the direction (cx, cy), the
-// arrival time t + |s| / c with s the path from the emission point to the plane, and the
-// emission altitude zem (the photon's zem column when it has one, else observation_level_m + z).
-// The receiving run needs Bypass_Optics=1.
-// The camera rotation is not used.
+// arrival time t + s / c with s the signed path from the emission point to the plane (s < 0 for a
+// photon that starts below the plane: the time of the back-extrapolated crossing is earlier), and
+// the emission altitude zem (the photon's zem column when it has one, else observation_level_m +
+// z). The receiving run needs Bypass_Optics=1. The camera rotation is not used.
 //
 // Ground (G) and telescope (T) photons must move downwards: cz < 0, or no cz column (cz =
 // -sqrt(1 - cx^2 - cy^2)). sim_telarray and the CORSIKA 1205 bunch format do not store the sign
@@ -371,7 +371,8 @@ inline void sphere_to_plane_bunches(PhotonChunk &chunk, double radius_m) {
 
 // Converts telescope-frame (T) emission points and directions in place to bunches at the
 // plane z = 0 (see the file comment): position (x, y) of the crossing, direction (cx, cy),
-// time t + |s| / c and emission altitude zem (the photon's zem column when it has one, else
+// time t + s / c (s the signed path to the plane: s < 0 for a photon below it) and emission
+// altitude zem (the photon's zem column when it has one, else
 // observation_level_m + z), all in metres and ns as in the stream. Without a cz column
 // cz = -sqrt(1 - cx^2 - cy^2). Arithmetic in double, rounded to float once. Throws
 // std::invalid_argument, leaving the chunk unchanged, for a photon with a non-finite value or
@@ -427,7 +428,7 @@ inline void telescope_to_bypass_convention(PhotonChunk &chunk, double observatio
     const double path = -static_cast<double>(z[i]) / czi;
     new_x[i] = static_cast<float>(x[i] + path * cxi);
     new_y[i] = static_cast<float>(y[i] + path * cyi);
-    new_t[i] = static_cast<float>(t[i] + std::abs(path) / speed_of_light_m_per_ns);
+    new_t[i] = static_cast<float>(t[i] + path / speed_of_light_m_per_ns);
     zem[i] = has_zem ? zem_given[i] : static_cast<float>(observation_level_m + z[i]);
     if (!std::isfinite(new_x[i]) || !std::isfinite(new_y[i]) || !std::isfinite(new_t[i]) ||
         !std::isfinite(zem[i])) {
