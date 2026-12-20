@@ -1,5 +1,6 @@
 // Sphere rows (G rows of a sphere run) traced by trace_bunches: each row starts at its own point.
 #include "check.hpp"
+#include "single_facet.hpp"
 
 #include "obdeect/ray_tracing/bunches.hpp"
 #include "obdeect/ray_tracing/trace.hpp"
@@ -15,28 +16,11 @@
 using namespace obdeect::ray_tracing;
 
 namespace {
+using ray_tracing_fixtures::single_facet;
 
 constexpr double kLightSpeed = 0.299792458; // m/ns
 constexpr double kSphereRadius = 25.0; // Encloses the test optics (dish at z = 0, focus at 10).
 constexpr double kPlaneHeight = 20.0;  // Input plane of plane rows (above the dish, inside R).
-
-// One large spherical facet of focal length f; focal plane at z = f, facet vertex at the origin.
-OpticalModel single_facet(double f, double half_width) {
-  OpticalModel m;
-  m.primary.facets.push_back({1,
-                              {0, 0, 0},
-                              {0, 0, 1},
-                              {1, 0, 0},
-                              {0, 1, 0},
-                              {1, 0, 0},
-                              {0, 1, 0},
-                              half_width,
-                              2 * f,
-                              Aperture::circle});
-  m.primary.grid = FacetGrid(m.primary.facets);
-  m.focal_surface = {2, f, std::nullopt};
-  return m;
-}
 
 // Bunch columns of n photons (one photon per bunch), owned by the caller.
 struct Columns {

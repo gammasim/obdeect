@@ -74,7 +74,7 @@ if(OBDEECT_RAY_TRACING_BUILD_TESTING)
   enable_testing()
   # Tests that take more than about 5 s (labelled slow, see cmake/ObdeectTests.cmake).
   set(OBDEECT_RAY_TRACING_SLOW_TESTS kernels bounds)
-  foreach(name kernels trace model_json bounds model_hash sphere_rows window)
+  foreach(name kernels trace model_json bounds model_hash sphere_rows window properties_geometry properties_optics)
     set(slow_arg)
     if(name IN_LIST OBDEECT_RAY_TRACING_SLOW_TESTS)
       set(slow_arg SLOW)

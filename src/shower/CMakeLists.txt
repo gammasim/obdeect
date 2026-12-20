@@ -38,7 +38,7 @@ endif()
 
 if(OBDEECT_SHOWER_BUILD_TESTING)
   enable_testing()
-  foreach(test_name particles sampling run)
+  foreach(test_name particles sampling run properties_cherenkov properties_sampling)
     obdeect_add_native_test(shower ${test_name} obdeect_shower_core)
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)

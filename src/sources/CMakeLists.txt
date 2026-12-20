@@ -35,7 +35,7 @@ endif()
 
 if(OBDEECT_SOURCES_BUILD_TESTING)
   enable_testing()
-  foreach(test_name version density source emit run stream_contract)
+  foreach(test_name properties_emission version density source emit run stream_contract)
     obdeect_add_native_test(sources ${test_name} obdeect_sources_core)
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)

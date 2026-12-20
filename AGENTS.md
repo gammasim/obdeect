@@ -108,6 +108,13 @@ Root `docs/changes/` is the Towncrier input for all components.
 - Add or update a focused test for every behavioural change. Analytic kernel and primitive
   tests come before optical-model, cross-tool or performance tests.
 - Results must not depend on photon ordering, block or chunk size, or thread count.
+- Keep fixed examples in the functional tests. For invariants across generated inputs,
+  use dedicated `test_properties_<subject>.cpp` or `.py` files. Include boundary cases,
+  deterministic inputs and enough failure context to reproduce the case. Prefer independent
+  physical or analytical checks when a round trip could hide matching errors.
+- Dedicated `test_properties_*`, `test_statistics_*` and `test_integration_*` files receive
+  the CTest labels and pytest markers `property`, `statistical` and `integration`, respectively.
+  Register native files with `obdeect_add_test(... SOURCE ...)` in the component CMake list.
 - Do not weaken tolerances or replace reference data to hide a discrepancy. Record
   provenance for fixtures and cross-tool comparisons. Keep examples and fixtures labelled
   and configuration-driven.

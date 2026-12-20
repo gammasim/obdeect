@@ -133,7 +133,7 @@ if(OBDEECT_STREAM_BUILD_TESTING)
     obdeect_add_test(stream_bench_partial_chunk stream COMMAND bench_stream 65537
                      ${CMAKE_CURRENT_BINARY_DIR}/bench_stream_test.pst)
   endif()
-  foreach(test_name version format parse json cli stream eventio corsika simtel grisu unit_photons stages wavelength metadata efficiency_policy file_output)
+  foreach(test_name version format parse json cli stream eventio corsika simtel grisu unit_photons stages properties_vec3 properties_stream wavelength metadata efficiency_policy file_output)
     obdeect_add_native_test(stream ${test_name} obdeect_stream_core)
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
