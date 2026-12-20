@@ -156,12 +156,39 @@ jobs:
                        f"--report-name={name}", command[0], "--", *command[1:]],
                       env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
                   )
-              (ran if result.returncode == 0 else failed).append(name)
+              # mull-runner exits 1 when mutants survive; that is a result, not an error. An
+              # error is a non-zero exit without a report (a report is absent only when no
+              # mutant was found, which exits 0).
+              report = os.path.exists(f"mull-reports/{name}.json")
+              (ran if result.returncode == 0 or report else failed).append(name)
               print(f"{name}: exit {result.returncode}", flush=True)
+          # A mutant is killed when any test executable kills it; it survives when every
+          # executable that reaches it lets it survive.
+          mutants = {}
+          for name in ran:
+              path = f"mull-reports/{name}.json"
+              if not os.path.exists(path):
+                  continue
+              with open(path) as handle:
+                  for file, entry in json.load(handle)["files"].items():
+                      for mutant in entry["mutants"]:
+                          key = (file.split("/src/", 1)[-1], mutant["id"].split(":", 1)[0],
+                                 mutant["location"]["start"]["line"],
+                                 mutant["location"]["start"]["column"], mutant["replacement"])
+                          killed = mutant["status"] == "Killed"
+                          mutants[key] = mutants.get(key, False) or killed
+          survivors = sorted(k for k, killed in mutants.items() if not killed)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write(f"### Mutation testing: {os.environ['COMPONENT']}\n\n")
+              summary.write(f"Mutants: {len(mutants)}, killed: {len(mutants) - len(survivors)}, ")
+              summary.write(f"survived: {len(survivors)}\n\n")
               summary.write(f"Executables run: {len(ran)}, failed: {len(failed)}, ")
               summary.write(f"skipped: {len(skipped)}\n\n")
+              if survivors:
+                  summary.write("| File | Line:column | Mutator | Replacement |\n|---|---|---|---|\n")
+                  for file, mutator, line, column, replacement in survivors:
+                      summary.write(f"| `{file}` | {line}:{column} | {mutator} | `{replacement}` |\n")
+                  summary.write("\n")
               if failed:
                   summary.write("Failed (mull-runner error): " + ", ".join(failed) + "\n\n")
               if skipped:
@@ -169,6 +196,7 @@ jobs:
                   summary.write("cannot represent): " + ", ".join(skipped) + "\n\n")
               summary.write("Reports are in the `mull-" + os.environ["COMPONENT"])
               summary.write("` artifact.\n")
+          # Advisory: survivors do not fail the job, runner errors do.
           sys.exit(1 if failed else 0)
           PY
 
