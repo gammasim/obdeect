@@ -978,6 +978,8 @@ void block_invariance() {
     CHECK(trace_blocks(requests, 4, pool) == expected_rows);
     for (std::size_t b = 0; b < cases.size(); ++b) {
       const std::size_t rows = expected_rows[b];
+      if (rows == 0)
+        continue; // An empty vector's data() may be null, and memcmp rejects null even for 0 bytes.
       CHECK(std::memcmp(separate[b]->status.data(), together[b]->status.data(), rows) == 0);
       CHECK(std::memcmp(separate[b]->pos.data(), together[b]->pos.data(),
                         3 * rows * sizeof(double)) == 0);
