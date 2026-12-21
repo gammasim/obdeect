@@ -550,12 +550,14 @@ void test_linear_curved() {
   CHECK_NEAR(
       linear_table.transmission_curved<double>(400.5, zem, cos_t, kTelescope, focus, kEarthRadius),
       std::exp(-(mid + focus)), 1e-14);
-  // Clamped below the first row (the fixture starts at 200 nm): the first row.
+  // Below the first row (the fixture starts at 200 nm): an error, not the first row.
   CHECK(linear_table.first_wavelength_nm() == 200);
-  CHECK_NEAR(
-      linear_table.transmission_curved<double>(150.0, zem, cos_t, kTelescope, focus, kEarthRadius),
-      floor_table.transmission_curved<double>(200.0, zem, cos_t, kTelescope, focus, kEarthRadius),
-      1e-14);
+  CHECK(throws_with(
+      [&] {
+        (void)linear_table.transmission_curved<double>(150.0, zem, cos_t, kTelescope, focus,
+                                                       kEarthRadius);
+      },
+      "outside the transmission table rows"));
   CHECK(throws_with(
       [&] {
         (void)linear_table.slant_optical_depth<double>(std::nan(""), kTelescope, zem, cos_t,

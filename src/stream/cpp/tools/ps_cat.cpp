@@ -44,11 +44,10 @@ void copy_stream(std::istream &in, const std::string &name, obdeect::stream::Wri
       break;
     }
   }
-  if (!reader.ended()) {
-    throw std::runtime_error(name + ": no stream_end (truncated stream)");
-  }
-  if (!reader.at_clean_end()) {
-    throw std::runtime_error(name + ": data after stream_end");
+  try {
+    reader.require_complete();
+  } catch (const std::runtime_error &error) {
+    throw std::runtime_error(name + ": " + error.what());
   }
 }
 
@@ -67,11 +66,10 @@ void summarize_stream(std::istream &in, const std::string &name, Summary &summar
       summary.weights[id] += sum;
     }
   }
-  if (!reader.ended()) {
-    throw std::runtime_error(name + ": no stream_end (truncated stream)");
-  }
-  if (!reader.at_clean_end()) {
-    throw std::runtime_error(name + ": data after stream_end");
+  try {
+    reader.require_complete();
+  } catch (const std::runtime_error &error) {
+    throw std::runtime_error(name + ": " + error.what());
   }
 }
 

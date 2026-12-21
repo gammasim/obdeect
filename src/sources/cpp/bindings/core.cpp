@@ -439,6 +439,19 @@ Run run_of(nb::handle h) {
   if (r.has_value("emission_altitude_m"))
     run.emission_altitude_m = r.real("emission_altitude_m");
   run.metadata = metadata_of(r, "metadata");
+  if (r.has_value("efficiency_status")) {
+    const nb::object status = r.get("efficiency_status");
+    if (!nb::isinstance<nb::dict>(status))
+      bad(r.where("efficiency_status"), "expected a dictionary");
+    for (auto [k, value] : nb::borrow<nb::dict>(status)) {
+      if (!nb::isinstance<nb::str>(k))
+        bad(r.where("efficiency_status"), "factor names must be strings");
+      std::string name;
+      nb::try_cast(k, name);
+      const Section f(value, r.where("efficiency_status") + "." + name);
+      run.efficiency_status.push_back({name, f.text("state"), f.text("source")});
+    }
+  }
   top.each("telescopes", [&](const Section &t) {
     Telescope tel;
     const auto id = t.integer("id");

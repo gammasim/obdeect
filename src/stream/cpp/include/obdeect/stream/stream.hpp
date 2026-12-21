@@ -72,7 +72,7 @@ inline constexpr bool little_endian_host = std::endian::native == std::endian::l
 }
 
 // Typed errors of the reader and writer. All derive from std::runtime_error, so generic catches
-// keep working; the C API maps them by type (not by message).
+// keep working; callers can map them by type (not by message).
 // A stream that breaks the format: malformed content, or a record out of order.
 class MalformedStreamError : public std::runtime_error {
 public:
@@ -550,9 +550,11 @@ public:
     if (type == RecordType::run) {
       static_cast<void>(ground_representation(metadata));
     }
-    accept_record(type, metadata);
+    // Encode first: a metadata value that cannot be encoded (for example a key longer than 65535
+    // bytes) must leave the nesting state unchanged, so the call can be retried.
     begin(type);
     stream_detail::append_metadata(buf_, metadata);
+    accept_record(type, metadata);
     finish_record();
   }
 
@@ -685,6 +687,9 @@ inline bool read_record_raw(std::istream &in, std::vector<std::uint8_t> &bytes) 
     return false;
   }
   if (got != record_header_size) {
+    if (in.bad()) {
+      throw StreamReadError("obdeect stream: read error on input stream");
+    }
     truncated("record header");
   }
   if (load_le(bytes.data(), 4) != record_magic) {
@@ -700,6 +705,9 @@ inline bool read_record_raw(std::istream &in, std::vector<std::uint8_t> &bytes) 
     bytes.resize(old_size + step);
     in.read(reinterpret_cast<char *>(bytes.data() + old_size), static_cast<std::streamsize>(step));
     if (static_cast<std::size_t>(in.gcount()) != step) {
+      if (in.bad()) {
+        throw StreamReadError("obdeect stream: read error on input stream");
+      }
       truncated("record payload");
     }
     remaining -= step;
@@ -728,7 +736,7 @@ public:
   // Throws std::runtime_error on malformed input, on a stream whose format_major differs from
   // obdeect::stream::format_major, and on any record that breaks the nesting or efficiency status
   // rules. After an exception the reader has failed: every later call throws too.
-  bool next(Record &record) {
+  [[nodiscard]] bool next(Record &record) {
     if (failed_) {
       throw std::runtime_error("obdeect stream: reader failed earlier");
     }
@@ -742,6 +750,19 @@ public:
 
   // True once stream_end has been read.
   [[nodiscard]] bool ended() const { return ended_; }
+
+  // Call after next() returned false: the stream must have ended with stream_end and nothing may
+  // follow it. Throws TruncatedStreamError if stream_end is missing, MalformedStreamError if any
+  // byte follows it, StreamReadError on a read error. Every consumer of a whole stream uses this
+  // one check.
+  void require_complete() {
+    if (!ended_) {
+      throw TruncatedStreamError("obdeect stream: no stream_end (truncated stream)");
+    }
+    if (!at_clean_end()) {
+      throw MalformedStreamError("obdeect stream: data after stream_end");
+    }
+  }
 
   // True if stream_end has been read and the input is at EOF, i.e. nothing
   // (not even a partial record) follows it. Throws on a read error.

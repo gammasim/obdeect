@@ -49,6 +49,8 @@ Optional CMake switches:
 
 ### Checks before a push
 
+[Testing and validation](testing.md) describes CI coverage, scientific validation and local test commands.
+
 Run these from the checkout, after the build above:
 
 1. All native tests, both labels: `ctest --preset release -LE slow`, then

@@ -72,5 +72,12 @@ transport to the telescope is that of all photons ([refraction and timing](refra
 | Aim point on the projected disc | Differs from the exact solid angle at order (R_t/d)² |
 | Tabulated phase function | Linear in cos θ between the nodes (4 × 10⁻⁴ of Henyey–Greenstein at 1° nodes) |
 
+Memory: a chunk of up to 65 536 primaries holds `rows × points × telescopes` scattered photons at
+40 bytes each in a work buffer, plus the same number in the output chunks (65 536 rows, 8 points
+and 64 telescopes: about 33 million photons, 2.6 GB); the records of an event are held until its
+end. Reduce the chunk size of the input or the number of telescopes for large arrays. The random
+draws are keyed on the telescope of the primary block and the photon index in it, so they do not
+depend on the order of the blocks or on `--scattering-primaries`.
+
 The [satellite laser source](../sources/satellite.md) treats scattering in a spherical,
 Earth-fixed geometry with polarisation.

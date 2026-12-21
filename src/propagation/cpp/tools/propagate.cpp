@@ -329,6 +329,7 @@ int main(int argc, char **argv) {
           config.ground_representation = ground_representation;
           if (earth_radius) {
             config.earth_radius_m = *earth_radius;
+            config.earth_radius_given = true;
           }
           if (profile) {
             config.profile.emplace(AtmosphereProfile::from_file(*profile));

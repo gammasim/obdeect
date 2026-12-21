@@ -1,4 +1,4 @@
-"""Type stubs for the native shower core (``obdeect.shower._shower``).
+"""Type stubs for the native shower core (``obdeect.shower._core``).
 
 Keep in sync with ``src/shower/cpp/bindings/``.
 """

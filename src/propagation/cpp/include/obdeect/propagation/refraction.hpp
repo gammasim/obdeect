@@ -11,8 +11,8 @@
 // polynomial in nu_e and nu, so each term reduces to products of nu_e^a and the profile
 // moments M_b(h) = integral of nu^b dh, which are tabulated once per profile.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <array>
 #include <cmath>

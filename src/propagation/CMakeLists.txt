@@ -40,8 +40,8 @@ if(OBDEECT_PROPAGATION_BUILD_TOOLS)
   target_link_libraries(obdeect-propagation-run PRIVATE obdeect_propagation_core)
   obdeect_enable_warnings(obdeect-propagation-run)
   if(OBDEECT_PROPAGATION_BUILD_TESTING)
-    add_test(NAME run_version COMMAND obdeect-propagation-run --version)
-    set_tests_properties(run_version PROPERTIES PASS_REGULAR_EXPRESSION
+    add_test(NAME propagation_run_version COMMAND obdeect-propagation-run --version)
+    set_tests_properties(propagation_run_version PROPERTIES PASS_REGULAR_EXPRESSION
       "^obdeect propagation run [0-9]+\\.[0-9]+\\.[0-9]+ \\(photon-stream format [0-9]+\\.[0-9]+\\)")
   endif()
   # Wheels: inside the package, run through `obdeect propagation run`.
@@ -52,8 +52,8 @@ if(OBDEECT_PROPAGATION_BUILD_TOOLS)
   target_link_libraries(obdeect-propagation-to-sky PRIVATE obdeect_propagation_core)
   obdeect_enable_warnings(obdeect-propagation-to-sky)
   if(OBDEECT_PROPAGATION_BUILD_TESTING)
-    add_test(NAME to_sky_version COMMAND obdeect-propagation-to-sky --version)
-    set_tests_properties(to_sky_version PROPERTIES PASS_REGULAR_EXPRESSION
+    add_test(NAME propagation_to_sky_version COMMAND obdeect-propagation-to-sky --version)
+    set_tests_properties(propagation_to_sky_version PROPERTIES PASS_REGULAR_EXPRESSION
       "^obdeect propagation to-sky [0-9]+\\.[0-9]+\\.[0-9]+ \\(photon-stream format [0-9]+\\.[0-9]+\\)")
   endif()
   if(DEFINED SKBUILD_PLATLIB_DIR)
@@ -66,23 +66,16 @@ if(OBDEECT_PROPAGATION_BUILD_TESTING)
   # Tests that take more than about 5 s (labelled slow, see cmake/ObdeectTests.cmake).
   set(OBDEECT_PROPAGATION_SLOW_TESTS curvature_modes dispersion scattering sphere
       curved_refraction propagator)
-  foreach(test_name version transmission thinning pipeline profile refraction timing
+  foreach(test_name properties_refraction properties_transmission version transmission thinning pipeline profile refraction timing
                     propagator scattering satellite_scattering stream_contract physics curvature curvature_modes telescopes
                     curved_refraction dispersion horizon to_sky upward sphere chord)
-    add_executable(obdeect_propagation_test_${test_name} cpp/tests/test_${test_name}.cpp)
-    target_link_libraries(obdeect_propagation_test_${test_name} PRIVATE obdeect_propagation_core)
-    # check.hpp lives with the stream tests; tests are built from the repository only, never from an sdist.
-    target_include_directories(obdeect_propagation_test_${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../stream/cpp/tests)
-    # Reference data: cpp/tests/data (see test_transmission.cpp).
-    target_compile_definitions(obdeect_propagation_test_${test_name}
-                               PRIVATE OBDEECT_PROPAGATION_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/data")
-    obdeect_enable_warnings(obdeect_propagation_test_${test_name})
     set(slow_arg)
     if(test_name IN_LIST OBDEECT_PROPAGATION_SLOW_TESTS)
       set(slow_arg SLOW)
     endif()
-    obdeect_add_test(${test_name} propagation SOURCE test_${test_name}.cpp ${slow_arg}
-                     COMMAND obdeect_propagation_test_${test_name})
+    # Reference data: cpp/tests/data (see test_transmission.cpp).
+    obdeect_add_native_test(propagation ${test_name} obdeect_propagation_core ${slow_arg}
+      DEFINITIONS OBDEECT_PROPAGATION_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/data")
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
 endif()

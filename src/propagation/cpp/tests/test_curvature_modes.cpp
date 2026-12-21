@@ -7,13 +7,13 @@
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/curved_refraction.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/propagator.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/scattering.hpp"
 #include "obdeect/propagation/sky.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/photons.hpp"

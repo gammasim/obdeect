@@ -242,7 +242,7 @@ void segment_alignment_is_loaded() {
                    "alignment": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 90, 0]})");
   const auto aligned_stream = stream_trace_detail::load_stream_model(signed_text(text));
   const auto &primary = stream_trace_detail::at(aligned_stream->optics(), "primary");
-  CHECK(aligned_stream->aligned_mirror_support(primary, "primary", {1.0, 0.0, 0.0}) >=
+  CHECK(stream_trace_detail::aligned_mirror_support(primary, {1.0, 0.0, 0.0}) >=
         stream_trace_detail::mirror_support(primary, {1.0, 0.0, 0.0}) + 3.0);
   const auto focal_bounds = stream_trace_detail::enclosure_distances(*aligned_stream);
   CHECK(!focal_bounds.empty());

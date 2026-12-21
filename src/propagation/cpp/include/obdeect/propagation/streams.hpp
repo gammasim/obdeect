@@ -10,7 +10,7 @@ namespace obdeect::propagation {
 // Photon-stream format major version that obdeect propagation is written for
 // (obdeect::stream::format_major). A different major version of obdeect stream is not read or
 // written correctly.
-inline constexpr int expected_gstrickd_format_major = 1;
+inline constexpr int expected_stream_format_major = 1;
 
 // Philox stage id of the atmosphere module (obdeect::stream::DrawKey::stage). Every module
 // uses its own stage id, so draws of different modules never coincide. Owned by obdeect stream

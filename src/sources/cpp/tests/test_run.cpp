@@ -818,6 +818,44 @@ void test_validation() {
   CHECK(!ok.str().empty());
 }
 
+// The run-level efficiency status is one record right after the run record; states are checked.
+void test_efficiency_status() {
+  const Source src = isotropic_at({0.0, 0.0, 80.0}, 10.0);
+  Run run = make_run({tel(1, {0.0, 0.0, 0.0}, 10.0)}, {make_event(1, {make_emission(src)})});
+  run.efficiency_status = {{"atmosphere", "applied", "inside"}, {"qe", "pending", "later"}};
+  std::istringstream in(write_bytes(run));
+  Reader reader(in);
+  Record r;
+  std::vector<RecordType> order;
+  Metadata status;
+  while (reader.next(r)) {
+    order.push_back(r.type);
+    if (r.type == RecordType::efficiency_status)
+      status = r.metadata;
+  }
+  CHECK(order.size() > 3 && order[1] == RecordType::run &&
+        order[2] == RecordType::efficiency_status && order[3] == RecordType::event);
+  CHECK(field<std::string>(status, "factors") == "atmosphere,qe");
+  CHECK(field<std::string>(status, "atmosphere.state") == "applied");
+  CHECK(field<std::string>(status, "atmosphere.source") == "inside");
+  CHECK(field<std::string>(status, "qe.state") == "pending");
+
+  // No status configured: no record.
+  run.efficiency_status.clear();
+  CHECK(parse_run(write_bytes(run)).order[2] == RecordType::event);
+
+  const auto rejected = [&](const std::vector<EfficiencyFactor> &factors, const char *needle) {
+    Run bad = run;
+    bad.efficiency_status = factors;
+    std::ostringstream out;
+    CHECK(error_of([&] { write_run(out, bad); }).find(needle) != std::string::npos);
+    CHECK(out.str().empty());
+  };
+  rejected({{"atmosphere", "done", "x"}}, "unknown state");
+  rejected({{"a", "applied", "x"}, {"a", "applied", "y"}}, "twice");
+  rejected({{"a,b", "applied", "x"}}, "names must not");
+}
+
 // Writes one emission and checks the weight sum against its expected value. The Monte Carlo
 // error is estimated from the rows: n candidates, zero weight for dropped line photons.
 void check_weight_matches_expected(const char *label, const Run &run) {
@@ -1111,6 +1149,7 @@ int main() {
     test_resolve_auto_target();
     test_resolve_auto_target_rejects_table_2d();
     test_validation();
+    test_efficiency_status();
     test_summary_weight_matches_expected();
     test_ground_line_crossing_the_sphere();
     test_ground_isotropic_outside_fraction();

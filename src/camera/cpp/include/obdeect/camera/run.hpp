@@ -1,8 +1,7 @@
 #pragma once
 
 // The run of `obdeect camera run`: the telescope events of a camera-frame photon stream through
-// the camera model(s). The C++ counterpart of _simulate_stream, _simulate_pedestals and
-// _compiled_camera of python/obdeect/camera/cli.py. No command line and no output format here.
+// the camera model(s). No command line and no output format here.
 
 #include "obdeect/camera/run_stream.hpp"
 #include "obdeect/camera/simulate.hpp"
@@ -14,6 +13,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <istream>
 #include <limits>
 #include <map>
@@ -198,6 +198,12 @@ public:
                                     std::to_string(block.telescope) + " with array index " +
                                     std::to_string(block.reuse) + " occurs twice in the stream");
       }
+      if (options_.pedestal_events > 0 && block.event >= pedestal_event_offset) {
+        throw std::invalid_argument(
+            "event " + std::to_string(block.event) +
+            ": stream event numbers must be below 2^31 when pedestal events are requested (their "
+            "random numbers use the event keys from 2^31)");
+      }
       if (block.position) {
         positions_.emplace(block.telescope, *block.position);
       }
@@ -205,6 +211,14 @@ public:
       const auto pointing = this->pointing();
       const std::optional<double> zenith =
           pointing ? std::optional<double>((*pointing)[0]) : std::nullopt;
+      if (block.status.empty()) {
+        throw std::invalid_argument(
+            "telescope " + std::to_string(block.telescope) +
+            ": the stream has no efficiency_status record; without it the camera cannot tell "
+            "whether extinction (atmosphere) and mirror reflectivity were applied to the photons "
+            "and they would be silently missing. Write the efficiency status upstream "
+            "(docs/stream/efficiency-status.md)");
+      }
       const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
       const bool upstream = upstream_camera_transmission(block.status);
       const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream);

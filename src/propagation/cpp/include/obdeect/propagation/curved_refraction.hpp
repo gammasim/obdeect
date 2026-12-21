@@ -31,9 +31,9 @@
 
 #include "obdeect/propagation/dispersion.hpp"
 #include "obdeect/propagation/parallel.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/propagation/quadrature.hpp"
 #include <algorithm>

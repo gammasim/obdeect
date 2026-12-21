@@ -4,7 +4,7 @@ import math
 import pathlib
 import unittest
 
-from obdeect.ray_tracing.propagation import ambient_group_index
+from obdeect.ray_tracing.propagation import ambient_refractive_index
 
 
 class TestPropagation(unittest.TestCase):
@@ -14,13 +14,13 @@ class TestPropagation(unittest.TestCase):
         )
         for altitude in (0, 123, 1000, 1789):
             self.assertAlmostEqual(
-                ambient_group_index(contents, altitude),
+                ambient_refractive_index(contents, altitude),
                 1 + 0.0003 * math.exp(-altitude / 8000),
                 places=15,
             )
-        self.assertEqual(ambient_group_index(contents, 3000), 1)
+        self.assertEqual(ambient_refractive_index(contents, 3000), 1)
         with self.assertRaisesRegex(ValueError, "upper layer"):
-            ambient_group_index(contents, 2500)
+            ambient_refractive_index(contents, 2500)
 
     def test_invalid_profile_rejects(self):
         for contents in (
@@ -29,12 +29,11 @@ class TestPropagation(unittest.TestCase):
             "altitude refractive_index\n0 0.1\n0 0.2",
         ):
             with self.assertRaises(ValueError):
-                ambient_group_index(contents, 100)
+                ambient_refractive_index(contents, 100)
 
 
-# The C++ implementation in propagation (timing.hpp, ambient_group_index) is tested against the
-# same golden values in src/propagation/cpp/tests/test_timing.cpp, on the same table. Ray
-# tracing does not depend on propagation, so a change on one side fails the test of the other.
+# Golden values of the ambient index on the propagation test table (a fixture shared with the
+# propagation tests; the propagation component has no copy of this function).
 PROFILE = (
     pathlib.Path(__file__).resolve().parents[3]
     / "propagation/cpp/tests/data/atmprof_ecmwf_north_winter_fixed.dat"
@@ -57,4 +56,6 @@ class TestAgreesWithPropagation(unittest.TestCase):
         ]
         contents = "altitude refractive_index\n" + "\n".join(f"{r[0]} {r[3]}" for r in rows)
         for altitude, expected in GOLDEN.items():
-            self.assertAlmostEqual(ambient_group_index(contents, altitude), expected, delta=1e-12)
+            self.assertAlmostEqual(
+                ambient_refractive_index(contents, altitude), expected, delta=1e-12
+            )

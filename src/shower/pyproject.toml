@@ -44,7 +44,6 @@ sdist.include = [
   "LICENSE",
   "shared-cmake/**",
   "stream-src/**",
-  "propagation-profile/**",
 ]
 wheel.packages = { "obdeect/shower" = "python/obdeect/shower" }
 wheel.platlib = true

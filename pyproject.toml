@@ -63,6 +63,13 @@ include = [ "**/tests/**" ]
 [tool.ty.overrides.rules]
 all = "ignore"
 
+[tool.pytest]
+ini_options.markers = [
+  "integration: interactions across component boundaries",
+  "property: invariants checked across generated inputs",
+  "statistical: sampling distributions and moments",
+]
+
 [tool.towncrier]
 directory = "docs/changes"
 filename = "CHANGELOG.md"

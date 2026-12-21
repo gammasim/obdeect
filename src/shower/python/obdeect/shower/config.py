@@ -161,6 +161,7 @@ def load(path: Path) -> dict[str, Any]:
             "max_zenith_deg",
             "provenance",
         },
+        ("calibrated",),
     )
     energies = model["energy_thresholds_mev"] = _vector(
         model["energy_thresholds_mev"], "energy_thresholds_mev"
@@ -181,6 +182,10 @@ def load(path: Path) -> dict[str, Any]:
         raise ValueError("invalid model energy range or zenith limit")
     if not isinstance(model["provenance"], str) or not model["provenance"]:
         raise ValueError("model needs a provenance string")
+    # A model is uncalibrated unless it says otherwise; the status goes into the run record.
+    model["calibrated"] = model.get("calibrated", False)
+    if type(model["calibrated"]) is not bool:
+        raise ValueError("model calibrated must be true or false")
     run["atmosphere"] = atmosphere.decode("utf-8")
 
     run["first_interaction_values"] = []

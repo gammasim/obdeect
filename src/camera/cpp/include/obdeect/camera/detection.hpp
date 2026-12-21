@@ -10,12 +10,13 @@
 // Sampling contract (per photon row, weight w, detection probability p):
 //   - w an integer n <= 2048 (a bunch of n photons): Binomial(n, p) by n Bernoulli trials, one
 //     uniform deviate per trial (four per Philox block of the photon).
-//   - otherwise (fractional or large weight, for example efficiency-corrected weights): Poisson(w
-//   p)
-//     by inversion of the cumulative distribution, one uniform deviate of the photon.
+//   - w an integer n > 2048: Binomial(n, p) by inversion of the cumulative distribution, one
+//     uniform deviate of the photon.
+//   - a fractional weight (for example efficiency-corrected weights): Poisson(w p) by inversion
+//     of the cumulative distribution, one uniform deviate of the photon.
 //   Random numbers are keyed on the photon identity (chunk.first_index + row), so the PEs do not
-//   depend on chunking or ordering. Validation of mean and variance against an unthinned control
-//   is pending (see project plan).
+//   depend on chunking or ordering. Mean and variance against an unthinned control are checked
+//   in test_statistics.cpp.
 //
 // Units: lengths m, times ns, wavelengths nm, angles rad. Weights are photons.
 
@@ -128,22 +129,6 @@ struct DetectionCounts {
   return m.detection.filter.u.empty() ? Curve{} : filter_cover(m.detection.filter);
 }
 
-// Photon-sum weight of one photon of wavelength (nm): QE(lambda) x envelope(lambda) x
-// collection_efficiency x camera_transmission, the angle-independent efficiency of the photon
-// (the photons_atm_qe field of the sim_telarray EventIO output; weight_qe is the npz key).
-// The light-guide and the angle-dependent filter factor are not included. An empty envelope is
-// factor 1. The envelope is evaluated at the wavelength clamped to its range, as
-// detection_probability clamps the filter.
-[[nodiscard]] inline double qe_weight(const CameraModel &m, const Curve &envelope,
-                                      double wavelength_nm) {
-  double q = m.detection.quantum_efficiency.at(wavelength_nm) * m.detection.collection_efficiency *
-             m.detection.camera_transmission;
-  if (!envelope.x.empty()) {
-    q *= envelope.at(std::clamp(wavelength_nm, envelope.x.front(), envelope.x.back()));
-  }
-  return q;
-}
-
 // Efficiency bound of a factor at a wavelength (nm). The factor is applied divided by it, so the
 // bound must be positive there; a wavelength outside the bound throws std::out_of_range.
 [[nodiscard]] inline double bound_at(const Curve &bound, double wavelength_nm, const char *factor) {
@@ -154,6 +139,33 @@ struct DetectionCounts {
                             factor);
   }
   return b;
+}
+
+// Photon-sum weight of one photon of wavelength (nm): QE(lambda) x envelope(lambda) x
+// collection_efficiency x camera_transmission, the angle-independent efficiency of the photon
+// (the photons_atm_qe field of the sim_telarray EventIO output; weight_qe is the npz key).
+// The light-guide and the angle-dependent filter factor are not included. Efficiency bounds
+// (the photons were thinned upstream by them) divide the weight, as in detection_probability, so
+// the sum does not depend on whether the stream was thinned. An empty envelope is
+// factor 1. The envelope is evaluated at the wavelength clamped to its range, as
+// detection_probability clamps the filter.
+[[nodiscard]] inline double qe_weight(const CameraModel &m, const Curve &envelope,
+                                      double wavelength_nm) {
+  double q = m.detection.quantum_efficiency.at(wavelength_nm) * m.detection.collection_efficiency *
+             m.detection.camera_transmission;
+  if (!envelope.x.empty()) {
+    q *= envelope.at(std::clamp(wavelength_nm, envelope.x.front(), envelope.x.back()));
+  }
+  if (q == 0.0) {
+    return 0.0; // no detection, so the bounds (possibly zero there) do not matter
+  }
+  if (!m.detection.quantum_efficiency_bound.x.empty()) {
+    q /= bound_at(m.detection.quantum_efficiency_bound, wavelength_nm, "quantum efficiency");
+  }
+  if (!m.detection.filter.u.empty() && !m.detection.filter_bound.x.empty()) {
+    q /= bound_at(m.detection.filter_bound, wavelength_nm, "filter");
+  }
+  return q;
 }
 
 // Detection probability of one photon of wavelength (nm) arriving at pixel i: qe(lambda) *
@@ -210,7 +222,7 @@ struct DetectionCounts {
 namespace detail {
 
 // Largest integer weight (photons) that is sampled as a bunch of Bernoulli trials. Dimensionless
-// count; above it the Poisson sampler is used.
+// count; larger integer weights use the binomial inversion.
 inline constexpr double max_bunch_weight = 2048.0;
 
 // Half-width of the Poisson inversion window: sqrt(mu) multiples (standard deviations) plus a
@@ -242,6 +254,36 @@ inline std::uint64_t poisson_inversion(double mu, double u) {
       return k;
     }
     pmf *= mu / static_cast<double>(k + 1);
+  }
+  return hi;
+}
+
+// Binomial(n, p) by inversion of the cumulative distribution, from a window of 12 standard
+// deviations (+10) around n p (mass outside below 1e-30). Cost is about 24 sqrt(n p (1 - p))
+// steps. Returns 0 for p <= 0 and n for p >= 1.
+inline std::uint64_t binomial_inversion(std::uint64_t n, double p, double u) {
+  if (!(p > 0.0) || n == 0) {
+    return 0;
+  }
+  if (!(p < 1.0)) {
+    return n;
+  }
+  const double nd = static_cast<double>(n);
+  const double mu = nd * p;
+  const double half = poisson_window_sigmas * std::sqrt(mu * (1.0 - p)) + poisson_window_offset;
+  const auto lo = static_cast<std::uint64_t>(std::max(0.0, std::floor(mu - half)));
+  const auto hi = std::min(n, static_cast<std::uint64_t>(std::floor(mu + half)));
+  const double kd = static_cast<double>(lo);
+  double pmf = std::exp(std::lgamma(nd + 1.0) - std::lgamma(kd + 1.0) - std::lgamma(nd - kd + 1.0) +
+                        kd * std::log(p) + (nd - kd) * std::log1p(-p));
+  const double odds = p / (1.0 - p);
+  double cdf = 0.0;
+  for (std::uint64_t k = lo; k < hi; ++k) {
+    cdf += pmf;
+    if (u <= cdf) {
+      return k;
+    }
+    pmf *= (nd - static_cast<double>(k)) / static_cast<double>(k + 1) * odds;
   }
   return hi;
 }
@@ -371,13 +413,19 @@ void detect(const CameraModel &m, const Curve &envelope, const Locate &locate,
         }
       }
     } else {
-      // Fractional or large weight: Poisson(w p) by inversion.
       const double mu = w * p;
       if (mu > max_photoelectron_mean) {
         throw std::invalid_argument("obdeect::camera::detect: mean photoelectron count of one "
                                     "photon row exceeds 1e6");
       }
-      n_pe = detail::poisson_inversion(mu, photon_uniforms(key, Stream::detection, photon)[0]);
+      const double u = photon_uniforms(key, Stream::detection, photon)[0];
+      if (w == std::floor(w)) {
+        // Large integer bunch: Binomial(w, p) by inversion.
+        n_pe = detail::binomial_inversion(static_cast<std::uint64_t>(w), p, u);
+      } else {
+        // Fractional weight: Poisson(w p) by inversion.
+        n_pe = detail::poisson_inversion(mu, u);
+      }
     }
 
     // Flight from the start point to the pixel surface, then the pixel time offset.

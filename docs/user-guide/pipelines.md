@@ -101,7 +101,8 @@ dual-mirror optical model to trace the rays to the camera.
 
 ```sh
 obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
-    --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
+    --flasher-inclination 2 --angular cone:angle_deg=20 --mirror-camera-distance 16 \
+    --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
     --delays 0 0 0 0 --fire all |
   obdeect ray-tracing trace-stream --model telescope.json --seed 7 -o camera.pst

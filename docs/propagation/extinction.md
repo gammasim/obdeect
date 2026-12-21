@@ -16,7 +16,9 @@ $$
 
 zero below H2 and constant above the highest height. Between the integer-nm rows n and n + 1,
 τ is linear in λ, τ = (1 − f) τ_n + f τ_{n+1} with f = λ − n; `--wavelength-interpolation floor`
-uses row n only. Wavelengths outside the table take the edge rows.
+uses row n only. A wavelength below the first or above the last row is an error: there is no
+clamping and no extrapolation. A run rejects a wavelength range (below 1000 nm) that the rows do
+not cover before any photon is processed.
 
 ## Transmission
 
@@ -29,7 +31,8 @@ T_\mathrm{atm} = \exp\!\left[-\left(|\tau(\lambda, z) - \tau(\lambda, h_T)|\, X
 \qquad X = \frac{1}{|c_z|}
 $$
 
-in a plane-parallel atmosphere. The same holds for upward photons emitted below the telescope.
+in a plane-parallel atmosphere. The same holds for upward photons emitted below the telescope. A downward photon emitted below
+the telescope moves away from it and cannot arrive: it is dropped (`moving_away`).
 In a spherical atmosphere X is replaced by the slant optical depth
 ([Earth curvature](curvature.md#slant-optical-depth)).
 

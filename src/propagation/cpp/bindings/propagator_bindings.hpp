@@ -104,6 +104,7 @@ inline void bind_propagator(nb::module_ &module) {
             obdeect::propagation::parse_ground_representation(ground_representation);
         if (earth_radius_m) {
           config.earth_radius_m = *earth_radius_m;
+          config.earth_radius_given = true;
         }
         config.default_pathlen_m = pathlen_m;
         for (const auto &[id, metres] : telescope_pathlen_m) {

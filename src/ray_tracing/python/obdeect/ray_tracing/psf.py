@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -42,14 +43,19 @@ def summary(
     fraction: float = 0.8,
     *,
     sampled: int | None = None,
+    field_angle_deg: float = 0.0,
 ) -> dict[str, Any]:
     """Status counts, effective area and focal-plane PSF of one traced source.
 
-    The effective area is the sum of the optical weights over the sampled photons, times the
-    sampled area. `sampled` is the number of photons sampled: it is required for results of
-    ``detected_only`` tracing (identified by the ``index`` column), whose arrays hold the
-    detected photons only. Without detected photons, or with weights that sum to zero, no PSF
-    is given; ``detected_weight`` reports the weight on the focal surface.
+    ``effective_area_axis_plane_m2`` is the sum of the optical weights over the sampled photons,
+    times the sampled area. That area is a disk perpendicular to the optical axis, so for a source
+    at a field angle alpha this is the area projected on that plane.
+    ``effective_area_source_plane_m2`` is the area perpendicular to the incoming direction: the
+    former times cos(alpha), with alpha given by `field_angle_deg` (0 for an on-axis source).
+    `sampled` is the number of photons sampled: it is required for results of ``detected_only``
+    tracing (identified by the ``index`` column), whose arrays hold the detected photons only.
+    Without detected photons, or with weights that sum to zero, no PSF is given;
+    ``detected_weight`` reports the weight on the focal surface.
     """
     status = arrivals["status"]
     if sampled is None:
@@ -60,10 +66,12 @@ def summary(
         raise ValueError("sampled must be at least 1 and at least the number of arrivals")
     detected = status == DETECTED
     counts = {name: int(np.count_nonzero(status == i)) for i, name in enumerate(STATUS_NAMES)}
+    axis_plane = float(arrivals["weight"].sum() / sampled * sampling_area_m2)
     result: dict[str, Any] = {
         "photons": int(sampled),
         "status": {k: v for k, v in counts.items() if v},
-        "effective_area_m2": float(arrivals["weight"].sum() / sampled * sampling_area_m2),
+        "effective_area_axis_plane_m2": axis_plane,
+        "effective_area_source_plane_m2": axis_plane * math.cos(math.radians(field_angle_deg)),
         "detected_weight": float(arrivals["weight"][detected].sum()),
     }
     if detected.any() and result["detected_weight"] > 0.0:

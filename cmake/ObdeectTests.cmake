@@ -22,11 +22,45 @@ function(obdeect_add_test name component)
     set(labels "${component}")
     set(timeout 300)
   endif()
-  set_tests_properties(${name} PROPERTIES LABELS "${labels}" TIMEOUT ${timeout})
   if(ARG_SOURCE)
     get_filename_component(source_name "${ARG_SOURCE}" NAME)
+    if(source_name MATCHES "^test_properties_")
+      list(APPEND labels property)
+    elseif(source_name MATCHES "^test_statistics[_.]")
+      list(APPEND labels statistical)
+    elseif(source_name MATCHES "^test_integration[_.]")
+      list(APPEND labels integration)
+    endif()
     set_property(DIRECTORY APPEND PROPERTY OBDEECT_REGISTERED_TEST_SOURCES "${source_name}")
   endif()
+  set_tests_properties(${name} PROPERTIES LABELS "${labels}" TIMEOUT ${timeout})
+endfunction()
+
+# obdeect_add_native_test(<component> <name> <core_target> [SLOW] [SOURCE <file.cpp>]
+#                         [DEFINITIONS <def>...] [INCLUDES <dir>...])
+# Builds cpp/tests/test_<name>.cpp (or SOURCE) as target obdeect_<component>_test_<name>, links
+# it to <core_target>, adds the shared tests/native/check.hpp, and registers the ctest
+# "<component>_<name>" through obdeect_add_test(). Tests are built from the repository only.
+function(obdeect_add_native_test component name core_target)
+  cmake_parse_arguments(ARG "SLOW" "SOURCE" "DEFINITIONS;INCLUDES" ${ARGN})
+  if(NOT ARG_SOURCE)
+    set(ARG_SOURCE test_${name}.cpp)
+  endif()
+  set(target obdeect_${component}_test_${name})
+  add_executable(${target} ${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/${ARG_SOURCE})
+  target_link_libraries(${target} PRIVATE ${core_target})
+  target_include_directories(${target} PRIVATE
+                             ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/native ${ARG_INCLUDES})
+  if(ARG_DEFINITIONS)
+    target_compile_definitions(${target} PRIVATE ${ARG_DEFINITIONS})
+  endif()
+  obdeect_enable_warnings(${target})
+  set(slow_arg)
+  if(ARG_SLOW)
+    set(slow_arg SLOW)
+  endif()
+  obdeect_add_test(${component}_${name} ${component} SOURCE ${ARG_SOURCE} ${slow_arg}
+                   COMMAND ${target})
 endfunction()
 
 # Fails the configure step when a test_*.cpp file of the directory is not registered with

@@ -91,7 +91,9 @@ followed, up to 16. Each lost photon records the surface and cause of its loss
 **Segmented dishes** (`mirror_class` 0). Spherical facets at the positions of `mirror_list`, on
 the dish shape (parabolic or Davies–Cotton, `parabolic_dish`, `dish_shape_length`). Each facet
 has its catalogue focal length (if zero, the distance to the focus or `mirror_focal_length`),
-with random errors (`random_focal_length`). Alignment errors (`mirror_align_random_*`) depend on the zenith angle θ
+with random errors (`random_focal_length`). `mirror_f_scale` multiplies the nominal focal length of
+every facet, whatever its source, before the random error; sim_telarray ignores it for facets from
+a mirror list. Alignment errors (`mirror_align_random_*`) depend on the zenith angle θ
 of the telescope:
 
 $$

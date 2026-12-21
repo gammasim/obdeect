@@ -1,7 +1,7 @@
 #pragma once
 
-// The npz output of `obdeect camera run` (layout in the RUN_EPILOG of
-// python/obdeect/camera/cli.py): one row per telescope event, one array per quantity.
+// The npz output of `obdeect camera run` (layout in docs/camera/index.md): one row per telescope
+// event, one array per quantity.
 
 #include "obdeect/camera/npz.hpp"
 #include "obdeect/camera/run.hpp"

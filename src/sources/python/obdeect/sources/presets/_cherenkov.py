@@ -5,11 +5,13 @@ in nm; angles in deg; times in ns. A track ends at a point ``end_m`` (the impact
 shower core) where the arrival time is t = 0. Light emitted at distance ``d`` before that point,
 along the track, gets ``time_offset_ns = -d / (beta c)``.
 
-Refractive index n - 1 against altitude, one of:
+Refractive index n - 1 against the height h above the observation level (the z of the sky frame,
+not the altitude above sea level), one of:
 
 - a constant ``eta``;
 - an exponential ``eta0 exp(-h / scale_height)``;
-- a table file (lines ``altitude_m n-1``), linear in altitude, constant beyond the ends.
+- a table file (lines ``height_m n-1``, height above the observation level), linear in height,
+  constant beyond the ends.
 
 Frank-Tamm yield, mean photons per metre into 4 pi between wavelengths l1 < l2:
 
@@ -218,10 +220,13 @@ def add_index_arguments(parser: argparse.ArgumentParser) -> None:
         nargs=2,
         type=float,
         metavar=("ETA0", "SCALE_HEIGHT_M"),
-        help="n - 1 = ETA0 exp(-h / SCALE_HEIGHT_M)",
+        help="n - 1 = ETA0 exp(-h / SCALE_HEIGHT_M), h above the observation level",
     )
     group.add_argument(
-        "--index-profile", metavar="FILE", help="table: lines 'altitude_m n-1' (# comments)"
+        "--index-profile",
+        metavar="FILE",
+        help="table: lines 'height_m n-1' (# comments); height above the observation level, "
+        "not a.s.l.",
     )
 
 

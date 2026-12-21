@@ -203,9 +203,12 @@ def test_arrival_time_is_emission_to_point_plus_point_to_ground(case):
     to_ground = np.sqrt((photons["x"] - d_m) ** 2 + photons["y"] ** 2 + z_point**2)
     expected = ((EMISSION_HEIGHT_M - z_point) + to_ground) / C_M_PER_NS
     delta = photons["t"] - expected
-    # The ground point lies on the scattered ray: direction cosines towards it (cx, cy).
-    assert np.allclose(photons["cx"], (photons["x"] - d_m) / to_ground, rtol=0.0, atol=1e-5)
-    assert np.allclose(photons["cy"], photons["y"] / to_ground, rtol=0.0, atol=1e-5)
+    # The ground point lies on the scattered ray: direction cosines towards it (cx, cy). The
+    # positions are float32, so a point scattered close to the ground (small to_ground) can only
+    # be resolved to a few float32 steps of |x| divided by to_ground.
+    tolerance = 1e-5 + 4.0 * np.spacing(np.float32(max(abs(d_m), 1.0))) / to_ground
+    assert np.all(np.abs(photons["cx"] - (photons["x"] - d_m) / to_ground) <= tolerance)
+    assert np.all(np.abs(photons["cy"] - photons["y"] / to_ground) <= tolerance)
     print(
         f"\nd={case['d']:.0f} m: arrival-time error max |dt| {np.max(np.abs(delta)):.4f} ns, "
         f"mean {np.mean(delta):.4f} ns"

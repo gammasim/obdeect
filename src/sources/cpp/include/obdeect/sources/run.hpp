@@ -48,6 +48,13 @@ struct Event {
   obdeect::stream::Metadata metadata; // added to each event record
 };
 
+// One factor of the run-level efficiency status record (docs/stream/efficiency-status.md).
+struct EfficiencyFactor {
+  std::string name;
+  std::string state; // applied, envelope or pending
+  std::string source;
+};
+
 struct Run {
   std::int64_t number{1};
   std::uint64_t seed{1};
@@ -61,6 +68,8 @@ struct Run {
   std::vector<Telescope> telescopes;
   std::vector<Event> events;
   obdeect::stream::Metadata metadata; // added to the run record (writer keys take precedence)
+  // Written as one efficiency_status record right after the run record, when not empty.
+  std::vector<EfficiencyFactor> efficiency_status;
   std::string producer{"obdeect sources"};
 };
 
@@ -160,6 +169,18 @@ inline void validate_run(const Run &run) {
     require(std::isfinite(*run.emission_altitude_m), "run: emission altitude must be finite");
   }
   require(!run.telescopes.empty(), "run: needs at least one telescope");
+  for (std::size_t i = 0; i < run.efficiency_status.size(); ++i) {
+    const auto &f = run.efficiency_status[i];
+    require(!f.name.empty() && f.name.find_first_of(",.") == std::string::npos,
+            "run: efficiency status factor names must not be empty or contain ',' or '.'");
+    require(f.state == "applied" || f.state == "envelope" || f.state == "pending",
+            ("run: efficiency status factor '" + f.name +
+             "' has an unknown state (applied, envelope or pending)")
+                .c_str());
+    for (std::size_t k = 0; k < i; ++k)
+      require(run.efficiency_status[k].name != f.name,
+              ("run: efficiency status lists factor '" + f.name + "' twice").c_str());
+  }
   std::uint64_t event_count = 0;
   for (const auto &event : run.events) {
     require(event.repeat <= std::numeric_limits<std::uint32_t>::max() - event_count,
@@ -446,6 +467,17 @@ inline RunSummary write_run(std::ostream &out, const Run &run,
 
   obdeect::stream::Writer writer(out, run.producer);
   writer.write_metadata(RecordType::run, m);
+  if (!run.efficiency_status.empty()) {
+    obdeect::stream::Metadata status;
+    std::string factors;
+    for (const auto &f : run.efficiency_status) {
+      factors += (factors.empty() ? "" : ",") + f.name;
+      status[f.name + ".state"] = f.state;
+      status[f.name + ".source"] = f.source;
+    }
+    status["factors"] = factors;
+    writer.write_metadata(RecordType::efficiency_status, status);
+  }
   RunSummary summary;
   summary.expected = expected_weight(planned, run);
   obdeect::stream::PhotonChunk chunk;

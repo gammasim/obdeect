@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
       options.telescopes = obdeect::stream::read_tlloc(config);
     }
 
+    obdeect::stream::reject_same_file(input, output);
     obdeect::stream::tool::Input in{input};
     obdeect::stream::tool::Output out{output};
     obdeect::stream::stream_to_grisu(in.stream(), out.stream(), std::move(options));

@@ -16,7 +16,8 @@ class Reader(_core.Reader):
     """Iterates over the records of a photon stream: a path (or os.PathLike), or "-" for stdin.
 
     ``photon_telescopes`` lists the telescope ids whose photons are decoded; the photons of other
-    telescopes come back with ``columns`` empty. Use as a context manager or call ``close()``.
+    telescopes come back with ``columns`` empty (``rows`` still holds their photon count).
+    Use as a context manager or call ``close()``.
     """
 
     def __init__(self, path: str | os.PathLike, photon_telescopes=None) -> None:
@@ -73,15 +74,7 @@ def ground_representation(run_metadata: Mapping[str, object]) -> str:
 
 def reject_same_file(input: PathInput, output: PathInput) -> None:
     """Raise ValueError if output is the same file as input (also via links)."""
-    source, target = os.fspath(input), os.fspath(output)
-    if source == "-" or target == "-":
-        return
-    try:
-        same = os.path.samefile(source, target)
-    except OSError:
-        return  # one of them does not exist yet
-    if same:
-        raise ValueError(f"input and output are the same file: {target}")
+    _core.reject_same_file(os.fsdecode(input), os.fsdecode(output))
 
 
 class Writer(_core.Writer):

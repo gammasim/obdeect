@@ -1,8 +1,7 @@
 #pragma once
 
 // The telescope blocks of a camera-frame photon stream and the efficiency bounds that the stream's
-// efficiency status asks of the camera (docs/stream/efficiency-status.md). The C++ counterpart of
-// _telescope_blocks, _envelopes and _photon_arrays of python/obdeect/camera/cli.py.
+// efficiency status asks of the camera (docs/stream/efficiency-status.md).
 
 #include "obdeect/camera/simulate.hpp"
 #include "obdeect/stream/eventio.hpp"
@@ -106,20 +105,20 @@ struct RunInfo {
 
 // An id, a run or event number or an array index: an integer from 0 to 2^32 - 1 (the keys of the
 // random numbers). A fractional, negative or larger value is rejected, never truncated or wrapped.
-[[nodiscard]] inline std::uint32_t uint32_of(const obdeect::stream::Value &v,
-                                             const std::string &key) {
-  constexpr std::int64_t max = 4294967295;
+// `max` is the largest accepted value (the telescope id is limited by the random-number key).
+[[nodiscard]] inline std::uint32_t
+uint32_of(const obdeect::stream::Value &v, const std::string &key, std::int64_t max = 4294967295) {
+  const std::string range =
+      key + ": must be an integer from 0 to " + std::to_string(max) + ", not ";
   if (const auto *i = std::get_if<std::int64_t>(&v)) {
     if (*i < 0 || *i > max) {
-      throw std::invalid_argument(key + ": must be an integer from 0 to 4294967295, not " +
-                                  std::to_string(*i));
+      throw std::invalid_argument(range + std::to_string(*i));
     }
     return static_cast<std::uint32_t>(*i);
   }
   if (const auto *d = std::get_if<double>(&v)) {
     if (!std::isfinite(*d) || std::trunc(*d) != *d || *d < 0.0 || *d > static_cast<double>(max)) {
-      throw std::invalid_argument(key + ": must be an integer from 0 to 4294967295, not " +
-                                  std::to_string(*d));
+      throw std::invalid_argument(range + std::to_string(*d));
     }
     return static_cast<std::uint32_t>(*d);
   }
@@ -229,7 +228,7 @@ template <class Range>
   return std::any_of(range.begin(), range.end(), [&](const char *n) { return s == n; });
 }
 
-// Efficiency bounds of the camera factors of one telescope event (the Python _envelopes):
+// Efficiency bounds of the camera factors of one telescope event:
 // {factor: (wavelength_nm, bound)} for the camera factors in state envelope. Throws for a status
 // the camera cannot apply.
 [[nodiscard]] inline EfficiencyBounds
@@ -357,7 +356,8 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
       if (!event) {
         throw std::invalid_argument("telescope record outside an event");
       }
-      const std::uint32_t telescope = uint32_of(id->second, "telescope_id");
+      const std::uint32_t telescope =
+          uint32_of(id->second, "telescope_id", obdeect::stream::max_telescope);
       if (selected.empty() || selected.count(telescope) != 0) {
         block.emplace();
         block->event = *event;
@@ -464,12 +464,7 @@ inline void read_blocks(std::istream &in, const std::set<std::uint32_t> &selecte
     }
   }
   // The loop also ends at EOF: the stream must end with stream_end and nothing may follow it.
-  if (!reader.ended()) {
-    throw std::invalid_argument("truncated photon stream (no stream_end record)");
-  }
-  if (!reader.at_clean_end()) {
-    throw std::invalid_argument("data after stream_end");
-  }
+  reader.require_complete();
 }
 
 } // namespace obdeect::camera::run

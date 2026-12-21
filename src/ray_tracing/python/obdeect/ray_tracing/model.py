@@ -13,9 +13,6 @@ from typing import Any, cast
 import numpy as np
 from obdeect.ray_tracing import _core
 from obdeect.ray_tracing.bounds import UP as _UP
-from obdeect.ray_tracing.bounds import mirror_support as _mirror_support
-from obdeect.ray_tracing.bounds import obscurer_support as _obscurer_support
-from obdeect.ray_tracing.bounds import obscurer_top_z_m as _obscurer_top_z_m
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.hashing import model_hash
 
@@ -24,9 +21,11 @@ DETECTED = STATUS_NAMES.index("detected")
 # Path segments of obscurers (obdeect::ray_tracing::Leg bits).
 _LEGS = {"incoming": 1, "after_primary": 2, "after_secondary": 4}
 ThreadPool = _core.ThreadPool
-# As obdeect::stream::speed_of_light_m_per_ns.
-_SPEED_OF_LIGHT_M_PER_NS = 0.299792458
 _EMITTER_FRAMES = ("telescope", "camera")
+
+
+def _vector(values: np.ndarray) -> np.ndarray:
+    return np.ascontiguousarray(values, dtype=np.float64)
 
 
 class OpticalModel:
@@ -75,7 +74,11 @@ class OpticalModel:
 
     @property
     def sampling_area_m2(self) -> float:
-        """Area of the disk on which star photons are sampled."""
+        """Area of the disk on which star photons are sampled.
+
+        The disk is perpendicular to the optical axis, not to the direction of an off-axis source
+        (see `summary`).
+        """
         return math.pi * self._document["sampling"]["disk_radius_m"] ** 2
 
     def _shared_pool(self, threads: int) -> ThreadPool:
@@ -134,15 +137,7 @@ class OpticalModel:
         """
         key = tuple(float(x) for x in np.ravel(direction))
         if key not in self._support_cache:
-            optics = self._document["optics"]
-            roles = ["primary"]
-            if optics.get("secondary_blocks_incoming"):
-                roles.append("secondary")
-            self._support_cache[key] = [
-                (role, _mirror_support(optics[role], direction))
-                for role in roles
-                if optics.get(role) is not None
-            ]
+            self._support_cache[key] = self._native.mirrors_support(_vector(direction))
         return list(self._support_cache[key])
 
     def optics_bottoms(self, normal: np.ndarray) -> list[tuple[str, float]]:
@@ -153,24 +148,13 @@ class OpticalModel:
         """
         key = tuple(float(x) for x in np.ravel(normal))
         if key not in self._bottoms_cache:
-            optics = self._document["optics"]
-            flipped = -np.asarray(normal, dtype=float)
-            bottoms = [(o["name"], -_obscurer_support(o, flipped)) for o in optics["obscurers"]]
-            for role in ("primary", "secondary"):
-                if optics.get(role) is not None:
-                    bottoms.append((role, -_mirror_support(optics[role], flipped)))
-            self._bottoms_cache[key] = bottoms
+            self._bottoms_cache[key] = self._native.optics_bottoms(_vector(normal))
         return list(self._bottoms_cache[key])
 
     @cached_property
     def _incoming_top(self) -> tuple[float, str] | None:
         """Highest incoming obscurer top [m] and its name, or None without incoming obscurers."""
-        tops = [
-            (_obscurer_top_z_m(o), o["name"])
-            for o in self._document["optics"]["obscurers"]
-            if "incoming" in o.get("legs", [])
-        ]
-        return max(tops) if tops else None
+        return self._native.incoming_top()
 
     def emitter_photons(
         self,
@@ -254,10 +238,9 @@ class OpticalModel:
 
         `frame` sets the frame of the yielded photons. "telescope" (default):
         the telescope frame T, on the focal surface. "camera": the camera frame C
-        (docs/stream/format.md), as trace-stream writes them: each photon is moved
-        along its path to the camera plane z = `focal_surface_z_m` (flight time
-        added with `propagation_group_index`), then rotated for a dual mirror
-        (`_core.camera_frame`). Its position z is 0.
+        (docs/stream/format.md), as trace-stream writes them: the photon keeps its hit
+        on the focal surface and its time (`_core.camera_frame`); z is the hit height relative to
+        `focal_surface_z_m` (0 for a flat focal surface, the sag for a curved one).
         """
         if block_size < 1:
             raise ModelError("block_size must be positive")
@@ -277,14 +260,15 @@ class OpticalModel:
             yield self._camera_block(block) if frame == "camera" else block
 
     def _camera_block(self, block: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        """Move telescope-frame photons to the camera plane and return them in the camera frame."""
-        plane_z = self.focal_surface_z_m
-        position, direction = block["position_m"], block["direction"]
-        path = (plane_z - position[:, 2]) / direction[:, 2]
-        position = position + path[:, None] * direction
-        time_ns = block["time_ns"] + path * self.propagation_group_index / _SPEED_OF_LIGHT_M_PER_NS
-        position, direction = _core.camera_frame(position, direction, vertex_z_m=plane_z)
-        return block | {"position_m": position, "direction": direction, "time_ns": time_ns}
+        """Return telescope-frame photons in the camera frame, as trace-stream writes them.
+
+        The photons stay at their hit on the focal surface (no move to the vertex plane); z is
+        the hit height relative to the focal-surface vertex.
+        """
+        position, direction = _core.camera_frame(
+            block["position_m"], block["direction"], vertex_z_m=self.focal_surface_z_m
+        )
+        return block | {"position_m": position, "direction": direction}
 
     def _emitter(self, position_m, intensity, axis, pulse, wavelength_nm, disk) -> _core.Emitter:
         if disk is None:
@@ -621,57 +605,18 @@ class OpticalModel:
         if rotation.shape != (3, 3):
             raise ValueError("frame_rotation must be a 3 x 3 matrix")
         offset = np.ascontiguousarray(frame_offset_m, dtype=np.float64)
-        # The traced input origin is offset - axes_offset_m (applied natively).
-        traced_offset = offset - np.asarray(self.axes_offset_m, dtype=np.float64)
-        top = self._incoming_top
         if float(length_unit_m) > 0.0 and "z" not in arrays:
-            # The input plane is {p : n.p = value} with n = R[:, 2]. Its height on the
-            # telescope axis is value / n_z, and an optic with support s = max over its points
-            # q of n.q lies entirely below the plane iff s <= value (for n_z > 0).
-            normal = rotation[:, 2]
-            point = traced_offset + normal * float(plane_z) * float(length_unit_m)
-            value = float(np.dot(normal, point))
-            if top is not None:
-                if normal[2] > 0.0:
-                    checks = [
-                        (
-                            value / float(normal[2]),
-                            _obscurer_support(o, normal) / float(normal[2]),
-                            o["name"],
-                        )
-                        for o in self._document["optics"]["obscurers"]
-                        if "incoming" in o.get("legs", [])
-                    ]
-                else:
-                    checks = [(-math.inf, top[0], top[1])]
-                for plane_height_m, obscurer_top, name in checks:
-                    if plane_height_m < obscurer_top:
-                        raise ValueError(
-                            f"input plane below incoming obscurer {name!r}: the plane is at "
-                            f"{plane_height_m:.3f} m along the telescope axis, "
-                            "but the obscurer reaches "
-                            f"{obscurer_top:.3f} m; raise the input plane above it"
-                        )
-            # Photons from below start on the lower plane: it must lie below every optic.
+            # The native core (the code trace-stream uses) checks that the plane lies above the
+            # incoming obscurers and the mirrors photons meet first, and, for photons from below
+            # (which start on `lower_plane_z`), below every optic.
+            flat_rotation = rotation.ravel()
+            self._native.check_input_plane(
+                flat_rotation, offset, float(plane_z), float(length_unit_m), False
+            )
             if lower_plane_z is not None and "cz" in arrays and bool(np.any(arrays["cz"] > 0)):
-                lower_point = traced_offset + normal * float(lower_plane_z) * float(length_unit_m)
-                lower_value = float(np.dot(normal, lower_point))
-                for name, bottom in self.optics_bottoms(normal):
-                    if lower_value > bottom:
-                        raise ValueError(
-                            f"input plane above the {name} for photons from below: the plane "
-                            f"is at n.p = {lower_value:.3f} m but the optic reaches down to "
-                            f"{bottom:.3f} m along the input normal; lower the input plane "
-                            "below it"
-                        )
-            # Photons start on the plane and move on: a mirror point above it is never reached.
-            for role, mirror_top in self.mirrors_support(normal):
-                if value < mirror_top:
-                    raise ValueError(
-                        f"input plane below the {role} mirror: the plane is at n.p = {value:.3f} "
-                        f"m but the mirror reaches {mirror_top:.3f} m along the input normal; "
-                        "raise the input plane above it"
-                    )
+                self._native.check_input_plane(
+                    flat_rotation, offset, float(lower_plane_z), float(length_unit_m), True
+                )
         if acceptance is not None:
             wavelengths, heights, values = (np.asarray(a, dtype=np.float64) for a in acceptance)
             if wavelengths.ndim != 1 or heights.ndim != 1:
