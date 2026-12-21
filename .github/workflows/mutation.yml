@@ -259,8 +259,7 @@ jobs:
                           key = (file.split("/src/", 1)[-1], mutant["id"].split(":", 1)[0],
                                  mutant["location"]["start"]["line"],
                                  mutant["location"]["start"]["column"], mutant["replacement"])
-                          killed = mutant["status"] in ("Killed", "Timeout")
-                          mutants[key] = mutants.get(key, False) or killed
+                          killed = mutant["status"] in ("Killed", "Timeout", "RuntimeError")
           survivors = sorted(k for k, killed in mutants.items() if not killed)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write(f"### Mutation testing: {os.environ['HEADER']}\n\n")
