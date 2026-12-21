@@ -22,7 +22,7 @@ on:
       timeout:
         description: "Seconds allowed for one test run, the warm-up run included"
         type: number
-        default: 600
+        default: 180
       include_slow:
         description: "Also run the tests labelled slow"
         type: boolean
@@ -139,8 +139,16 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import resource
           import subprocess
           import sys
+
+          # A mutant that changes a size or a loop bound can allocate without limit and take the
+          # runner down (shutdown signal, "lost communication"). Cap the address space of every
+          # mull-runner process and its children at 6 GiB.
+          def limit_memory():
+              limit = 6 * 1024**3
+              resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
           ctest_assertions = {
               "PASS_REGULAR_EXPRESSION",
@@ -169,6 +177,7 @@ jobs:
                        "--report-dir=mull-reports",
                        f"--report-name={name}", command[0], "--", *command[1:]],
                       env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
+                      preexec_fn=limit_memory,
                   )
               # mull-runner exits 1 when mutants survive; that is a result, not an error. An
               # error is a non-zero exit without a report (a report is absent only when no
