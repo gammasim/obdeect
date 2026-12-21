@@ -1360,10 +1360,9 @@ void from_below_obscurers() {
   // A ray that meets nothing at all: missed_primary.
   CHECK(trace_photon(m, {{0.0, 0.0, -5.0}, {1, 0, 0}}, 400.0, 0.0, 1.0, 0, 1, {.from_below = true})
             .status == Status::missed_primary);
-  CHECK(to_string(Status::non_sequential) == "non_sequential");
   CHECK(to_string(Status::direct_focal) == "direct_focal");
   CHECK(to_string(Status::bounce_limit) == "bounce_limit");
-  CHECK(kStatusCount == 12);
+  CHECK(kStatusCount == 11);
 }
 
 // A horizontal photon (direction z = 0) is traced as from below by trace_block as it is by

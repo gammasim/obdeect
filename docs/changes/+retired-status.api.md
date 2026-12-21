@@ -1,0 +1,1 @@
+The retired ray-tracing status `non_sequential` is removed from `STATUS_NAMES`; the numeric codes of `direct_focal`, `bounce_limit`, `blocked_camera_window` and `camera_window_total_reflection` drop by one. Read status codes through `STATUS_NAMES` (also stored as `status_names` in the `.npz` output).
