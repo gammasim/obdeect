@@ -223,7 +223,10 @@ jobs:
                       try:
                           returncode = process.wait(timeout=max(1.0, deadline - time.monotonic()))
                       except subprocess.TimeoutExpired:
-                          os.killpg(process.pid, signal.SIGKILL)
+                          try:
+                              os.killpg(process.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
                           process.wait()
                           timed_out = True
                           break
