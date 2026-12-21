@@ -185,8 +185,8 @@ jobs:
               report = os.path.exists(f"mull-reports/{name}.json")
               (ran if result.returncode == 0 or report else failed).append(name)
               print(f"{name}: exit {result.returncode}", flush=True)
-          # A mutant is killed when any test executable kills it; it survives when every
-          # executable that reaches it lets it survive.
+          # A mutant is detected when any test executable kills it or makes it time out; it
+          # survives when every executable that reaches it lets it survive.
           mutants = {}
           for name in ran:
               path = f"mull-reports/{name}.json"
@@ -198,7 +198,7 @@ jobs:
                           key = (file.split("/src/", 1)[-1], mutant["id"].split(":", 1)[0],
                                  mutant["location"]["start"]["line"],
                                  mutant["location"]["start"]["column"], mutant["replacement"])
-                          killed = mutant["status"] == "Killed"
+                          killed = mutant["status"] in ("Killed", "Timeout")
                           mutants[key] = mutants.get(key, False) or killed
           survivors = sorted(k for k, killed in mutants.items() if not killed)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
