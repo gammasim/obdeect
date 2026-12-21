@@ -41,7 +41,6 @@ from obdeect.ray_tracing.importers.sim_telarray import (
 from obdeect.ray_tracing.propagation import ambient_refractive_index
 
 MODEL_SCHEMA = "obdeect.optical-model"
-MODEL_SCHEMA_VERSION = "0.1.0"
 # Structure table (masts, quadrupods, dish frame); see
 # docs/ray-tracing/optical-models.md#telescope-structure.
 STRUCTURE_PARAMETER = "telescope_structure"
@@ -199,7 +198,6 @@ def compile_model(
         optics["axes_offset_m"] = axes_offset
     model = {
         "schema": MODEL_SCHEMA,
-        "schema_version": MODEL_SCHEMA_VERSION,
         "sampling": _sampling(p, optics),
         "provenance": {
             **(provenance or {}),
@@ -643,7 +641,7 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
             height = dish - math.sqrt(dish * dish - radius * radius)
         nominal_distance = math.hypot(focal - height, radius)
         distance = nominal_distance * (1 + opt[2] + opt[1] * radius**2 / focal**2)
-        rng = random.Random(f"obdeect-panel-distance-v1:{seed}:{facet['id']}")
+        rng = random.Random(f"obdeect-panel-distance:{seed}:{facet['id']}")
         if z_file <= 0 and distance_sigma:
             distance += _gauss(rng) * distance_sigma
         if not distance > radius:
@@ -656,7 +654,7 @@ def _panel_prescription(facets: list[dict[str, Any]], p: _Parameters, seed: int)
         nominal = abs(catalogue) if catalogue < 0 else facet["focal_length_m"] or nominal_distance
         if catalogue == 0 and largest > smallest:
             nominal += grading * (radius - 0.5 * (smallest + largest)) / (largest - smallest)
-        rng = random.Random(f"obdeect-panel-focal-v1:{seed}:{facet['id']}")
+        rng = random.Random(f"obdeect-panel-focal:{seed}:{facet['id']}")
         # A limit above 100 sigma is taken as a uniform width (the reference compiler's rule for
         # wide limits, kept as it is): the Gaussian is then not sampled.
         if limit > 100 * sigma:
@@ -720,7 +718,7 @@ def _panel_alignment(
     for facet in facets:
         x, y, _ = facet["centre_m"]
         phi = math.atan2(y, x)
-        rng = random.Random(f"obdeect-panel-alignment-v1:{seed}:{facet['id']}")
+        rng = random.Random(f"obdeect-panel-alignment:{seed}:{facet['id']}")
         horizontal, vertical = (_gauss(rng) * width for width in widths)
         inclination = (
             facet.pop("inclination") - horizontal * math.sin(phi) + vertical * math.cos(phi)

@@ -58,9 +58,6 @@ the altitude delay itself and a non-zero height would shift the pulses out of th
 Mode 3 keeps the heights, which the array trigger needs for the plane-wavefront delay. Ground-frame
 telescopes keep their heights in every mode.
 
-`--keep-telpos-height` is a deprecated alias of `--bypass-optics 3`: it prints a warning and cannot
-be combined with `--bypass-optics 1` or `2`.
-
 ```console
 $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 run.pst > sim.simtel
 $ obdeect stream to-simtel --camera-map cam.txt --bypass-optics 3 run.pst > sim.simtel

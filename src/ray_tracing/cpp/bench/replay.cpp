@@ -18,11 +18,11 @@
 // so the same source builds against the reference headers. Not run by ctest.
 #include "replay_compare.hpp"
 
-#include "obdeect/ray_tracing/json.hpp"
 #include "obdeect/ray_tracing/model_json.hpp"
 #include "obdeect/ray_tracing/source.hpp"
 #include "obdeect/ray_tracing/trace.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/json.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,6 +39,7 @@
 #include <vector>
 
 using namespace obdeect::ray_tracing;
+namespace json = ::obdeect::stream::json;
 
 namespace {
 

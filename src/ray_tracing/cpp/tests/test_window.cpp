@@ -405,7 +405,7 @@ std::string signed_document(std::string text) {
 
 void json_window_round_trip() {
   const std::string doc =
-      R"({"schema":"obdeect.optical-model","schema_version":"0.1.0","sha256":"ignored","sampling":{"disk_radius_m":1.2,"disk_z_m":0,"start_z_m":2},
+      R"({"schema":"obdeect.optical-model","sha256":"ignored","sampling":{"disk_radius_m":1.2,"disk_z_m":0,"start_z_m":2},
     "provenance":{},"notes":[],"optics":{"propagation_group_index":1.0,
     "primary":{"facets":[{"id":0,"centre_m":[0,0,0],"normal":[0,0,1],
     "tangent":[1,0,0],"shape":"circle","diameter_m":1,"radius_of_curvature_m":0}]},

@@ -1,5 +1,11 @@
 # Gamma-ray showers
 
+:::{warning}
+**Development tool, not for physics.** The shower model is a parametrized approximation for
+developing and testing the simulation chain. Its results must not be used for physics analyses,
+performance estimates or publications. Use a full air-shower simulation such as CORSIKA instead.
+:::
+
 `obdeect shower run` simulates Cherenkov emission from gamma-ray air showers in a flat
 atmosphere and writes weighted photons in the sky frame. It uses the average particle
 distributions of [de Naurois and Rolland](https://arxiv.org/abs/0907.2610v3). These depend on
@@ -27,12 +33,11 @@ and its provenance; the stream it produces feeds the pipeline below.
 
 ## Run configuration
 
-Use a version 1 JSON file. Input artifact paths are relative to that file.
+Use a JSON file. Input artifact paths are relative to that file.
 
 ```json
 {
-  "version": 1,
-  "model": "de-naurois-rolland-v1.json",
+  "model": "de-naurois-rolland.json",
   "atmosphere": "atmprof1.dat",
   "observation_level_m": 2156,
   "seed": 1701,
@@ -56,7 +61,7 @@ Use a version 1 JSON file. Input artifact paths are relative to that file.
 ```
 
 The repository model artifact is at
-`src/shower/models/de-naurois-rolland-v1.json`. Its energy and zenith
+`src/shower/models/de-naurois-rolland.json`. Its energy and zenith
 limits restrict inputs. Scientific qualification is required within those
 limits. The sampling settings above are illustrative. Check integration
 precision and angular proposal support against forward sampling for the
@@ -79,7 +84,7 @@ are in nanometres. The first-interaction input is slant depth in g/cm²,
 measured along the primary axis.
 
 For ensemble draws, supply a top-level `first_interaction_file` with
-`{"version": 1, "depths_g_cm2": [...]}`. Each entry represents one equally
+`{"depths_g_cm2": [...]}`. Each entry represents one equally
 weighted calibration shower. Events with explicit depths use those depths.
 The generated stream records the selected depth and the SHA-256 hashes of
 the input artifacts. Each event record also holds `primary_id`, `energy_gev`, `zenith_rad`,

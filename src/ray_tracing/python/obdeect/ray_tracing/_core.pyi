@@ -12,7 +12,6 @@ import numpy.typing as npt
 
 #: Model format version written by this core.
 MODEL_SCHEMA: str
-MODEL_SCHEMA_VERSION: str
 
 #: Photon status id -> status name.
 STATUS_NAMES: tuple[str, ...]

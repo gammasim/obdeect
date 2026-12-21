@@ -7,9 +7,9 @@
 // (docs/ray-tracing/output.md).
 
 #include "obdeect/ray_tracing/bunches.hpp"
-#include "obdeect/ray_tracing/json.hpp"
 #include "obdeect/ray_tracing/model_hash.hpp"
 #include "obdeect/ray_tracing/model_json.hpp"
+#include "obdeect/stream/json.hpp"
 #include "obdeect/stream/photons.hpp"
 #include "obdeect/stream/random.hpp"
 #include "obdeect/stream/stream.hpp"
@@ -38,6 +38,7 @@
 #include <vector>
 
 namespace obdeect::ray_tracing {
+namespace json = ::obdeect::stream::json;
 
 namespace stream_trace_detail {
 

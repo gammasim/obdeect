@@ -951,15 +951,3 @@ def test_cli_bypass_optics_option(tmp_path):
     twice = run("--bypass-optics", "1", "--bypass-optics", "3", output="twice.simtel")
     assert twice.returncode != 0
     assert b"different modes" in twice.stderr
-
-    alias = run("--keep-telpos-height", output="alias.simtel")
-    assert alias.returncode == 0
-    assert b"deprecated" in alias.stderr
-    assert b"Bypass_Optics=3" in alias.stderr
-
-    same = run("--keep-telpos-height", "--bypass-optics", "3", output="same.simtel")
-    assert same.returncode == 0
-
-    conflict = run("--keep-telpos-height", "--bypass-optics", "1", output="conflict.simtel")
-    assert conflict.returncode != 0
-    assert b"implies --bypass-optics 3" in conflict.stderr

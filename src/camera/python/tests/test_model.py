@@ -26,7 +26,6 @@ def test_summary(model):
         (lambda m: m.pop("trigger"), "missing trigger"),
         (lambda m: m.update(extra=1), "unknown extra"),
         (lambda m: m.update(schema="other"), "schema must be"),
-        (lambda m: m.update(schema_version="1.0.0"), "unsupported schema_version"),
         (lambda m: m.update(pixel_shape="octagon"), "pixel_shape"),
         (lambda m: m["trigger"].update(kind="sum"), "trigger.kind"),
         (lambda m: m["trigger"].pop("pulse_shape"), "analog trigger path"),

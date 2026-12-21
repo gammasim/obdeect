@@ -6,7 +6,6 @@ above both. Everything here is re-exported from `obdeect.ray_tracing`.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -27,7 +26,7 @@ def optical_model_from_records(
     read_file: Callable[[str], str],
     *,
     configuration_seed: int,
-    propagation_group_index: float | None = None,
+    propagation_group_index: float,
     zenith_deg: float | None = None,
     provenance: dict[str, Any] | None = None,
     camera_window: str | None = None,
@@ -36,18 +35,8 @@ def optical_model_from_records(
 
     The importer (`obdeect.ray_tracing.importers.simulation_models`) defines the parameter
     names. `propagation_group_index` is the group index of the air the light travels through
-    inside the telescope; pass it explicitly. Without it the former value 1.0 (vacuum) is used
-    with a DeprecationWarning, for callers written before the argument existed; a later release
-    will require it.
+    inside the telescope.
     """
-    if propagation_group_index is None:
-        warnings.warn(
-            "optical_model_from_records without propagation_group_index uses 1.0 (vacuum); "
-            "pass the group index of the site air explicitly",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        propagation_group_index = 1.0
     document = compile_model(
         records,
         read_file,

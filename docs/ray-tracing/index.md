@@ -40,6 +40,8 @@ obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg
 obdeect ray-tracing trace-stream --model lst.json --seed 7 -i ground.pst -o camera.pst
 ```
 
+A runnable example with a synthetic optical model is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/ray_tracing/examples).
+
 ```{toctree}
 :maxdepth: 1
 

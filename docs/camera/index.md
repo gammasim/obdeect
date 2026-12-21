@@ -41,6 +41,8 @@ obdeect camera check camera.json
 obdeect camera run camera.json -i camera.pst --seed 7 --nsb --output events.npz
 ```
 
+A runnable example with a synthetic seven-pixel camera is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/camera/examples/hex7).
+
 The first command checks the camera model. The second simulates every telescope in the photon
 stream, including NSB, and stores the trigger results of all telescopes and the signal traces of
 the triggered ones.

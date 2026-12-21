@@ -81,20 +81,12 @@ independently.
 Install obdeect and assemble a simulation pipeline.
 :::
 
-:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
-:link: simtools/index
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Configuration written by simtools, export to sim_telarray and example pipelines.
-:::
-
 :::{grid-item-card} {fas}`stream;pst-color-primary` Photon stream
 :link: stream/index
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Streams of photons between simulation stages, with converters from CORSIKA and to GrOptics.
+Streams of photons between simulation stages, with converters from CORSIKA7/8 and to sim_telarray and GrOptics.
 :::
 
 :::{grid-item-card} {fas}`cloud;pst-color-primary` Atmospheric propagation
@@ -119,7 +111,7 @@ muon tracks and simple air showers.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Parametrized Cherenkov emission from gamma-ray air showers.
+Parametrized Cherenkov emission from gamma-ray air showers (very preliminary)
 :::
 
 :::{grid-item-card} {fas}`eye;pst-color-primary` Ray tracing
@@ -136,6 +128,14 @@ Ray tracing including reflections, refractions and shadowing.
 :class-card: sd-shadow-sm
 
 Simulation of photon detection, electronics, triggers and readout.
+:::
+
+:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
+:link: simtools/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Configuration written by simtools, export to sim_telarray and example pipelines.
 :::
 
 :::{grid-item-card} {fas}`clock-rotate-left;pst-color-primary` Changelog
@@ -159,14 +159,6 @@ user-guide/index
 ```{toctree}
 :hidden:
 :maxdepth: 2
-:caption: simtools and sim_telarray
-
-simtools/index
-```
-
-```{toctree}
-:hidden:
-:maxdepth: 2
 :caption: Components
 
 stream/index
@@ -175,6 +167,14 @@ sources/index
 shower/index
 ray-tracing/index
 camera/index
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: simtools and sim_telarray
+
+simtools/index
 ```
 
 ```{toctree}

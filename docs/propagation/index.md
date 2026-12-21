@@ -41,6 +41,8 @@ obdeect propagation run --transmission atm_trans_2000.dat --profile atmprof.dat 
     -i shower.pst -o ground.pst
 ```
 
+A runnable example with input tables is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/propagation/examples/ground). The examples of the sources, propagation, ray-tracing and camera components form one chain: each result is the input of the next.
+
 ```{toctree}
 :maxdepth: 1
 :caption: Use

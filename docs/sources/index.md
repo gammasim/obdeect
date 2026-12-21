@@ -15,6 +15,8 @@ obdeect sources check run.toml
 obdeect sources run run.toml -o out.pst
 ```
 
+A runnable example is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/sources/examples/point-source).
+
 ::::{grid} 1 2 2 2
 :gutter: 3
 

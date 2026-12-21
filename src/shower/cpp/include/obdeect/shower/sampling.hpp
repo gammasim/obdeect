@@ -527,7 +527,7 @@ template <class Emit>
 void sample_forward(const ShowerSamplingInput &input,
                     const obdeect::propagation::AtmosphereProfile &profile, Emit &&emit,
                     std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
-                    const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
+                    const LateralXCdf &x_cdf = figure8_x_cdf()) {
   detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf, 0,
                        nullptr, std::forward<Emit>(emit), &profile, energy_thresholds_mev);
 }
@@ -548,7 +548,7 @@ public:
 
   template <class Emit>
   void sample(const TelescopeTarget &target, Emit &&emit,
-              const LateralXCdf &x_cdf = figure8_x_cdf_v1()) const {
+              const LateralXCdf &x_cdf = figure8_x_cdf()) const {
     detail::validate_target(target);
     detail::sample_event(event_, x_cdf, target.telescope_id, &target, std::forward<Emit>(emit));
   }
@@ -564,7 +564,7 @@ void sample_targeted(const ShowerSamplingInput &input,
                      const obdeect::propagation::AtmosphereProfile &profile,
                      const TelescopeTarget &target, Emit &&emit,
                      std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
-                     const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
+                     const LateralXCdf &x_cdf = figure8_x_cdf()) {
   detail::validate_target(target);
   detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf,
                        target.telescope_id, &target, std::forward<Emit>(emit), &profile,

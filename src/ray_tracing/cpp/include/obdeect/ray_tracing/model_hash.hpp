@@ -8,8 +8,8 @@
 // that obdeect::ray_tracing::json::Parser accepts (same white space, escapes and depth limit).
 // Standard library only.
 
-#include "obdeect/ray_tracing/json.hpp"
 #include "obdeect/ray_tracing/model.hpp"
+#include "obdeect/stream/json.hpp"
 #include "obdeect/stream/parse.hpp"
 
 #include <algorithm>
@@ -27,6 +27,7 @@
 #include <vector>
 
 namespace obdeect::ray_tracing {
+namespace json = ::obdeect::stream::json;
 
 namespace hash_detail {
 

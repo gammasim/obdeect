@@ -23,7 +23,6 @@ namespace {
 
 const std::string kValid = R"({
   "schema": "obdeect.optical-model",
-  "schema_version": "0.1.0",
   "sha256": "ignored by the loader",
   "provenance": {"model": "test"},
   "notes": [],
@@ -433,16 +432,9 @@ void all_tests() {
   CHECK(contains(
       error_after(R"("normal": [0, 0, 1], "tangent")", R"("normal": [0, 0, 2], "tangent")"),
       "model.optics.primary.facets[0].normal: expected a unit vector"));
-  CHECK(contains(error_after(R"("schema": "obdeect.optical-model")",
-                             R"("schema": "obdeect.optical-model.v2")"),
-                 "model.schema: expected 'obdeect.optical-model'"));
-  CHECK(contains(error_after(R"("schema_version": "0.1.0")", R"("schema_version": "1.0.0")"),
-                 "model.schema_version: unsupported version '1.0.0'"));
-  CHECK(contains(error_after(R"("schema_version": "0.1.0")", R"("schema_version": 0.1)"),
-                 "model.schema_version"));
-  CHECK(contains(error_after(R"("schema_version": "0.1.0",)", ""), "schema_version"));
-  // A later minor or patch version of the same major is read.
-  CHECK(error_after(R"("schema_version": "0.1.0")", R"("schema_version": "0.2.3")").empty());
+  CHECK(
+      contains(error_after(R"("schema": "obdeect.optical-model")", R"("schema": "obdeect.other")"),
+               "model.schema: expected 'obdeect.optical-model'"));
   CHECK(contains(error_after(R"("notes": [],)", R"("notes": [], "extra": 1,)"),
                  "unknown key 'extra'"));
   CHECK(contains(error_after(R"("id": 3, "name": "box")", R"("id": 2, "name": "box")"),

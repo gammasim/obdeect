@@ -1,8 +1,7 @@
 # Optical models
 
-An optical model is the compiled, immutable description of one telescope's optics: one JSON
-document with `"schema": "obdeect.optical-model"` and `"schema_version": "0.1.0"`; readers reject
-other major versions.
+An optical model describes the optics of a telescope: one JSON
+document with `"schema": "obdeect.optical-model"`.
 
 ## Units and frames
 
@@ -17,7 +16,6 @@ other major versions.
 | Key | Content |
 |---|---|
 | `schema` | Optical-model identifier (`obdeect.optical-model`) |
-| `schema_version` | Schema version written by the compiler (`0.1.0`) |
 | `sha256` | Hash of the document excluding the `sha256` field |
 | `provenance`, `notes` | Parameter versions, file hashes, seed, zenith angle; compiler notes |
 | `sampling` | Star-light disk: `disk_radius_m`, `disk_z_m`, `start_z_m` |
@@ -39,19 +37,48 @@ other major versions.
 - **In-telescope path.** Segmented primaries store the dish vertex `vertex_z_m`, used for the
   [atmospheric path inside the telescope](../propagation/extinction.md#in-telescope-path).
 
-## Migration from optical-model v2
-
-The reader rejects older JSON documents with `"format": "obdeect.optical-model.v2"`.
-To reproduce the telescope configuration, rerun [the compile command](simulation.md)
-with the original simulation-model revision, telescope, configuration seed, zenith angle
-and other compiler options. The compiler writes the new schema fields, serializes optical
-element placements under `alignment` and recomputes `sha256`. Editing the header alone
-leaves the old structure and an invalid hash.
-
 ## Compiling from simulation models
 
-`obdeect ray-tracing compile` and `optical_model_from_simulation_models` read the simulation-model
+`obdeect ray-tracing compile` and `optical_model_from_simulation_models` read the
+[simulation-model](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models)
 parameters of a telescope; this importer is the only code that knows their names.
+
+| Input | Content |
+|---|---|
+| `--simulation-models` | Checkout of the [simulation-models repository](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models) |
+| `--model` | Telescope model name |
+| `--version` | Production version of the parameters |
+| `--seed` | Realisation of the random mirror alignment and focal-length errors |
+| `--zenith-deg` | Zenith angle for zenith-dependent parameters (optional) |
+
+The same inputs always give the same document and `sha256`.
+
+```sh
+obdeect ray-tracing compile --simulation-models ../simulation-models --model LSTN-01 \
+    --version 7.0.0 --zenith-deg 20 --seed 1 --output lst.json
+obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg 0.5 0
+```
+
+```python
+from obdeect.ray_tracing import optical_model_from_simulation_models
+
+model = optical_model_from_simulation_models(
+    "../simulation-models", "LSTN-01", "7.0.0", configuration_seed=1, zenith_deg=20.0
+)
+model.save("lst.json")
+print(model.sha256)
+```
+
+A model without a site needs `--propagation-group-index`; a model with a camera window needs
+`--camera-window` (rules below):
+
+```sh
+obdeect ray-tracing compile --simulation-models ../simulation-models --model TELESCOPE \
+    --version 7.0.0 --seed 1 --propagation-group-index 1.0002 --camera-window flat \
+    --output telescope.json
+```
+
+Rules of the importer:
 
 - The group index of air comes from the site atmosphere at the observation level; a telescope
   without a site needs `--propagation-group-index`.
