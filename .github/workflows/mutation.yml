@@ -23,6 +23,10 @@ on:
         description: "Seconds allowed for one test run, the warm-up run included"
         type: number
         default: 180
+      max_minutes:
+        description: "Wall-clock budget per test executable; one that exceeds it is killed and listed"
+        type: number
+        default: 90
       include_slow:
         description: "Also run the tests labelled slow"
         type: boolean
@@ -132,6 +136,7 @@ jobs:
         env:
           INCLUDE_SLOW: ${{ inputs.include_slow }}
           COMPONENT: ${{ matrix.component }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
         run: |
           label_args=()
           if [ "${INCLUDE_SLOW}" != "true" ]; then label_args+=(-LE slow); fi
@@ -140,6 +145,7 @@ jobs:
           import json
           import os
           import resource
+          import signal
           import subprocess
           import sys
 
@@ -161,7 +167,8 @@ jobs:
               tests = json.load(handle)["tests"]
           os.makedirs("mull-reports", exist_ok=True)
           env = dict(os.environ, MULL_CONFIG=os.path.abspath("mull.yml"))
-          ran, skipped, failed = [], [], []
+          ran, skipped, failed, over_budget = [], [], [], []
+          budget = float(os.environ["MAX_MINUTES"]) * 60
           for test in tests:
               command = test["command"]
               properties = {p["name"] for p in test.get("properties", [])}
@@ -172,19 +179,29 @@ jobs:
               # "lost communication with the server".
               name = test["name"]
               with open(f"mull-reports/{name}.txt", "w") as log:
-                  result = subprocess.run(
+                  # Own process group, so that a run over its budget is killed together with
+                  # its worker processes.
+                  process = subprocess.Popen(
                       ["nice", "-n", "10", "mull-runner", "--workers=2", "--reporters=Elements",
                        "--report-dir=mull-reports",
                        f"--report-name={name}", command[0], "--", *command[1:]],
-                      env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
-                      preexec_fn=limit_memory,
+                      env=env, stdout=log, stderr=subprocess.STDOUT,
+                      preexec_fn=limit_memory, start_new_session=True,
                   )
+                  try:
+                      returncode = process.wait(timeout=budget)
+                  except subprocess.TimeoutExpired:
+                      os.killpg(process.pid, signal.SIGKILL)
+                      process.wait()
+                      over_budget.append(name)
+                      print(f"{name}: over budget, killed", flush=True)
+                      continue
               # mull-runner exits 1 when mutants survive; that is a result, not an error. An
               # error is a non-zero exit without a report (a report is absent only when no
               # mutant was found, which exits 0).
               report = os.path.exists(f"mull-reports/{name}.json")
-              (ran if result.returncode == 0 or report else failed).append(name)
-              print(f"{name}: exit {result.returncode}", flush=True)
+              (ran if returncode == 0 or report else failed).append(name)
+              print(f"{name}: exit {returncode}", flush=True)
           # A mutant is detected when any test executable kills it or makes it time out; it
           # survives when every executable that reaches it lets it survive.
           mutants = {}
@@ -212,6 +229,9 @@ jobs:
                   for file, mutator, line, column, replacement in survivors:
                       summary.write(f"| `{file}` | {line}:{column} | {mutator} | `{replacement}` |\n")
                   summary.write("\n")
+              if over_budget:
+                  summary.write(f"Over the {os.environ['MAX_MINUTES']} min budget, killed, no ")
+                  summary.write("result: " + ", ".join(over_budget) + "\n\n")
               if failed:
                   summary.write("Failed (mull-runner error): " + ", ".join(failed) + "\n\n")
               if skipped:
