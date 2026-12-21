@@ -30,20 +30,25 @@ enum class Status : std::uint8_t {
   blocked,               // Absorbed by an obscurer or a back face (terminal_surface names it).
   invalid_input,         // Non-finite input, wavelength <= 0 or non-unit direction.
   numerical_failure,     // An intersection did not converge.
-  non_sequential,        // Retired: the reflecting face of the secondary is traced on (no longer
-                         // produced).
   direct_focal,          // A plane focal surface (no extent) met from below before the last mirror.
   bounce_limit,          // kMaxReflections reflections reached.
   blocked_camera_window, // Lost at the rim or the outer ring of the camera window.
   camera_window_total_reflection, // Total internal reflection at a camera window surface.
 };
-inline constexpr std::size_t kStatusCount = 12;
+inline constexpr std::size_t kStatusCount = 11;
 
 [[nodiscard]] constexpr std::string_view to_string(Status status) {
-  constexpr std::string_view names[kStatusCount] = {
-      "detected",     "missed_primary", "missed_secondary",      "missed_focal_surface",
-      "blocked",      "invalid_input",  "numerical_failure",     "non_sequential",
-      "direct_focal", "bounce_limit",   "blocked_camera_window", "camera_window_total_reflection"};
+  constexpr std::string_view names[kStatusCount] = {"detected",
+                                                    "missed_primary",
+                                                    "missed_secondary",
+                                                    "missed_focal_surface",
+                                                    "blocked",
+                                                    "invalid_input",
+                                                    "numerical_failure",
+                                                    "direct_focal",
+                                                    "bounce_limit",
+                                                    "blocked_camera_window",
+                                                    "camera_window_total_reflection"};
   return names[static_cast<std::size_t>(status)];
 }
 
