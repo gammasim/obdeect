@@ -8,6 +8,7 @@
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace obdeect::stream;
@@ -21,7 +22,7 @@ struct Row {
 // One run, one event, one telescope; the rows go in chunks of `chunk` rows.
 std::string weighted_stream(const std::vector<Row> &rows, std::size_t chunk = 65536,
                             Frame frame = Frame::ground, Metadata run_keys = {},
-                            Metadata end_keys = {}) {
+                            Metadata end_keys = {}, bool with_cz = true) {
   std::ostringstream out;
   Writer writer(out, "test");
   run_keys["observation_level_m"] = 2000.0;
@@ -34,14 +35,16 @@ std::string weighted_stream(const std::vector<Row> &rows, std::size_t chunk = 65
     c.telescope_id = 1;
     c.frame = frame;
     c.first_index = first;
-    c.resize(n, required_columns | column_bit(Column::cz));
+    c.resize(n, with_cz ? required_columns | column_bit(Column::cz) : required_columns);
     for (std::size_t i = 0; i < n; ++i) {
       const Row &r = rows[first + i];
       c[Column::x][i] = r.x;
       c[Column::y][i] = r.y;
       c[Column::cx][i] = r.cx;
       c[Column::cy][i] = r.cy;
-      c[Column::cz][i] = r.cz;
+      if (with_cz) {
+        c[Column::cz][i] = r.cz;
+      }
       c[Column::t][i] = static_cast<float>(first + i);
       c[Column::w][i] = r.w;
     }
@@ -225,6 +228,123 @@ void limits_and_errors() {
       throws_with([&] { convert(weighted_stream(straight_down(1, 1.0F)), options); }, "pointing"));
 }
 
+// The limits of every option are inclusive or exclusive exactly as documented in the messages.
+void option_limits() {
+  const std::string input = weighted_stream(straight_down(1, 1.0F));
+  const auto accepted = [&](UnitPhotonOptions options) { (void)convert(input, options); };
+  const auto rejected = [&](UnitPhotonOptions options, std::string_view fragment) {
+    return throws_with([&] { (void)convert(input, options); }, fragment);
+  };
+  UnitPhotonOptions pointing;
+  pointing.telescope_zenith_deg = 45.0;
+  pointing.telescope_azimuth_deg = 0.0;
+
+  // Kept fraction in (0, 1].
+  UnitPhotonOptions keep;
+  keep.keep = 1.0;
+  accepted(keep);
+  keep.keep = std::nextafter(1.0, 2.0);
+  CHECK(rejected(keep, "kept fraction"));
+  keep.keep = 0.0;
+  CHECK(rejected(keep, "kept fraction"));
+
+  // Field-of-view radius in (0, 180] degrees.
+  UnitPhotonOptions fov = pointing;
+  fov.fov_radius_deg = 180.0;
+  accepted(fov);
+  fov.fov_radius_deg = std::nextafter(180.0, 181.0);
+  CHECK(rejected(fov, "field-of-view radius"));
+  fov.fov_radius_deg = 0.0;
+  CHECK(rejected(fov, "field-of-view radius"));
+  fov.fov_radius_deg = std::numeric_limits<double>::min();
+  accepted(fov);
+
+  // Pointing zenith in [0, 90] degrees; the azimuth must be finite.
+  UnitPhotonOptions zenith = pointing;
+  zenith.fov_radius_deg = 10.0;
+  for (const double ok : {0.0, 90.0}) {
+    zenith.telescope_zenith_deg = ok;
+    accepted(zenith);
+  }
+  for (const double bad : {std::nextafter(0.0, -1.0), std::nextafter(90.0, 91.0)}) {
+    zenith.telescope_zenith_deg = bad;
+    CHECK(rejected(zenith, "pointing zenith"));
+  }
+  zenith.telescope_zenith_deg = 45.0;
+  zenith.telescope_azimuth_deg = std::numeric_limits<double>::infinity();
+  CHECK(rejected(zenith, "pointing zenith"));
+
+  // Photon limit: positive.
+  UnitPhotonOptions limit;
+  limit.max_photons = 0.0;
+  CHECK(rejected(limit, "photon limit"));
+  limit.max_photons = -1.0;
+  CHECK(rejected(limit, "photon limit"));
+  limit.max_photons = std::numeric_limits<double>::min();
+  (void)convert(weighted_stream(straight_down(1, 0.0F)), limit); // no photon: within the limit
+}
+
+// The photon limit is inclusive: exactly as many photons as the limit are written, one fewer is an
+// error. The total is measured first, so the test does not depend on the random draws.
+void photon_limit_is_inclusive() {
+  const std::string input = weighted_stream(straight_down(200, 3.0F));
+  UnitPhotonOptions options;
+  options.seed = 5;
+  const double total = static_cast<double>(convert(input, options).rows);
+  CHECK(total > 100.0);
+  options.max_photons = total;
+  CHECK(static_cast<double>(convert(input, options).rows) == total);
+  options.max_photons = total - 1.0;
+  CHECK(throws_with<std::runtime_error>([&] { (void)convert(input, options); }, "--max-photons"));
+}
+
+// Poisson draws: inversion below gaussian_from, the normal approximation from there on.
+void poisson_switches_at_gaussian_from() {
+  using unit_photons_detail::gaussian_from;
+  using unit_photons_detail::poisson;
+  CHECK(poisson(0.0, 0.5, 0.0) == 0.0);
+  CHECK(poisson(-1.0, 0.5, 0.0) == 0.0);
+  // u2 = 0: z = sqrt(-2 ln u1). For u1 = 0.5, z = 1.1774 and mean 20 gives floor(20 + 5.27 + 0.5).
+  CHECK(poisson(gaussian_from, 0.5, 0.0) == 25.0);
+  // Just below, the inversion returns the median of the distribution, about the mean.
+  const double below = poisson(std::nextafter(gaussian_from, 0.0), 0.5, 0.0);
+  CHECK(below >= 19.0 && below <= 21.0);
+  // The normal approximation is clamped at zero: a large negative z does not give a count < 0.
+  CHECK(poisson(gaussian_from, 1e-300, 0.5) == 0.0);
+}
+
+// Without a cz column the direction is completed as -sqrt(1 - cx^2 - cy^2): the field-of-view cut
+// keeps the same rows as with an explicit cz.
+void field_of_view_without_cz() {
+  const double rad = std::numbers::pi / 180.0;
+  std::vector<Row> rows;
+  for (const double angle_deg : {0.0, 5.0, 9.0, 11.0, 25.0, 60.0}) {
+    const double a = angle_deg * rad;
+    rows.push_back(
+        {0, 0, static_cast<float>(std::sin(a)), 0.0F, static_cast<float>(-std::cos(a)), 50.0F});
+  }
+  UnitPhotonOptions options;
+  options.fov_radius_deg = 10.0;
+  options.telescope_zenith_deg = 0.0; // straight down
+  options.telescope_azimuth_deg = 0.0;
+  options.keep = 1.0;
+  const auto kept_rows = [](const Result &result) {
+    std::vector<std::size_t> kept;
+    for (const float t : result.times) {
+      if (kept.empty() || kept.back() != static_cast<std::size_t>(t)) {
+        kept.push_back(static_cast<std::size_t>(t));
+      }
+    }
+    return kept;
+  };
+  const auto with_cz = kept_rows(convert(weighted_stream(rows), options));
+  const auto without_cz =
+      kept_rows(convert(weighted_stream(rows, 65536, Frame::ground, {}, {}, false), options));
+  const std::vector<std::size_t> inside = {0, 1, 2};
+  CHECK(with_cz == inside);
+  CHECK(without_cz == inside);
+}
+
 } // namespace
 
 int main() {
@@ -235,5 +355,9 @@ int main() {
     bookkeeping();
     chunking_does_not_change_the_result();
     limits_and_errors();
+    option_limits();
+    photon_limit_is_inclusive();
+    poisson_switches_at_gaussian_from();
+    field_of_view_without_cz();
   });
 }
