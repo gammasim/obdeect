@@ -142,7 +142,7 @@ An optional acceptance table over wavelength and emission height (atmosphere, QE
 thinning. The input plane must lie above all optics; frame rotation and offset map the input
 frame to the telescope frame.
 
-## Many traces
+## Thread pool and batched tracing
 
 `ThreadPool` keeps worker threads between calls; `trace_many` traces several models and photon
 sets as one job:
