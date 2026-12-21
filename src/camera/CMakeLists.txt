@@ -53,7 +53,7 @@ endif()
 
 if(OBDEECT_CAMERA_BUILD_TESTING)
   enable_testing()
-  set(OBDEECT_CAMERA_TESTS properties_trigger properties_electronics properties_geometry model model_json run_stream array_trigger trigger geometry electronics detection telescope statistics curved_geometry variations eventio_output curve npz array_config run_eventio run_streaming)
+  set(OBDEECT_CAMERA_TESTS properties_trigger properties_electronics properties_geometry model model_json run_stream array_trigger trigger trigger_contract geometry geometry_contract electronics electronics_contract detection telescope statistics curved_geometry variations eventio_output curve npz array_config run_eventio run_streaming)
   foreach(test_name ${OBDEECT_CAMERA_TESTS})
     obdeect_add_native_test(camera ${test_name} obdeect_camera_core)
   endforeach()
