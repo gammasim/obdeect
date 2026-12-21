@@ -38,7 +38,6 @@
 #include <vector>
 
 namespace obdeect::ray_tracing {
-namespace json = ::obdeect::stream::json;
 
 namespace stream_trace_detail {
 

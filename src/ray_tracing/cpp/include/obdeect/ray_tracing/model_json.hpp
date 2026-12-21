@@ -18,7 +18,6 @@
 #include <vector>
 
 namespace obdeect::ray_tracing {
-namespace json = ::obdeect::stream::json;
 
 // Optical-model document: schema name.
 inline constexpr std::string_view kModelSchema = "obdeect.optical-model";
