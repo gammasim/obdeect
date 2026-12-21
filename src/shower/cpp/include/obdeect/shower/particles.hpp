@@ -20,7 +20,6 @@
 namespace obdeect::shower {
 
 inline constexpr double radiation_length_g_cm2 = 36.66;
-inline constexpr int figure8_x_cdf_version = 1;
 inline constexpr std::array<double, 9> default_energy_thresholds_mev{
     10.0, 20.0, 40.0, 80.0, 150.0, 300.0, 600.0, 1000.0, 2000.0};
 
@@ -450,8 +449,7 @@ inline const ReducedYCdf &reduced_y_cdf() {
 // over -12 <= Xr <= 12. The negative and positive sides were independently
 // rescaled to reproduce the paper's reported mean and RMS, then normalized as
 // a piecewise-linear density. Tails outside the plotted range are truncated.
-// The table is deliberately versioned: replacing it requires a new artifact
-// version and provenance note.
+// Replacing the table requires a provenance note.
 class LateralXCdf {
 public:
   struct Point {
@@ -546,7 +544,7 @@ private:
   std::vector<double> x_, density_, cdf_;
 };
 
-inline const LateralXCdf &figure8_x_cdf_v1() {
+inline const LateralXCdf &figure8_x_cdf() {
   // Approximate trace of Figure 8's Xr histogram in log10(count) space. The
   // separate side factors (3.35 and 4.88) were fitted with an incorrect second moment;
   // normalization is in LateralXCdf. Truncation limits are the visible figure.

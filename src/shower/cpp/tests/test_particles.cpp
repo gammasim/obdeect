@@ -189,7 +189,7 @@ void lateral_distribution() {
   const std::array<LateralXCdf::Point, 2> triangle{{{1.0, 0.0}, {3.0, 1.0}}};
   CHECK_NEAR(LateralXCdf(triangle).variance(), 2.0 / 9.0, 1e-12);
 
-  const auto &x = figure8_x_cdf_v1();
+  const auto &x = figure8_x_cdf();
   CHECK_NEAR(x.mean(), 0.02359, 3e-4);
   CHECK_NEAR(std::sqrt(x.variance()), 1.3937122657960912, 1e-10);
   for (double p : {0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99}) {

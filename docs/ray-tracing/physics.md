@@ -205,17 +205,19 @@ chance of detection are traced:
 For photons already thinned upstream with efficiency bounds E(λ) of factors the trace applies
 (state `envelope` in the [efficiency status](../stream/efficiency-status.md)), step 1 uses
 min(1, B/ΠE) instead of B and step 2 divides by ΠE × min(1, B/ΠE), so that no factor is thinned
-twice and the output photons keep unit weight.
+twice. The same rounding rule applies when the corrected weight exceeds one.
 
-The expected summed weight equals that of a full trace; the number of output photons fluctuates
-binomially. Compare summed weights, not photon counts, between thinned and full traces.
+Thinning preserves the expected sum of weights. The retained count is binomial for
+independent photons with a common retention probability. In a broad spectrum the
+probability can vary with wavelength, so a single binomial distribution generally
+does not describe the count.
 
 ## Approximations
 
 | Effect | Treatment |
 |---|---|
 | Refraction in air | Not applied; air enters only through the group index of the flight time |
-| Diffraction, polarisation | Neglected (mirror sizes, unpolarised Cherenkov light) |
+| Diffraction, polarisation | Neglected. Transmission and reflection are independent of polarisation. |
 | Mirror scattering | Gaussian core; no wide-angle halo |
 | Multiple reflections | Same reflectivity, degradation and scattering as the first, at the incidence angle of each |
 | Dual-mirror misalignment | Only through explicit alignments; not drawn from the simulation-model parameters |

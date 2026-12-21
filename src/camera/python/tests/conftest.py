@@ -37,7 +37,6 @@ def hex7() -> dict:
     gain = {"pulse_shape": _pulse(), "pedestal": 400.0, "noise": 0.0, "max_signal": 4095.0}
     return {
         "schema": camera_model.SCHEMA,
-        "schema_version": camera_model.SCHEMA_VERSION,
         "name": "test-hex7",
         "pixel_shape": "hexagon",
         "pixel_size": 0.05,

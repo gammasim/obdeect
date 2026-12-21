@@ -1,6 +1,6 @@
 # Photon streams
 
-A photon stream (`.pst`) holds Cherenkov photon bunches on one surface of the light path: at
+A photon stream (`.pst`) holds photon bunches on one surface of the light path: at
 emission, at the telescope fiducial sphere after atmospheric transmission, or on the focal plane
 after the optics. Each stage reads a stream from a file or pipe and writes the bunches on the next
 surface. The same bunches can thus be passed to different optical models or cameras, and the
@@ -53,9 +53,9 @@ Examples include a [worked summary](command-line.md#stream-summary) and an
 ```{toctree}
 :maxdepth: 1
 
-command-line
 frames
 efficiency-status
+command-line
 python
 ```
 

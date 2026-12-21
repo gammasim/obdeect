@@ -83,7 +83,6 @@ def test_fixed_optical_model_loads():
     path = Path(__file__).parent / "data" / "optical-models" / "segmented.json"
     model = OpticalModel.load(path)
     assert model.document["schema"] == "obdeect.optical-model"
-    assert model.document["schema_version"] == "0.1.0"
     assert model.sampling_area_m2 > 0
 
 

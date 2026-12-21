@@ -15,7 +15,6 @@ namespace {
 // A labelled synthetic array: two telescopes 100 m apart, one hard stereo group, pointing, speed.
 constexpr std::string_view kValid = R"JSON({
   "schema": "obdeect.camera.array_trigger",
-  "schema_version": "0.1.0",
   "name": "test-array",
   "provenance": {"source": "test"},
   "wavefront_speed": 0.3,
@@ -74,7 +73,7 @@ void test_valid() {
 // Optional keys absent: the defaults (speed of light, no pointing, 0 ns, false, 0 m).
 void test_defaults() {
   const std::string text = R"JSON({
-    "schema": "obdeect.camera.array_trigger", "schema_version": "0.2.1",
+    "schema": "obdeect.camera.array_trigger",
     "telescopes": [{"telescope": 7, "x": 1.0, "y": 2.0, "z": 3.0}],
     "groups": [{"telescopes": [7], "multiplicity": 1, "window": 1.5}]
   })JSON";
@@ -92,9 +91,6 @@ void test_invalid() {
   CHECK(
       throws_with([&] { (void)parse(with("\"name\": \"A\",", "\"name\": \"A\", \"colour\": 1,")); },
                   "telescopes[0] has unknown keys ['colour']"));
-  CHECK(throws_with(
-      [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": \"1.0.0\"")); },
-      "unsupported schema_version '1.0.0'"));
   CHECK(throws_with([&] { (void)parse(with("\"obdeect.camera.array_trigger\"", "\"other\"")); },
                     "schema must be 'obdeect.camera.array_trigger'"));
   CHECK(throws_with([&] { (void)parse(with("\"x\": 100.0", "\"x\": \"100\"")); },
@@ -111,7 +107,7 @@ void test_invalid() {
                     "pointing_zenith and pointing_azimuth must be given together"));
   CHECK(throws_with(
       [&] {
-        (void)parse(R"JSON({"schema": "obdeect.camera.array_trigger", "schema_version": "0.1.0",
+        (void)parse(R"JSON({"schema": "obdeect.camera.array_trigger",
                             "telescopes": [], "groups": [{"telescopes": [1], "multiplicity": 1,
                             "window": 1.0}]})JSON");
       },

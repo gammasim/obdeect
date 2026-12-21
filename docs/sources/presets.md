@@ -106,9 +106,6 @@ The stream has the same run-level efficiency status as the `dish` flasher (`atmo
 `mirror_reflectivity`, `telescope_transmission`, `telescope_transmission_constant` applied, source
 `not on the light path (source inside the telescope)`), so `obdeect camera run` accepts it.
 
-Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
-`--spectrum`.
-
 ```sh
 obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
     --camera-radius 0.9 --mirror-class 1 --observation-level 2150 \
@@ -120,9 +117,6 @@ obdeect sources run led --camera-file cam.dat --use-trg-all --photons 500 \
 A point light source at `--position` (sky frame, z is the height above the observation level),
 emitting into 4 pi along `--direction` (default down). One event per `--photons` value. Frame
 `sky`, target `auto`, so only photons that reach the telescope are written.
-
-Required: `--position`, `--photons`, `--spectrum`, `--telescope-radius` (one telescope at the
-origin).
 
 ```sh
 obdeect sources run point-source --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
@@ -142,9 +136,6 @@ allowed: its photons move at the scan height, reach the telescope sphere only if
 within it, and are cz = 0 rows (the sphere representation is needed for G consumers). Frame `sky`,
 target `none`: all photons are written.
 
-Required: `--photons-per-position`, `--spectrum`, `--camera-radius`, `--scan-start X Y`,
-`--scan-extent-x`, `--scan-extent-y`, `--scan-step`, `--height`.
-
 ```sh
 obdeect sources run beam-scan --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
     --photons-per-position 1e4 --camera-radius 1.5 --scan-start -1 -1 \
@@ -159,9 +150,6 @@ One point emission per event: the pulse is `E lambda / (h c)` primary photons, w
 `--pulse-energy` (J) and `--wavelength-nm` (exact SI constants; the spectrum is fixed at that
 wavelength). `--divergence` is the full beam angle. Frame `sky`, target `none`. Scattering is not
 generated here; propagation computes it (see the chain below).
-
-Required: `--laser-position X,Y,Z`, `--beam-zenith`, `--beam-azimuth`, `--divergence`,
-`--pulse-energy`, `--wavelength-nm`, one of `--telescope-radius` or `--telescope X,Y,Z,R`.
 
 ```sh
 obdeect sources run laser-beam --observation-level 2150 --laser-position 200,0,3000 \
@@ -252,9 +240,6 @@ with the axis pointing down (the telescope looks up). Photons arrive from within
 `--telescope-zenith` and `--telescope-azimuth` set the pointing, the sky direction the photons
 come from (default: straight up; see [directions](#directions-zenith-and-azimuth)).
 
-Required: `--spectrum`, `--photons`, `--viewcone-deg`, `--telescope-position`,
-`--telescope-radius`.
-
 ```sh
 obdeect sources run night-sky --observation-level 2150 \
     --spectrum uniform:low_nm=300,high_nm=600 --photons 1e5 --viewcone-deg 60 \
@@ -276,9 +261,6 @@ The index is required: one of `--n-minus-one ETA`, `--index-exponential ETA0 SCA
 `--primary` (default muon) sets mass and charge; `--momentum`, `--energy` (total, GeV) or `--beta`
 sets the speed; the event holds `energy_gev` only when one of these gives it. The index table and
 the exponential use the height above the observation level (not the altitude a.s.l.).
-
-Required: `--observation-level`, `--wavelength-min`, `--wavelength-max`, an index option,
-`--telescope-radius`, `--start-height`.
 
 ```sh
 obdeect sources run muon --observation-level 2150 --wavelength-min 300 --wavelength-max 600 \
@@ -302,11 +284,6 @@ depth is `--x0`) and one-entry core lists, so the camera can write the Monte Car
 The numbers are inputs, not calibrated values. The model has no lateral distribution, no
 electron spread and no multiple scattering. Rows grow with `--nmax` times `--step`, so keep
 both small for a test.
-
-Required: `--observation-level`, `--wavelength-min`, `--wavelength-max`, an index option,
-`--telescope-radius`, `--start-height`, `--zenith`, `--azimuth`, `--step`, `--nmax`, `--xmax`,
-`--x0`, `--gh-lambda`, `--atmosphere-depth0`, `--scale-height`, `--fluorescence-yield`,
-`--fluorescence-spectrum`.
 
 ```sh
 obdeect sources run shower --observation-level 2150 --wavelength-min 300 --wavelength-max 600 \

@@ -33,22 +33,16 @@ either survives with weight 1 (thinned output) or carries its transmission in it
 | Optional input | Scattering table (molecular and aerosol optical depth, albedo, phase function); efficiency bounds of later stages |
 | Output | Photon stream in frame G, with the efficiency status of all applied factors |
 
-## Example
+## Physical scope and limitations
 
-```sh
-obdeect propagation run --transmission atm_trans_2000.dat --profile atmprof.dat \
-    --site-altitude 2000 --pathlen 16 --envelope qe=qe.dat --seed 1 \
-    -i shower.pst -o ground.pst
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Use
-
-simulation
-output
-formats
-```
+- [Extinction](extinction.md) removes light from the direct beam. The optional
+  [single-scattering model](scattering.md) adds light redirected towards a telescope
+  along straight paths in a plane-parallel atmosphere. Multiple scattering is omitted.
+- The plane-parallel approximation overestimates the air mass near the horizon.
+  [Earth curvature](curvature.md) affects both transmission and ray geometry.
+  For curved CORSIKA input only the slant optical depth remains to be calculated.
+- [Refraction](refraction.md) changes where a ray arrives. Air delay changes when
+  it arrives. A transmission table alone supplies neither correction.
 
 ```{toctree}
 :maxdepth: 1
@@ -58,4 +52,13 @@ refraction
 extinction
 curvature
 scattering
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Use
+
+simulation
+output
+formats
 ```

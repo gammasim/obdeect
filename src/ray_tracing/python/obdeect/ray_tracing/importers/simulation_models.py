@@ -41,7 +41,6 @@ from obdeect.ray_tracing.importers.sim_telarray import (
 from obdeect.ray_tracing.propagation import ambient_refractive_index
 
 MODEL_SCHEMA = "obdeect.optical-model"
-MODEL_SCHEMA_VERSION = "0.1.0"
 # Structure table (masts, quadrupods, dish frame); see
 # docs/ray-tracing/optical-models.md#telescope-structure.
 STRUCTURE_PARAMETER = "telescope_structure"
@@ -199,7 +198,6 @@ def compile_model(
         optics["axes_offset_m"] = axes_offset
     model = {
         "schema": MODEL_SCHEMA,
-        "schema_version": MODEL_SCHEMA_VERSION,
         "sampling": _sampling(p, optics),
         "provenance": {
             **(provenance or {}),

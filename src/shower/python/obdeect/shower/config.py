@@ -1,4 +1,4 @@
-"""Load a versioned shower run and resolve its input artifacts."""
+"""Load a shower run and resolve its input artifacts."""
 
 import hashlib
 import json
@@ -16,11 +16,6 @@ def _fields(data: object, required: set[str], optional: tuple[str, ...] = ()) ->
         raise ValueError(
             f"configuration fields: missing {sorted(missing)}, unknown {sorted(unknown)}"
         )
-
-
-def _version(data: object, name: str) -> None:
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
-        raise ValueError(f"unsupported {name} version")
 
 
 def _number(value: object, name: str) -> float:
@@ -99,13 +94,11 @@ def _telescopes(telescopes: object) -> list[dict[str, Any]]:
 
 
 def load(path: Path) -> dict[str, Any]:
-    """Read a version 1 JSON run with paths relative to the run file."""
+    """Read a JSON run with paths relative to the run file."""
     run = json.loads(path.read_text(encoding="utf-8"))
-    _version(run, "shower configuration")
     _fields(
         run,
         {
-            "version",
             "model",
             "atmosphere",
             "observation_level_m",
@@ -148,12 +141,10 @@ def load(path: Path) -> dict[str, Any]:
     )
     run["input_paths"] = [path.resolve(), model_path, atmosphere_path]
     run["model"] = json.loads(model)
-    _version(run["model"], "shower model")
     model = run["model"]
     _fields(
         model,
         {
-            "version",
             "energy_thresholds_mev",
             "angular_log10_u_min",
             "lateral_x_points",
@@ -195,8 +186,7 @@ def load(path: Path) -> dict[str, Any]:
             path, run.pop("first_interaction_file"), "first_interaction_file"
         )
         table = json.loads(raw)
-        _version(table, "first-interaction distribution")
-        _fields(table, {"version", "depths_g_cm2"}, ("provenance",))
+        _fields(table, {"depths_g_cm2"}, ("provenance",))
         depths = _vector(table["depths_g_cm2"], "depths_g_cm2")
         if min(depths) <= 0:
             raise ValueError("first-interaction depths must be positive")

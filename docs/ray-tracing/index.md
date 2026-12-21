@@ -1,6 +1,6 @@
 # Ray tracing
 
-Ray-racing of photons through the telescope optics, from the telescope sphere to the camera entrance.
+Ray tracing follows photons from the telescope sphere through the optics to the focal surface.
 The telescope is described by an [optical model](optical-models.md): mirrors, focal surface,
 obscuring structure, optional camera window and the optical responses (mirror reflectivity,
 telescope transmission).
@@ -20,7 +20,7 @@ photons at the telescope (frame G) or from a test source (star, flasher, illumin
 photons on the focal surface (camera frame C), input of the camera simulation
 ```
 
-Each photon is either detected on the focal surface or lost, with the place and cause of the loss.
+Each photon is either traced to the focal surface or lost, with the place and cause of the loss.
 Mirror reflectivity and telescope transmission enter the photon weights or thin the photons.
 
 ## Inputs and outputs
@@ -31,20 +31,22 @@ Mirror reflectivity and telescope transmission enter the photon weights or thin 
 | Input | Photon stream in frame G or T, test sources (stars, point sources, flashers, illuminators), or Cherenkov photon bunches |
 | Output | Photons on the focal surface in the camera frame, with the efficiency status; per-photon arrival data and loss status in Python |
 
-## Example
+## Physical scope and limitations
 
-```sh
-obdeect ray-tracing compile --simulation-models ../simulation-models --model LSTN-01 \
-    --version 7.0.0 --seed 1 --output lst.json
-obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg 0.5 0
-obdeect ray-tracing trace-stream --model lst.json --seed 7 -i ground.pst -o camera.pst
-```
+- A focal-surface hit gives a position, direction and time. Photoelectron production
+  belongs to the [camera](../camera/physics.md#photon-detection).
+- Gaussian mirror scattering describes the core of the point-spread function. A
+  wide-angle scattering halo, diffraction and polarisation are omitted.
+- Without a structure table, angular transmission represents obscuration. It cannot
+  predict the spatial pattern of shadows from individual supports.
+
+[Optical physics](physics.md) describes the model and its approximations.
 
 ```{toctree}
 :maxdepth: 1
 
-simulation
 physics
+simulation
 output
 optical-models
 api

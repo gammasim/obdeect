@@ -22,10 +22,9 @@ def _config(tmp_path):
         "40 0.000004 3 0.00000092\n"
         "100 0.00000001 0.005 0.0000000023\n"
     )
-    model = resources.files("obdeect.shower") / "models/de-naurois-rolland-v1.json"
+    model = resources.files("obdeect.shower") / "models/de-naurois-rolland.json"
     (tmp_path / "model.json").write_bytes(model.read_bytes())
     return {
-        "version": 1,
         "atmosphere": profile.name,
         "model": "model.json",
         "observation_level_m": 2000,
@@ -94,7 +93,7 @@ def test_empirical_depth_is_drawn_once_and_replayed(tmp_path):
     config["events"][0].pop("first_interaction_g_cm2")
     config["first_interaction_file"] = "depths.json"
     depths = [30, 55, 80, 120]
-    (tmp_path / "depths.json").write_text(json.dumps({"version": 1, "depths_g_cm2": depths}))
+    (tmp_path / "depths.json").write_text(json.dumps({"depths_g_cm2": depths}))
     path = tmp_path / "run.json"
     output = tmp_path / "run.pst"
     path.write_text(json.dumps(config))

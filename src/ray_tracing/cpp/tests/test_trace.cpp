@@ -1865,7 +1865,7 @@ void sequential_regression() {
     // The stored sha256 is the canonical hash of the document; the Python fixture tests and
     // obdeect.ray_tracing.hashing write and check the same value.
     CHECK(model_hash(text.str()) ==
-          "2111c056be8391a5a4d08e3805ba5bb1843e96961b1a7b802b76d25ffc0ff560");
+          "b5b2e5805562a5455ba6b3443994a946f2f2ee40d902786207c2c2ee26fcb29c");
     models.push_back(load_model(text.str()));
   }
   constexpr std::uint64_t n = 40000;

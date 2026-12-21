@@ -68,6 +68,19 @@ independently.
 </svg>
 ```
 
+## Physical interpretation
+
+The point at which light enters the simulation determines which effects can be studied.
+For example, illumination at the focal surface tests the camera response but bypasses
+atmospheric losses and mirror aberrations.
+
+| Observable | Model and limits |
+|---|---|
+| Light yield at the telescope | [Emission weights](sources/sources.md#photon-count-and-weights) and [atmospheric extinction](propagation/extinction.md) determine the direct flux. [Single scattering](propagation/scattering.md) adds indirect light. |
+| Image width | The [optical point-spread function](ray-tracing/physics.md#mirror-scattering) broadens the source image. The [gamma-ray shower prototype](shower/index.md#limitations) has an uncalibrated lateral distribution. |
+| Arrival-time spread | [Atmospheric delay](propagation/refraction.md), [optical path lengths](ray-tracing/physics.md#timing) and [camera timing](camera/physics.md#timing-conventions) contribute at different stages. The shower prototype omits particle delays. |
+| Trigger probability | Equal mean light yields can give different [photoelectron fluctuations](camera/physics.md#photoelectron-statistics). [Telescope skip cuts](camera/physics.md#telescope-skip-cuts) can suppress triggers near threshold. |
+
 ## Documentation overview
 
 ::::{grid} 1 2 2 2
@@ -81,20 +94,12 @@ independently.
 Install obdeect and assemble a simulation pipeline.
 :::
 
-:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
-:link: simtools/index
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Configuration written by simtools, export to sim_telarray and example pipelines.
-:::
-
 :::{grid-item-card} {fas}`stream;pst-color-primary` Photon stream
 :link: stream/index
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Streams of photons between simulation stages, with converters from CORSIKA and to GrOptics.
+Streams of photons between simulation stages, with converters from CORSIKA7/8 and to sim_telarray and GrOptics.
 :::
 
 :::{grid-item-card} {fas}`cloud;pst-color-primary` Atmospheric propagation
@@ -119,7 +124,7 @@ muon tracks and simple air showers.
 :link-type: doc
 :class-card: sd-shadow-sm
 
-Parametrized Cherenkov emission from gamma-ray air showers.
+Uncalibrated Cherenkov emission model for testing the simulation chain.
 :::
 
 :::{grid-item-card} {fas}`eye;pst-color-primary` Ray tracing
@@ -136,6 +141,14 @@ Ray tracing including reflections, refractions and shadowing.
 :class-card: sd-shadow-sm
 
 Simulation of photon detection, electronics, triggers and readout.
+:::
+
+:::{grid-item-card} {fas}`right-left;pst-color-primary` simtools and sim_telarray
+:link: simtools/index
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Configuration written by simtools, export to sim_telarray and example pipelines.
 :::
 
 :::{grid-item-card} {fas}`clock-rotate-left;pst-color-primary` Changelog
@@ -159,14 +172,6 @@ user-guide/index
 ```{toctree}
 :hidden:
 :maxdepth: 2
-:caption: simtools and sim_telarray
-
-simtools/index
-```
-
-```{toctree}
-:hidden:
-:maxdepth: 2
 :caption: Components
 
 stream/index
@@ -175,6 +180,14 @@ sources/index
 shower/index
 ray-tracing/index
 camera/index
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: simtools and sim_telarray
+
+simtools/index
 ```
 
 ```{toctree}

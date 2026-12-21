@@ -24,9 +24,13 @@ obdeect camera run camera.json -i camera.pst --seed 7 --telescope 1 \
     --nsb --trigger-only --output triggers.npz
 ```
 
-Simulates telescope 1 with NSB and stores the trigger results only. The fraction of triggered
-telescope events is the trigger efficiency; with the simulated area and spectrum it gives the
-effective area.
+The trigger efficiency in an energy and direction bin is the fraction of all simulated
+trials in that bin that trigger, including trials with no signal in the denominator.
+For shower cores sampled uniformly over an area A perpendicular to the shower axis,
+the effective area is A times this fraction. A horizontal sampling area requires a
+projection factor cos θ at zenith angle θ. Nonuniform core sampling requires weights
+that account for the sampling density. Array efficiency uses the array decision once
+per trial.
 
 | Option | Effect |
 |---|---|

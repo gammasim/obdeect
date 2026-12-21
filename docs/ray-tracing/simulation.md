@@ -142,19 +142,7 @@ An optional acceptance table over wavelength and emission height (atmosphere, QE
 thinning. The input plane must lie above all optics; frame rotation and offset map the input
 frame to the telescope frame.
 
-## Many traces
-
-`ThreadPool` keeps worker threads between calls; `trace_many` traces several models and photon
-sets as one job:
-
-```python
-from obdeect.ray_tracing import ThreadPool, trace_many
-
-pool = ThreadPool(0)  # all cores
-results = trace_many(
-    [(model_a, photons_a, {}), (model_b, photons_b, {"detected_only": True})], seed=2, pool=pool
-)
-```
+For batched tracing, [`trace_many`](api.md) accepts a reusable `ThreadPool`.
 
 ## Reproducibility
 

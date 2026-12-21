@@ -203,7 +203,7 @@ def test_dual_mirror_output_moves_into_the_camera(dual_model, tmp_path, obdeect_
     sag = np.polynomial.polynomial.polyval(
         radius2 / asphere["radial_scale_m"] ** 2, asphere["coefficients_m"]
     )
-    # Previously (180 deg rotated frame) z was -sag, so its maximum was > 0; now z = +sag.
+    # z = +sag, so the minimum is below zero.
     assert np.min(columns["z"]) < 0.0
     np.testing.assert_allclose(columns["z"], sag, atol=1e-8, rtol=0)
 

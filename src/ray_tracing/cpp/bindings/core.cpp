@@ -960,5 +960,4 @@ NB_MODULE(_core, module) {
             .c_str()));
   module.attr("STATUS_NAMES") = nb::tuple(names);
   module.attr("MODEL_SCHEMA") = std::string(obdeect::ray_tracing::kModelSchema);
-  module.attr("MODEL_SCHEMA_VERSION") = std::string(obdeect::ray_tracing::kModelSchemaVersion);
 }

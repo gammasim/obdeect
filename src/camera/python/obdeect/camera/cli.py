@@ -20,7 +20,6 @@ from obdeect.stream.cli import Command, Group
 # Schema of the array configuration of ``obdeect camera run --array-config``
 # (docs/camera/model.md, array configuration); simtools writes it with these constants.
 ARRAY_SCHEMA = "obdeect.camera.array_trigger"
-ARRAY_SCHEMA_VERSION = "0.1.0"
 
 
 def check(argv: list[str]) -> int:

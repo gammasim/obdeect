@@ -1,9 +1,9 @@
 #pragma once
 
-#include "obdeect/ray_tracing/json.hpp"
 #include "obdeect/ray_tracing/model.hpp"
 #include "obdeect/ray_tracing/model_hash.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/json.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,10 +19,8 @@
 
 namespace obdeect::ray_tracing {
 
-// Optical-model document: schema name and the version this reader writes. Readers accept the
-// same major version only.
+// Optical-model document: schema name.
 inline constexpr std::string_view kModelSchema = "obdeect.optical-model";
-inline constexpr std::string_view kModelSchemaVersion = "0.1.0";
 
 namespace detail {
 
@@ -574,16 +572,9 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
   using detail::Node;
   using detail::PathPart;
   const Node root{root_value, std::make_shared<const PathPart>(PathPart{nullptr, "", 0, false})};
-  (void)root.object(
-      {"schema", "schema_version", "sha256", "provenance", "notes", "sampling", "optics"});
+  (void)root.object({"schema", "sha256", "provenance", "notes", "sampling", "optics"});
   if (root["schema"].string() != kModelSchema)
     root["schema"].fail("expected '" + std::string(kModelSchema) + "'");
-  const std::string version = root["schema_version"].string();
-  const std::string_view reader_major =
-      kModelSchemaVersion.substr(0, kModelSchemaVersion.find('.'));
-  if (std::string_view(version).substr(0, version.find('.')) != reader_major)
-    root["schema_version"].fail("unsupported version '" + version + "' (reader " +
-                                std::string(kModelSchemaVersion) + ")");
   // The sha256 entry is checked against the text by load_model(string_view); a structured
   // document carries no canonical text here (the Python caller checks it).
   if (!root["provenance"].is_object())

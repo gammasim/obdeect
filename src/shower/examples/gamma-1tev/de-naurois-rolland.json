@@ -1,5 +1,4 @@
 {
-  "version": 1,
   "energy_thresholds_mev": [10, 20, 40, 80, 150, 300, 600, 1000, 2000],
   "angular_log10_u_min": -12,
   "lateral_x_points": [
