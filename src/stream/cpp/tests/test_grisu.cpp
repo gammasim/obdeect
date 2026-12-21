@@ -9,6 +9,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace obdeect::stream;
@@ -397,6 +398,135 @@ void error_cases() {
   CHECK(throws_error([&] { convert(backward, options); }));
 }
 
+// Edges of the accepted photon wavelengths and weights.
+void photon_value_limits() {
+  const auto fails = [](const std::vector<Record> &records, const GrisuOptions &options,
+                        std::string_view fragment) {
+    return throws_with<std::runtime_error>([&] { (void)convert(records, options); }, fragment);
+  };
+  const auto copies_of = [](const std::string &text) {
+    std::size_t copies = 0;
+    for (std::size_t at = text.find(" 500 3 2\n"); at != std::string::npos;
+         at = text.find(" 500 3 2\n", at + 1)) {
+      ++copies;
+    }
+    return copies;
+  };
+  GrisuOptions options;
+
+  // Wavelength: 0.5 nm is the smallest value that counts as assigned.
+  (void)convert(stream_records(1.0F, "applied", 0.5F), options);
+  CHECK(fails(stream_records(1.0F, "applied", std::nextafter(0.5F, 0.0F)), options,
+              "wavelength is not assigned"));
+
+  // Weight 1 within 1e-6 is a unit weight; just outside it is a bunch and needs --expand-bunches.
+  (void)convert(stream_records(1.0F + 5e-7F), options);
+  (void)convert(stream_records(1.0F - 5e-7F), options);
+  CHECK(fails(stream_records(1.0F + 2.5e-6F), options, "is above 1"));
+  CHECK(fails(stream_records(1.0F - 2.5e-6F), options, "is below 1"));
+  CHECK(fails(stream_records(3.0F), options, "is above 1"));
+  CHECK(fails(stream_records(0.5F), options, "is below 1"));
+
+  // With --expand-bunches the weight must be a whole number to within 1e-6 of its size.
+  options.expand_bunches = true;
+  CHECK(fails(stream_records(0.5F), options, "is below 1"));
+  CHECK(fails(stream_records(3.25F), options, "not an integer"));
+  CHECK(fails(stream_records(1000.5F), options, "not an integer"));
+  CHECK(fails(stream_records(2.0e6F), options, "too large to expand"));
+  // One float step above 1000 is 6e-5, well inside 1e-6 of the weight: it is 1000 copies.
+  CHECK(copies_of(convert(stream_records(std::nextafter(1000.0F, 2000.0F)), options)) == 1000);
+}
+
+// Several photons in one chunk are all written, in order.
+void several_photons_in_one_chunk() {
+  std::vector<Record> records = stream_records();
+  records[8] = photons_of(2, {{0.0F, 0.0F, 0.5F, 0.0F, 1.0F, 1.0F, 20000.0F, 450.0F},
+                              {0.0F, 0.0F, 0.5F, 0.0F, 2.0F, 1.0F, 20000.0F, 550.0F},
+                              {0.0F, 0.0F, 0.5F, 0.0F, 3.0F, 1.0F, 20000.0F, 650.0F}});
+  const std::string text = convert(records, GrisuOptions{});
+  const std::size_t first = text.find(" 450 3 2\n");
+  const std::size_t second = text.find(" 550 3 2\n");
+  const std::size_t third = text.find(" 650 3 2\n");
+  CHECK(first != std::string::npos && second != std::string::npos && third != std::string::npos);
+  CHECK(first < second && second < third);
+}
+
+// Edges of the accepted option and TLLOC values.
+void option_and_tlloc_limits() {
+  const auto invalid = [](GrisuOptions options, std::string_view fragment) {
+    return throws_with<std::invalid_argument>(
+        [&] {
+          std::ostringstream out;
+          PsToGrisu converter{out, std::move(options)};
+        },
+        fragment);
+  };
+  const auto valid = [](GrisuOptions options) {
+    std::ostringstream out;
+    PsToGrisu converter{out, std::move(options)};
+  };
+  GrisuOptions energy;
+  energy.energy_gev = 0.0;
+  CHECK(invalid(energy, "energy must be positive"));
+  energy.energy_gev = std::numeric_limits<double>::min();
+  valid(energy);
+  GrisuOptions zenith;
+  for (const double ok : {0.0, 90.0}) {
+    zenith.telescope_zenith_deg = ok;
+    valid(zenith);
+  }
+  for (const double bad : {std::nextafter(0.0, -1.0), std::nextafter(90.0, 91.0)}) {
+    zenith.telescope_zenith_deg = bad;
+    CHECK(invalid(zenith, "pointing zenith"));
+  }
+  GrisuOptions primary;
+  primary.primary_id = 0;
+  valid(primary);
+  primary.primary_id = -1;
+  CHECK(invalid(primary, "primary id must not be negative"));
+
+  // TLLOC telescope ids are integers from 1 to 2^32 - 1.
+  const auto tlloc = [](const char *id) {
+    std::istringstream in(std::string("* TLLOC ") + id + " 1 2 0 0 0 0\n");
+    return read_tlloc(in);
+  };
+  CHECK(tlloc("1").size() == 1);
+  CHECK(tlloc("4294967295").size() == 1);
+  for (const char *bad : {"0", "-1", "4294967296"}) {
+    CHECK(throws_with<std::runtime_error>([&] { (void)tlloc(bad); }, "TLLOC line 1"));
+  }
+  // `*TLLOC` without a space is the same line; other prefixes and a lone `*` are comments.
+  std::istringstream forms("*TLLOC 9 1 2 0 0 0 0\nxTLLOC 8 1 2 0 0 0 0\n*\n*x 7 1 2 0 0 0 0\n");
+  const std::vector<GrisuTelescope> parsed = read_tlloc(forms);
+  CHECK(parsed.size() == 1 && parsed[0].id == 9);
+
+  // A telescope id of a stream beyond 2^32 - 1 is rejected as an invalid id.
+  std::vector<Record> too_large = stream_records();
+  too_large[4].metadata["telescope_id"] = std::int64_t{0x100000000LL};
+  CHECK(throws_with<std::runtime_error>([&] { (void)convert(too_large, GrisuOptions{}); },
+                                        "integer telescope_id >= 1"));
+}
+
+// The array index of a telescope must address a core position in both coordinate lists: one past
+// the end of either list is an error, the last entry of the shorter list is accepted.
+void array_index_edges() {
+  const auto with_cores = [](std::vector<double> xs, std::vector<double> ys, std::int64_t index) {
+    std::vector<Record> records = stream_records();
+    records[3].metadata["core_x_m"] = std::move(xs);
+    records[3].metadata["core_y_m"] = std::move(ys);
+    records[4].metadata["array_index"] = index;
+    return records;
+  };
+  const auto fails = [&](const std::vector<Record> &records) {
+    return throws_with<std::runtime_error>([&] { (void)convert(records, GrisuOptions{}); },
+                                           "no core position for array index 1");
+  };
+  CHECK(fails(with_cores({100.0}, {50.0}, 1)));
+  CHECK(fails(with_cores({100.0, 101.0}, {50.0}, 1)));
+  CHECK(fails(with_cores({100.0}, {50.0, 51.0}, 1)));
+  (void)convert(with_cores({100.0, 101.0}, {50.0, 51.0}, 1), GrisuOptions{});
+}
+
 } // namespace
 
 // A stream without a shower (a light source) has no primary keys: the options supply them, a key
@@ -475,5 +605,9 @@ int main() {
     error_cases();
     light_source_options();
     r_line_from_photon_fraction();
+    photon_value_limits();
+    several_photons_in_one_chunk();
+    option_and_tlloc_limits();
+    array_index_edges();
   });
 }
