@@ -43,8 +43,15 @@ print(psf.summary(arrivals, model.sampling_area_m2))
 ```
 
 Star photons are sampled uniformly on a disk of 1.2 times the dish radius perpendicular to the
-optical axis; the effective area is the disk area times the mean detected weight per sampled
-photon.
+optical axis. `psf.summary` reports two effective areas, each the disk area times the mean
+detected weight per sampled photon: `effective_area_axis_plane_m2`, projected on the plane
+perpendicular to the optical axis, and `effective_area_source_plane_m2`, perpendicular to the
+incoming direction (the usual definition for flux calibration). They differ by cos α for a source
+at field angle α (0.985 at 10°); pass `field_angle_deg` to `summary` (the command line does it from
+`--field-deg`), otherwise the field angle is 0 and the two are equal. A source at finite distance
+gives every photon weight 1 and omits the 1/r² fluence variation across the disk, a relative effect
+of order (R/d)² for a disk of radius R at distance d (about 1 % at 150 m for R = 15 m); it is
+negligible for stars.
 
 ## Shadowing
 
@@ -96,7 +103,8 @@ arrivals = model.trace(photons, seed=3, direct=True)
 ```
 
 `trace_emitter_blocks` generates and traces bright pulses in blocks, optionally in the camera
-frame (`frame="camera"`).
+frame (`frame="camera"`): a photon stays at its hit on the focal surface with its time, and its z is
+the hit height relative to `focal_surface_z_m` (0 for a flat focal surface).
 
 ## Photon streams
 

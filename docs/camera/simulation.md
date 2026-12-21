@@ -11,7 +11,11 @@
 
 If the photons carry an [efficiency status](../stream/efficiency-status.md#camera-input-validation),
 it must show the atmosphere and the other upstream factors applied, and QE and camera filter not
-applied (pending, or thinned with an efficiency bound): the camera applies them.
+applied (pending, or thinned with an efficiency bound): the camera applies them. A stream
+without an efficiency status is rejected: the camera cannot tell whether extinction and mirror
+reflectivity were applied. The camera-frame presets of the sources component (`flasher --type dish`,
+`led`) write the status of a source inside the telescope (atmosphere and telescope factors
+applied), so their streams run as they are.
 
 ## Trigger efficiency
 

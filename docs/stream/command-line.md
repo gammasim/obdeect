@@ -38,7 +38,12 @@ obdeect stream tee copy.pst < run.pst | obdeect stream cat --summary
 - `cat` keeps the runs separate and writes one final `stream_end` record.
   The camera accepts at most one run per input, so process separate runs individually.
 - `tee` saves the same records to each named file and passes them to the next command.
-- A failed write, including a full disk or closed pipe, returns exit status 1.
+- A failed write, including a full disk or closed pipe, returns exit status 1, also at the final
+  flush or when a file is closed.
+- `to-simtel`, `to-grisu` and `to-photons` refuse an output file that is the input file (also
+  through links) and write to a new partial file `<name>.<random>.part`, renamed only when the
+  conversion succeeded. A failed conversion leaves no output and keeps an earlier file of the same
+  name. Input with a missing `stream_end` or with data after it is an error in all commands.
 
 ## Camera simulation
 

@@ -29,9 +29,10 @@ ground-frame run, no ``ground_representation`` key). Units and frames (docs/stre
 - Emission altitude: ``emissionAlt`` is the radius minus the Earth radius (Cherenkov,
   SphericalObserver receiveHit), i.e. altitude a.s.l. with the spherical Earth of the C8 frame.
 - Wavelength: nm; 0 = band integrated (``wavelength_mode`` none), sampled wavelengths otherwise.
-- Array use: ``core_x_m``/``core_y_m`` hold the negatives of ``xOffset``/``yOffset``; C8 moves the
-  observers by those offsets (SphericalObserver setOffset), so the core lies opposite the observer
-  displacement relative to the array centre.
+- Array use: ``core_x_m``/``core_y_m`` hold ``xOffset``/``yOffset`` unchanged, the convention of
+  CORSIKA 7 TELOFF (array displacement; the core in the array frame is minus this value). C8 moves
+  the observers by those offsets (SphericalObserver setOffset), so the core lies opposite the
+  observer displacement relative to the array centre.
 
 Not in the C8 output, so not written: ``first_interaction_m`` (event) and ``atmosphere_id``,
 ``spectral_index`` (run). ``area_weight`` (event) and ``cherenkov_wavelength_mode`` (run) are
@@ -49,12 +50,13 @@ import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 from obdeect.stream import _core
-from obdeect.stream.stream import FRAMES, Writer
+from obdeect.stream.stream import FRAMES, Writer, reject_same_file
 
 #: Footer key-value metadata key of ``light.parquet`` that holds the Cherenkov configuration (JSON).
 CONFIG_METADATA_KEY = "corsika8.config"
@@ -284,6 +286,19 @@ def _offsets(table, n_use: int) -> dict[int, list[tuple[float, float, float]]]:
     return result
 
 
+# Stream column and light.parquet column of each photon column that is written.
+_PHOTON_COLUMNS = (
+    ("x", "hitX"),
+    ("y", "hitY"),
+    ("cx", "dirX"),
+    ("cy", "dirY"),
+    ("t", "time"),
+    ("zem", "emissionAlt"),
+    ("w", "weight"),
+    ("wavelength", "wavelength"),
+)
+
+
 def _hit_groups(parquet_file, columns: Sequence[str]) -> Iterator[tuple[int, dict]]:
     """Yield (shower, columns) for each shower with hits, in file order, reading in batches."""
     last_shower: int | None = None
@@ -390,8 +405,8 @@ def _write_shower(
             "zenith_rad": _real(run["zenith_rad"], "zenith_rad"),
             "azimuth_rad": _real(run["azimuth_rad"], "azimuth_rad"),
             "array_rotation_rad": 0.0,
-            "core_x_m": [-u[0] for u in uses],
-            "core_y_m": [-u[1] for u in uses],
+            "core_x_m": [u[0] for u in uses],
+            "core_y_m": [u[1] for u in uses],
             "time_offset_ns": [config.time_offset_ns] * config.n_use,
             "area_weight": [u[2] for u in uses],
         },
@@ -399,9 +414,10 @@ def _write_shower(
     n_obs = config.n_use * config.n_tel
     if hits is not None:
         _check_hits(hits, shower, config)
+        # Rows of one observer are the slice of ``order``; each column is copied one chunk at a time
+        # (no sorted copy of all columns).
         order = np.argsort(hits["obsId"], kind="stable")
-        hits = {name: values[order] for name, values in hits.items()}
-        bounds = np.searchsorted(hits["obsId"], np.arange(n_obs + 1))
+        bounds = np.searchsorted(hits["obsId"][order], np.arange(n_obs + 1))
     first_index: dict[int, int] = {}
     for use in range(config.n_use):
         for tel in range(config.n_tel):
@@ -426,23 +442,15 @@ def _write_shower(
                 start = first_index.get(telescope_id, 0)
                 for chunk_start in range(lo, hi, _core.max_chunk_rows):
                     chunk_end = min(chunk_start + _core.max_chunk_rows, hi)
+                    rows = order[chunk_start:chunk_end]
                     columns = {
-                        "x": hits["hitX"][chunk_start:chunk_end],
-                        "y": hits["hitY"][chunk_start:chunk_end],
-                        "cx": hits["dirX"][chunk_start:chunk_end],
-                        "cy": hits["dirY"][chunk_start:chunk_end],
-                        "t": hits["time"][chunk_start:chunk_end],
-                        "zem": hits["emissionAlt"][chunk_start:chunk_end],
-                        "w": hits["weight"][chunk_start:chunk_end],
-                        "wavelength": hits["wavelength"][chunk_start:chunk_end],
-                    }
-                    columns = {
-                        k: np.ascontiguousarray(v, dtype=np.float32) for k, v in columns.items()
+                        key: np.ascontiguousarray(hits[name][rows], dtype=np.float32)
+                        for key, name in _PHOTON_COLUMNS
                     }
                     writer.write_photons(telescope_id, "ground", start, columns)
                     start += chunk_end - chunk_start
                 first_index[telescope_id] = start
-                total = float(np.sum(hits["weight"][lo:hi], dtype=np.float64))
+                total = float(np.sum(hits["weight"][order[lo:hi]], dtype=np.float64))
             writer.write(
                 "telescope_end",
                 {"telescope_id": telescope_id, "photons": total, "photons_fiducial": total},
@@ -454,23 +462,39 @@ def _reject_input_alias(
     output_path: str | os.PathLike, directory: Path, names: Sequence[str]
 ) -> None:
     """Raise ValueError if the output path is one of the input files (also via links)."""
-    output = Path(output_path)
     for name in names:
-        source = directory / name
-        if not source.exists():
-            continue
-        same = output.resolve() == source.resolve()
-        if not same and output.exists():
-            same = os.path.samefile(output, source)
-        if same:
-            raise ValueError(f"output {output} would overwrite the input file {source}")
+        reject_same_file(directory / name, output_path)
+
+
+@contextmanager
+def _staged_output(output_path: str | os.PathLike) -> Generator[Path]:
+    """Path to write in place of ``output_path``, moved to it only when the block succeeds.
+
+    As the native converters (``FileOutput``): the stream is written in a new private directory
+    ``.<name>.<random>.part`` next to the output, so a failed conversion leaves no partial file
+    under the final name and keeps an earlier one. A link as output has its target replaced; an
+    existing output that is not a regular file (``/dev/null``, a pipe) is written directly.
+    """
+    output = Path(output_path)
+    if output.exists() and not output.resolve().is_file():
+        yield output
+        return
+    final = output.resolve() if output.exists() else output
+    scratch = Path(tempfile.mkdtemp(prefix=f".{final.name}.", suffix=".part", dir=final.parent))
+    try:
+        staged = scratch / final.name
+        yield staged
+        os.replace(staged, final)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathLike) -> None:
     """Convert the ``cherenkov`` output of a CORSIKA 8 run in ``directory`` to a photon stream file.
 
-    Raises ImportError without PyArrow, FileNotFoundError for missing files and ValueError for
-    missing or inconsistent metadata and invalid values.
+    The file appears under ``output_path`` only when the conversion succeeded. Raises ImportError
+    without PyArrow, FileNotFoundError for missing files and ValueError for missing or inconsistent
+    metadata and invalid values.
     """
     pa = _import_optional()
     import pyarrow.parquet as pq  # noqa: PLC0415
@@ -497,7 +521,8 @@ def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathL
     columns = tuple(LIGHT_TYPES)
     groups = _hit_groups(light, columns)
     pending = next(groups, None)
-    with Writer(str(output_path), f"obdeect stream from-corsika8 {__version__}") as writer:
+    producer = f"obdeect stream from-corsika8 {__version__}"
+    with _staged_output(output_path) as staged, Writer(str(staged), producer) as writer:
         _write_run(writer, config)
         for shower in sorted(offsets):
             hits = None
@@ -512,9 +537,9 @@ def corsika8_to_stream(directory: str | os.PathLike, output_path: str | os.PathL
         writer.write("run_end", {})
 
 
-def _convert_to_stdout(directory: str | os.PathLike) -> None:
-    """Convert via a temporary file and copy it to standard output (portable, no /dev/stdout)."""
-    with tempfile.TemporaryDirectory(prefix="obdeect-corsika8-") as scratch:
+def _convert_to_stdout(directory: str | os.PathLike, tmpdir: str | os.PathLike | None) -> None:
+    """Convert via a temporary file in ``tmpdir`` and copy it to standard output (portable)."""
+    with tempfile.TemporaryDirectory(prefix="obdeect-corsika8-", dir=tmpdir) as scratch:
         path = Path(scratch) / "stream.pst"
         corsika8_to_stream(directory, path)
         sys.stdout.flush()
@@ -533,10 +558,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-o", "--output", default="-", help="stream file to write (default: standard output)"
     )
+    parser.add_argument(
+        "--tmpdir",
+        default=None,
+        help="directory for the temporary stream file when writing to standard output "
+        "(default: the system temporary directory)",
+    )
     args = parser.parse_args(argv)
     try:
         if args.output == "-":
-            _convert_to_stdout(args.directory)
+            _convert_to_stdout(args.directory, args.tmpdir)
         else:
             corsika8_to_stream(args.directory, args.output)
     except (ImportError, OSError, ValueError, RuntimeError) as error:

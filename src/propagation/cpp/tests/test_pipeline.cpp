@@ -16,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -26,12 +27,15 @@ using obdeect::stream::Column;
 
 constexpr std::uint64_t seed = 20261107;
 
-// Constant optical depth 0.5 above 3 km, zero at the observation level (one row, 400 nm;
-// other wavelengths are clamped to it).
+// Constant optical depth 0.5 above 3 km, zero at the observation level (rows 200 to 999 nm: a
+// wavelength outside them is an error).
 obdeect::propagation::TransmissionTable constant_table() {
+  std::string text = "# H2= 2.000, H1=    3.000     4.000\n";
+  for (int wavelength = 200; wavelength < 1000; ++wavelength) {
+    text += std::to_string(wavelength) + " 0.5 0.5\n";
+  }
   return obdeect::propagation::TransmissionTable(
-      "# H2= 2.000, H1=    3.000     4.000\n400 0.5 0.5\n", 2000.0,
-      obdeect::propagation::WavelengthInterpolation::floor);
+      text, 2000.0, obdeect::propagation::WavelengthInterpolation::floor);
 }
 
 // n photons, straight down (cx = cy = 0, cz = -1), zem 3500 m, weight 1, all at `wavelength`.
@@ -235,6 +239,23 @@ void test_wavelength_above_max_is_dropped() {
             below, settings_for(table, depths, envelope, false), 0)) > 0);
 }
 
+// A photon wavelength outside the table rows is an error (no clamping to the edge row), also
+// without a run range; the first such photon fails.
+void test_wavelength_outside_table_is_an_error() {
+  const auto table = constant_table();
+  const auto depths = table.telescope_depths(2030.0, 28.0);
+  std::vector<double> p(2, -1.0);
+  for (const float bad : {150.0F, 199.0F}) {
+    auto chunk = photons(2, 400.0F);
+    chunk[Column::wavelength][1] = bad;
+    CHECK(throws_with(
+        [&] {
+          (void)obdeect::propagation::atmospheric_acceptance<double>(chunk, table, depths, p);
+        },
+        "outside the transmission table rows"));
+  }
+}
+
 // The acceptance lookup applies the same rules directly.
 void test_atmospheric_acceptance_wavelength() {
   const auto table = constant_table();
@@ -316,6 +337,7 @@ int main() {
     test_wavelength_must_be_finite();
     test_wavelength_above_max_is_dropped();
     test_atmospheric_acceptance_wavelength();
+    test_wavelength_outside_table_is_an_error();
     test_large_weights_only_weighted();
   });
 }

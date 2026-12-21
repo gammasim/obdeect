@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace obdeect::stream {
@@ -192,7 +193,7 @@ public:
         blob(std::move(*block));
         break;
       case iact::photons: {
-        TelPhotons photons = decode_photons(*block);
+        const PhotonsView photons{block->version, block->body.data(), block->body.size()};
         if (photons.array == 999 && photons.tel == 999) {
           blob(std::move(*block)); // particle block: not photons of a telescope
         } else {
@@ -205,14 +206,13 @@ public:
         require_event("array container");
         for (const SubblockView &child : subblock_views(*block)) {
           if (child.type == iact::photons) {
-            const TelPhotons photons = decode_photons(child.version, child.body, child.body_size);
+            const PhotonsView photons{child.version, child.body, child.body_size};
             if (photons.array == 999 && photons.tel == 999) {
               throw std::runtime_error("particle block (999, 999) inside an array container");
             }
             emit_photons(photons);
           } else if (child.type == iact::photons3d) {
-            const TelPhotons3d photons =
-                decode_photons3d(child.version, child.body, child.body_size);
+            const Photons3dView photons{child.version, child.body, child.body_size};
             if (photons.array == 999 && photons.tel == 999) {
               throw std::runtime_error("particle block (999, 999) inside an array container");
             }
@@ -223,7 +223,7 @@ public:
         }
         break;
       case iact::photons3d: {
-        TelPhotons3d photons = decode_photons3d(*block);
+        const Photons3dView photons{block->version, block->body.data(), block->body.size()};
         if (photons.array == 999 && photons.tel == 999) {
           blob(std::move(*block)); // particle block: not photons of a telescope
         } else {
@@ -393,9 +393,15 @@ private:
         static_cast<double>(header_word(evth, corsika_word::evth_azimuth, "EVTH"));
     metadata["array_rotation_rad"] =
         static_cast<double>(header_word(evth, corsika_word::evth_array_rotation, "EVTH"));
+    // The sign of EVTH word 7 tells whether time starts at the top of the atmosphere; the height is
+    // its magnitude (sim_telarray: h1int = 0.01 * fabs(evth[6])). The EVTH blob keeps the sign.
     metadata["first_interaction_m"] =
-        static_cast<double>(header_word(evth, corsika_word::evth_first_height, "EVTH")) / 100.0;
+        std::abs(static_cast<double>(header_word(evth, corsika_word::evth_first_height, "EVTH"))) /
+        100.0;
+    event_number_ = std::get<std::int64_t>(metadata["event_number"]);
     if (teloff) {
+      // TELOFF convention (also used by from-corsika8): the offset of the array in the shower
+      // frame; the shower core in the array frame is minus this value.
       std::vector<double> core_x;
       std::vector<double> core_y;
       for (std::size_t i = 0; i < teloff->xoff.size(); ++i) {
@@ -428,8 +434,10 @@ private:
     if (run_open_) {
       throw std::runtime_error("CORSIKA input ends inside a run (no RUNE block)");
     }
-    if (!pending_.empty() && !rune_seen_) {
-      throw std::runtime_error("CORSIKA input ends without a RUNE block");
+    if (!pending_.empty()) {
+      throw std::runtime_error(rune_seen_ ? "CORSIKA input has blocks after the RUNE block "
+                                            "(a run without RUNH?)"
+                                          : "CORSIKA input ends without a RUNE block");
     }
   }
 
@@ -577,13 +585,22 @@ private:
       for (std::size_t i = 0; i < rows; ++i) {
         fill(record.chunk, i, start + i);
       }
+      // The stream reader rejects non-finite values and directions outside the unit disc; refuse
+      // them here, with their event and telescope, rather than writing a stream nobody can read.
+      try {
+        validate_photon_values(record.chunk, true);
+      } catch (const std::invalid_argument &error) {
+        throw std::runtime_error("CORSIKA photons of telescope " + std::to_string(telescope_id) +
+                                 " in event " + std::to_string(event_number_) + ": " +
+                                 error.what());
+      }
       out(std::move(record));
       first_index += rows;
     }
   }
 
   // One telescope of the current event (1205): telescope record, photon chunks, end.
-  void emit_photons(const TelPhotons &p) {
+  void emit_photons(const PhotonsView &p) {
     check_telescope_indices(p.array, p.tel);
     claim(GroundRepresentation::plane);
     const std::int64_t telescope_id = begin_telescope(p.array, p.tel);
@@ -591,9 +608,9 @@ private:
                                    column_bit(Column::cx) | column_bit(Column::cy) |
                                    column_bit(Column::t) | column_bit(Column::zem) |
                                    column_bit(Column::w) | column_bit(Column::wavelength);
-    emit_rows(telescope_id, p.tel, p.bunches.size(), mask,
+    emit_rows(telescope_id, p.tel, p.size(), mask,
               [&p](PhotonChunk &chunk, std::size_t dst, std::size_t src) {
-                const Bunch &b = p.bunches[src];
+                const Bunch b = p.bunch(src);
                 chunk[Column::x][dst] = corsika_cm_to_m(b.x);
                 chunk[Column::y][dst] = corsika_cm_to_m(b.y);
                 chunk[Column::cx][dst] = b.cx;
@@ -609,7 +626,7 @@ private:
   // One telescope of the current event (1217) in a sphere run: each bunch becomes its G sphere row
   // (sphere_bunch) or counts as a miss. The telescope's radius and altitude come from TELPOS and
   // RUNH; the zem column is the flat-geometry emission altitude.
-  void emit_photons3d(const TelPhotons3d &p) {
+  void emit_photons3d(const Photons3dView &p) {
     check_telescope_indices(p.array, p.tel);
     const auto i = static_cast<std::size_t>(p.tel);
     if (!telpos_ || i >= telpos_->r.size()) {
@@ -625,9 +642,35 @@ private:
         cm_to_m(static_cast<double>(header_word(*runh_, corsika_word::runh_level_1, "RUNH"))) +
         cm_to_m(telpos_->z[i]);
 
+    constexpr std::uint32_t mask =
+        column_bit(Column::x) | column_bit(Column::y) | column_bit(Column::z) |
+        column_bit(Column::cx) | column_bit(Column::cy) | column_bit(Column::cz) |
+        column_bit(Column::t) | column_bit(Column::zem) | column_bit(Column::w) |
+        column_bit(Column::path) | column_bit(Column::wavelength);
+    const std::int64_t telescope_id = begin_telescope(p.array, p.tel);
+    // The rows are collected one chunk at a time (a bunch that misses its sphere has no row).
     std::vector<detail::SphereRowValues> rows;
-    rows.reserve(p.bunches.size());
-    for (const Bunch3d &b : p.bunches) {
+    rows.reserve(std::min<std::size_t>(p.size(), max_chunk_rows));
+    const auto flush = [&] {
+      emit_rows(telescope_id, p.tel, rows.size(), mask,
+                [&rows](PhotonChunk &chunk, std::size_t dst, std::size_t src) {
+                  const detail::SphereRowValues &r = rows[src];
+                  chunk[Column::x][dst] = r.x;
+                  chunk[Column::y][dst] = r.y;
+                  chunk[Column::z][dst] = r.z;
+                  chunk[Column::cx][dst] = r.cx;
+                  chunk[Column::cy][dst] = r.cy;
+                  chunk[Column::cz][dst] = r.cz;
+                  chunk[Column::t][dst] = r.t;
+                  chunk[Column::zem][dst] = r.zem;
+                  chunk[Column::w][dst] = r.w;
+                  chunk[Column::path][dst] = r.path;
+                  chunk[Column::wavelength][dst] = r.wavelength;
+                });
+      rows.clear();
+    };
+    for (std::size_t i = 0; i < p.size(); ++i) {
+      const Bunch3d b = p.bunch(i);
       const SphereBunch s = sphere_bunch(b, radius_m, altitude_m);
       if (!s.hits) {
         ++misses_sphere_;
@@ -636,29 +679,13 @@ private:
       rows.push_back({static_cast<float>(s.x), static_cast<float>(s.y), static_cast<float>(s.z),
                       b.cx, b.cy, b.cz, static_cast<float>(s.time_ns), static_cast<float>(s.zem_m),
                       b.photons, static_cast<float>(s.path), b.lambda});
+      if (rows.size() == max_chunk_rows) {
+        flush();
+      }
     }
-
-    constexpr std::uint32_t mask =
-        column_bit(Column::x) | column_bit(Column::y) | column_bit(Column::z) |
-        column_bit(Column::cx) | column_bit(Column::cy) | column_bit(Column::cz) |
-        column_bit(Column::t) | column_bit(Column::zem) | column_bit(Column::w) |
-        column_bit(Column::path) | column_bit(Column::wavelength);
-    const std::int64_t telescope_id = begin_telescope(p.array, p.tel);
-    emit_rows(telescope_id, p.tel, rows.size(), mask,
-              [&rows](PhotonChunk &chunk, std::size_t dst, std::size_t src) {
-                const detail::SphereRowValues &r = rows[src];
-                chunk[Column::x][dst] = r.x;
-                chunk[Column::y][dst] = r.y;
-                chunk[Column::z][dst] = r.z;
-                chunk[Column::cx][dst] = r.cx;
-                chunk[Column::cy][dst] = r.cy;
-                chunk[Column::cz][dst] = r.cz;
-                chunk[Column::t][dst] = r.t;
-                chunk[Column::zem][dst] = r.zem;
-                chunk[Column::w][dst] = r.w;
-                chunk[Column::path][dst] = r.path;
-                chunk[Column::wavelength][dst] = r.wavelength;
-              });
+    if (!rows.empty()) {
+      flush();
+    }
     end_telescope(telescope_id, p.photons);
   }
 
@@ -670,6 +697,7 @@ private:
   std::optional<TelPos> telpos_;
   bool run_open_{};
   bool event_open_{};
+  std::int64_t event_number_{};                        // of the current event, for error messages
   std::map<int, std::uint64_t> next_photon_index_;     // per telescope, reset at each event
   bool rune_seen_{};                                   // a RUNE block was read since the last RUNH
   bool run_started_{};                                 // a RUNH was read and no RUNE yet

@@ -1366,6 +1366,45 @@ void from_below_obscurers() {
   CHECK(kStatusCount == 12);
 }
 
+// A horizontal photon (direction z = 0) is traced as from below by trace_block as it is by
+// trace_bunches: both use moves_up_from_below.
+void horizontal_photon_from_below_in_blocks() {
+  CHECK(moves_up_from_below(0.0));
+  CHECK(moves_up_from_below(0.3));
+  CHECK(!moves_up_from_below(-1e-9));
+  auto m = single_facet(10.0, 0.5);
+  Obscurer rod;
+  rod.kind = Obscurer::Kind::cylinder;
+  rod.id = 9;
+  rod.a = {-1, 0.2, -2};
+  rod.b = {1, 0.2, -2};
+  rod.radius_a = 0.05;
+  rod.bound_a = rod.a;
+  rod.bound_b = rod.b;
+  rod.bound_radius = rod.radius_a;
+  rod.legs = Leg::after_secondary;
+  m.obscurers = Obscurers({rod}, {});
+  const Ray ray{{0.0, -3.0, -2.0}, {0, 1, 0}};
+  const auto from_below = trace_photon(m, ray, 400.0, 0.0, 1.0, 0, 1, {.from_below = true});
+  CHECK(from_below.status == Status::blocked);
+  const double position[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+  const double direction[3] = {0.0, 1.0, 0.0};
+  const double wavelength = 400.0, time = 0.0, weight = 1.0;
+  const std::uint64_t id = 0;
+  const PhotonBlock in{.position = position,
+                       .direction = direction,
+                       .wavelength_nm = &wavelength,
+                       .time_ns = &time,
+                       .weight = &weight,
+                       .photon_id = &id,
+                       .size = 1};
+  std::uint8_t status = 0;
+  ResultBlock out{};
+  out.status = &status;
+  CHECK(trace_block(m, in, out, 1, false, 1, false, false, false) == 1);
+  CHECK(status == static_cast<std::uint8_t>(Status::blocked));
+}
+
 // Bunches moving up and down in one block: the downward bunches give the same photons as without
 // the upward ones (ids, order and values), splitting the block or reversing its order changes
 // nothing, and upward bunches are never detected here.
@@ -2057,6 +2096,13 @@ void rigid_segment_alignment() {
   mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
   mirror.segment_grid = SegmentGrid(mirror.segments, mirror.segment_frames, *mirror.asphere);
   bool failed = false;
+  // The box test of an aligned segment (in its own frame): a ray over the footprint passes, a ray
+  // far from it is rejected without a surface solve.
+  const auto &flat_asphere = *mirror.asphere;
+  const auto &box = mirror.segment_grid.box(0);
+  CHECK(flat_asphere.may_meet_box({{0.1, 0.0, 2.0}, {0.0, 0.0, -1.0}}, kMinDistanceM, box));
+  CHECK(!flat_asphere.may_meet_box({{1.5, 0.0, 2.0}, {0.0, 0.0, -1.0}}, kMinDistanceM, box));
+  CHECK(!flat_asphere.may_meet_box({{0.1, 0.0, 2.0}, {0.0, 0.0, 1.0}}, kMinDistanceM, box));
   const Ray ray{.origin = {1.4, 0.0, 2.0}, .direction = {0.0, 0.0, -1.0}};
   const auto hit = detail::intersect_mirror(mirror, ray, failed);
   CHECK(!failed && hit.has_value());
@@ -2390,6 +2436,7 @@ void all_tests() {
   from_below_tilted_facet();
   from_below_dual_mirror();
   from_below_obscurers();
+  horizontal_photon_from_below_in_blocks();
   mixed_direction_bunches();
   bunch_direction_validation();
   tilted_telescope_from_behind();

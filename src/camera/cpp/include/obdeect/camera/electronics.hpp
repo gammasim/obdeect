@@ -7,6 +7,7 @@
 // Random-number identities (all keyed by EventKey, see random.hpp):
 //   primary PE k of pixel p:  pixel_uniforms(key, spe_amplitude, p, k)  -> SPE amplitude
 //                             pixel_uniforms(key, jitter,        p, k)  -> transit-time jitter
+//                             (k = rank of the PE within its pixel, in the caller's order)
 //   NSB pulse j of pixel p:   pixel_uniforms(key, nsb,           p, j)  -> exponential gap to pulse
 //   j
 //                             pixel_uniforms(key, spe_amplitude, p, nsb_offset + j) -> SPE
@@ -14,8 +15,9 @@
 //                             jitter
 //   FADC noise of pixel p:    pixel_uniforms(key, noise, p, gain * 2^20 + sample)
 // nsb_offset = 2^23, so primary draws (k < 2^23) and NSB draws (>= 2^23) never share a counter.
-// The primary index k is the position of the PE in the caller's arrays: appending PEs to the end
-// leaves the pulses of other PEs unchanged. Draws of one pixel never depend on other pixels.
+// The primary index k is the rank of the PE among the PEs of its pixel in the caller's arrays:
+// appending PEs to the end leaves the pulses of other PEs unchanged. Draws of one pixel never
+// depend on other pixels.
 
 #include "obdeect/camera/curve.hpp"
 #include "obdeect/camera/model.hpp"
@@ -244,11 +246,16 @@ inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
   // Cumulative table over the node bins, extended by half a bin at both ends.
   const double xlow = x[0] - 0.5 * dx;
   const double xhigh = x[n - 1] + 0.5 * (x[n - 1] - x[n - 2]);
-  std::vector<double> cum(n + 1, 0.0);
-  cum[1] = y[0];
+  // Each node owns the bin between its edges; the probability mass is y times the bin width.
+  edges_.resize(n + 1);
+  edges_[0] = xlow;
   for (std::size_t i = 1; i < n; ++i) {
-    const double right = i + 1 < n ? x[i + 1] : xhigh;
-    cum[i + 1] = cum[i] + y[i] * 0.5 * (right - x[i - 1]) / dx;
+    edges_[i] = 0.5 * (x[i - 1] + x[i]);
+  }
+  edges_[n] = xhigh;
+  std::vector<double> cum(n + 1, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    cum[i + 1] = cum[i] + y[i] * (edges_[i + 1] - edges_[i]) / dx;
   }
   if (!(cum[n] > 0.0)) {
     throw std::invalid_argument(name + " must have a positive integral");
@@ -258,12 +265,6 @@ inline SpeSampler::SpeSampler(const Curve &pdf, const std::string &name) {
     cdf_[i] = cum[i] / cum[n];
   }
   cdf_[n] = 1.0;
-  edges_.resize(n + 1);
-  edges_[0] = xlow;
-  for (std::size_t i = 1; i < n; ++i) {
-    edges_[i] = 0.5 * (x[i - 1] + x[i]);
-  }
-  edges_[n] = xhigh;
   {
     const std::size_t count = 4 * cdf_.size();
     buckets_ = static_cast<double>(count);
@@ -341,10 +342,9 @@ inline void accumulate_pulses(const PixelPulses &pulses, std::uint32_t pixel, co
   }
 }
 
-// Sampling conventions: the FADC pulse shape is evaluated on 40 phases per sample, and the
-// discriminator input has 4 sub-bins per sample.
-inline constexpr int fadc_phases = 40;      // phase bins per FADC sample (dimensionless)
-inline constexpr int disc_bits_per_bin = 4; // discriminator sub-bins per FADC sample
+// Sampling convention: the FADC pulse shape is evaluated on 40 phases per sample (the
+// discriminator sub-bins per sample, disc_bits_per_bin, are defined in model.hpp).
+inline constexpr int fadc_phases = 40; // phase bins per FADC sample (dimensionless)
 // Width of the FADC sample index in a digitizer noise counter: gain << 20 | sample, so one gain
 // channel covers 2^20 samples (bits).
 inline constexpr int fadc_sample_index_bits = 20;
@@ -741,9 +741,6 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
   if (n_pe > 0 && (pe_pixel == nullptr || pe_time == nullptr)) {
     throw std::invalid_argument("build_pulses: primary PE arrays missing");
   }
-  if (n_pe > detail::nsb_offset) {
-    throw std::out_of_range("build_pulses: more than 2^23 primary photoelectrons per event");
-  }
   // Counting sort of the primary PEs by pixel; stable, so input order is kept within a pixel.
   std::vector<std::size_t> start(n_pix + 1, 0);
   for (std::size_t i = 0; i < n_pe; ++i) {
@@ -793,6 +790,9 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
     const auto pixel = static_cast<std::uint32_t>(p);
     // SiPM cell saturation: the primary photo-electrons of the pixel scale all its pulses.
     const std::size_t n_primary = start[p + 1] - start[p];
+    if (n_primary > detail::nsb_offset) {
+      throw std::out_of_range("build_pulses: more than 2^23 primary photoelectrons in one pixel");
+    }
     const double saturation =
         (m.detection.pixel_cells > 0 && n_primary > 1)
             ? std::exp(-static_cast<double>(n_primary - 1) / m.detection.pixel_cells)
@@ -810,11 +810,15 @@ inline void build_pulses(const CameraModel &m, const SpeSampler &spe, const SpeS
 
     for (std::size_t q = start[p]; q < start[p + 1]; ++q) {
       const std::size_t k = order[q];
-      const double a = spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, k)[0]) * gain;
+      // The draw index is the rank of the PE within its pixel, so a pixel's draws do not depend
+      // on the other pixels.
+      const std::uint64_t rank = q - start[p];
+      const double a =
+          spe.sample(pixel_uniforms(key, Stream::spe_amplitude, pixel, rank)[0]) * gain;
       // pe_time already includes the pixel time offset (detect(), detection.hpp): not added again.
       double t = pe_time[k] + transit;
       if (sigma > 0.0) {
-        t += sigma * detail::gaussian(pixel_uniforms(key, Stream::jitter, pixel, k));
+        t += sigma * detail::gaussian(pixel_uniforms(key, Stream::jitter, pixel, rank));
       }
       push(t, a, 0);
     }

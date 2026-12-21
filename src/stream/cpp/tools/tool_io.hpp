@@ -5,12 +5,14 @@
 // including those of the final flush and of close (a deferred error must not end with exit status
 // 0). Standard output is also checked with fflush and ferror.
 
+#include "obdeect/stream/file_output.hpp"
 #include "obdeect/stream/stdin_buffer.hpp"
 
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -56,45 +58,37 @@ private:
 };
 
 // Output to a file, or to standard output for "-". Create it, write to stream(), then finish().
+// A file appears under its name only when finish() succeeds (see FileOutput).
 class Output {
 public:
-  explicit Output(const std::string &name) : name_{name} {
+  explicit Output(const std::string &name) {
     if (name == "-") {
       buffer_.resize(io_buffer_size);
       std::cout.rdbuf()->pubsetbuf(buffer_.data(), static_cast<std::streamsize>(buffer_.size()));
       out_ = &std::cout;
       return;
     }
-    buffer_.resize(io_buffer_size);
-    file_.rdbuf()->pubsetbuf(buffer_.data(), static_cast<std::streamsize>(buffer_.size()));
-    file_.open(name, std::ios::binary);
-    if (!file_) {
-      throw std::runtime_error("cannot open " + name + " for writing");
-    }
-    out_ = &file_;
+    file_.emplace(name, io_buffer_size);
+    out_ = &file_->stream();
   }
 
   [[nodiscard]] std::ostream &stream() { return *out_; }
 
   // Flushes and closes the output. Throws std::runtime_error when any write failed.
   void finish() {
-    out_->flush();
-    if (out_ == &std::cout) {
+    if (!file_) {
+      std::cout.flush();
       if (std::fflush(stdout) != 0 || std::ferror(stdout) != 0 || !std::cout) {
         throw std::runtime_error("write error on standard output");
       }
       return;
     }
-    file_.close();
-    if (!file_) {
-      throw std::runtime_error("write error on " + name_);
-    }
+    file_->commit();
   }
 
 private:
-  std::string name_;
   std::vector<char> buffer_;
-  std::ofstream file_;
+  std::optional<FileOutput> file_;
   std::ostream *out_{nullptr};
 };
 

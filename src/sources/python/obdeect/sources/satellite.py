@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from obdeect.sources.presets._common import photons_per_pulse
 from obdeect.sources.satellite_geometry import (
     WGS84_A_M,
     WGS84_B_M,
@@ -50,7 +51,7 @@ def photons_from_pulse_energy(energy_j: float, wavelength_nm: float) -> float:
     """Photon count for a monochromatic pulse, using the SI values of h and c."""
     if not all(isfinite(value) and value > 0 for value in (energy_j, wavelength_nm)):
         raise ValueError("pulse energy and wavelength must be finite and positive")
-    photons = energy_j * wavelength_nm / (6.62607015e-34 * 299792458 * 1e9)
+    photons = photons_per_pulse(energy_j, wavelength_nm)
     if not isfinite(photons) or photons <= 0:
         raise ValueError("pulse photon count is outside the floating-point range")
     return photons

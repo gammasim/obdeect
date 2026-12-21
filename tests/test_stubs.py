@@ -24,7 +24,7 @@ STUBS = {
     "obdeect.ray_tracing._core": "src/ray_tracing/python/obdeect/ray_tracing/_core.pyi",
     "obdeect.sources._core": "src/sources/python/obdeect/sources/_core.pyi",
     "obdeect.stream._core": "src/stream/python/obdeect/stream/_core.pyi",
-    "obdeect.shower._shower": "src/shower/python/obdeect/shower/_shower.pyi",
+    "obdeect.shower._core": "src/shower/python/obdeect/shower/_core.pyi",
 }
 
 WILDCARD = object()  # a stub default that is an expression rather than a literal

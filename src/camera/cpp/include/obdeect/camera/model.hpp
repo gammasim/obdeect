@@ -7,6 +7,7 @@
 // analog paths, FADC counts for digital sums).
 
 #include "obdeect/camera/curve.hpp"
+#include "obdeect/camera/random.hpp"
 #include "obdeect/camera/variations.hpp"
 
 #include <algorithm>
@@ -20,6 +21,10 @@
 #include <vector>
 
 namespace obdeect::camera {
+
+// Discriminator sub-bins per FADC sample (dimensionless): the trigger time_step of analog and
+// majority triggers is 1 / (disc_bits_per_bin x sampling_rate).
+inline constexpr int disc_bits_per_bin = 4;
 
 // Pixel shape in the focal-surface x/y projection (C frame). `size` is the flat-to-flat width
 // of a hexagon, the side of a square and the diameter of a circle. At rotation 0 a hexagon has
@@ -343,6 +348,11 @@ inline void CameraModel::validate() const {
   check_size(pixels.gain_scale.size(), "gain_scale");
   check_size(pixels.nsb_rate.size(), "nsb_rate");
   check_size(pixels.time_offset.size(), "time_offset");
+  if (n > static_cast<std::size_t>(max_pixel) + 1) {
+    fail("a camera has at most " + std::to_string(max_pixel + 1) +
+         " pixels (the random-number identity holds 16 bits of pixel index), not " +
+         std::to_string(n));
+  }
   for (std::size_t i = 0; i < n; ++i) {
     const double norm =
         pixels.nx[i] * pixels.nx[i] + pixels.ny[i] * pixels.ny[i] + pixels.nz[i] * pixels.nz[i];
@@ -568,7 +578,7 @@ inline void CameraModel::validate() const {
   if (t.kind == TriggerKind::majority || t.kind == TriggerKind::analog_sum) {
     // The discriminator input is evaluated on sub-bins of one FADC sample.
     const double sub_bins = (1.0 / electronics.sampling_rate) / t.time_step;
-    if (!(sub_bins >= 1.0) || std::abs(sub_bins - std::round(sub_bins)) > 1e-6) {
+    if (std::abs(sub_bins - disc_bits_per_bin) > 1e-6) {
       fail("analog and majority triggers need time_step = 1 / (4 x sampling_rate)");
     }
   }

@@ -128,7 +128,8 @@ follow the mode rule above (mode 1 sets z to 0).
 $ cat cam.txt
 1 2 0.0
 $ obdeect sources run flasher --type secondary --flasher-offset 0.5 --flasher-depth 0.3 \
-    --flasher-inclination 2 --mirror-camera-distance 16 --fiducial-radius 12.5 \
+    --flasher-inclination 2 --angular cone:angle_deg=20 --mirror-camera-distance 16 \
+    --fiducial-radius 12.5 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e6 \
     | obdeect stream to-simtel --camera-map cam.txt --bypass-optics 1 | sim_telarray -c <config> -C Bypass_Optics=1 -
 obdeect stream to-simtel: telescope 1: telescope frame, mirror class 2, Bypass_Optics=1

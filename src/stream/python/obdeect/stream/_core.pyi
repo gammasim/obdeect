@@ -51,6 +51,9 @@ class Writer:
     def abort(self) -> None: ...
     def close(self) -> None: ...
 
+def reject_same_file(input_path: str, output_path: str) -> None:
+    """Raise ValueError if the output is the same file as the input (also via links)."""
+
 def corsika_to_stream(input_path: str, output_path: str) -> None:
     """Convert a CORSIKA photon file to a photon stream."""
 

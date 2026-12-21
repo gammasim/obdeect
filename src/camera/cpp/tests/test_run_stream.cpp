@@ -17,12 +17,12 @@ namespace {
 
 // A stream of one run with one event and one telescope without photons. `event_number` is the
 // event's metadata value; `finish` writes stream_end (without it the stream is truncated).
-std::string stream_text(const Value &event_number, bool finish) {
+std::string stream_text(const Value &event_number, bool finish, std::int64_t telescope = 1) {
   std::ostringstream out;
   Writer writer(out, "obdeect test");
   writer.write_metadata(RecordType::run, {});
   writer.write_metadata(RecordType::event, Metadata{{"event_number", event_number}});
-  writer.write_metadata(RecordType::telescope, Metadata{{"telescope_id", std::int64_t{1}}});
+  writer.write_metadata(RecordType::telescope, Metadata{{"telescope_id", telescope}});
   writer.write_metadata(RecordType::telescope_end, {});
   writer.write_metadata(RecordType::event_end, {});
   writer.write_metadata(RecordType::run_end, {});
@@ -67,17 +67,28 @@ int main() {
                         "event_number"));
     }
 
+    // The telescope id is limited by the random-number key (16 bits): a larger id is rejected when
+    // the stream is read, not from inside the first draw.
+    {
+      run::RunInfo info;
+      CHECK(read_events(stream_text(Value{std::int64_t{1}}, true, 65535), info) == 1);
+      CHECK(
+          throws_with([&] { read_events(stream_text(Value{std::int64_t{1}}, true, 65536), info); },
+                      "telescope_id: must be an integer from 0 to 65535, not 65536"));
+    }
+
     // A truncated stream (no stream_end) is an error, not a shorter result.
     {
       run::RunInfo info;
-      CHECK(throws_with([&] { read_events(stream_text(Value{std::int64_t{1}}, false), info); },
-                        "truncated photon stream (no stream_end record)"));
+      CHECK(throws_with<obdeect::stream::MalformedStreamError>(
+          [&] { read_events(stream_text(Value{std::int64_t{1}}, false), info); },
+          "no stream_end (truncated stream)"));
     }
 
     // Data after stream_end is an error.
     {
       run::RunInfo info;
-      CHECK(throws_with(
+      CHECK(throws_with<obdeect::stream::MalformedStreamError>(
           [&] { read_events(stream_text(Value{std::int64_t{1}}, true) + "trailing", info); },
           "data after stream_end"));
     }
@@ -104,6 +115,16 @@ int main() {
       CHECK(info.input_cards.at(0) == card);
       CHECK(info.atmospheric_profiles.size() == 1);
       CHECK(info.atmospheric_profiles.at(0) == profile);
+    }
+
+    // The run pointing keys come in pairs.
+    {
+      CHECK(!run::run_pointing({}).has_value());
+      const auto both = run::run_pointing(
+          {{"telescope_pointing_zenith_rad", 0.1}, {"telescope_pointing_azimuth_rad", 0.2}});
+      CHECK(both.has_value() && (*both)[0] == 0.1 && (*both)[1] == 0.2);
+      CHECK(throws_with([] { (void)run::run_pointing({{"telescope_pointing_zenith_rad", 0.1}}); },
+                        "telescope_pointing_azimuth_rad"));
     }
   });
 }

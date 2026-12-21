@@ -87,9 +87,13 @@ obdeect camera run -i camera.pst --seed 7 --array-config array.json \
 
 ### MC truth
 
-If the photon stream carries the shower record, the file has one MC shower per shower and one MC
-event per core position, also without detector data, so the number of simulated showers is known. The shower record has energy, direction and
-first-interaction height; the longitudinal profile (X_max and the profiles) is written as zero.
+If the event record of the photon stream names the primary (`primary_id` or `energy_gev`), the file
+has one MC shower per shower and one MC event per core position, also without detector data, so the
+number of simulated showers is known. Then `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`,
+`core_x_m` and `core_y_m` must all be present; a missing one is an error. The shower record has
+energy, direction and first-interaction height (NaN, unknown, if the stream has no
+`first_interaction_m`, as from CORSIKA 8); the longitudinal profile (X_max and the profiles) is
+written as zero.
 
 | Field per telescope | Written value |
 |---|---|

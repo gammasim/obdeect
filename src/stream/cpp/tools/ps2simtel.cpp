@@ -124,6 +124,7 @@ int main(int argc, char **argv) {
       options.atmprof = obdeect::stream::read_atmprof_text(table_file, atmprof_path);
     }
 
+    obdeect::stream::reject_same_file(input, output);
     obdeect::stream::tool::Input in{input};
     obdeect::stream::tool::Output out{output};
     obdeect::stream::stream_to_simtel(in.stream(), out.stream(), std::move(options));

@@ -1,7 +1,7 @@
 #pragma once
 
 // Atmospheric profile table (atmprof format) and its interpolation. See
-// docs/propagation/refraction.md.
+// docs/propagation/refraction.md. Lives in stream because shower and propagation share it.
 //
 // Columns used: altitude [km], density [g/cm^3], thickness [g/cm^2], n-1. Internally heights
 // are cm. Density and n-1 are interpolated with a natural cubic spline of their logarithm

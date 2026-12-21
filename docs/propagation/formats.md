@@ -14,10 +14,12 @@ Vertical optical depth τ(λ, h) between the observation level H2 and the height
 
 - The header line gives H2 and the H1 heights (rising above H2; at most 100 heights including H2).
 - One row per integer wavelength (nm, consecutive, below 1000 nm), then one optical depth per H1
-  height. Large values (99999) mark an opaque atmosphere.
+  height. Large values (99999) mark an opaque atmosphere. The optical depth of a row must not
+  decrease with height.
 - H2 must match `--site-altitude` within 25 m.
 - τ is linear in log₁₀ h between the heights and linear in λ between the rows
-  ([extinction](extinction.md)).
+  ([extinction](extinction.md)). The rows must cover the wavelength range of the run; a
+  wavelength outside them is an error.
 
 ### Legacy tables
 

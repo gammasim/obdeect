@@ -21,6 +21,7 @@ Required keys have no default. "Table" values are arrays of equal length (at lea
 | `atmosphere_id` | int | -1 | -1 = none |
 | `frame` | `sky`, `telescope`, `camera`, `ground` | `sky` | frame of all photons. `ground` (G) writes sphere rows: positions relative to the centre of the telescope sphere, exactly one telescope, no `to_plane_z0` (see [run.md](run.md)) |
 | `metadata` | table | `{}` | values: int, float, string or list of numbers; added to the run record |
+| `efficiency_status` | table | none | factor name -> `{state, source}` (`state` `applied`, `envelope` or `pending`; `source` a string); written as one `efficiency_status` record right after the run record (docs/stream/efficiency-status.md). Names must not contain `,` or `.` |
 
 ## `[[telescopes]]`
 
@@ -38,7 +39,7 @@ At least one.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `repeat` | int >= 0 | 1 | number of events written |
+| `repeat` | int >= 1 | 1 | number of events written |
 | `metadata` | table | `{}` | added to each event record |
 
 ## `[[events.emissions]]`

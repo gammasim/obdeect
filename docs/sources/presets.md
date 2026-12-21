@@ -17,11 +17,15 @@ Options shared by all presets (the preset builds a [run file](spec/run-file.md) 
 - `--bunch-size` (photons per bunch, at least 1), `--max-rows` (refuses runs that would write more
   rows; default 1e8), `--set KEY=VALUE` (overrides one value of the run description, for example
   `events[0].repeat=5`; repeatable).
-- `--spectrum`, `--pulse` and, where listed, `--angular`: profile options.
+- `--spectrum`, `--pulse` and, where listed, `--angular`: profile options. Pulse shapes are centred
+  on their delay or mean: a `tophat` of width `w` has photons from `delay - w/2` to `delay + w/2`
+  and an `exponential` starts at `mean - tau`, so a pulse with photons before t = 0 loses them in
+  a readout window that starts at 0 (see [distributions](spec/distributions.md)).
 
 Options that are not in the sections below, per preset (all in `--help`): `flasher` takes
 `--flasher-offset`, `--flasher-depth`, `--flasher-inclination` (the flasher points at altitude
--90 deg + inclination), `--mirror-camera-distance`, `--fiducial-radius`, `--delays NS NS NS NS` and
+-90 deg + inclination; a nonzero inclination needs a non-isotropic `--angular`, the default is
+isotropic and ignores the pointing; the depth is a z offset added to `--mirror-camera-distance`), `--mirror-camera-distance`, `--fiducial-radius`, `--delays NS NS NS NS` and
 `--fire`; `led` takes `--require N` (pixels per event of each list; 0: all), `--random` (pick them
 at random), `--slaves` (also fire the pre-summed slave pixels); `muon` takes `--primary`, `--mass`,
 `--charge`, `--momentum` or `--beta`, `--impact-x`, `--impact-y`, `--telescope-position`, and the
@@ -63,6 +67,13 @@ Camera flasher, with `--type`:
   Frame `telescope`, target `auto` with `--fiducial-radius`. `--fire` picks the flashers of an
   event and `--delays` sets their time offsets.
 
+The light source of `dish` and `secondary` is inside the telescope, so factors that are not on its
+light path are a factor 1 that is already applied. Both write a run-level
+[efficiency status](../stream/efficiency-status.md) with source `not on the light path (source
+inside the telescope)`: `dish` (camera frame) has `atmosphere`, `mirror_reflectivity`,
+`telescope_transmission` and `telescope_transmission_constant` applied; `secondary` (telescope
+frame, ray traced next) only `atmosphere`.
+
 Each value of `--photons` is one event. Required: `--spectrum`, `--photons`; for `dish`
 `--position` and `--camera-radius` (`--emission-altitude` is optional); for `secondary` the `--flasher-*`, `--mirror-camera-distance`
 and `--fiducial-radius` options.
@@ -91,6 +102,10 @@ z = -M and the light goes along +z (cz = 1). Class 2 (dual mirror): the LED is a
 light goes along -z (cz = -1), the natural direction of a dual-mirror photon. `obdeect stream
 to-simtel` rejects photons with cz > 0 for a dual-mirror telescope ([](../simtools/sim-telarray.md)).
 
+The stream has the same run-level efficiency status as the `dish` flasher (`atmosphere`,
+`mirror_reflectivity`, `telescope_transmission`, `telescope_transmission_constant` applied, source
+`not on the light path (source inside the telescope)`), so `obdeect camera run` accepts it.
+
 Required: `--camera-file`, one pixel choice, `--photons`, `--camera-radius`, `--mirror-class`,
 `--spectrum`.
 
@@ -118,7 +133,9 @@ obdeect sources run point-source --observation-level 2150 --spectrum fixed:wavel
 
 A parallel beam (cone of 0 deg) at each position of a scan over the camera area. The scan starts
 at `--scan-start`, runs along x for `--scan-extent-x`, then along y for `--scan-extent-y`, in steps
-of `--scan-step`, with the beam at height `--height`. Each position is one point emission of one
+of `--scan-step` (each line has `floor(extent / step + 1e-9) + 1` positions: the end point is
+included when the extent is a multiple of the step; an extent of 0 gives the start only), with the
+beam at height `--height`. Each position is one point emission of one
 event. The beam points down by default: `--beam-zenith` (> 90 down, < 90 up; default 180) and
 `--beam-azimuth` (default 0) set another direction. A horizontal beam (`--beam-zenith 90`) is
 allowed: its photons move at the scan height, reach the telescope sphere only if that height lies
@@ -256,7 +273,9 @@ entry; `--events` repeats each one.
 
 The index is required: one of `--n-minus-one ETA`, `--index-exponential ETA0 SCALE_HEIGHT_M` or
 `--index-profile FILE`. The Cherenkov band is `--wavelength-min` to `--wavelength-max` (nm).
-`--primary` (default muon) sets mass and charge; `--momentum` or `--beta` sets the speed.
+`--primary` (default muon) sets mass and charge; `--momentum`, `--energy` (total, GeV) or `--beta`
+sets the speed; the event holds `energy_gev` only when one of these gives it. The index table and
+the exponential use the height above the observation level (not the altitude a.s.l.).
 
 Required: `--observation-level`, `--wavelength-min`, `--wavelength-max`, an index option,
 `--telescope-radius`, `--start-height`.
@@ -275,6 +294,10 @@ A simple model of a straight air shower: Cherenkov and fluorescence light. The a
 Cherenkov angle, target `auto`) and one isotropic fluorescence line (target `auto`). The number
 of particles follows a Gaisser-Hillas profile (`--nmax`, `--xmax`, `--x0`, `--gh-lambda`) in
 slant depth; the atmosphere is `--atmosphere-depth0` with `--scale-height`.
+
+`--primary` and `--energy` (given together) add `primary_id` and `energy_gev` to the event; the
+event also holds the direction, the height of the first interaction (the height where the slant
+depth is `--x0`) and one-entry core lists, so the camera can write the Monte Carlo truth.
 
 The numbers are inputs, not calibrated values. The model has no lateral distribution, no
 electron spread and no multiple scattering. Rows grow with `--nmax` times `--step`, so keep

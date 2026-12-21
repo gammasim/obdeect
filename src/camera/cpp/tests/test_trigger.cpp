@@ -148,7 +148,10 @@ int main() {
       }
       const TriggerInput in = s.input();
       double time = -1.0;
-      CHECK(analog_sum_group(m.trigger, m.pixels, m.trigger.groups[0], in, time));
+      std::vector<double> rows;
+      std::vector<double> sum;
+      analog_sum_rows(m.trigger, m.pixels, in, rows);
+      CHECK(analog_sum_group_rows(m.trigger, m.pixels, m.trigger.groups[0], in, rows, sum, time));
       CHECK_NEAR(time, 0.75, 1e-12);
       const TriggerResult r = run(m, s);
       CHECK_NEAR(r.time, 0.75, 1e-12);
@@ -470,6 +473,9 @@ int main() {
       // step is 0.3 ns, which is not a sub-bin of the 1 ns FADC sample.
       CameraModel m = majority();
       m.trigger.time_step = 0.3;
+      CHECK(throws_with([&] { m.validate(); }, "time_step = 1 / (4 x sampling_rate)"));
+      // Eight sub-bins per sample is a whole number but not the 4 the discriminator onset uses.
+      m.trigger.time_step = 0.125;
       CHECK(throws_with([&] { m.validate(); }, "time_step = 1 / (4 x sampling_rate)"));
     }
 

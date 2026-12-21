@@ -12,6 +12,17 @@ using namespace obdeect::camera;
 
 int main() {
   return run_checks([] {
+    // The random-number identity holds 16 bits of pixel index: 65536 pixels pass, 65537 are
+    // rejected when the model is validated (not later from inside a draw).
+    {
+      CameraModel big = camera_fixtures::hex7();
+      for (std::size_t i = big.pixels.size(); i < 65536; ++i) {
+        camera_fixtures::add_pixel(big, 1.0, 1.0);
+      }
+      big.validate();
+      camera_fixtures::add_pixel(big, 1.0, 1.0);
+      CHECK(throws_with([&] { big.validate(); }, "at most 65536 pixels"));
+    }
     // Curve: linear inside, zero outside, exact at nodes.
     const Curve c{.x = {1.0, 2.0, 4.0}, .y = {10.0, 20.0, 0.0}};
     c.validate("c");

@@ -38,7 +38,6 @@ include(CMakePackageConfigHelpers)
 
 option(OBDEECT_STREAM_BUILD_TESTING "Build the C++ tests" ON)
 option(OBDEECT_STREAM_BUILD_TOOLS "Build the command-line tools of obdeect stream (cat, tee, from-corsika, to-simtel, to-grisu, to-photons)" ON)
-option(OBDEECT_STREAM_BUILD_CAPI "Build the C API shared library libobdeect_stream_c" ON)
 option(OBDEECT_STREAM_INSTALL "Install the headers and the CMake package (OFF when another component embeds the stream sources)" ON)
 option(OBDEECT_STREAM_BUILD_BENCH "Build the photon-stream benchmark" OFF)
 if(DEFINED SKBUILD_PLATLIB_DIR)
@@ -52,11 +51,9 @@ option(OBDEECT_STREAM_BUILD_PYTHON_API "Build the Python extension" ${OBDEECT_ST
 # package (python -m obdeect.stream --include-dir / --cmake-dir); otherwise they follow GNUInstallDirs.
 if(DEFINED SKBUILD_PLATLIB_DIR)
   set(OBDEECT_STREAM_INCLUDE_INSTALL_DIR obdeect/stream/include)
-  set(OBDEECT_STREAM_LIB_INSTALL_DIR obdeect/stream/lib)
   set(OBDEECT_STREAM_CMAKE_INSTALL_DIR obdeect/stream/cmake)
 else()
   set(OBDEECT_STREAM_INCLUDE_INSTALL_DIR ${CMAKE_INSTALL_INCLUDEDIR})
-  set(OBDEECT_STREAM_LIB_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR})
   set(OBDEECT_STREAM_CMAKE_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/obdeect_stream)
 endif()
 
@@ -84,29 +81,6 @@ if(OBDEECT_STREAM_INSTALL)
   install(TARGETS obdeect_stream_core EXPORT obdeect_stream-targets)
 endif()
 
-# C API: stable ABI for non-C++ programs (cpp/include/obdeect/stream/obdeect_stream.h), exported as
-# obdeect::stream_c.
-if(OBDEECT_STREAM_BUILD_CAPI)
-  add_library(obdeect_stream_c SHARED cpp/capi/obdeect_stream_c.cpp)
-  add_library(obdeect::stream_c ALIAS obdeect_stream_c)
-  set_target_properties(obdeect_stream_c PROPERTIES EXPORT_NAME stream_c)
-  target_link_libraries(obdeect_stream_c PRIVATE obdeect_stream_core)
-  target_include_directories(obdeect_stream_c PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
-    $<INSTALL_INTERFACE:${OBDEECT_STREAM_INCLUDE_INSTALL_DIR}>)
-  target_compile_definitions(obdeect_stream_c PRIVATE OBDEECT_STREAM_C_BUILDING
-                             "OBDEECT_STREAM_PACKAGE_VERSION=\"${OBDEECT_STREAM_PACKAGE_VERSION}\"")
-  set_target_properties(obdeect_stream_c PROPERTIES CXX_VISIBILITY_PRESET hidden
-                                              VISIBILITY_INLINES_HIDDEN ON)
-  if(NOT DEFINED SKBUILD_PLATLIB_DIR) # wheels cannot hold the symlinks
-    set_target_properties(obdeect_stream_c PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 1)
-  endif()
-  obdeect_enable_warnings(obdeect_stream_c)
-  install(TARGETS obdeect_stream_c EXPORT obdeect_stream-targets
-          LIBRARY DESTINATION ${OBDEECT_STREAM_LIB_INSTALL_DIR}
-          RUNTIME DESTINATION ${OBDEECT_STREAM_LIB_INSTALL_DIR}
-          ARCHIVE DESTINATION ${OBDEECT_STREAM_LIB_INSTALL_DIR})
-endif()
 if(OBDEECT_STREAM_INSTALL)
   install(EXPORT obdeect_stream-targets NAMESPACE obdeect:: DESTINATION ${OBDEECT_STREAM_CMAKE_INSTALL_DIR})
   configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/obdeect_stream-config.cmake.in
@@ -156,34 +130,11 @@ endif()
 if(OBDEECT_STREAM_BUILD_TESTING)
   enable_testing()
   if(OBDEECT_STREAM_BUILD_BENCH)
-    obdeect_add_test(bench_stream_partial_chunk stream COMMAND bench_stream 65537
+    obdeect_add_test(stream_bench_partial_chunk stream COMMAND bench_stream 65537
                      ${CMAKE_CURRENT_BINARY_DIR}/bench_stream_test.pst)
   endif()
-  if(OBDEECT_STREAM_BUILD_CAPI)
-    enable_language(C)
-    set(CMAKE_C_STANDARD 11)
-    set(CMAKE_C_STANDARD_REQUIRED ON)
-    set(CMAKE_C_EXTENSIONS OFF)
-    add_executable(test_capi cpp/tests/test_capi.c)
-    target_link_libraries(test_capi PRIVATE obdeect_stream_c)
-    target_compile_options(test_capi PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    set(OBDEECT_STREAM_CONFORMANCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/data/conformance)
-    obdeect_add_test(capi stream COMMAND test_capi ${CMAKE_CURRENT_BINARY_DIR}/capi_roundtrip.pst
-                     ${OBDEECT_STREAM_CONFORMANCE_DIR})
-    set_tests_properties(capi PROPERTIES FIXTURES_SETUP capi_stream)
-    add_executable(test_capi_cpp cpp/tests/test_capi_cpp.cpp)
-    target_link_libraries(test_capi_cpp PRIVATE obdeect_stream_c obdeect_stream_core)
-    obdeect_enable_warnings(test_capi_cpp)
-    obdeect_add_test(capi_cpp stream SOURCE test_capi_cpp.cpp
-                     COMMAND test_capi_cpp ${CMAKE_CURRENT_BINARY_DIR}/capi_roundtrip.pst
-                     ${OBDEECT_STREAM_CONFORMANCE_DIR})
-    set_tests_properties(capi_cpp PROPERTIES FIXTURES_REQUIRED capi_stream)
-  endif()
-  foreach(test_name version format parse json cli stream eventio corsika simtel grisu unit_photons stages properties_vec3 properties_stream wavelength metadata efficiency_policy)
-    add_executable(test_${test_name} cpp/tests/test_${test_name}.cpp)
-    target_link_libraries(test_${test_name} PRIVATE obdeect_stream_core)
-    obdeect_enable_warnings(test_${test_name})
-    obdeect_add_test(${test_name} stream SOURCE test_${test_name}.cpp COMMAND test_${test_name})
+  foreach(test_name version format parse json cli stream eventio corsika simtel grisu unit_photons stages properties_vec3 properties_stream wavelength metadata efficiency_policy file_output)
+    obdeect_add_native_test(stream ${test_name} obdeect_stream_core)
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
 
@@ -195,8 +146,8 @@ if(OBDEECT_STREAM_BUILD_TESTING)
   set(OBDEECT_STREAM_FORMAT_MINOR ${CMAKE_MATCH_1})
   if(OBDEECT_STREAM_BUILD_TOOLS)
     foreach(command ${OBDEECT_STREAM_COMMANDS})
-      obdeect_add_test(${command}_version stream COMMAND obdeect-stream-${command} --version)
-      set_tests_properties(${command}_version PROPERTIES PASS_REGULAR_EXPRESSION
+      obdeect_add_test(stream_${command}_version stream COMMAND obdeect-stream-${command} --version)
+      set_tests_properties(stream_${command}_version PROPERTIES PASS_REGULAR_EXPRESSION
         "^obdeect stream ${command} ${OBDEECT_STREAM_PACKAGE_VERSION} \\(photon-stream format ${OBDEECT_STREAM_FORMAT_MAJOR}\\.${OBDEECT_STREAM_FORMAT_MINOR}\\)")
     endforeach()
   endif()

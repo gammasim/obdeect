@@ -52,17 +52,12 @@ from obdeect.sources.presets._beam import (
     position as position_tuple,
 )
 
-#: Planck constant [J s], exact SI value; the speed of light is shared with the other presets.
-PLANCK_J_S = 6.62607015e-34
 SPEED_OF_LIGHT_M_S = _common.SPEED_OF_LIGHT_M_S
 SPEED_OF_LIGHT_M_NS = _common.SPEED_OF_LIGHT_M_PER_NS
 
+photons_per_pulse = _common.photons_per_pulse
+
 Vector = tuple[float, float, float]
-
-
-def photons_per_pulse(energy_j: float, wavelength_nm: float) -> float:
-    """Photons in a pulse of energy ``E`` [J] at wavelength ``lambda`` [nm]: E lambda / (h c)."""
-    return energy_j * (wavelength_nm * 1e-9) / (PLANCK_J_S * SPEED_OF_LIGHT_M_S)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:

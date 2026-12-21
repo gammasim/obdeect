@@ -406,6 +406,105 @@ def test_executable_matches_api(tmp_path, envelope_files, case):
         spec["check"](read_records(cli_out.read_bytes()), result.stderr)
 
 
+def test_executable_rejects_earth_radius_without_curvature(tmp_path):
+    exe = _executable()
+    source = tmp_path / "in.pst"
+    source.write_bytes(ground_stream(10, seed=1))
+    command = [
+        exe,
+        "--transmission",
+        str(TABLE_PATH),
+        "--site-altitude",
+        str(SITE_M),
+        "--pathlen",
+        "0",
+        "--seed",
+        "1",
+        "--earth-radius-m",
+        "6.4e6",
+        "-i",
+        str(source),
+        "-o",
+        str(tmp_path / "out.pst"),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "earth_radius_m needs curvature corsika or spherical" in result.stderr
+
+
+def test_executable_rejects_wavelength_range_outside_the_table(tmp_path):
+    lines = [
+        line
+        for line in TABLE_PATH.read_text().splitlines()
+        if line.startswith("#") or not line.strip() or 300 <= int(line.split()[0]) <= 600
+    ]
+    short = tmp_path / "short.dat"
+    short.write_text("\n".join(lines) + "\n")
+    source = tmp_path / "in.pst"
+    source.write_bytes(ground_stream(10, seed=1))
+    command = [
+        _executable(),
+        "--transmission",
+        str(short),
+        "--site-altitude",
+        str(SITE_M),
+        "--pathlen",
+        "0",
+        "--seed",
+        "1",
+        "-i",
+        str(source),
+        "-o",
+        str(tmp_path / "out.pst"),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "not covered by the transmission table (300 to 600 nm)" in result.stderr
+    assert "no clamping" in result.stderr
+
+
+def test_wavelength_range_outside_the_table_is_rejected(tmp_path):
+    lines = [
+        line
+        for line in TABLE_PATH.read_text().splitlines()
+        if line.startswith("#") or not line.strip() or 300 <= int(line.split()[0]) <= 600
+    ]
+    short = tmp_path / "short.dat"
+    short.write_text("\n".join(lines) + "\n")
+    source = tmp_path / "in.pst"
+    source.write_bytes(ground_stream(10, seed=1))
+    with pytest.raises(ValueError, match="not covered by the transmission table"):
+        obdeect_propagation.propagate(
+            source,
+            tmp_path / "out.pst",
+            transmission=short,
+            site_altitude_m=SITE_M,
+            seed=1,
+            pathlen_m=0.0,
+        )
+
+
+def test_table_with_optical_depth_decreasing_with_height_is_rejected(tmp_path):
+    lines = TABLE_PATH.read_text().splitlines()
+    first = next(i for i, line in enumerate(lines) if line and not line.startswith("#"))
+    values = lines[first].split()
+    values[2], values[3] = values[3], values[2]
+    lines[first] = " ".join(values)
+    bad = tmp_path / "bad.dat"
+    bad.write_text("\n".join(lines) + "\n")
+    source = tmp_path / "in.pst"
+    source.write_bytes(ground_stream(10, seed=1))
+    with pytest.raises(ValueError, match="must not decrease with height"):
+        obdeect_propagation.propagate(
+            source,
+            tmp_path / "out.pst",
+            transmission=bad,
+            site_altitude_m=SITE_M,
+            seed=1,
+            pathlen_m=0.0,
+        )
+
+
 SCATTERING_TABLE = DATA / "scattering_exponential.dat"
 SCATTER_TELESCOPES = [(1, 3000.0, 0.0, 0.0, 12.0), (2, 0.0, -2500.0, 0.0, 12.0)]
 
@@ -501,6 +600,7 @@ def test_scattering_adds_kernel_weight_times_envelope(tmp_path, mirror_file):
         event=7,
         first_index=0,
         n_points=8,
+        telescope=1,
     )
     expected = 0.8 * sum(
         float(np.sum(photons["w"][photons["cz"] < 0], dtype=np.float64))

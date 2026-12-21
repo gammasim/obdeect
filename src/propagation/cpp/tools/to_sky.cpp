@@ -4,9 +4,9 @@
 // writes the converted stream to a file or stdout, and prints a summary to stderr.
 
 #include "obdeect/propagation/ground_to_sky.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/propagator.hpp"
 #include "obdeect/stream/cli.hpp"
+#include "obdeect/stream/profile.hpp"
 #include "obdeect/stream/stdin_buffer.hpp"
 
 #include <cstdio>

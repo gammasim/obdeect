@@ -116,8 +116,8 @@ def _write_c8(directory, n_shower, n_use, n_tel, wavelength_mode, run=None, drop
         ],
     ])
     light = {k: np.concatenate([s[k] for s in showers]) for k in light_schema.names}
-    # C8 shifts the observers opposite to the physical shower core.
-    rows = [(s, u, -x, -y, a) for s, per in enumerate(offsets) for u, (x, y, a) in enumerate(per)]
+    # The offsets are those of CORSIKA 7 TELOFF: the displacement of the array.
+    rows = [(s, u, x, y, a) for s, per in enumerate(offsets) for u, (x, y, a) in enumerate(per)]
     offsets_table = pa.table({
         "shower": pa.array([r[0] for r in rows], pa.uint32()),
         "useId": pa.array([r[1] for r in rows], pa.uint32()),
@@ -549,9 +549,39 @@ def test_output_aliasing_input_rejected(tmp_path, name):
     link.symlink_to(target)
     before = target.read_bytes()
     for output in (target, link):
-        with pytest.raises(ValueError, match="overwrite"):
+        with pytest.raises(ValueError, match="same file"):
             corsika8.corsika8_to_stream(c8, output)
     assert target.read_bytes() == before
+
+
+def test_failed_conversion_keeps_earlier_output(tmp_path):
+    c8 = _write_c8(tmp_path / "c8", 2, 1, 1, "none")
+    table = pq.read_table(c8 / "cherenkov" / "array_offsets.parquet")
+    table = table.filter(pc.not_equal(table.column("shower"), 1))
+    pq.write_table(table, c8 / "cherenkov" / "array_offsets.parquet")
+    output = tmp_path / "out.pst"
+    output.write_bytes(b"previous output")
+    with pytest.raises(ValueError, match="light.parquet has shower 1"):
+        corsika8.corsika8_to_stream(c8, output)
+    assert output.read_bytes() == b"previous output"
+    with pytest.raises(ValueError, match="light.parquet has shower 1"):
+        corsika8.corsika8_to_stream(c8, tmp_path / "new.pst")
+    assert not (tmp_path / "new.pst").exists()
+    assert list(tmp_path.glob("*.part")) == []
+
+
+def test_output_link_target_is_replaced(tmp_path):
+    c8 = _write_c8(tmp_path / "c8", 1, 1, 1, "none")
+    direct = tmp_path / "direct.pst"
+    corsika8.corsika8_to_stream(c8, direct)
+    target = tmp_path / "target.pst"
+    target.write_bytes(b"old")
+    link = tmp_path / "link.pst"
+    link.symlink_to(target)
+    corsika8.corsika8_to_stream(c8, link)
+    assert link.is_symlink()
+    assert target.read_bytes() == direct.read_bytes()
+    assert list(tmp_path.glob("*.part")) == []
 
 
 def test_cli_stdout_matches_file(tmp_path, capfdbinary):
@@ -560,3 +590,41 @@ def test_cli_stdout_matches_file(tmp_path, capfdbinary):
     corsika8.corsika8_to_stream(c8, api)
     assert corsika8.main([str(c8)]) == 0
     assert capfdbinary.readouterr().out == api.read_bytes()
+
+
+def test_cli_stdout_staging_directory(tmp_path, capfdbinary):
+    c8 = _write_c8(tmp_path / "c8", 2, 2, 2, "none")
+    api = tmp_path / "api.pst"
+    corsika8.corsika8_to_stream(c8, api)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    assert corsika8.main([str(c8), "--tmpdir", str(scratch)]) == 0
+    assert capfdbinary.readouterr().out == api.read_bytes()
+    assert list(scratch.iterdir()) == []  # the staging file is removed
+    assert corsika8.main([str(c8), "--tmpdir", str(tmp_path / "missing")]) == 1
+
+
+def test_core_offsets_have_the_same_sign_in_c7_and_c8_streams(tmp_path):
+    """core_x_m/core_y_m are TELOFF / 100 (C7) and xOffset/yOffset (C8), both unchanged.
+
+    The camera EventIO writer negates them to the hessio core (-TELOFF), which is then right for
+    both producers.
+    """
+    from_c7, from_c8 = _pair(tmp_path, n_shower=2, n_use=3, n_tel=2)
+    offsets = pq.read_table(tmp_path / "c8" / "cherenkov" / "array_offsets.parquet").to_pydict()
+    expected = {}
+    for shower, use, x, y in zip(
+        offsets["shower"], offsets["useId"], offsets["xOffset"], offsets["yOffset"]
+    ):
+        expected.setdefault(shower, {})[use] = (x, y)
+    for path in (from_c7, from_c8):
+        events = [r["metadata"] for r in _records(path) if r["type"] == "event"]
+        assert len(events) == 2
+        for event in events:
+            uses = expected[event["event_number"]]
+            assert event["core_x_m"] == pytest.approx([uses[u][0] for u in sorted(uses)])
+            assert event["core_y_m"] == pytest.approx([uses[u][1] for u in sorted(uses)])
+    # The fixture offsets are not symmetric, so a sign error cannot cancel out.
+    first = next(r["metadata"] for r in _records(from_c8) if r["type"] == "event")
+    assert first["core_x_m"] == pytest.approx([4.0, 1.0, -2.0])
+    assert first["core_y_m"] == pytest.approx([0.0, 2.0, 4.0])

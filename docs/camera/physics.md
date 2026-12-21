@@ -23,7 +23,8 @@ Each photon bunch (size w, wavelength λ) arrives on the focal plane in the
 3. **Efficiency status.** Factors applied upstream are not applied again: T_cam is 1 if the ray
    tracing applied it, and QE or filter already applied are rejected. For photons thinned
    upstream with an efficiency bound ε_max, QE and filter enter as ε/ε_max
-   ([efficiency status](../stream/efficiency-status.md)).
+   ([efficiency status](../stream/efficiency-status.md)). A stream without an efficiency status
+   is rejected, since extinction and mirror reflectivity might be missing.
 4. **Time.** The arrival time at the pixel is the photon time plus the flight time to the pixel
    plane plus the pixel time offset.
 
@@ -34,8 +35,9 @@ A bunch gives on average w p signal photoelectrons (p.e.):
 | Bunch | Sampling | Variance |
 |---|---|---|
 | One photon | Bernoulli | p (1 − p) |
-| Integer size up to 2048 | Binomial | w p (1 − p) |
-| Larger integer size, or fractional with `--allow-weighted` | Poisson | w p |
+| Integer size up to 2048 | Binomial, one Bernoulli trial per photon | w p (1 − p) |
+| Larger integer size | Binomial, by inversion of the cumulative distribution | w p (1 − p) |
+| Fractional with `--allow-weighted` | Poisson | w p |
 
 The Poisson approximation keeps the mean but raises the variance by 1/(1 − p), which changes
 threshold crossings near the trigger threshold. Fractional sizes are therefore rejected unless

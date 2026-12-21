@@ -1,11 +1,11 @@
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/scattering.hpp"
 #include "obdeect/propagation/streams.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/photons.hpp"
 
@@ -401,6 +401,17 @@ void test_determinism_across_chunk_splits() {
   CHECK(whole.size() == 2);
   CHECK(whole[0].front().telescope_id == 3);
   CHECK(whole[1].front().telescope_id == 9);
+
+  // The draws are keyed on the telescope of the primary block: another block id gives another
+  // result, the same id the same result.
+  obdeect::stream::PhotonChunk other = all;
+  other.telescope_id = all.telescope_id + 1;
+  std::vector<std::vector<obdeect::stream::PhotonChunk>> moved;
+  obdeect::propagation::scatter_chunk(config, table, tr, sphere, other, seed, 4, 0, moved);
+  CHECK(flatten(moved) != a);
+  std::vector<std::vector<obdeect::stream::PhotonChunk>> again;
+  obdeect::propagation::scatter_chunk(config, table, tr, sphere, all, seed, 4, 0, again);
+  CHECK(flatten(again) == a);
 }
 
 // Invalid input is rejected: decreasing tau_mol with altitude is an error; so is a wavelength
@@ -819,7 +830,7 @@ void test_parsing_rules() {
   CHECK(rejected_with(small_table(angles3 + phase_line(354, "1", "0 0.1 0.1")),
                       "phase values must be > 0"));
   CHECK(rejected_with(small_table(angles3 + phase_line(354, "1", "nan 0.1 0.1")),
-                      "invalid phase value"));
+                      "phase value 'nan' is not a finite number"));
   CHECK(rejected_with(small_table(phase_line(354, "1", cv)), "need angles_deg"));
   CHECK(rejected_with(small_table(angles3), "needs phase rows"));
   // Angles: at most once, 2 to 721 values, first 0, last 180, strictly ascending.

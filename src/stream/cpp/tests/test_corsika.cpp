@@ -1093,6 +1093,97 @@ void telescope_end_photons_must_be_a_number() {
   }));
 }
 
+// The sign of EVTH word 7 marks a time start at the top of the atmosphere (sim_telarray stores
+// h1int = |evth[6]| / 100); the stream key is the height, never negative. The EVTH blob keeps it.
+void first_interaction_height_is_absolute() {
+  for (const float word : {2500000.0F, -2500000.0F}) {
+    const std::vector<Record> records = convert(serialize(
+        {runh_block(), telpos_block(), evth_with_word(6, word), evte_block(1), rune_block()}));
+    bool found = false;
+    for (const Record &r : records) {
+      if (r.type == RecordType::event) {
+        CHECK(meta<double>(r.metadata, "first_interaction_m") == 25000.0);
+        found = true;
+      }
+    }
+    CHECK(found);
+  }
+}
+
+// Values that the stream reader rejects (not finite, direction outside the unit disc) stop the
+// conversion, and the message names the event and the telescope.
+void invalid_photon_values_are_rejected_in_conversion() {
+  const auto message = [](const std::vector<EventioBlock> &children) {
+    try {
+      static_cast<void>(convert(serialize({runh_block(), telpos_block(), evth_block(7),
+                                           make_container(iact::telarray, 0, 0, children),
+                                           evte_block(7), rune_block()})));
+    } catch (const std::runtime_error &error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const std::string bad_value =
+      message({long_block(1, 1.0F, {{nan, 0.0F, 0.0F, 0.0F, 1.0F, 2.2e6F, 1.0F, 0.0F}})});
+  CHECK(bad_value.find("telescope 2") != std::string::npos);
+  CHECK(bad_value.find("event 7") != std::string::npos);
+  CHECK(bad_value.find("not finite") != std::string::npos);
+  // A compact bunch clamps cx and cy to +-1 independently: (1, 1) is outside the unit disc.
+  TelPhotons compact;
+  compact.tel = 0;
+  compact.bunches = {{0.0F, 0.0F, 1.0F, 1.0F, 10.0F, 2.2e6F, 1.0F, 0.0F}};
+  CHECK(message({make_photons_block(compact, true)}).find("unit disc") != std::string::npos);
+  CHECK(message({long_block(0, 1.0F, tel0_bunches)}).empty());
+}
+
+// Blocks after the RUNE of a run (here INPUTCFG, as of a run without RUNH) are an error, not
+// silently dropped.
+void blocks_after_rune_are_rejected() {
+  const std::vector<EventioBlock> complete{runh_block(), telpos_block(), evth_block(1),
+                                           evte_block(1), rune_block()};
+  CHECK(!throws_error([&] { convert(serialize(complete)); }));
+  std::vector<EventioBlock> trailing = complete;
+  trailing.push_back(make_block(iact::inputcfg, 0, 0, Bytes{'R', 'U', 'N', '\n'}));
+  CHECK(throws_error([&] { convert(serialize(trailing)); }));
+}
+
+// A 1217 telescope with more bunches than one chunk holds is split at max_chunk_rows, misses
+// skipped, and the first_index of the chunks continues.
+void photons3d_large_block_is_chunked() {
+  const std::size_t n = max_chunk_rows + 100;
+  std::vector<Bunch3d> bunches;
+  std::int64_t misses = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    bunches.push_back(
+        bunch3(0.0F, 0.0F, 1200.0F, 0.0F, 0.0F, -1.0F, static_cast<float>(i), 3000.0F, 1.0F));
+    if (i % 1000 == 0) { // a miss between hits
+      bunches.push_back(bunch3(-3000.0F, 1500.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 3000.0F, 9.0F));
+      ++misses;
+    }
+  }
+  std::vector<std::uint64_t> first;
+  std::vector<std::size_t> rows;
+  std::vector<float> times;
+  const std::vector<Record> records = convert(sphere_stream({photons3d_block(0, bunches, 1.0F)}));
+  for (const Record &r : records) {
+    if (r.type == RecordType::photons) {
+      first.push_back(r.chunk.first_index);
+      rows.push_back(r.chunk.rows());
+      times.insert(times.end(), r.chunk[Column::t].begin(), r.chunk[Column::t].end());
+    }
+  }
+  CHECK(rows == (std::vector<std::size_t>{max_chunk_rows, 100}));
+  CHECK(first == (std::vector<std::uint64_t>{0, max_chunk_rows}));
+  CHECK(times.size() == n);
+  bool in_order = true;
+  for (std::size_t i = 0; i < times.size(); ++i) {
+    in_order = in_order && times[i] == static_cast<float>(i);
+  }
+  CHECK(in_order);
+  CHECK(meta<std::int64_t>(records.back().metadata, "misses_sphere") == misses);
+}
+
 int main() {
   return run_checks([] {
     units_are_double_then_float();
@@ -1127,5 +1218,9 @@ int main() {
     photons3d_needs_runh_and_telpos();
     photons3d_particle_block_is_a_blob();
     sphere_run_without_photons();
+    first_interaction_height_is_absolute();
+    invalid_photon_values_are_rejected_in_conversion();
+    blocks_after_rune_are_rejected();
+    photons3d_large_block_is_chunked();
   });
 }

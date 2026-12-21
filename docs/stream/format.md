@@ -126,11 +126,15 @@ Event keys (from CORSIKA EVTH and TELOFF), one `event` record per shower:
 | `zenith_rad` | rad | zenith angle of the shower direction (EVTH word 11) |
 | `azimuth_rad` | rad | CORSIKA azimuth φ of the shower direction (EVTH word 12) |
 | `array_rotation_rad` | rad | rotation of the array x-direction (EVTH word 93; sim_telarray `evth[92]`) |
-| `first_interaction_m` | m | height of the first interaction |
-| `core_x_m`, `core_y_m` | m | shower core on the observation level, sky axes (float arrays, one entry per shower reuse) |
+| `first_interaction_m` | m | height of the first interaction, never negative: the sign of EVTH word 7 (time start at the top of the atmosphere) stays in the EVTH blob |
+| `core_x_m`, `core_y_m` | m | offset of the array relative to the shower core, TELOFF convention, sky axes: CORSIKA 7 TELOFF / 100 and CORSIKA 8 `xOffset`, `yOffset`; the shower core in the array frame is minus this value (float arrays, one entry per shower reuse) |
 | `time_offset_ns` | ns | time offset (float array, one entry per shower reuse) |
 
 Telescope records carry the `array_index` of the shower reuse.
+
+The camera writes MC truth for an event only when its record names the primary (`primary_id` or
+`energy_gev`); then `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`, `core_x_m` and
+`core_y_m` must be present ([camera output](../camera/output.md#mc-truth)).
 
 `azimuth_rad` is measured in the sky axes from x (north) towards y (west), the angle
 `atan2(cy, cx)` of the direction of travel. The stream stores the producer's value unchanged and

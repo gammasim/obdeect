@@ -21,7 +21,7 @@ Per component `src/<c>/`:
 
 - `cpp/include/obdeect/<c>/`: C++ core headers.
 - `cpp/bindings/core.cpp`: nanobind extension; the only C++ file that may depend on Python.
-- `cpp/tests/`: native tests (`test_*.cpp`), helpers (`check.hpp`), fixtures in `cpp/tests/data/`.
+- `cpp/tests/`: native tests (`test_*.cpp`), shared helper `tests/native/check.hpp`, fixtures in `cpp/tests/data/`.
 - `python/obdeect/<c>/`: Python boundary (API, CLI, optional plotting).
 - `python/tests/`: pytest suite.
 
@@ -103,6 +103,8 @@ Root `docs/changes/` is the Towncrier input for all components.
 
 - Make the narrowest complete change and preserve unrelated work.
 - Add a Towncrier fragment under root `docs/changes/` for changes that belong in the release notes.
+  Fragments describe the major changes a user needs to know on release (new behaviour, changed
+  results or interfaces), usually one per pull request; do not list every small fix or refactoring.
 - Add or update a focused test for every behavioural change. Analytic kernel and primitive
   tests come before optical-model, cross-tool or performance tests.
 - Results must not depend on photon ordering, block or chunk size, or thread count.
@@ -128,10 +130,10 @@ python -m pip install "scikit-build-core>=1.0" "setuptools-scm>=8" "nanobind>=3.
 python -m pip install --no-build-isolation -C editable.rebuild=true \
   -e src/stream -e src/propagation -e src/sources -e src/shower -e "src/ray_tracing[plot]" -e src/camera
 python -m pip install pytest ruff==0.17.6 pre-commit
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-ctest --test-dir build --output-on-failure -LE slow   # fast set; -L slow runs the rest
+cmake --preset release           # Release build as CI and the wheels; also: debug, sanitize, tsan, fma, tidy
+cmake --build --preset release
+ctest --preset release
+ctest --preset release -LE slow  # fast set; -L slow runs the rest
 python -m pytest src/<component>/python/tests   # e.g. src/ray_tracing
 ruff format --check src
 ruff check src

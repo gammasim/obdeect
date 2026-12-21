@@ -2,9 +2,9 @@
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/ground_to_sky.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/propagator.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/photons.hpp"

@@ -10,7 +10,7 @@ run file (TOML or JSON) is converted to a `Run` by the Python layer ([run file](
 - `Emission{source, bunch_size (default 1), time_offset_ns (0), to_plane_z0 (false)}`.
 - `Event{repeat (default 1), emissions, metadata}`.
 - `Run{number (1), seed (1), observation_level_m, atmosphere_id (-1), frame (sky),
-  emission_altitude_m (none), telescopes, events, metadata, producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
+  emission_altitude_m (none), telescopes, events, metadata, efficiency_status (none), producer}`. `frame` is sky, telescope, camera or ground (G, sphere rows).
 - `RunSummary{events, rows, weight, expected, not_on_plane, misses_sphere}`: rows written, sum of
   weights, expected sum of weights, all telescopes; photons dropped by `to_plane_z0` (once per
   event); photons of a ground run that miss the telescope sphere (once per event).
@@ -47,6 +47,20 @@ Values are typed as the stream metadata (`i64`, `f64`, `vector<f64>`, string).
 | `telescope_x_m`, `_y_m`, `_z_m`, `_r_m` | vector f64 | one entry per telescope |
 | `wavelength_min_nm`, `wavelength_max_nm` | f64 | over all emissions (only if there is one) |
 | `ground_representation` | string | `sphere` in ground runs only (absent: sky, telescope, camera) |
+
+`efficiency_status` record: only when `Run::efficiency_status` (factor, state, source) is not empty;
+written once, right after the `run` record, with the keys of
+[](../../stream/efficiency-status.md). The states are checked (`applied`, `envelope`, `pending`).
+
+Telescopes of one run: a source run writes the same photons into every telescope block
+(`telescope_photons_identical`), each aimed at the target sphere of the whole array, so the
+blocks are fully correlated and the weight sums of an array are `n_telescopes` times the count of
+one block. `obdeect shower run` instead draws the photons of each telescope independently, each
+aimed at its own sphere.
+
+Time and precision: the photon columns are float32. A start distance of 100 km adds 3.3e5 ns,
+where the float32 spacing is 0.03 ns; sub-nanosecond pulse shapes on a large offset are quantised
+to that spacing. The offset is added in double before the rounding, so nothing accumulates.
 
 Run `metadata` entries are added to the run record. Writer keys take precedence.
 The Python layer also stores the normalized run description as `run_description` (JSON text).

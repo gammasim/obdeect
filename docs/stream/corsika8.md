@@ -10,7 +10,8 @@ obdeect stream cat --summary run.pst
 
 - The output uses the same ground plane as [CORSIKA 7 block 1205](corsika7.md).
 - Each shower produces one event, with a telescope block for each telescope and array reuse.
-- Without `-o`, the stream goes to standard output. The converter uses a temporary file in this case.
+- Without `-o`, the stream goes to standard output. The converter uses a temporary file in this
+  case; it is as large as the stream, and `--tmpdir` chooses its directory.
 - The output cannot overwrite an input file, even through a symbolic link.
 - Input is read in batches. Grouping by telescope keeps one shower in memory,
   so peak memory depends on the largest shower.
@@ -44,7 +45,7 @@ obdeect stream cat --summary run.pst
 | `emissionAlt` | `zem` | altitude a.s.l. |
 | `weight` | `w` | |
 | `wavelength` | `wavelength` | zero in `none` mode, positive and within the configured band (nm) in `sampled` mode |
-| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | negated: C8 displaces observers by `+offset`, so the physical core is at `-offset` |
+| `xOffset`, `yOffset` | event `core_x_m`, `core_y_m` | unchanged, as CORSIKA 7 TELOFF: C8 displaces observers by `+offset`, so the shower core in the array frame is at `-offset` |
 | `time_offset` | event `time_offset_ns` | one entry per use |
 
 Frames. The C8 observer plane is the horizontal plane through the observer centre, so the stream
@@ -55,7 +56,7 @@ horizontal axes are used without rotation: `c8_air_shower.cpp` defines the showe
 identity is inferred from the code, not checked against a CORSIKA 7 run. The C8 Cherenkov
 module emits downward photons only (`dirZ = -cos`, `Cherenkov.inl`), so `cz` is implied.
 
-Not in the C8 output, so not written: the event key `first_interaction_m`, and the run keys
+Not in the C8 output, so not written: the event key `first_interaction_m` (the camera writes its MC truth with an unknown first-interaction height, NaN), and the run keys
 `atmosphere_id` and `spectral_index`. The producer keys `area_weight` (event) and
 `cherenkov_wavelength_mode` (run) are written; readers keep unknown keys. The run has a single
 energy. The `photons` and `photons_fiducial` of `telescope_end` are both the sum of the stored

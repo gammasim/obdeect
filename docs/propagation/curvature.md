@@ -94,6 +94,7 @@ atmosphere (−234 m against −252 m).
   0.05 m and 0.15 ns at 80°, about 2 m and 7 ns at 85° (emission at 20 km); negligible below 75°.
 - The Earth is a sphere, not an ellipsoid. The local vertical of telescopes away from the array
   reference is tilted by up to (lateral distance)/R; the tilt is neglected.
+- A downward photon emitted below the telescope cannot arrive (`moving_away`), in all geometries.
 - The in-telescope path and the path of upward photons below the telescope plane are
   plane-parallel.
 - Single scattering is plane-parallel and not available in the curved modes.

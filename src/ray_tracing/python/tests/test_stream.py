@@ -9,10 +9,11 @@ import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel
 from obdeect.ray_tracing._core import camera_frame
+from obdeect.ray_tracing.bounds import obscurer_support as _obscurer_support
 from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.errors import ModelError
-from obdeect.ray_tracing.model import STATUS_NAMES, _obscurer_support
+from obdeect.ray_tracing.model import STATUS_NAMES
 from obdeect.ray_tracing.psf import containment
 from obdeect.ray_tracing.stream import (
     CONSTANT_FACTOR,

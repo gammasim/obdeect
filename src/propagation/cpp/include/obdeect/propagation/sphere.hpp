@@ -20,6 +20,7 @@
 // allocation and no I/O per photon.
 
 #include "obdeect/propagation/curved_refraction.hpp"
+#include "obdeect/propagation/parallel.hpp"
 #include "obdeect/propagation/ray_march.hpp"
 #include "obdeect/propagation/sky.hpp"
 #include "obdeect/propagation/timing.hpp"
@@ -145,10 +146,11 @@ inline Drop hybrid_sphere_row(const SkyPlane &plane, double radius_m, double x_o
 // sky_to_ground; use_cz_column as there: false for photons in the sky frame, true for scattered
 // photons whose stored cz is the direction used). Dropped rows stay in the chunk with w = 0, zeros
 // and cz = -1. Returns the drop reasons (DropCounts). Throws std::invalid_argument for invalid
-// input, as sky_to_ground does; sphere_radius_m must be finite and positive.
+// input, as sky_to_ground does; sphere_radius_m must be finite and positive. Rows are independent:
+// with a pool they run in row blocks on its threads (same result for any thread count).
 [[nodiscard]] inline DropCounts sky_to_sphere(obdeect::stream::PhotonChunk &chunk,
                                               const SkyPlane &plane, double sphere_radius_m,
-                                              bool use_cz_column = false) {
+                                              bool use_cz_column = false, RowPool *pool = nullptr) {
   using obdeect::stream::Column;
   if (chunk.frame != obdeect::stream::Frame::sky) {
     throw std::invalid_argument("sky_to_sphere needs photons in frame sky");
@@ -216,161 +218,174 @@ inline Drop hybrid_sphere_row(const SkyPlane &plane, double radius_m, double x_o
   const std::vector<float> no_wavelength;
   const auto &wavelength = dispersion ? chunk[Column::wavelength] : no_wavelength;
 
-  DropCounts dropped;
-  for (std::size_t row = 0; row < rows; ++row) {
-    const double dx = cx[row];
-    const double dy = cy[row];
-    const double r2 = dx * dx + dy * dy;
-    if (!obdeect::stream::direction_in_unit_disc(dx, dy)) {
-      throw std::invalid_argument("direction cosines must satisfy cx^2 + cy^2 <= 1");
-    }
-    const double px = x[row], py = y[row], pz = z[row];
-    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) || !std::isfinite(t[row])) {
-      throw std::invalid_argument("photon position and time in the sky frame must be finite");
-    }
-    double cz_magnitude = std::sqrt(std::max(0.0, 1.0 - r2));
-    double length_factor = 1.0;
-    double cz_signed = -cz_magnitude;
-    if (has_cz) {
-      const double cz = cz_column[row];
-      if (!std::isfinite(cz)) {
-        throw std::invalid_argument("cz of a photon in the sky frame must be finite");
+  std::vector<DropCounts> block_dropped(std::max<std::size_t>(1, row_block_count(rows)));
+  const auto convert = [&](std::size_t begin, std::size_t end) {
+    DropCounts &dropped = block_dropped[begin / row_block];
+    for (std::size_t row = begin; row < end; ++row) {
+      const double dx = cx[row];
+      const double dy = cy[row];
+      const double r2 = dx * dx + dy * dy;
+      if (!obdeect::stream::direction_in_unit_disc(dx, dy)) {
+        throw std::invalid_argument("direction cosines must satisfy cx^2 + cy^2 <= 1");
       }
-      if (!obdeect::stream::cz_is_consistent(cz, dx, dy)) {
-        throw std::invalid_argument("cz column does not match cx, cy (cz = -sqrt(1-cx^2-cy^2))");
+      const double px = x[row], py = y[row], pz = z[row];
+      if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) ||
+          !std::isfinite(t[row])) {
+        throw std::invalid_argument("photon position and time in the sky frame must be finite");
       }
-      if (use_cz_column) {
-        cz_magnitude = std::fabs(cz);
-        length_factor = std::sqrt(r2 + cz_magnitude * cz_magnitude);
-      } else if (cz_magnitude == 0.0) {
-        cz_magnitude = std::fabs(cz);
+      double cz_magnitude = std::sqrt(std::max(0.0, 1.0 - r2));
+      double length_factor = 1.0;
+      double cz_signed = -cz_magnitude;
+      if (has_cz) {
+        const double cz = cz_column[row];
+        if (!std::isfinite(cz)) {
+          throw std::invalid_argument("cz of a photon in the sky frame must be finite");
+        }
+        if (!obdeect::stream::cz_is_consistent(cz, dx, dy)) {
+          throw std::invalid_argument("cz column does not match cx, cy (cz = -sqrt(1-cx^2-cy^2))");
+        }
+        if (use_cz_column) {
+          cz_magnitude = std::fabs(cz);
+          length_factor = std::sqrt(r2 + cz_magnitude * cz_magnitude);
+        } else if (cz_magnitude == 0.0) {
+          cz_magnitude = std::fabs(cz);
+        }
+        cz_signed = cz;
       }
-      cz_signed = cz;
-    }
-    // One direction for the geometry (as the plane mode): |cz| from cx, cy (the column only if
-    // use_cz_column, or if cx^2 + cy^2 rounded above 1), so that the straight line, the plane
-    // crossing and the integrator start agree to the last bit of cx and cy.
-    const double sign = cz_signed > 0.0 ? 1.0 : (cz_signed < 0.0 ? -1.0 : 0.0);
-    const double cz_geometry = sign * cz_magnitude;
-    const bool upward = cz_geometry > 0.0;
-    double k = 1.0;
-    double k_group = 1.0;
-    if (dispersion) {
-      const double lambda = static_cast<double>(wavelength[row]);
-      if (lambda == 0.0) {
-        throw std::invalid_argument("dispersion needs assigned wavelengths (none is 0 nm)");
+      // One direction for the geometry (as the plane mode): |cz| from cx, cy (the column only if
+      // use_cz_column, or if cx^2 + cy^2 rounded above 1), so that the straight line, the plane
+      // crossing and the integrator start agree to the last bit of cx and cy.
+      const double sign = cz_signed > 0.0 ? 1.0 : (cz_signed < 0.0 ? -1.0 : 0.0);
+      const double cz_geometry = sign * cz_magnitude;
+      const bool upward = cz_geometry > 0.0;
+      double k = 1.0;
+      double k_group = 1.0;
+      if (dispersion) {
+        const double lambda = static_cast<double>(wavelength[row]);
+        if (lambda == 0.0) {
+          throw std::invalid_argument("dispersion needs assigned wavelengths (none is 0 nm)");
+        }
+        dispersion_factors(lambda, reference_e8, k, k_group);
       }
-      dispersion_factors(lambda, reference_e8, k, k_group);
-    }
-    // Emission altitude a.s.l. (spherical geometry: from |r| about the Earth centre).
-    const double emission_altitude =
-        curved ? spherical_altitude_m(px * px + py * py, plane.observation_m + pz,
-                                      plane.earth_radius_m)
-               : plane.observation_m + pz;
-    // Direction used for the straight geometry (unit: the path is a distance).
-    const double norm = std::sqrt(r2 + cz_geometry * cz_geometry);
-    const std::array<double, 3> u{dx / norm, dy / norm, cz_geometry / norm};
-    const std::array<double, 3> p{px, py, pz};
-    const std::array<double, 3> p_rel{px - centre[0], py - centre[1], pz - centre[2]};
+      // Emission altitude a.s.l. (spherical geometry: from |r| about the Earth centre).
+      const double emission_altitude =
+          curved ? spherical_altitude_m(px * px + py * py, plane.observation_m + pz,
+                                        plane.earth_radius_m)
+                 : plane.observation_m + pz;
+      // Direction used for the straight geometry (unit: the path is a distance).
+      const double norm = std::sqrt(r2 + cz_geometry * cz_geometry);
+      const std::array<double, 3> u{dx / norm, dy / norm, cz_geometry / norm};
+      const std::array<double, 3> p{px, py, pz};
+      const std::array<double, 3> p_rel{px - centre[0], py - centre[1], pz - centre[2]};
 
-    double cx_out = dx, cy_out = dy, cz_out = cz_signed;
-    double t_out = static_cast<double>(t[row]);
-    double path_out = 0.0;
-    std::array<double, 3> row_rel{0.0, 0.0, 0.0};
-    Drop reason = Drop::none;
-    const double q2 = p_rel[0] * p_rel[0] + p_rel[1] * p_rel[1] + p_rel[2] * p_rel[2];
+      double cx_out = dx, cy_out = dy, cz_out = cz_signed;
+      double t_out = static_cast<double>(t[row]);
+      double path_out = 0.0;
+      std::array<double, 3> row_rel{0.0, 0.0, 0.0};
+      Drop reason = Drop::none;
+      const double q2 = p_rel[0] * p_rel[0] + p_rel[1] * p_rel[1] + p_rel[2] * p_rel[2];
 
-    if (pz < 0.0) {
-      reason = Drop::below_ground; // the ground is opaque (checked before the sphere)
-    } else if (q2 <= radius2) {
-      // Step 2: emitted inside the sphere.
-      row_rel = p_rel;
-    } else if (!refracts) {
-      // Step 3: straight line.
-      const double qd = p_rel[0] * u[0] + p_rel[1] * u[1] + p_rel[2] * u[2];
-      const double cxp = p_rel[1] * u[2] - p_rel[2] * u[1];
-      const double cyp = p_rel[2] * u[0] - p_rel[0] * u[2];
-      const double czp = p_rel[0] * u[1] - p_rel[1] * u[0];
-      const double disc = radius2 - (cxp * cxp + cyp * cyp + czp * czp);
-      const double s = -qd - std::sqrt(std::max(0.0, disc));
-      if (!(disc >= 0.0) || !(s > 0.0)) {
-        reason = Drop::misses_sphere;
-      } else if (pz + s * u[2] < 0.0) {
-        reason = Drop::below_ground;
+      if (pz < 0.0) {
+        reason = Drop::below_ground; // the ground is opaque (checked before the sphere)
+      } else if (q2 <= radius2) {
+        // Step 2: emitted inside the sphere.
+        row_rel = p_rel;
+      } else if (!refracts) {
+        // Step 3: straight line.
+        const double qd = p_rel[0] * u[0] + p_rel[1] * u[1] + p_rel[2] * u[2];
+        const double cxp = p_rel[1] * u[2] - p_rel[2] * u[1];
+        const double cyp = p_rel[2] * u[0] - p_rel[0] * u[2];
+        const double czp = p_rel[0] * u[1] - p_rel[1] * u[0];
+        const double disc = radius2 - (cxp * cxp + cyp * cyp + czp * czp);
+        const double s = -qd - std::sqrt(std::max(0.0, disc));
+        if (!(disc >= 0.0) || !(s > 0.0)) {
+          reason = Drop::misses_sphere;
+        } else if (pz + s * u[2] < 0.0) {
+          reason = Drop::below_ground;
+        } else {
+          row_rel = {p_rel[0] + s * u[0], p_rel[1] + s * u[1], p_rel[2] + s * u[2]};
+          path_out = s;
+          double delay = 0.0;
+          if (plane.profile != nullptr) {
+            if (curved) {
+              delay = straight_line_air_delay_sky_ns(*plane.profile, p, u, s, plane.earth_radius_m,
+                                                     plane.observation_m);
+            } else {
+              const double h_entry = plane.observation_m + pz + s * u[2];
+              delay = straight_line_air_delay_ns(*plane.profile, plane.observation_m + pz, h_entry,
+                                                 s, 1.0);
+            }
+          }
+          t_out = static_cast<double>(t[row]) + s / speed_of_light_m_per_ns + delay;
+        }
       } else {
-        row_rel = {p_rel[0] + s * u[0], p_rel[1] + s * u[1], p_rel[2] + s * u[2]};
-        path_out = s;
-        double delay = 0.0;
-        if (plane.profile != nullptr) {
-          if (curved) {
-            delay = straight_line_air_delay_sky_ns(*plane.profile, p, u, s, plane.earth_radius_m,
-                                                   plane.observation_m);
-          } else {
-            const double h_entry = plane.observation_m + pz + s * u[2];
-            delay = straight_line_air_delay_ns(*plane.profile, plane.observation_m + pz, h_entry, s,
-                                               1.0);
+        // Step 4: refraction. The plane-mode computation decides between the hybrid rule and the
+        // integrator.
+        double x_p = 0.0, y_p = 0.0, cx_p = 0.0, cy_p = 0.0, t_p = 0.0;
+        const Drop plane_reason = plane_arrival(
+            plane, px, py, pz, dx, dy, cz_magnitude, length_factor, upward, emission_altitude,
+            static_cast<double>(t[row]), k, k_group, x_p, y_p, cx_p, cy_p, t_p);
+        const double cz_at_plane = std::sqrt(std::max(0.0, 1.0 - cx_p * cx_p - cy_p * cy_p));
+        if (plane_reason == Drop::none && cz_at_plane >= hybrid_min_abs_cz &&
+            std::abs(pz - plane.telescope_z_m) > sphere_radius_m) {
+          std::array<double, 3> u_t{};
+          reason = hybrid_sphere_row(plane, sphere_radius_m, x_p, y_p, cx_p, cy_p, upward, t_p, k,
+                                     k_group, p, row_rel, u_t, t_out, path_out);
+          cx_out = u_t[0];
+          cy_out = u_t[1];
+          cz_out = u_t[2];
+        } else {
+          RayState start;
+          start.x = p;
+          start.d = u;
+          start.t = static_cast<double>(t[row]);
+          start.path = 0.0;
+          RayState entry;
+          reason = integrate_sphere_row(plane, sphere_radius_m, start, k, k_group, entry);
+          if (reason == Drop::none) {
+            row_rel = {entry.x[0] - centre[0], entry.x[1] - centre[1], entry.x[2] - centre[2]};
+            cx_out = entry.d[0];
+            cy_out = entry.d[1];
+            cz_out = entry.d[2];
+            t_out = entry.t;
+            path_out = entry.path;
           }
         }
-        t_out = static_cast<double>(t[row]) + s / speed_of_light_m_per_ns + delay;
       }
-    } else {
-      // Step 4: refraction. The plane-mode computation decides between the hybrid rule and the
-      // integrator.
-      double x_p = 0.0, y_p = 0.0, cx_p = 0.0, cy_p = 0.0, t_p = 0.0;
-      const Drop plane_reason = plane_arrival(
-          plane, px, py, pz, dx, dy, cz_magnitude, length_factor, upward, emission_altitude,
-          static_cast<double>(t[row]), k, k_group, x_p, y_p, cx_p, cy_p, t_p);
-      const double cz_at_plane = std::sqrt(std::max(0.0, 1.0 - cx_p * cx_p - cy_p * cy_p));
-      if (plane_reason == Drop::none && cz_at_plane >= hybrid_min_abs_cz &&
-          std::abs(pz - plane.telescope_z_m) > sphere_radius_m) {
-        std::array<double, 3> u_t{};
-        reason = hybrid_sphere_row(plane, sphere_radius_m, x_p, y_p, cx_p, cy_p, upward, t_p, k,
-                                   k_group, p, row_rel, u_t, t_out, path_out);
-        cx_out = u_t[0];
-        cy_out = u_t[1];
-        cz_out = u_t[2];
-      } else {
-        RayState start;
-        start.x = p;
-        start.d = u;
-        start.t = static_cast<double>(t[row]);
-        start.path = 0.0;
-        RayState entry;
-        reason = integrate_sphere_row(plane, sphere_radius_m, start, k, k_group, entry);
-        if (reason == Drop::none) {
-          row_rel = {entry.x[0] - centre[0], entry.x[1] - centre[1], entry.x[2] - centre[2]};
-          cx_out = entry.d[0];
-          cy_out = entry.d[1];
-          cz_out = entry.d[2];
-          t_out = entry.t;
-          path_out = entry.path;
-        }
-      }
-    }
 
-    if (reason != Drop::none) {
-      dropped.count(reason);
-      x[row] = 0.0F;
-      y[row] = 0.0F;
-      z[row] = 0.0F;
-      cx[row] = 0.0F;
-      cy[row] = 0.0F;
-      cz_column[row] = -1.0F;
-      t[row] = 0.0F;
-      w[row] = 0.0F;
-      zem[row] = static_cast<float>(plane.observation_m);
-      path_column[row] = 0.0F;
-      continue;
+      if (reason != Drop::none) {
+        dropped.count(reason);
+        x[row] = 0.0F;
+        y[row] = 0.0F;
+        z[row] = 0.0F;
+        cx[row] = 0.0F;
+        cy[row] = 0.0F;
+        cz_column[row] = -1.0F;
+        t[row] = 0.0F;
+        w[row] = 0.0F;
+        zem[row] = static_cast<float>(plane.observation_m);
+        path_column[row] = 0.0F;
+        continue;
+      }
+      x[row] = static_cast<float>(row_rel[0]);
+      y[row] = static_cast<float>(row_rel[1]);
+      z[row] = static_cast<float>(row_rel[2]);
+      cx[row] = static_cast<float>(cx_out);
+      cy[row] = static_cast<float>(cy_out);
+      cz_column[row] = static_cast<float>(cz_out);
+      t[row] = static_cast<float>(t_out);
+      zem[row] = static_cast<float>(emission_altitude);
+      path_column[row] = static_cast<float>(path_out);
     }
-    x[row] = static_cast<float>(row_rel[0]);
-    y[row] = static_cast<float>(row_rel[1]);
-    z[row] = static_cast<float>(row_rel[2]);
-    cx[row] = static_cast<float>(cx_out);
-    cy[row] = static_cast<float>(cy_out);
-    cz_column[row] = static_cast<float>(cz_out);
-    t[row] = static_cast<float>(t_out);
-    zem[row] = static_cast<float>(emission_altitude);
-    path_column[row] = static_cast<float>(path_out);
+  };
+  if (pool != nullptr) {
+    pool->run(rows, convert);
+  } else {
+    convert(0, rows);
+  }
+  DropCounts dropped;
+  for (const DropCounts &block : block_dropped) {
+    dropped += block;
   }
   chunk.frame = obdeect::stream::Frame::ground;
   return dropped;

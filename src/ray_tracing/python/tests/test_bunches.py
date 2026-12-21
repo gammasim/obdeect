@@ -5,9 +5,10 @@ import math
 import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel, ThreadPool
+from obdeect.ray_tracing.bounds import mirror_support as _mirror_support
+from obdeect.ray_tracing.bounds import obscurer_top_z_m as _obscurer_top_z_m
 from obdeect.ray_tracing.compile import optical_model_from_records
 from obdeect.ray_tracing.compiler import model_hash
-from obdeect.ray_tracing.model import _mirror_support, _obscurer_top_z_m
 from telescopes import dual as telescopes_dual
 from telescopes import record, segmented
 
@@ -343,6 +344,15 @@ def test_non_finite_or_out_of_range_bunch_row_is_rejected(name, bad):
     bunches[name] = bunches[name].copy()
     bunches[name][50] = bad
     with pytest.raises(ValueError, match=BAD_ROW_MESSAGE):
+        trace_bunches(model, bunches, plane_z)
+
+
+def test_bunch_larger_than_the_random_counter_block_is_rejected_up_front():
+    # The sub-photon index is a 24-bit random-counter block: a larger bunch is invalid input.
+    model = compiled(telescope_transmission=None)
+    bunches, plane_z = star_bunches(model, 4)
+    bunches["size"] = np.full(4, 2.0**25, dtype=np.float32)
+    with pytest.raises(ValueError, match="at most 16777216"):
         trace_bunches(model, bunches, plane_z)
 
 
