@@ -103,6 +103,138 @@ void quantile_reference() {
   CHECK_NEAR(normal_quantile(1.0 - 1e-6), 4.753424308822899, 1e-10);
 }
 
+// Reference values of the standard normal quantile from an independent implementation
+// (Python statistics.NormalDist.inv_cdf), in all three regions of the approximation (lower tail
+// p < 0.02425, centre, upper tail), plus the symmetry and the limits p = 0 and p = 1.
+void quantile_regions_and_limits() {
+  struct Reference {
+    double p, x;
+  };
+  const Reference references[] = {
+      {1e-100, -21.273453560965322}, {1e-10, -6.3613409024040566}, {0.001, -3.0902323061678132},
+      {0.02, -2.0537489106318225},   {0.03, -1.8807936081512509},  {0.1, -1.2815515655446004},
+      {0.3, -0.52440051270804078},   {0.7, 0.52440051270804067},   {0.9, 1.2815515655446004},
+      {0.97576, 1.9731366119445435}, {0.98, 2.0537489106318225},   {0.999, 3.0902323061678132}};
+  for (const auto &r : references)
+    CHECK_NEAR(normal_quantile(r.p) / r.x, 1.0, 1e-13);
+  // The two tails are mirror images (the same lower-tail formula, mirrored).
+  for (const double p : {1e-3, 0.01, 0.02, 0.1, 0.3, 0.45})
+    CHECK_NEAR(normal_quantile(p), -normal_quantile(1.0 - p), 1e-12);
+  CHECK_NEAR(normal_quantile(1e-6), -normal_quantile(1.0 - 1e-6), 1e-10); // 1 - p loses digits
+  // Continuity across the region boundaries p = 0.02425 and 1 - 0.02425.
+  for (const double edge : {0.02425, 1.0 - 0.02425}) {
+    const double below = normal_quantile(std::nextafter(edge, 0.0));
+    const double above = normal_quantile(std::nextafter(edge, 1.0));
+    CHECK(below < above);
+    CHECK_NEAR(above - below, 0.0, 1e-12);
+  }
+  // Limits: the quantile of 0 and 1 is -inf and +inf; outside [0, 1] and NaN it is NaN.
+  CHECK(normal_quantile(0.0) == -std::numeric_limits<double>::infinity());
+  CHECK(normal_quantile(1.0) == std::numeric_limits<double>::infinity());
+  CHECK(std::isnan(normal_quantile(-1e-300)));
+  CHECK(std::isnan(normal_quantile(std::nextafter(1.0, 2.0))));
+  CHECK(std::isnan(normal_quantile(std::numeric_limits<double>::quiet_NaN())));
+  CHECK(std::isfinite(normal_quantile(1e-300)));
+  CHECK(std::isfinite(normal_quantile(std::nextafter(1.0, 0.0))));
+}
+
+// Intensity and distribution function of the angular profiles at and just beyond the edges of
+// their support, and at interior points with a known value.
+void angular_profile_edges() {
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto up = [&](double x) { return std::nextafter(x, inf); };
+  const auto down = [&](double x) { return std::nextafter(x, -inf); };
+
+  const Isotropic iso;
+  CHECK(iso.intensity(0.0) == 1.0 && iso.intensity(2.0) == 1.0);
+  CHECK(iso.intensity(down(0.0)) == 0.0 && iso.intensity(up(2.0)) == 0.0);
+  CHECK(iso.cdf(-1.0) == 0.0 && iso.cdf(3.0) == 1.0);
+  CHECK_NEAR(iso.cdf(0.5), 0.25, 1e-15);
+  CHECK_NEAR(iso.cdf(1.0), 0.5, 1e-15);
+  CHECK_NEAR(iso.cdf(2.0), 1.0, 1e-15);
+
+  const FixedAngle fixed{.u0 = 0.3};
+  CHECK(fixed.cdf(0.3) == 1.0); // all photons are at u0 itself
+  CHECK(fixed.cdf(down(0.3)) == 0.0);
+  CHECK(fixed.cdf(0.9) == 1.0);
+
+  const FilledCone cone{.u0 = 0.4};
+  CHECK(cone.intensity(0.0) == 1.0 && cone.intensity(0.4) == 1.0);
+  CHECK(cone.intensity(down(0.0)) == 0.0 && cone.intensity(up(0.4)) == 0.0);
+  CHECK_NEAR(cone.cdf(0.1), 0.25, 1e-15);
+  CHECK_NEAR(cone.cdf(0.2), 0.5, 1e-15);
+  CHECK(cone.cdf(-1.0) == 0.0 && cone.cdf(0.4) == 1.0 && cone.cdf(5.0) == 1.0);
+  CHECK_NEAR(cone.integral(), 0.4, 0.0);
+
+  const Lambertian lambert;
+  CHECK(lambert.intensity(0.0) == 1.0);
+  CHECK_NEAR(lambert.intensity(0.25), 0.75, 1e-15);
+  CHECK(lambert.intensity(1.0) == 0.0); // cos(theta) = 0 at u = 1
+  CHECK(lambert.intensity(down(0.0)) == 0.0 && lambert.intensity(up(1.0)) == 0.0);
+  CHECK(lambert.cdf(-1.0) == 0.0 && lambert.cdf(1.0) == 1.0 && lambert.cdf(2.0) == 1.0);
+  CHECK_NEAR(lambert.cdf(0.5), 0.75, 1e-15);
+  CHECK_NEAR(lambert.quantile(0.75), 0.5, 1e-15);
+
+  // A tabulated profile: normalised cdf, and the quantile is its inverse.
+  const TabulatedAngular tab{.density = LinearDensity({0.0, 1.0, 2.0}, {1.0, 1.0, 3.0})};
+  CHECK_NEAR(tab.integral(), 3.0, 1e-15);
+  CHECK_NEAR(tab.cdf(1.0), 1.0 / 3.0, 1e-15);
+  CHECK_NEAR(tab.cdf(2.0), 1.0, 1e-15);
+  CHECK_NEAR(tab.support(), 2.0, 0.0);
+  for (const double p : {0.1, 0.5, 0.9})
+    CHECK_NEAR(tab.cdf(tab.quantile(p)), p, 1e-12);
+
+  // The tabulated Rayleigh profile: 0.5 (1 + cos^2 theta) every degree, u = 1 - cos(theta).
+  const LinearDensity rayleigh = rayleigh_angular_table();
+  CHECK(rayleigh.nodes_x().size() == 181);
+  CHECK(rayleigh.lower() == 0.0 && rayleigh.upper() == 2.0);
+  CHECK_NEAR(rayleigh.nodes_y().front(), 1.0, 1e-15);
+  CHECK_NEAR(rayleigh.nodes_y().back(), 1.0, 1e-15);
+  for (const int degrees : {1, 45, 90, 135, 179}) {
+    const double theta = degrees * 3.14159265358979323846 / 180.0;
+    const auto k = static_cast<std::size_t>(degrees);
+    CHECK_NEAR(rayleigh.nodes_x()[k], 1.0 - std::cos(theta), 1e-15);
+    CHECK_NEAR(rayleigh.nodes_y()[k], 0.5 * (1.0 + std::cos(theta) * std::cos(theta)), 1e-15);
+  }
+  CHECK_NEAR(rayleigh.nodes_y()[90], 0.5, 1e-15);
+}
+
+// The piecewise-linear density at the nodes and outside its support, and its distribution
+// function and quantile on an asymmetric table with a known integral.
+void tabulated_density_edges() {
+  const LinearDensity d({1.0, 2.0, 4.0}, {2.0, 0.0, 3.0});
+  CHECK(d.at(1.0) == 2.0 && d.at(2.0) == 0.0 && d.at(4.0) == 3.0);
+  CHECK(d.at(std::nextafter(1.0, 0.0)) == 0.0 && d.at(std::nextafter(4.0, 5.0)) == 0.0);
+  CHECK_NEAR(d.at(1.5), 1.0, 1e-15);
+  CHECK_NEAR(d.at(3.0), 1.5, 1e-15); // slope 1.5 on the second segment (steeper than the first)
+  CHECK_NEAR(d.integral(), 1.0 + 3.0, 1e-15); // trapezoids: 1 on [1, 2], 3 on [2, 4]
+  CHECK(d.cdf(1.0) == 0.0 && d.cdf(0.0) == 0.0);
+  CHECK_NEAR(d.cdf(2.0), 1.0, 1e-15);
+  CHECK_NEAR(d.cdf(3.0), 1.0 + 0.5 * 1.5 * 1.0, 1e-15);
+  CHECK_NEAR(d.cdf(4.0), 4.0, 1e-15);
+  CHECK_NEAR(d.cdf(9.0), 4.0, 0.0);
+  // The quantile inverts the cdf on every segment, and p = 0 and 1 give the ends of the support.
+  CHECK_NEAR(d.sample(0.0), 1.0, 1e-15);
+  CHECK_NEAR(d.sample(1.0), 4.0, 1e-15);
+  for (const double p : {0.001, 0.2, 0.4, 0.41, 0.6, 0.99})
+    CHECK_NEAR(d.cdf(d.sample(p)) / d.integral(), p, 1e-12);
+  // Nodes: a table with one node, mismatched lengths, a negative value, or a zero integral is
+  // rejected; a table that is zero at its first node and rises is accepted.
+  using Nodes = std::vector<double>;
+  CHECK(throws_with([] { LinearDensity(Nodes{1.0}, Nodes{1.0}); }, "at least two nodes"));
+  CHECK(throws_with([] { LinearDensity(Nodes{1.0, 2.0}, Nodes{1.0}); }, "equal count"));
+  CHECK(throws_with([] { LinearDensity(Nodes{1.0, 2.0}, Nodes{1.0, -1e-300}); }, "non-negative"));
+  CHECK(throws_with([] { LinearDensity(Nodes{1.0, 1.0}, Nodes{1.0, 1.0}); }, "must increase"));
+  CHECK(throws_with([] { LinearDensity(Nodes{1.0, 2.0}, Nodes{0.0, 0.0}); }, "positive, finite"));
+  CHECK(throws_with(
+      [] { LinearDensity(Nodes{1.0, 2.0}, Nodes{1.0, std::numeric_limits<double>::infinity()}); },
+      "finite"));
+  CHECK(throws_with(
+      [] { LinearDensity(Nodes{1.0, std::numeric_limits<double>::quiet_NaN()}, Nodes{1.0, 1.0}); },
+      "finite"));
+  CHECK(LinearDensity(Nodes{0.0, 1.0}, Nodes{0.0, 1e-300}).integral() > 0.0);
+}
+
 void tabulated_density() {
   // The same density as obdeect test_kernels.cpp (densities): 2x on [0, 1], 2 on [1, 3].
   const LinearDensity d({0.0, 1.0, 3.0}, {0.0, 2.0, 2.0});
@@ -393,6 +525,9 @@ void kernels_match_variants() {
 int main() {
   return run_checks([] {
     quantile_reference();
+    quantile_regions_and_limits();
+    angular_profile_edges();
+    tabulated_density_edges();
     tabulated_density();
     one_dimensional_shapes();
     angular_profiles();

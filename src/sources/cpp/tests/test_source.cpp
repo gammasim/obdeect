@@ -644,6 +644,265 @@ void validation_bounds() {
   CHECK(accepts([&] { validate(big); }));
 }
 
+// Every validated quantity at the exact edge of its range: the limit itself is accepted or
+// rejected as documented by the message, and the next representable value on the other side is
+// the opposite.
+void validation_edges() {
+  const auto accepted = [](const Source &s) { return accepts([&] { validate(s); }); };
+  const auto rejected = [](const Source &s, const char *fragment) {
+    return throws_with([&] { validate(s); }, fragment);
+  };
+  const auto up = [](double x) { return std::nextafter(x, inf); };
+  const auto down = [](double x) { return std::nextafter(x, -inf); };
+  const Source lamp = lamp_source(10.0);
+  const auto spectrum = [&](Spectrum value) {
+    Source s = lamp;
+    s.spectrum = std::move(value);
+    return s;
+  };
+  const auto pulse = [&](Pulse value) {
+    Source s = lamp;
+    s.pulse = std::move(value);
+    return s;
+  };
+  const auto point = [&](Angular angular) {
+    Source s = lamp;
+    s.geometry = Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -1.0}, std::move(angular)};
+    return s;
+  };
+
+  // Photon count: zero is allowed, below zero is not.
+  CHECK(accepted(lamp_source(0.0)));
+  CHECK(rejected(lamp_source(down(0.0)), "photons must be finite"));
+
+  // Spectrum: wavelengths from 1e-30 to 1e30; a range may be a single wavelength, an
+  // inverse-square one may not.
+  CHECK(accepted(spectrum(Fixed{min_positive})));
+  CHECK(rejected(spectrum(Fixed{down(min_positive)}), "wavelength out of range"));
+  CHECK(accepted(spectrum(Fixed{max_magnitude})));
+  CHECK(rejected(spectrum(Fixed{up(max_magnitude)}), "wavelength out of range"));
+  CHECK(accepted(spectrum(UniformRange{400.0, 400.0})));
+  CHECK(rejected(spectrum(UniformRange{400.0, down(400.0)}), "need 0 < low <= high"));
+  CHECK(accepted(spectrum(InverseSquare{300.0, 600.0})));
+  CHECK(rejected(spectrum(InverseSquare{400.0, 400.0}), "need 0 < low < high"));
+  CHECK(accepted(spectrum(Tabulated{LinearDensity({300.0, 600.0}, {1.0, 1.0})})));
+  CHECK(rejected(spectrum(Tabulated{LinearDensity({0.0, 600.0}, {1.0, 1.0})}), "table"));
+  CHECK(rejected(spectrum(Tabulated{LinearDensity({300.0, up(max_magnitude)}, {1.0, 1.0})}),
+                 "table"));
+  CHECK(rejected(spectrum(Tabulated{}), "table"));
+
+  // Pulse: times within 1e30 in either sign; widths of zero are allowed, negative ones are not.
+  CHECK(accepted(pulse(Fixed{max_magnitude})));
+  CHECK(accepted(pulse(Fixed{-max_magnitude})));
+  CHECK(rejected(pulse(Fixed{up(max_magnitude)}), "time out of range"));
+  CHECK(rejected(pulse(Fixed{down(-max_magnitude)}), "time out of range"));
+  CHECK(accepted(pulse(UniformRange{1.0, 1.0})));
+  CHECK(rejected(pulse(UniformRange{1.0, down(1.0)}), "low <= high"));
+  CHECK(accepted(pulse(GaussianShape{.mean_value = 0.0, .sigma = 0.0})));
+  CHECK(rejected(pulse(GaussianShape{.mean_value = 0.0, .sigma = down(0.0)}), "Gaussian"));
+  CHECK(accepted(pulse(Exponential{.mean_value = 0.0, .tau = 0.0})));
+  CHECK(rejected(pulse(Exponential{.mean_value = 0.0, .tau = down(0.0)}), "exponential"));
+  CHECK(accepted(pulse(ComplexPulse{0.0, 0.0, 0.0, 0.0})));
+  CHECK(rejected(pulse(ComplexPulse{down(0.0), 0.0, 0.0, 0.0}), "complex pulse"));
+  CHECK(rejected(pulse(ComplexPulse{0.0, down(0.0), 0.0, 0.0}), "complex pulse"));
+  CHECK(rejected(pulse(ComplexPulse{0.0, 0.0, down(0.0), 0.0}), "complex pulse"));
+  CHECK(accepted(pulse(ComplexPulse{0.0, 0.0, 0.0, -1.0}))); // the delay may be negative
+  CHECK(accepted(pulse(Tabulated{LinearDensity({-1.0, 1.0}, {1.0, 1.0})})));
+  CHECK(rejected(pulse(Tabulated{}), "table"));
+
+  // Angular profile in u = 1 - cos(theta), within [0, 2].
+  const char *const profile = "angular profile must lie";
+  CHECK(accepted(point(FixedAngle{0.0})));
+  CHECK(accepted(point(FixedAngle{2.0})));
+  CHECK(rejected(point(FixedAngle{up(2.0)}), profile));
+  CHECK(rejected(point(FixedAngle{down(0.0)}), profile));
+  CHECK(rejected(point(FilledCone{0.0}), profile)); // a cone of zero width has no density
+  CHECK(accepted(point(FilledCone{1e-300})));
+  CHECK(accepted(point(FilledCone{2.0})));
+  CHECK(rejected(point(FilledCone{up(2.0)}), profile));
+  CHECK(accepted(point(TabulatedAngular{LinearDensity({0.0, 2.0}, {1.0, 1.0})})));
+  // A tabulated profile may exceed 2 by 1e-12 (rounding of tabulated cosines), not more.
+  CHECK(accepted(point(TabulatedAngular{LinearDensity({0.0, 2.0 + 1e-12}, {1.0, 1.0})})));
+  CHECK(rejected(point(TabulatedAngular{LinearDensity({0.0, up(2.0 + 1e-12)}, {1.0, 1.0})}),
+                 profile));
+  CHECK(rejected(point(TabulatedAngular{LinearDensity({-1e-9, 1.0}, {1.0, 1.0})}), profile));
+  CHECK(rejected(point(TabulatedAngular{}), profile));
+
+  // The axis is a unit vector to within 1e-9.
+  Source axis = lamp;
+  axis.geometry = Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -(1.0 + 5e-10)}, Isotropic{}};
+  CHECK(accepted(axis));
+  axis.geometry = Point{{0.0, 0.0, 10.0}, {0.0, 0.0, -(1.0 + 2e-9)}, Isotropic{}};
+  CHECK(rejected(axis, "axis must be a unit vector"));
+
+  // Targets: a point in the plane of a disc, or on the surface of a sphere, is rejected.
+  Source disc = lamp;
+  disc.geometry = Point{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, Isotropic{}};
+  disc.target = DiscTarget{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 2.0};
+  CHECK(rejected(disc, "lies in the plane of the disc"));
+  disc.geometry = Point{{0.0, 0.0, 1e-3}, {0.0, 0.0, -1.0}, Isotropic{}};
+  CHECK(accepted(disc));
+  disc.target = DiscTarget{
+      .centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = down(min_positive)};
+  CHECK(rejected(disc, "disc target"));
+  Source sphere = lamp;
+  sphere.target = SphereTarget{.centre = {0.0, 0.0, 8.0}, .radius_m = 2.0};
+  CHECK(rejected(sphere, "lies inside the sphere")); // exactly on the surface
+  sphere.target = SphereTarget{.centre = {0.0, 0.0, 8.0}, .radius_m = down(2.0)};
+  CHECK(accepted(sphere));
+  sphere.target = SphereTarget{.centre = {0.0, 0.0, 8.0}, .radius_m = down(min_positive)};
+  CHECK(rejected(sphere, "sphere target"));
+
+  // Line: a zero length and beta of 0 and 1 are allowed; the profile stays within [0, length].
+  const auto line = [&](double length, double beta, LinearDensity profile = {}) {
+    Source s = lamp;
+    s.geometry = Line{.start = {0.0, 0.0, 10.0},
+                      .direction = {0.0, 0.0, -1.0},
+                      .length_m = length,
+                      .beta = beta,
+                      .angular = FixedAngle{0.0},
+                      .profile = std::move(profile)};
+    return s;
+  };
+  CHECK(accepted(line(0.0, 1.0)));
+  CHECK(rejected(line(down(0.0), 1.0), "line: length out of range"));
+  CHECK(accepted(line(10.0, 0.0)));
+  CHECK(accepted(line(10.0, 1.0)));
+  CHECK(rejected(line(10.0, up(1.0)), "beta must lie in [0, 1]"));
+  CHECK(rejected(line(10.0, down(0.0)), "beta must lie in [0, 1]"));
+  CHECK(accepted(line(10.0, 1.0, LinearDensity({0.0, 10.0}, {1.0, 1.0}))));
+  // The profile may exceed the length by a relative 1e-12 (rounding), not more.
+  CHECK(accepted(line(10.0, 1.0, LinearDensity({0.0, 10.0 * (1.0 + 1e-12)}, {1.0, 1.0}))));
+  CHECK(rejected(line(10.0, 1.0, LinearDensity({0.0, up(10.0 * (1.0 + 1e-12))}, {1.0, 1.0})),
+                 "profile must lie within"));
+  CHECK(rejected(line(10.0, 1.0, LinearDensity({-1e-9, 10.0}, {1.0, 1.0})),
+                 "profile must lie within"));
+
+  // Plane wave: the start plane is at least the disc extent from the centre (equality allowed);
+  // a start distance of zero is allowed for a vertical beam, a negative one is not.
+  const auto wave = [](Vec3 towards, double start_distance) {
+    Source s = star_source(inf);
+    s.geometry = PlaneWave{.towards_source = towards,
+                           .distance_m = inf,
+                           .disc_radius_m = 5.0,
+                           .disc_z_m = 0.0,
+                           .start_distance_m = start_distance};
+    return s;
+  };
+  const Vec3 slanted{0.6, 0.0, 0.8};
+  const double extent = 5.0 * std::sqrt(std::max(0.0, 1.0 - slanted.z * slanted.z));
+  CHECK(accepted(wave(slanted, extent)));
+  CHECK(rejected(wave(slanted, down(extent)), "must be at least disc_radius_m"));
+  CHECK(accepted(wave({0.0, 0.0, 1.0}, 0.0)));
+  CHECK(rejected(wave({0.0, 0.0, 1.0}, down(0.0)), "must be finite and >= 0"));
+  Source on_plane = star_source(inf);
+  on_plane.geometry = PlaneWave{.towards_source = {0.0, 0.0, 1.0},
+                                .distance_m = inf,
+                                .disc_radius_m = 5.0,
+                                .disc_z_m = 0.0,
+                                .start_z_m = 0.0};
+  CHECK(accepted(on_plane)); // the start plane may coincide with the disc plane
+
+  // Sky background: a viewcone in (0, 180] degrees.
+  const auto sky = [&](double viewcone) {
+    Source s = lamp;
+    s.geometry = SkyBackground{.centre = {0.0, 0.0, 0.0},
+                               .radius_m = 10.0,
+                               .axis = {0.0, 0.0, -1.0},
+                               .viewcone_deg = viewcone};
+    return s;
+  };
+  CHECK(accepted(sky(180.0)));
+  CHECK(accepted(sky(1e-300)));
+  CHECK(rejected(sky(up(180.0)), "viewcone must lie in (0, 180]"));
+  CHECK(rejected(sky(0.0), "viewcone must lie in (0, 180]"));
+}
+
+// The ray-disc test at its edges: a ray through the rim hits, a hair outside misses; a ray
+// parallel to the disc, one starting in its plane and one pointing away miss.
+void disc_hit_edges() {
+  const DiscTarget disc{.centre = {0.0, 0.0, 0.0}, .normal = {0.0, 0.0, 1.0}, .radius_m = 3.0};
+  const Vec3 down{0.0, 0.0, -1.0};
+  CHECK(detail::hits_disc({0.0, 0.0, 10.0}, down, disc));
+  CHECK(detail::hits_disc({3.0, 0.0, 10.0}, down, disc)); // exactly on the rim
+  CHECK(detail::hits_disc({0.0, -3.0, 10.0}, down, disc));
+  CHECK(!detail::hits_disc({std::nextafter(3.0, 4.0), 0.0, 10.0}, down, disc));
+  CHECK(!detail::hits_disc({0.0, 0.0, 10.0}, {1.0, 0.0, 0.0}, disc)); // parallel to the disc
+  CHECK(!detail::hits_disc({0.0, 0.0, 10.0}, {0.0, 0.0, 1.0}, disc)); // away from the disc
+  CHECK(!detail::hits_disc({0.0, 0.0, 0.0}, down, disc));             // starts in the plane
+  CHECK(detail::hits_disc({0.0, 0.0, 1e-9}, down, disc));
+  CHECK(!detail::hits_disc({0.0, 0.0, -1e-9}, down, disc)); // just below, moving further away
+  CHECK(detail::hits_disc({0.0, 0.0, -10.0}, {0.0, 0.0, 1.0}, disc)); // from below, upwards
+}
+
+// Sky background: photons start on the sphere, move inwards within the viewcone of the axis,
+// uniformly in solid angle, and their time is the (negative) travel time from the start point
+// to the plane through the centre perpendicular to the direction.
+void sky_background_geometry() {
+  const Vec3 centre{10.0, -20.0, 5.0};
+  const double radius = 100.0;
+  const Vec3 axis = normalised({0.0, 0.6, -0.8});
+  constexpr double c_m_per_ns = 0.299792458;
+  for (const double viewcone_deg : {30.0, 90.0, 180.0}) {
+    Source s;
+    s.photons = 1000.0;
+    s.pulse = Fixed{0.0};
+    s.geometry = SkyBackground{
+        .centre = centre, .radius_m = radius, .axis = axis, .viewcone_deg = viewcone_deg};
+    const std::uint64_t n = 20000;
+    const Photons p = emit_all(s, 7, n);
+    CHECK(p.rows() == n);
+    const double cos_cone = std::cos(viewcone_deg * 3.14159265358979323846 / 180.0);
+    double sum_cos = 0.0, min_cos = 1.0;
+    for (std::size_t i = 0; i < p.rows(); ++i) {
+      const Vec3 position{p[Column::x][i], p[Column::y][i], p[Column::z][i]};
+      const Vec3 direction{p[Column::cx][i], p[Column::cy][i], p[Column::cz][i]};
+      const Vec3 offset = position - centre;
+      CHECK_NEAR(norm(offset) / radius, 1.0, 1e-5);   // on the sphere
+      CHECK(dot(direction, offset) <= 1e-4 * radius); // moving inwards
+      const double along_axis = dot(direction, axis);
+      CHECK(along_axis >= cos_cone - 1e-5); // inside the viewcone
+      sum_cos += along_axis;
+      min_cos = std::min(min_cos, along_axis);
+      // Time: minus the distance from the start point to the plane through the centre, over c.
+      CHECK_NEAR(p[Column::t][i] * c_m_per_ns, dot(offset, direction), 2e-3);
+    }
+    // Uniform in solid angle: cos(theta) is uniform on [cos_cone, 1], mean (1 + cos_cone) / 2
+    // with a standard deviation (1 - cos_cone) / sqrt(12 n) of the mean.
+    const double sigma = (1.0 - cos_cone) / std::sqrt(12.0 * static_cast<double>(n));
+    CHECK_NEAR(sum_cos / static_cast<double>(n), 0.5 * (1.0 + cos_cone), 5.0 * sigma);
+    if (viewcone_deg == 180.0) // the full sphere: photons move against the axis too
+      CHECK(min_cos < -0.99);
+  }
+}
+
+// Line timing: the emission time grows as s / (beta c) along the line; beta = 0 gives every
+// photon the pulse time.
+void line_timing() {
+  constexpr double c_m_per_ns = 0.299792458;
+  for (const double beta : {1.0, 0.5, 0.0}) {
+    Source s;
+    s.photons = 1000.0;
+    s.pulse = Fixed{2.0};
+    s.geometry = Line{.start = {1.0, 2.0, 100.0},
+                      .direction = {0.0, 0.0, -1.0},
+                      .length_m = 60.0,
+                      .beta = beta,
+                      .angular = FixedAngle{0.0}};
+    const Photons p = emit_all(s, 3, 2000);
+    CHECK(p.rows() == 2000);
+    double s_max = 0.0;
+    for (std::size_t i = 0; i < p.rows(); ++i) {
+      const double along = 100.0 - p[Column::z][i]; // distance from the start
+      CHECK(along >= -1e-4 && along <= 60.0 + 1e-4);
+      s_max = std::max(s_max, along);
+      const double expected = beta > 0.0 ? 2.0 + along / (beta * c_m_per_ns) : 2.0;
+      CHECK_NEAR(p[Column::t][i], expected, 1e-4 * std::max(1.0, expected));
+    }
+    CHECK(s_max > 59.0); // the whole length is used
+  }
+}
+
 } // namespace
 
 int main() {
@@ -663,5 +922,9 @@ int main() {
     sphere_target();
     validation();
     validation_bounds();
+    validation_edges();
+    disc_hit_edges();
+    sky_background_geometry();
+    line_timing();
   });
 }
