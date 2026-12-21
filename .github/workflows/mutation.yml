@@ -1,9 +1,13 @@
 ---
 name: CI-mutation
-# Mutation testing of the C++ core headers with mull. Manual only: it never runs on a push or
-# a pull request. By default it mutates the core headers changed against `base`.
+# Mutation testing of the C++ core headers with mull. It never runs on a push or a pull request:
+# it is started manually (by default it mutates the core headers changed against `base`) and once
+# a month on the default branch, when it mutates all core headers of all components. A scheduled
+# run has no inputs; the defaults below apply.
 
 on:
+  schedule:
+    - cron: "0 1 1 * *"  # 01:00 UTC on the 1st: 02:00 or 03:00 in Berlin
   workflow_dispatch:
     inputs:
       component:
@@ -51,9 +55,9 @@ jobs:
           fetch-depth: 0  # the base ref must be available for the diff
       - id: set
         env:
-          COMPONENT: ${{ inputs.component }}
-          BASE: ${{ inputs.base }}
-          PATHS: ${{ inputs.paths }}
+          COMPONENT: ${{ inputs.component || 'all' }}
+          BASE: ${{ inputs.base || 'origin/main' }}
+          PATHS: ${{ inputs.paths || (github.event_name == 'schedule' && 'all') || '' }}
         run: |
           python3 - <<'PY'
           import json
@@ -132,7 +136,7 @@ jobs:
 
       - name: Write the mull configuration
         env:
-          TIMEOUT_S: ${{ inputs.timeout }}
+          TIMEOUT_S: ${{ inputs.timeout || 180 }}
         run: |
           python3 - <<'PY'
           import os
@@ -159,7 +163,7 @@ jobs:
           COMPONENT: ${{ matrix.component }}
           HEADER: ${{ matrix.header }}
           NAME: ${{ matrix.name }}
-          MAX_MINUTES: ${{ inputs.max_minutes }}
+          MAX_MINUTES: ${{ inputs.max_minutes || 90 }}
         run: |
           label_args=()
           if [ "${INCLUDE_SLOW}" != "true" ]; then label_args+=(-LE slow); fi
