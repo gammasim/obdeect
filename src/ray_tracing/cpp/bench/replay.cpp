@@ -1,6 +1,6 @@
 // Bit-level regression check of the tracer.
 //
-//   replay write <model.json> <out.bin>
+//   replay write <model.json> <out.bin>   (the file header holds the status names)
 //   replay compare [--class-b] <a.bin> <b.bin>
 //   replay compare --tier G|S|T <a.bin> <b.bin>
 //   replay compare --limits FLIPS,POS,DIR,PATH,TIME,WEIGHT <a.bin> <b.bin>
@@ -36,6 +36,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace obdeect::ray_tracing;
@@ -47,7 +48,11 @@ constexpr std::uint64_t kSeed = 7;
 constexpr double kDistancesM[] = {1e4, std::numeric_limits<double>::infinity()};
 constexpr double kOffAxisDeg[] = {0.0, 1.0, 3.0};
 
-// Record layout: status u8, three u32 surface ids, 6 + 3 doubles.
+// File layout: magic, status count u8, then per status code its name (length u8 and characters),
+// then the records. A record is status u8, three u32 surface ids, 6 + 3 doubles. The names make
+// files independent of the numeric status codes of the core that wrote them; the reader maps them
+// to its own codes and rejects files without the header or with an unknown status name.
+constexpr char kMagic[8] = {'O', 'B', 'D', 'R', 'P', 'L', '0', '1'};
 constexpr std::size_t kRecordBytes = 1 + 3 * 4 + 9 * 8;
 
 using replay::Record;
@@ -80,6 +85,16 @@ int write_command(const char *model_path, const char *out_path) {
   std::ofstream out(out_path, std::ios::binary);
   std::uint64_t next_id = 0;
   std::vector<char> buffer;
+  put(buffer, kMagic, sizeof kMagic);
+  const auto count = static_cast<std::uint8_t>(kStatusCount);
+  put(buffer, &count, 1);
+  for (std::size_t i = 0; i < kStatusCount; ++i) {
+    const std::string name(to_string(static_cast<Status>(i)));
+    const auto length = static_cast<std::uint8_t>(name.size());
+    put(buffer, &length, 1);
+    put(buffer, name.data(), name.size());
+  }
+  out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
   for (const double distance : kDistancesM)
     for (const double degrees : kOffAxisDeg) {
       const double theta = degrees * obdeect::stream::pi / 180.0;
@@ -110,7 +125,38 @@ std::vector<char> read_binary(const char *path) {
     std::fprintf(stderr, "cannot read %s\n", path);
     std::exit(2);
   }
-  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  std::vector<char> data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  const auto fail = [&](const char *why) {
+    std::fprintf(stderr, "%s: %s; regenerate it with `replay write`\n", path, why);
+    std::exit(2);
+  };
+  if (data.size() < sizeof kMagic + 1 || std::memcmp(data.data(), kMagic, sizeof kMagic) != 0)
+    fail("not a replay file of this version (missing header)");
+  std::size_t pos = sizeof kMagic;
+  const auto count = static_cast<std::uint8_t>(data[pos++]);
+  std::vector<std::uint8_t> to_current(count, 255);
+  for (std::size_t code = 0; code < count; ++code) {
+    if (pos >= data.size())
+      fail("truncated header");
+    const auto length = static_cast<std::uint8_t>(data[pos++]);
+    if (pos + length > data.size())
+      fail("truncated header");
+    const std::string_view name(data.data() + pos, length);
+    pos += length;
+    for (std::size_t i = 0; i < kStatusCount; ++i)
+      if (name == to_string(static_cast<Status>(i)))
+        to_current[code] = static_cast<std::uint8_t>(i);
+  }
+  data.erase(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(pos));
+  if (data.size() % kRecordBytes != 0)
+    fail("size is not a multiple of the record size");
+  for (std::size_t i = 0; i < data.size(); i += kRecordBytes) {
+    const auto code = static_cast<std::uint8_t>(data[i]);
+    if (code >= count || to_current[code] == 255)
+      fail("status without a known name");
+    data[i] = static_cast<char>(to_current[code]);
+  }
+  return data;
 }
 
 Record record_at(const std::vector<char> &data, std::size_t i) {
