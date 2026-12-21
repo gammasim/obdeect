@@ -39,62 +39,81 @@ env:
   LLVM_VERSION: "21"  # clang and mull must use the same LLVM major version
 
 jobs:
+  # One shard per (component, header): a whole component in one job exceeds the six-hour limit.
   matrix:
     runs-on: ubuntu-slim
     outputs:
-      components: ${{ steps.set.outputs.components }}
-    steps:
-      - id: set
-        env:
-          COMPONENT: ${{ inputs.component }}
-        run: |
-          if [ "${COMPONENT}" = "all" ]; then
-            echo 'components=["stream","propagation","sources","shower","ray_tracing","camera"]' >> "${GITHUB_OUTPUT}"
-          else
-            echo "components=[\"${COMPONENT}\"]" >> "${GITHUB_OUTPUT}"
-          fi
-
-  mutation:
-    needs: matrix
-    strategy:
-      fail-fast: false
-      matrix:
-        component: ${{ fromJSON(needs.matrix.outputs.components) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 350
+      shards: ${{ steps.set.outputs.shards }}
+      count: ${{ steps.set.outputs.count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0  # the base ref must be available for the diff
-
-      - name: Select the headers to mutate
-        id: headers
+      - id: set
         env:
-          COMPONENT: ${{ matrix.component }}
+          COMPONENT: ${{ inputs.component }}
           BASE: ${{ inputs.base }}
           PATHS: ${{ inputs.paths }}
         run: |
-          prefix="src/${COMPONENT}/cpp/include/obdeect/"
-          if [ "${PATHS}" = "all" ]; then
-            candidates=$(git ls-files "${prefix}")
-          elif [ -n "${PATHS}" ]; then
-            candidates=$(printf '%s\n' "${PATHS}" | tr -s ' ' '\n')
-          else
-            candidates=$(git diff --name-only --diff-filter=ACMR "${BASE}...HEAD")
-          fi
-          printf '%s\n' "${candidates}" | grep "^${prefix}" | grep -E '\.hpp$' > headers.txt || true
-          cat headers.txt
-          if [ -s headers.txt ]; then
-            echo "found=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "found=false" >> "${GITHUB_OUTPUT}"
-            echo "No core header of ${COMPONENT} to mutate." >> "${GITHUB_STEP_SUMMARY}"
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          all_components = ["stream", "propagation", "sources", "shower", "ray_tracing", "camera"]
+          components = all_components if os.environ["COMPONENT"] == "all" else [os.environ["COMPONENT"]]
+          paths = os.environ["PATHS"].strip()
+          base = os.environ["BASE"]
+
+          def git(*args):
+              return subprocess.run(["git", *args], capture_output=True, text=True,
+                                    check=True).stdout.split()
+
+          if paths == "all":
+              candidates = git("ls-files")
+          elif paths:
+              candidates = paths.split()
+          else:
+              candidates = git("diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD")
+          shards = []
+          for component in components:
+              prefix = f"src/{component}/cpp/include/obdeect/{component}/"
+              for path in sorted(set(candidates)):
+                  if path.startswith(prefix) and path.endswith(".hpp"):
+                      name = path[len(prefix):-len(".hpp")].replace("/", "_")
+                      shards.append({"component": component, "header": path, "name": name})
+          if len(shards) > 256:
+              raise SystemExit(f"{len(shards)} shards exceed the matrix limit of 256")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"shards={json.dumps(shards)}\n")
+              out.write(f"count={len(shards)}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"{len(shards)} header(s) to mutate.\n")
+              for shard in shards:
+                  summary.write(f"- `{shard['header']}`\n")
+          PY
+
+  mutation:
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
+    name: mutation (${{ matrix.component }}, ${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.shards) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Select the header to mutate
+        env:
+          HEADER: ${{ matrix.header }}
+        run: echo "${HEADER}" > headers.txt
 
       # mull is installed from its own package repository; the package names carry the LLVM
       # major version. Versions are pinned by LLVM_VERSION above.
       - name: Install clang and mull
-        if: steps.headers.outputs.found == 'true'
         run: |
           curl -1sLf 'https://dl.cloudsmith.io/public/mull-project/mull-stable/setup.deb.sh' \
             | sudo -E bash
@@ -104,7 +123,6 @@ jobs:
       # build is limited to two jobs: with -g and the plugin, an unbounded parallel build of the
       # camera tests was killed by the out-of-memory killer on the 4-core runner.
       - name: Configure and build with the mull plugin
-        if: steps.headers.outputs.found == 'true'
         run: >-
           cmake -S "src/${{ matrix.component }}" -B build-mull -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_COMPILER="clang++-${LLVM_VERSION}"
@@ -113,7 +131,6 @@ jobs:
           && cmake --build build-mull --parallel 2
 
       - name: Write the mull configuration
-        if: steps.headers.outputs.found == 'true'
         env:
           TIMEOUT_S: ${{ inputs.timeout }}
         run: |
@@ -132,10 +149,11 @@ jobs:
       # executable and its arguments, not the CTest assertions (pass/fail regular expressions,
       # WILL_FAIL); tests that depend on them are skipped and listed in the summary.
       - name: Run mutation testing
-        if: steps.headers.outputs.found == 'true'
         env:
           INCLUDE_SLOW: ${{ inputs.include_slow }}
           COMPONENT: ${{ matrix.component }}
+          HEADER: ${{ matrix.header }}
+          NAME: ${{ matrix.name }}
           MAX_MINUTES: ${{ inputs.max_minutes }}
         run: |
           label_args=()
@@ -219,7 +237,7 @@ jobs:
                           mutants[key] = mutants.get(key, False) or killed
           survivors = sorted(k for k, killed in mutants.items() if not killed)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write(f"### Mutation testing: {os.environ['COMPONENT']}\n\n")
+              summary.write(f"### Mutation testing: {os.environ['HEADER']}\n\n")
               summary.write(f"Mutants: {len(mutants)}, killed: {len(mutants) - len(survivors)}, ")
               summary.write(f"survived: {len(survivors)}\n\n")
               summary.write(f"Executables run: {len(ran)}, failed: {len(failed)}, ")
@@ -237,16 +255,16 @@ jobs:
               if skipped:
                   summary.write("Skipped (no executable, or CTest assertions that mull-runner ")
                   summary.write("cannot represent): " + ", ".join(skipped) + "\n\n")
-              summary.write("Reports are in the `mull-" + os.environ["COMPONENT"])
-              summary.write("` artifact.\n")
+              summary.write("Reports are in the `mull-" + os.environ["COMPONENT"] + "-")
+              summary.write(os.environ["NAME"] + "` artifact.\n")
           # Advisory: survivors do not fail the job, runner errors do.
           sys.exit(1 if failed else 0)
           PY
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        if: always() && steps.headers.outputs.found == 'true'
+        if: always()
         with:
-          name: mull-${{ matrix.component }}
+          name: mull-${{ matrix.component }}-${{ matrix.name }}
           path: |
             mull-reports
             mull.yml
