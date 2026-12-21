@@ -9,13 +9,16 @@ A source combines a geometry (point, line, plane wave or sky background) with an
 and pulse profiles. A run file lists the sources of each event. Sources can generate only photons
 aimed at a target, avoiding simulation of photons that cannot reach the telescope.
 
-```sh
-obdeect sources run flasher --help
-obdeect sources check run.toml
-obdeect sources run run.toml -o out.pst
-```
+## Physical scope and limitations
 
-A runnable example is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/sources/examples/point-source).
+- [Targeted sampling](sources.md#photon-count-and-weights) estimates the light reaching
+  a selected surface. The sum of weights estimates the photon yield there. A target that
+  excludes rays capable of scattering into the telescope can bias the scattered flux.
+- The [shower preset](presets.md#shower) confines emission to the shower axis.
+  The separate [gamma-ray model](../shower/index.md) includes lateral spread but lacks
+  calibration. Both serve as test sources.
+- [Satellite laser scattering](satellite.md) uses spherical geometry and polarisation.
+  The [lidar preset](presets.md#lidar) defines a beam for subsequent propagation.
 
 ::::{grid} 1 2 2 2
 :gutter: 3

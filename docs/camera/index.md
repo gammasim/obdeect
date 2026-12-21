@@ -34,24 +34,22 @@ once per run, the noise once per event.
 | Output | Per telescope and event: trigger decision and time, photoelectron counts, signal traces |
 | Optional output | Events in EventIO format, with Monte Carlo truth |
 
-## Example
+## Physical scope and limitations
 
-```sh
-obdeect camera check camera.json
-obdeect camera run camera.json -i camera.pst --seed 7 --nsb --output events.npz
-```
+- Integer photon counts give binomial detection statistics. Fractional weights require
+  a Poisson approximation that can change the probability of crossing a trigger threshold.
+- A telescope skipped on the basis of its signal cannot trigger on a noise fluctuation.
+  Trigger efficiency near threshold therefore depends on the skip cuts.
+- At high light levels the SiPM model scales pulse amplitudes without tracking individual
+  cells. The predicted response depends on this saturation approximation.
 
-A runnable example with a synthetic seven-pixel camera is in the [repository](https://github.com/gammasim/obdeect/tree/main/src/camera/examples/hex7).
-
-The first command checks the camera model. The second simulates every telescope in the photon
-stream, including NSB, and stores the trigger results of all telescopes and the signal traces of
-the triggered ones.
+[Camera physics](physics.md) describes the model and its approximations.
 
 ```{toctree}
 :maxdepth: 1
 
-simulation
 physics
+simulation
 output
 model
 ```

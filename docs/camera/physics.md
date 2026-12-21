@@ -39,9 +39,21 @@ A bunch gives on average w p signal photoelectrons (p.e.):
 | Larger integer size | Binomial, by inversion of the cumulative distribution | w p (1 − p) |
 | Fractional with `--allow-weighted` | Poisson | w p |
 
-The Poisson approximation keeps the mean but raises the variance by 1/(1 − p), which changes
-threshold crossings near the trigger threshold. Fractional sizes are therefore rejected unless
-explicitly allowed.
+For fixed incident light and 0 < p < 1, the Poisson variance exceeds the binomial
+variance by a factor 1/(1 − p). Fractional sizes require explicit acceptance.
+
+Random thinning can add a second source of fluctuations. Suppose each of N photons
+independently survives with probability f and each survivor carries a fractional weight
+1/f. For a common detection probability p, the conditional mean and variance given K
+survivors are both K p/f. Averaging over the binomial survivor count gives
+
+$$
+\mathrm{E}[N_{\mathrm{pe}}] = Np, \qquad
+\mathrm{Var}(N_{\mathrm{pe}}) = Np + Np^2 \frac{1-f}{f}.
+$$
+
+The second term comes from fluctuations in K. Matching the mean charge alone
+therefore cannot establish agreement in trigger efficiency near threshold.
 
 ## Photoelectron signal and night-sky background
 
@@ -171,7 +183,7 @@ threshold. Pedestal events are never skipped.
 
 ## Approximations
 
-| Quantity | Model | Exact treatment |
+| Quantity | Model | Comparison model |
 | --- | --- | --- |
 | FADC sampling | Pulse value at the end of each bin, p.e. time quantized to 1/40 sample | Pulse integrated over each bin |
 | Trace position | Anchored to the median signal p.e. time; for an even count n ≥ 4 the mean of sorted times n/2 and n/2 + 1 | Fixed position, standard median |
