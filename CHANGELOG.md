@@ -4,6 +4,39 @@ All components are released together with one version (tags `vX.Y.Z`); the secti
 
 <!-- towncrier release notes start -->
 
+## [v0.19.0] - 2026-12-22
+
+### Added
+
+- New command `obdeect stream from-corsika8`: converts the Parquet output of a CORSIKA 8 Cherenkov run (`light.parquet` with the `corsika8.config` JSON footer metadata, `array_offsets.parquet`) to a photon stream with the records of `obdeect stream from-corsika` for a CORSIKA 1205 run. Needs the optional `obdeect-stream[corsika8]` extra (PyArrow only). (#144)
+- Add a CORSIKA8 parquet reader. (#145)
+
+### Fixed
+
+- Direct and single-mirror photons whose weight exceeds the response bound now leave `trace_bunches` and `obdeect ray-tracing trace-stream` with an integer weight (the ratio rounded stochastically, same expectation), so the camera accepts them without `--allow-weighted`. (#151)
+- The C++ ray tracer now rejects malformed upstream efficiency bounds before tracing bunches. Native and stream inputs require finite, strictly increasing wavelength nodes and an equal number of efficiency values in (0, 1]. (#153)
+
+### Maintenance
+
+- The README and component guides now describe the simulation pipeline and installation steps using consistent terminology. Citation metadata includes the Zenodo DOI. The new `obdeect[docs]` extra installs the documentation build dependencies. (#153)
+- The sanitizer CI job now builds with `-fno-sanitize-recover=undefined`, so undefined-behaviour findings fail the job instead of only printing a diagnostic. (#156)
+- A manual-only workflow (`CI-mutation`, `workflow_dispatch`) runs mull mutation testing on the core headers of one or all components, by default on the headers changed against a base ref. (#157)
+- The mutation workflow also runs once a month (01:00 UTC on the 1st, night in Berlin) on all core headers of all components. (#158)
+- Deterministic property-based tests now check vector normalisation, basis handedness, telescope pointing and roll, and the laws of specular reflection. They also verify that moving a mirror and a ray together preserves the distance to the intersection. (#158)
+- Dedicated property-based tests now cover all six components. The `property` label in CTest and the `property` marker in pytest allow these tests to run separately or as part of the full suite. (#159)
+- Added boundary and edge-case tests for the `stream` JSON parser, the photon unit conversion and the GrISU conversion, found by mutation testing. (#160)
+- Add boundary and contract tests for the sources validation, densities and emission and for the camera model validation, geometry, trigger and electronics, derived from mutation-testing survivors. (#162)
+
+### API Changes
+
+- Changes from the December 2026 code review that alter results or interfaces:
+  `obdeect camera run` rejects camera-frame photon streams without an efficiency status (the `led` and `flasher` presets now write one), and its Python reference implementation is removed (the command always ran the native program).
+  An extinction table that does not cover the wavelength range of the run is an error instead of being clamped, and downward photons emitted below a telescope are dropped in every atmosphere geometry.
+  The `led` preset applies the camera rotation of sim_telarray camera files, `mirror_f_scale` scales every mirror facet (unlike sim_telarray, which ignores it with a mirror list), and `psf.summary` reports the effective area both perpendicular to the optical axis and to the source direction (`effective_area_m2` is replaced). (#154)
+- The retired ray-tracing status `non_sequential` is removed from `STATUS_NAMES`; the numeric codes of `direct_focal`, `bounce_limit`, `blocked_camera_window` and `camera_window_total_reflection` drop by one. Read status codes through `STATUS_NAMES` (also stored as `status_names` in the `.npz` output).
+  Replay files written by `replay write` (benchmark tool) now start with a header holding the status names; older headerless files are rejected and must be regenerated. (#161)
+
+
 ## [v0.18.0] - 2026-12-14
 
 ### Added
