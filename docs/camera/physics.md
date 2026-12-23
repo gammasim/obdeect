@@ -15,10 +15,10 @@ Each photon bunch (size w, wavelength λ) arrives on the focal plane in the
 2. **Detection probability.** In an active pixel, at incidence angle θ to the pixel normal:
 
    ```text
-   p = QE(λ) × qe_scale × T_filter(θ, λ) × T_guide(θ) × ε_coll × T_cam
+   p = QE(λ) × relative_qe × T_filter(θ, λ) × T_guide(θ) × ε_coll × T_cam
    ```
 
-   with the relative QE of the pixel `qe_scale`, the camera filter (window) T_filter, the light
+   with the relative QE of the pixel `relative_qe`, the camera filter (window) T_filter, the light
    guides T_guide, the collection efficiency ε_coll and the camera transmission T_cam.
 3. **Efficiency status.** Factors applied upstream are not applied again: T_cam is 1 if the ray
    tracing applied it, and QE or filter already applied are rejected. For photons thinned
@@ -58,27 +58,29 @@ therefore cannot establish agreement in trigger efficiency near threshold.
 ## Photoelectron signal and night-sky background
 
 - **Amplitude.** Each signal p.e. has an amplitude drawn from the single-p.e. spectrum
-  `amplitude_pdf` (in units of its mean); NSB p.e. use `amplitude_pdf_nsb` if given.
-- **Timing.** Each p.e. time is smeared by the transit-time jitter `time_jitter` (Gaussian σ).
+  `single_pe_response.amplitude_pdf` (in units of its mean); NSB p.e. use `amplitude_pdf_nsb` if
+  given.
+- **Timing.** Each p.e. time is smeared by the transit-time jitter `timing.photon_jitter` (Gaussian
+  σ).
 - **Night-sky background.** NSB p.e. arrive as a Poisson process with the effective pixel rate
-  R = `nsb_rate` × ε_coll × `qe_scale`, over the readout and trigger windows and one pulse
+  R = `nsb_rate` × ε_coll × `relative_qe`, over the readout and trigger windows and one pulse
   length before them. `--nsb-scale` scales R; alternatively the airmass law scales it with the
   zenith angle z: X = (1 − 0.96 sin² z)^(−1/2), scale = ((1 − a) + a X) exp(−e (X − 1)).
-- **SiPM saturation.** With `pixel_cells` = N, all pulses of a pixel with n signal p.e. are
+- **SiPM saturation.** With `sipm.cell_count` = N, all pulses of a pixel with n signal p.e. are
   scaled by exp(−(n − 1) / N), the probability that a further p.e. finds a free cell.
 
 ## Electronics and readout
 
 - **Pulses.** Each p.e. adds a pulse of shape `pulse_shape` and height `amplitude` (ADC counts
   per mean p.e.) to the signal of each gain channel, on top of the pedestal and electronic noise
-  (`noise`); `max_signal` is the saturation level.
+  (`noise`); `saturation` is the saturation level.
 - **FADC sampling.** Each sample takes the pulse value at the end of its bin, with the p.e. time
   quantized to 1/40 of a sample.
-- **Readout window.** `n_samples` samples, starting at the trigger time plus `readout_offset`,
-  rounded down to the FADC grid and kept inside the simulated trace. Pedestal events and
-  `--readout-all` use a fixed readout time.
-- **AC coupling.** `fadc_ac_coupled` and `disc_ac_coupled` subtract the mean NSB baseline
-  B = `amplitude` × ⟨A⟩ × `gain_scale` × R × ∫ pulse shape from the readout and trigger
+- **Readout window.** `readout.window.bins` samples, starting at the trigger time plus
+  `readout.window.offset`, rounded down to the FADC grid and kept inside the simulated trace.
+  Pedestal events and `--readout-all` use a fixed readout time.
+- **AC coupling.** `signal_chain.coupling` and `trigger.pixel_signal.coupling` subtract the mean NSB
+  baseline B = `amplitude` × ⟨A⟩ × `relative_gain` × R × ∫ pulse shape from the readout and trigger
   signals, with ⟨A⟩ the mean of `amplitude_pdf`. If the mean NSB amplitude differs from ⟨A⟩, a
   residual remains; a saturated pixel (scale factor s) leaves (s − 1) × B.
 
@@ -86,18 +88,20 @@ therefore cannot establish agreement in trigger efficiency near threshold.
 
 FADC sampling interval I = 1 / `sampling_rate`; the discriminator runs in steps of I/4.
 
-- The ADC time axis of a telescope event starts at t0 = median signal p.e. time − `fadc_delay`,
-  with `fadc_delay` = (0.2 B + 1.5) I + phase + `photon_delay` for B samples in the simulated
-  trace. The clock phase is drawn once per telescope event, uniform within ±I/2. Without signal
-  p.e., t0 = 0.
-- The simulated trace starts at t0 + `trace_start`; the trigger window starts
-  `trigger_path_offset` later. Analog and majority trigger times are reported on the FADC time
-  axis (corrected by −`trigger_path_offset`), and the readout window is placed relative to them.
+- The ADC time axis of a telescope event starts at t0 = median signal p.e. time − `fadc_delay`, with
+  `fadc_delay` = (0.2 B + 1.5) I + phase + `signal_chain.photon_delay` for B samples in the
+  simulated trace. The clock phase is drawn once per telescope event, uniform within ±I/2. Without
+  signal p.e., t0 = 0.
+- The simulated trace starts at t0 + `run.trace_start`; the trigger window starts
+  `run.trigger_path_offset` later and is `run.trigger_length` long (default: the trace length).
+  Analog and majority trigger times are reported on the FADC time axis (corrected by
+  −`trigger_path_offset`), and the readout window is placed relative to them.
 
 ## Telescope trigger
 
 A camera has one trigger type. Pixels are combined in trigger groups (sectors or patches); the
-first group to fire sets the telescope trigger time, plus `delay`. Masked pixels never contribute.
+first group to fire sets the telescope trigger time, minus `delay_compensation`. Masked pixels
+never contribute.
 Pixels with a disabled discriminator (for example by the current limit) cannot fire but still add
 to analog and digital sums.
 
@@ -108,14 +112,14 @@ to analog and digital sums.
 | Digital sum | Pedestal-subtracted, shaped, clipped high-gain FADC samples | Sum above `threshold` (counts) |
 
 - **Majority.** A pixel discriminator fires when the signal exceeds `threshold` ×
-  `threshold_scale` plus the pixel threshold offset (with hysteresis), optionally for a minimum
-  time over threshold and integrated excess. Each firing opens an output gate of `gate_length`.
-  The group fires when the number of open gates reaches `multiplicity` for `min_time`; in
-  amplitude mode the discriminator output amplitudes are summed instead.
-- **Analog sum.** The pixel signals are shaped with `asum_shape`, clipped at `clipping` and summed
-  over the group.
-- **Digital sum.** Per pixel, the high-gain samples are pedestal subtracted, clipped, filtered
-  with the integer FIR kernel `dsum_shape`, zero suppressed, prescaled and clipped, then summed
+  `threshold_scaling` plus the pixel threshold offset (with hysteresis), optionally for a minimum
+  time over threshold and integrated excess. Each firing opens an output gate of `gate_length`. The
+  group fires when the number of open gates reaches `multiplicity` for `sector_output.minimum_time`;
+  in amplitude mode the discriminator output amplitudes are summed instead.
+- **Analog sum.** The pixel signals are shifted by `analog_sum.offset` (no shaping), clipped at
+  `clipping` and summed over the group.
+- **Digital sum.** Per pixel, the high-gain samples are pedestal subtracted, clipped, filtered with
+  the integer FIR kernel `digital_sum.shaping`, zero suppressed, prescaled and clipped, then summed
   over the patch.
 - **Pre-summation** (`presum_from`, majority and digital sum): the signals of source pixels are
   added to a head pixel before its discriminator or patch sum.
@@ -161,12 +165,12 @@ Camera parameters vary from pixel to pixel; the values are drawn once per run an
 | Transit-time spread | Gaussian | Event and pixel |
 | Pedestal offset | Gaussian, common to all pixels | Event and gain |
 
-- **Flat-fielding** (`flatfielding`) divides the gain by the relative QE.
+- **Flat-fielding** (`equalisation.flatfielding`) divides the gain by the relative QE.
 - **High voltage.** The relative voltage v changes the transit time by
   (`transit_time` − `transit_time_first_dynode`) × (1/√v − 1).
-- **Pixel current limit.** The DC anode current I = R × `gain_scale` × `pm_gain` × e ×
-  `spe_norm` is computed from the effective NSB rate R. At or above `limit_ua`, for example in a
-  pixel viewing a bright star, the pixel discriminator is switched off for the run.
+- **Pixel current limit.** The DC anode current I = R × `relative_gain` × `photodetector.gain.value`
+  × e × `spe_norm` is computed from the effective NSB rate R. At or above `current_limit.limit`, for
+  example in a pixel viewing a bright star, the pixel discriminator is switched off for the run.
 
 ## Telescope skip cuts
 
@@ -175,8 +179,8 @@ telescope stays in the output, flagged as skipped.
 
 | Cut | Quantity | Skipped |
 |---|---|---|
-| `min_photons` | Photons at the fiducial sphere (else the photons entering the camera, corrected for efficiency bounds) | Detection, electronics, trigger, readout |
-| `min_photoelectrons` | Signal p.e. | Electronics, trigger, readout |
+| `run.min_photons` | Photons at the fiducial sphere (else the photons entering the camera, corrected for efficiency bounds) | Detection, electronics, trigger, readout |
+| `run.min_photoelectrons` | Signal p.e. | Electronics, trigger, readout |
 
 The cuts save computing time but bias trigger efficiencies unless they lie well below the trigger
 threshold. Pedestal events are never skipped.
@@ -193,7 +197,7 @@ threshold. Pedestal events are never skipped.
 | SiPM saturation | All pulses scaled by exp(−(n − 1) / N) | Cell model: N (1 − exp(−n / N)) fired cells |
 | NSB zenith dependence | Airmass X = (1 − 0.96 sin² z)^(−1/2) | Spherical-atmosphere geometry |
 
-Not simulated: more than one trigger type per camera, variations of the sigsum over threshold and
-of the high-/low-gain ratio, a uniform transit-time error, more than one FADC per channel, and
-per-pixel trigger times. The single-p.e. response is one effective spectrum (with an optional
-separate spectrum for NSB).
+Not simulated: more than one trigger type per camera, variations of the signal integral over
+threshold and of the high-/low-gain ratio, a uniform transit-time error, more than one FADC per
+channel, and per-pixel trigger times. The single-p.e. response is one effective spectrum (with an
+optional separate spectrum for NSB).

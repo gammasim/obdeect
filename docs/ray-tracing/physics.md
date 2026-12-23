@@ -88,13 +88,13 @@ followed, up to 16. Each lost photon records the surface and cause of its loss
 
 ## Mirrors
 
-**Segmented dishes** (`mirror_class` 0). Spherical facets at the positions of `mirror_list`, on
-the dish shape (parabolic or Davies–Cotton, `parabolic_dish`, `dish_shape_length`). Each facet
-has its catalogue focal length (if zero, the distance to the focus or `mirror_focal_length`),
-with random errors (`random_focal_length`). `mirror_f_scale` multiplies the nominal focal length of
-every facet, whatever its source, before the random error; sim_telarray ignores it for facets from
-a mirror list. Alignment errors (`mirror_align_random_*`) depend on the zenith angle θ
-of the telescope:
+**Segmented dishes** (`mirror_class` 0). Spherical facets at the positions of the mirror-panel
+table (`telescope.optics.primary.segmented.mirror_panel`), on the dish shape (parabolic or
+Davies–Cotton, `telescope.optics.primary.segmented.dish`). Each facet has its catalogue focal
+length (if zero, the distance to the focus or `mirror_panel_focal_length`), with random errors
+(`focal_length_variation`: a Gaussian truncated at its maximum deviation). Alignment errors
+(`alignment_distance_sigma` and the mirror-panel alignment error) depend on the zenith angle θ of
+the telescope:
 
 $$
 \sigma(\theta) = \sqrt{r_0^2 + d_0^2\,(\cos\theta - \cos\theta_0)^2
@@ -113,7 +113,7 @@ as a residual height map.
 
 ## Mirror scattering
 
-`mirror_reflection_random_angle` gives the width σ of the random deviation per reflection, as the
+The surface scattering (`telescope.optics.primary.surface_scattering`) gives the width σ of the random deviation per reflection, as the
 sum of two Gaussian components (core and wider component with its fraction):
 
 - **Facets**: the reflected ray is rotated by two independent Gaussian angles about the two
@@ -166,12 +166,12 @@ focal surface from the other side is shadowed by the camera body.
 
 ## Camera window
 
-With `--camera-window sphere` the window (flat plate or spherical shell) is traced: refraction
-at both surfaces (Snell's law), Fresnel transmission at each surface, bulk transmittance
-τ(λ)^(L/t) for the path L through a window of thickness t, and the flight time with the group
-index of the glass. Total internal reflection and light on the opaque rim are losses. With
-`--camera-window flat` the window is not traced; the camera applies its transmission versus
-wavelength and incidence angle.
+A `traced` window (`telescope.camera.window.model`; flat plate or spherical shell) is traced:
+refraction at both surfaces (Snell's law), Fresnel transmission at each surface, bulk
+transmittance τ(λ)^(L/t) for the path L through a window of thickness t, and the flight time with
+the group index of the glass. Total internal reflection and light on the opaque rim are losses. A
+`filter` window is not traced; the camera applies its transmission versus wavelength and incidence
+angle.
 
 Size of the window effects for a flat plate of refractive index 1.49:
 

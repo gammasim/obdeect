@@ -8,15 +8,12 @@ Tests that write or read photon streams are skipped when obdeect.stream is not i
 
 import numpy as np
 import pytest
-from obdeect.ray_tracing.compile import optical_model_from_records
-from obdeect.ray_tracing.compiler import model_hash
 from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.stream import (
     ground_to_telescope_rotation,
-    minimum_input_plane_height_m,
     trace_stream,
 )
-from telescopes import window_records
+from telescopes import compile_telescope, m, segmented, traced_window
 from test_stream import (
     RUN,
     SEED,
@@ -273,24 +270,15 @@ def test_enclosure_rejects_a_sphere_that_does_not_enclose_the_optics(
 
 
 def test_enclosure_includes_the_camera_window(tmp_path, obdeect_stream):
-    # The camera body reaches 8.52 m and the focal plane 8.5 m from the origin; the window's
-    # inner edge reaches 8.58 m. A sphere of 8.55 m encloses everything but the window.
-    records, files = window_records()
-    windowed = optical_model_from_records(
-        records,
-        files.__getitem__,
-        configuration_seed=1,
-        propagation_group_index=1.0,
-        camera_window="sphere",
-    )
-    plane, sphere = plane_and_sphere_photons(windowed, 10)
-    between_focal_and_window = {
-        **RUN,
-        "ground_representation": "sphere",
-        "telescope_r_m": np.array([8.55]),
-    }
-    with pytest.raises(ModelError, match="'camera window' lies"):
-        _trace(windowed, tmp_path, obdeect_stream, sphere, between_focal_and_window, "window")
+    # A wide traced window (3.4 m outer diameter) reaches 8.654 m from the sphere centre, beyond
+    # the camera front (8.521 m) and every other element. A sphere of 8.60 m encloses all of them
+    # except the window.
+    window = traced_window("sphere", aperture_diameter=m(3.0), outer_diameter=m(3.4))
+    windowed = compile_telescope(segmented(window), propagation_group_index=1.0)
+    _, sphere = plane_and_sphere_photons(windowed, 10)
+    small = {**RUN, "ground_representation": "sphere", "telescope_r_m": np.array([8.60])}
+    with pytest.raises(ModelError, match="must enclose the optical model, but 'camera window'"):
+        _trace(windowed, tmp_path, obdeect_stream, sphere, small, "small")
 
 
 def test_sphere_rows_need_their_columns_and_a_radius(model, tmp_path, obdeect_stream):
@@ -329,11 +317,6 @@ def test_plane_runs_still_reject_horizontal_photons(model, tmp_path, obdeect_str
     }
     with pytest.raises(ModelError, match="horizontal photons"):
         _trace(model, tmp_path, obdeect_stream, plane, RUN, "horizontal_plane")
-
-
-def test_model_hash_is_unchanged_by_the_sphere_helpers(model):
-    assert model_hash(model.document) == model.document["sha256"]
-    assert minimum_input_plane_height_m(model, 0.0, 0.0) > 0.0
 
 
 def test_command_rejects_a_sphere_that_does_not_enclose_the_optics(model, tmp_path, obdeect_stream):

@@ -48,7 +48,8 @@ The constant `camera_transmission` can enter at two points.
 - If the optical model includes the constant and ray tracing marks it `applied`,
   the camera skips it.
 - If the factor is absent or `pending`, as for direct illumination, the camera
-  uses `detection.camera_transmission` from the camera model.
+  uses `camera.entrance.transmission` from the camera model (from
+  `telescope.camera.window.global_transmission`).
 - A bound for this constant is invalid.
 
 For external detector simulations, see the [sim_telarray efficiency checks](../simtools/sim-telarray.md#efficiency-checks).

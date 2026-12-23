@@ -12,9 +12,7 @@ _EXPORTS = {
     "ThreadPool": "obdeect.ray_tracing.model",
     "trace_many": "obdeect.ray_tracing.model",
     "ModelError": "obdeect.ray_tracing.errors",
-    "compile_model": "obdeect.ray_tracing.compile",
-    "optical_model_from_records": "obdeect.ray_tracing.compile",
-    "optical_model_from_simulation_models": "obdeect.ray_tracing.compile",
+    "optical_model_from_bundle": "obdeect.ray_tracing.compile",
 }
 __all__ = list(_EXPORTS)
 

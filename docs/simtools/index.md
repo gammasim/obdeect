@@ -11,9 +11,9 @@ documented with the components, and sim_telarray input is written by `obdeect st
 
 | Input | Source of the values | Format reference |
 |---|---|---|
-| Camera model | Simulation-model parameters of the camera | [Camera model](../camera/model.md#camera-model) |
+| Camera model | Simulation-model parameters of the camera (or `obdeect camera build-model` from resolved bundles) | [Camera model](../camera/model.md#camera-model) |
 | Array-trigger configuration | Array-trigger model parameters | [Array configuration](../camera/model.md#array-configuration) |
-| Optical model | Simulation-model parameters of a telescope in a simulation-models checkout (`obdeect ray-tracing compile --simulation-models`) | [Compiling from simulation models](../ray-tracing/optical-models.md#compiling-from-simulation-models) |
+| Optical model | Resolved model bundle of a telescope and its site (`obdeect ray-tracing compile --bundle`) | [Compiling from resolved model bundles](../ray-tracing/optical-models.md#compiling-from-resolved-model-bundles) |
 | Atmosphere tables | Site atmosphere: transmission table and atmospheric profile | [Propagation input formats](../propagation/formats.md) |
 
 ## Stages of a simtools chain

@@ -37,61 +37,62 @@ document with `"schema": "obdeect.optical-model"`.
 - **In-telescope path.** Segmented primaries store the dish vertex `vertex_z_m`, used for the
   [atmospheric path inside the telescope](../propagation/extinction.md#in-telescope-path).
 
-## Compiling from simulation models
+## Compiling from resolved model bundles
 
-`obdeect ray-tracing compile` and `optical_model_from_simulation_models` read the
-[simulation-model](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models)
-parameters of a telescope; this importer is the only code that knows their names.
+`obdeect ray-tracing compile` and `optical_model_from_bundle` read a resolved model bundle
+(`simulation-model.resolved`, format version 1.x: `model.json` and the ECSV assets it names, written
+by simtools) with `obdeect.stream.model_bundle`, the reader shared with the camera component.
+`obdeect.ray_tracing.importers.bundle` is the only code that knows the canonical parameter paths.
 
 | Input | Content |
 |---|---|
-| `--simulation-models` | Checkout of the [simulation-models repository](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models) |
-| `--model` | Telescope model name |
-| `--version` | Production version of the parameters |
+| `--bundle` | Resolved bundle of the telescope (`telescope.*`) |
+| `--site-bundle` | Resolved bundle of its site: the air group index at the observation level, from the atmospheric profile |
+| `--propagation-group-index` | Air group index, required without a site bundle |
 | `--seed` | Realisation of the random mirror alignment and focal-length errors |
 | `--zenith-deg` | Zenith angle for zenith-dependent parameters (optional) |
 
 The same inputs always give the same document and `sha256`.
 
 ```sh
-obdeect ray-tracing compile --simulation-models ../simulation-models --model LSTN-01 \
-    --version 7.0.0 --zenith-deg 20 --seed 1 --output lst.json
+obdeect ray-tracing compile --bundle bundles/8.0.0/LSTN-01 --site-bundle bundles/8.0.0/OBS-North \
+    --zenith-deg 20 --seed 1 --output lst.json
 obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg 0.5 0
 ```
 
 ```python
-from obdeect.ray_tracing import optical_model_from_simulation_models
+from obdeect.ray_tracing import optical_model_from_bundle
 
-model = optical_model_from_simulation_models(
-    "../simulation-models", "LSTN-01", "7.0.0", configuration_seed=1, zenith_deg=20.0
+model = optical_model_from_bundle(
+    "bundles/8.0.0/LSTN-01", "bundles/8.0.0/OBS-North", configuration_seed=1, zenith_deg=20.0
 )
 model.save("lst.json")
 print(model.sha256)
 ```
 
-A model without a site needs `--propagation-group-index`; a model with a camera window needs
-`--camera-window` (rules below):
-
-```sh
-obdeect ray-tracing compile --simulation-models ../simulation-models --model TELESCOPE \
-    --version 7.0.0 --seed 1 --propagation-group-index 1.0002 --camera-window flat \
-    --output telescope.json
-```
-
 Rules of the importer:
 
-- The group index of air comes from the site atmosphere at the observation level; a telescope
-  without a site needs `--propagation-group-index`.
-- Parameters without a neutral default (`mirror_class`, `camera_body_shape`,
-  `dish_shape_length`) are required.
-- The camera window parameters (`camera_window_parameters`, `camera_window_refractive_index`,
-  `camera_window_transmittance`) require the choice `--camera-window flat` or `sphere`; `sphere`
-  requires `camera_filter = none`, so that the window transmission is not counted twice.
+- Quantities are read with their units (lengths in m, cm, mm or km; angles in deg or rad).
+  Tables are read by their ECSV column names and declared units; a table or quantity without a
+  declared unit is rejected.
+- The camera window is read from the bundle. `telescope.camera.window.model` selects the branch
+  that applies; records of the other branch are ignored. With `traced`, the window is compiled
+  into `camera_window` from `telescope.camera.window.traced.geometry` (`shape` `flat` or
+  `sphere`; `thickness`, `aperture_diameter`, `outer_diameter` and `flange_offset`;
+  `radius_of_curvature` for a sphere only) and the tables `traced.refractive_index` (n >= 1) and
+  `traced.internal_transmittance` (normal incidence). It is placed at its flange offset in front
+  of the focal surface. With `filter`, no window is traced: the camera applies
+  `telescope.camera.window.filter.transmission` (see [Camera](../camera/model.md)).
+- Rigid-body pose offsets must be zero: the canonical pivot is the element vertex, the optical
+  model pivots about the telescope origin, and the conversion is not implemented. A degradation
+  map is rejected until bundles carry one. Facet ids are row numbers of the mirror list.
+- The provenance lists the canonical paths of the telescope and site parameters with their
+  versions, and the sha256 of every asset the compiler read.
 
 ### Telescope structure
 
-`telescope_structure` is an ECSV table in metres, in the frame of the mirror list (z = 0 at the
-dish vertex), one row per element:
+`telescope.optics.shadowing.structure_geometry` is an ECSV table in metres, in the frame of the
+mirror list (z = 0 at the dish vertex), one row per element:
 
 | `shape` | Columns |
 |---|---|
@@ -103,8 +104,9 @@ table, the telescope transmission is not applied.
 
 ### Axes offset
 
-The `axes_offsets` record gives the horizontal offset O between the azimuth and altitude axes and
-the offset T between the altitude axis and the optical axis. At zenith angle θ the compiler
+The `telescope.positioner.axes_offsets` record gives the horizontal offset O between the azimuth
+and altitude axes (`azimuth_to_elevation`) and the offset T between the altitude axis and the
+optical axis (`elevation_to_optical`). At zenith angle θ the compiler
 stores `axes_offset_m = (O cos θ − T, 0, O sin θ)`. Only `trace_bunches` applies it.
 
 ## Tracing rules

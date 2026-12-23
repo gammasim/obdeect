@@ -45,21 +45,20 @@ def load(path: str | os.PathLike) -> dict:
 
 def summary(model: dict) -> dict[str, Any]:
     """Key figures of a checked model, for ``obdeect camera check``."""
-    pixels = model["pixels"]
-    electronics = model["electronics"]
-    trigger = model["trigger"]
+    camera = model["camera"]
+    layout = camera["pixels"]["layout"]
+    trigger = camera["trigger"]
     return {
         "name": model["name"],
         "telescope": model["provenance"]["telescope"],
         "model_version": model["provenance"]["model_version"],
-        "pixels": len(pixels["x"]),
-        "enabled_pixels": sum(1 for e in pixels["enabled"] if e),
-        "pixel_shape": model["pixel_shape"],
-        "gains": len(electronics["gains"]),
-        "sampling_rate_ghz": electronics["sampling_rate"],
-        "n_samples": electronics["n_samples"],
-        "trigger": trigger["kind"],
+        "pixels": len(layout["id"]),
+        "enabled_pixels": sum(1 for e in layout["enabled"] if e),
+        "pixel_shape": camera["pixels"]["shape"],
+        "gains": len(camera["signal_chain"]["gain_channels"]),
+        "sampling_rate_ghz": camera["digitiser"]["sampling_rate"],
+        "n_samples": camera["readout"]["window"]["bins"],
+        "trigger": trigger["algorithm"],
         "trigger_groups": len(trigger["groups"]),
-        "threshold": trigger["threshold"],
         "ignored_settings": [entry["name"] for entry in model["provenance"].get("ignored", [])],
     }

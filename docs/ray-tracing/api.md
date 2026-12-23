@@ -5,9 +5,9 @@ Units are metres, nanoseconds and nanometres. For frames, see
 
 ## Optical models
 
-`optical_model_from_simulation_models` compiles an optical model from a simulation-models
-checkout, `optical_model_from_records` from parameter records; `OpticalModel.load` reads a
-compiled optical model.
+`optical_model_from_bundle` compiles an optical model from a resolved telescope bundle; its site
+bundle gives the air group index (without a site bundle, `propagation_group_index` is required).
+`OpticalModel.load` reads a compiled optical model.
 
 ```{eval-rst}
 .. autoclass:: obdeect.ray_tracing.model.OpticalModel

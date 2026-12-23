@@ -7,6 +7,7 @@ is an external reference and is skipped when pyeventio is not importable, also u
 OBDEECT_REQUIRE_TOOLS=1.
 """
 
+import copy
 import hashlib
 import json
 import math
@@ -116,12 +117,18 @@ def test_camera_settings_equal_the_model(data, model):
         camera = data["telescopes"][telescope]["camera"]
         assert camera["n_pixels"] == N_PIXELS
         assert camera["focal_length"] == pytest.approx(FOCAL_LENGTH)
-        np.testing.assert_allclose(camera["pixel_x"], model["pixels"]["x"], atol=1e-7)
-        np.testing.assert_allclose(camera["pixel_y"], model["pixels"]["y"], atol=1e-7)
-        np.testing.assert_allclose(camera["pixel_size"], model["pixel_size"])
+        np.testing.assert_allclose(
+            camera["pixel_x"], model["camera"]["pixels"]["layout"]["x"], atol=1e-7
+        )
+        np.testing.assert_allclose(
+            camera["pixel_y"], model["camera"]["pixels"]["layout"]["y"], atol=1e-7
+        )
+        np.testing.assert_allclose(camera["pixel_size"], model["camera"]["pixels"]["size"])
         assert np.all(camera["pixel_shape"] == 3)  # code 3: hexagon
         np.testing.assert_allclose(
-            camera["pixel_area"], (model["pixel_size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0), rtol=1e-6
+            camera["pixel_area"],
+            (model["camera"]["pixels"]["size"] ** 2 / 4.0) * 6.0 / np.sqrt(3.0),
+            rtol=1e-6,
         )
 
 
@@ -141,7 +148,7 @@ def test_description_blocks(data, model):
         assert pixel["ref_shape_length"] == 81
         assert pixel["sum_offset"] == 0
         times = 0.1 * np.arange(81)
-        pulse = model["electronics"]["gains"][0]["pulse_shape"]
+        pulse = model["camera"]["signal_chain"]["gain_channels"][0]["pulse_shape"]
         expected = np.interp(times, pulse["x"], pulse["y"])
         np.testing.assert_allclose(pixel["ref_shape"], np.tile(expected, (2, 1)), atol=1e-3)
         # Pedestal sums over the readout samples (400 counts x 40) and the noise of the model.
@@ -152,7 +159,7 @@ def test_description_blocks(data, model):
         # Laser calibration: photoelectrons per summed count, 1 / (amplitude x pulse area).
         area = np.trapezoid(pulse["y"], pulse["x"])
         calibration = desc["laser_calibration"]
-        gains = model["electronics"]["gains"]
+        gains = model["camera"]["signal_chain"]["gain_channels"]
         for gain in range(2):
             np.testing.assert_allclose(
                 calibration["calib"][gain], 1.0 / (gains[gain]["amplitude"] * area), rtol=1e-6
@@ -372,8 +379,8 @@ def test_pyeventio_cross_check(written, data):
 def test_rotated_camera_written_in_hessio_layout(tmp_path, model):
     """pixel_rotation rho: positions rotated by -rho, cam_rot = rho, hexagon code 3, version 5."""
     rho = 0.19011871541974232  # value of a reference EventIO camera file
-    rotated = dict(model)
-    rotated["pixel_rotation"] = rho
+    rotated = copy.deepcopy(model)
+    rotated["camera"]["pixels"]["rotation"] = rho
     path = tmp_path / "rotated.simtel"
     config = {
         "telescopes": [{"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0}],
@@ -388,8 +395,8 @@ def test_rotated_camera_written_in_hessio_layout(tmp_path, model):
     finally:
         writer.close()
     camera = eventio.read(path)["telescopes"][1]["camera"]
-    x = np.asarray(model["pixels"]["x"])
-    y = np.asarray(model["pixels"]["y"])
+    x = np.asarray(model["camera"]["pixels"]["layout"]["x"])
+    y = np.asarray(model["camera"]["pixels"]["layout"]["y"])
     np.testing.assert_allclose(camera["pixel_x"], np.cos(rho) * x + np.sin(rho) * y, atol=1e-6)
     np.testing.assert_allclose(camera["pixel_y"], -np.sin(rho) * x + np.cos(rho) * y, atol=1e-6)
     assert camera["camera_rotation"] == pytest.approx(rho, abs=1e-7)
@@ -568,12 +575,12 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     """A camera with a curved focal surface and tilted pixels: the settings carry the flags, the
     pixel heights and the normal slopes, and the reader returns them."""
     curved = json.loads(json.dumps(model))
-    n = len(curved["pixels"]["x"])
-    curved["pixels"]["z"] = [0.01 * (i + 1) for i in range(n)]
+    n = len(curved["camera"]["pixels"]["layout"]["x"])
+    curved["camera"]["pixels"]["layout"]["z"] = [0.01 * (i + 1) for i in range(n)]
     nz = math.sqrt(1.0 - 0.1 * 0.1)  # unit normals: (0.1, 0, nz)
-    curved["pixels"]["nz"] = [nz] * n
-    curved["pixels"]["nx"] = [0.1] * n
-    curved["pixels"]["ny"] = [0.0] * n
+    curved["camera"]["pixels"]["layout"]["nz"] = [nz] * n
+    curved["camera"]["pixels"]["layout"]["nx"] = [0.1] * n
+    curved["camera"]["pixels"]["layout"]["ny"] = [0.0] * n
     path = tmp_path / "curved.simtel"
     writer = _core.EventioWriter(str(path))
     try:
@@ -584,7 +591,9 @@ def test_curved_tilted_camera_settings_round_trip(tmp_path, model):
     camera = eventio.read(path)["telescopes"][1]["camera"]
     assert camera["curved_surface"] == 1
     assert camera["pixels_parallel"] == 0
-    np.testing.assert_allclose(camera["pixel_z"], curved["pixels"]["z"], rtol=1e-6)
+    np.testing.assert_allclose(
+        camera["pixel_z"], curved["camera"]["pixels"]["layout"]["z"], rtol=1e-6
+    )
     np.testing.assert_allclose(camera["pixel_nx"], [0.1 / nz] * n, rtol=1e-6)
 
 
@@ -615,13 +624,15 @@ GOLDEN_DUAL_PIXEL_Y = {1: 0.02831178903579712, 3: -0.1318427175283432, 5: 0.0162
 
 def _golden_camera(model, rotation, normal_x, normal_y, height=None):
     camera = json.loads(json.dumps(model))
-    camera["pixel_rotation"] = rotation
-    camera["pixels"]["x"] = GOLDEN_X
-    camera["pixels"]["y"] = GOLDEN_Y
-    camera["pixels"]["z"] = list(height) if height is not None else [0.0] * N_PIXELS
-    camera["pixels"]["nx"] = normal_x
-    camera["pixels"]["ny"] = normal_y
-    camera["pixels"]["nz"] = [math.sqrt(1.0 - a * a - b * b) for a, b in zip(normal_x, normal_y)]
+    pixels = camera["camera"]["pixels"]
+    pixels["rotation"] = rotation
+    layout = pixels["layout"]
+    layout["x"] = GOLDEN_X
+    layout["y"] = GOLDEN_Y
+    layout["z"] = list(height) if height is not None else [0.0] * N_PIXELS
+    layout["nx"] = normal_x
+    layout["ny"] = normal_y
+    layout["nz"] = [math.sqrt(1.0 - a * a - b * b) for a, b in zip(normal_x, normal_y)]
     return camera
 
 
@@ -660,10 +671,10 @@ def _camera_settings_sha256(path):
 
 def _assert_golden(path, camera_in, expected_sha256):
     """Decoded values first (a moved pixel is named here), then the hash of the camera block."""
-    rotation = camera_in["pixel_rotation"]
+    rotation = camera_in["camera"]["pixels"]["rotation"]
     camera = eventio.read(path)["telescopes"][1]["camera"]
-    x = np.asarray(camera_in["pixels"]["x"])
-    y = np.asarray(camera_in["pixels"]["y"])
+    x = np.asarray(camera_in["camera"]["pixels"]["layout"]["x"])
+    y = np.asarray(camera_in["camera"]["pixels"]["layout"]["y"])
     c, s = np.cos(rotation), np.sin(rotation)
     np.testing.assert_allclose(camera["pixel_x"], c * x + s * y, atol=1e-6)
     np.testing.assert_allclose(camera["pixel_y"], -s * x + c * y, atol=1e-6)
@@ -673,9 +684,9 @@ def _assert_golden(path, camera_in, expected_sha256):
     assert camera["n_mirrors"] == 0
     if camera["pixels_parallel"] == 0:
         # Tilted pixels: the normal slopes are in the same rotated file frame as the positions.
-        nx = np.asarray(camera_in["pixels"]["nx"])
-        ny = np.asarray(camera_in["pixels"]["ny"])
-        nz = np.asarray(camera_in["pixels"]["nz"])
+        nx = np.asarray(camera_in["camera"]["pixels"]["layout"]["nx"])
+        ny = np.asarray(camera_in["camera"]["pixels"]["layout"]["ny"])
+        nz = np.asarray(camera_in["camera"]["pixels"]["layout"]["nz"])
         np.testing.assert_allclose(camera["pixel_nx"], (c * nx + s * ny) / nz, atol=1e-6)
         np.testing.assert_allclose(camera["pixel_ny"], (-s * nx + c * ny) / nz, atol=1e-6)
     assert _camera_settings_sha256(path) == expected_sha256
@@ -706,12 +717,14 @@ def _t_frame(camera, mirror_class):
     rotation about x of the sim_telarray model (y, z, ny, nz and pixel_rotation negated; nx is
     kept); mirror class 1 is the same in both frames."""
     twin = json.loads(json.dumps(camera))
+    pixels = twin["camera"]["pixels"]
+    source = camera["camera"]["pixels"]
     if mirror_class == 2:
-        twin["pixel_rotation"] = -camera["pixel_rotation"]
+        pixels["rotation"] = -source["rotation"]
         for column in ("y", "z", "ny", "nz"):
-            twin["pixels"][column] = [-v for v in camera["pixels"][column]]
-    twin["pixel_frame"] = "T"
-    twin["mirror_class"] = mirror_class
+            pixels["layout"][column] = [-v for v in source["layout"][column]]
+    pixels["frame"] = "T"
+    pixels["mirror_class"] = mirror_class
     return twin
 
 
@@ -725,8 +738,8 @@ def test_t_frame_twin_of_dual_mirror_camera_is_golden(tmp_path, model):
         GOLDEN_DUAL_HEIGHT,
     )
     twin = _t_frame(camera_in, 2)
-    assert twin["pixel_rotation"] == -GOLDEN_DUAL_ROTATION
-    assert twin["pixels"]["y"][1] == -GOLDEN_Y[1]
+    assert twin["camera"]["pixels"]["rotation"] == -GOLDEN_DUAL_ROTATION
+    assert twin["camera"]["pixels"]["layout"]["y"][1] == -GOLDEN_Y[1]
     path = _write_golden(tmp_path / "dual_mirror_t.simtel", twin)
     assert _camera_settings_sha256(path) == GOLDEN_DUAL_SHA256
 

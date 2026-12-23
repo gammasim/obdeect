@@ -27,7 +27,7 @@ Mirror reflectivity and telescope transmission enter the photon weights or thin 
 
 | Data | Content |
 |---|---|
-| Optical model | Compiled from the simulation-model parameters of a telescope (JSON) |
+| Optical model | Compiled from the resolved model bundle of a telescope (JSON) |
 | Input | Photon stream in frame G or T, test sources (stars, point sources, flashers, illuminators), or Cherenkov photon bunches |
 | Output | Photons on the focal surface in the camera frame, with the efficiency status; per-photon arrival data and loss status in Python |
 

@@ -184,9 +184,9 @@ holds the list of factors that sim_telarray models itself.
 
 `camera_window` is the transmission of a camera window traced by the ray tracing (Fresnel loss at
 both surfaces and bulk absorption). sim_telarray has no traced window: it applies the flat-window
-approximation `camera_filter` instead. The optical model that traces the window is compiled only
-when `camera_filter` is `none` (see [](../ray-tracing/physics.md#camera-window)),
-so the sim_telarray configuration written from the same model does not apply the window again.
+approximation `camera_filter` instead. The optical model traces the window only when the model selects the `traced` window
+(`telescope.camera.window.model`, see [](../ray-tracing/physics.md#camera-window)), so the
+sim_telarray configuration written from the same model does not apply the window again.
 
 To accept a pending factor outside the table, name it explicitly with
 `obdeect stream to-simtel --allow-pending FACTOR` or `allow_pending=` in Python. Where sim_telarray

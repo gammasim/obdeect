@@ -3,21 +3,24 @@
 ## Optical model
 
 ```sh
-obdeect ray-tracing compile --simulation-models ../simulation-models --model LSTN-01 \
-    --version 7.0.0 --zenith-deg 20 --seed 1 --output lst.json
+obdeect ray-tracing compile --bundle bundles/8.0.0/LSTN-01 --site-bundle bundles/8.0.0/OBS-North \
+    --zenith-deg 20 --seed 1 --output lst.json
 ```
 
-Compiles the optical model of one telescope from a simulation-models checkout.
+Compiles the optical model of one telescope from its resolved model bundle and its site bundle.
 
 | Option | Effect |
 |---|---|
 | `--seed` | Realisation of the mirror alignment and focal-length errors |
 | `--zenith-deg` | Zenith angle for zenith-dependent alignment, focus offset and axes offset |
-| `--camera-window flat\|sphere` | Camera window as a transmission table applied by the camera (`flat`) or traced (`sphere`); required if the model has a window ([camera window](physics.md#camera-window)) |
-| `--propagation-group-index` | Group index of air for the flight time, for a telescope without a site |
+| `--propagation-group-index` | Group index of air for the flight time, for a telescope without a site bundle |
 
-In Python, `optical_model_from_simulation_models` reads a checkout and `optical_model_from_records`
-compiles validated parameter records; `OpticalModel.load` reads a compiled model.
+The camera window is read from the bundle (`telescope.camera.window.model`): a `traced` window is
+compiled into the optical model, a `filter` window is applied by the camera
+([camera window](physics.md#camera-window)).
+
+In Python, `optical_model_from_bundle` compiles a bundle; `OpticalModel.load` reads a compiled
+model.
 
 ## Point-spread function and effective area
 

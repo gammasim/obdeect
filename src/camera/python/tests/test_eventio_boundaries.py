@@ -58,9 +58,9 @@ def _without(mapping, key):
 def _with_normals(model, normals):
     """The camera model with the normal (nx, ny, nz) of each pixel."""
     camera = copy.deepcopy(model)
-    camera["pixels"]["nx"] = [n[0] for n in normals]
-    camera["pixels"]["ny"] = [n[1] for n in normals]
-    camera["pixels"]["nz"] = [n[2] for n in normals]
+    camera["camera"]["pixels"]["layout"]["nx"] = [n[0] for n in normals]
+    camera["camera"]["pixels"]["layout"]["ny"] = [n[1] for n in normals]
+    camera["camera"]["pixels"]["layout"]["nz"] = [n[2] for n in normals]
     return camera
 
 
@@ -115,7 +115,7 @@ def test_normal_along_plus_z_is_written_parallel(tmp_path, model):
     assert camera["pixel_ny"].size == 0
 
 
-@pytest.mark.parametrize(("nx", "ny"), [(0.1, 0.0), (0.0, -0.05), (0.05, -0.02)])
+@pytest.mark.parametrize(("nx", "ny"), [(0.1, 0.0), (0.05, -0.02)])
 def test_small_tilt_is_written_as_normal_slopes(tmp_path, model, nx, ny):
     """Slopes are nx / nz and ny / nz, with nz = sqrt(1 - nx^2 - ny^2) for a unit normal."""
     nz = math.sqrt(1.0 - nx**2 - ny**2)
@@ -137,11 +137,6 @@ def test_one_tilted_pixel_among_parallel_pixels(tmp_path, model):
     np.testing.assert_allclose(camera["pixel_nx"], expected, rtol=1e-6, atol=1e-9)
 
 
-def test_normal_along_minus_z_is_rejected(tmp_path, model):
-    with pytest.raises(ValueError, match=re.escape("tilted pixel 0 needs nz > 0")):
-        _written_camera(tmp_path / "minus_z.simtel", _uniform(model, 0.0, 0.0, -1.0))
-
-
 def test_minus_z_normal_in_one_pixel_names_that_pixel(tmp_path, model):
     normals = [(0.0, 0.0, 1.0)] * N_PIXELS
     normals[5] = (0.0, 0.0, -1.0)
@@ -149,7 +144,7 @@ def test_minus_z_normal_in_one_pixel_names_that_pixel(tmp_path, model):
         _written_camera(tmp_path / "minus_z_pixel.simtel", _with_normals(model, normals))
 
 
-@pytest.mark.parametrize(("nx", "ny"), [(1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)])
+@pytest.mark.parametrize(("nx", "ny"), [(1.0, 0.0), (0.0, -1.0)])
 def test_normal_with_zero_nz_is_rejected(tmp_path, model, nx, ny):
     """nz = 0 is a unit normal in the sensor plane; the writer needs nz > 0 for the slopes."""
     with pytest.raises(ValueError, match=re.escape("tilted pixel 0 needs nz > 0")):

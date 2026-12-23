@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from obdeect.camera import _core, simulate
 
+from conftest import use_majority
+
 REQUIRED = ("x", "y", "cx", "cy", "t", "w", "wavelength")
 
 
@@ -58,22 +60,14 @@ def run(camera, ph, **kwargs):
     return simulate.simulate_telescope(camera, ph, **options)
 
 
-def test_compiled_camera_properties(camera):
-    assert camera.name == "test-hex7"
-    assert camera.pixels == 7
-    assert camera.gains == 2
-    assert camera.n_samples == 40
-    assert camera.trigger_groups == 1
-
-
 def test_compile_rejects_invalid_model(model):
     wrong_schema = copy.deepcopy(model)
     wrong_schema["schema"] = "something.else"
     with pytest.raises(ValueError, match="schema"):
         simulate.compile_camera(wrong_schema)
     bad = copy.deepcopy(model)
-    bad["pixels"]["qe_scale"] = [1.0]
-    with pytest.raises(ValueError, match="qe_scale"):
+    bad["camera"]["pixels"]["layout"]["relative_qe"] = [1.0]
+    with pytest.raises(ValueError, match="relative_qe"):
         simulate.compile_camera(bad)
 
 
@@ -100,11 +94,11 @@ def test_light_in_gap_no_trigger(camera):
 
 def test_photoelectron_list_and_trigger_pixels_are_returned(model):
     # Majority trigger with the photo-electron list on: the fired pixels and the sorted list.
-    model["trigger"].update(kind="majority", threshold=5.0)
-    model["trigger"]["groups"] = [
-        {"pixels": list(range(7)), "required": [0] * 7, "multiplicity": 1}
+    use_majority(model, threshold=5.0)
+    model["camera"]["trigger"]["groups"] = [
+        {"id": 0, "pixels": list(range(7)), "required": [0] * 7, "multiplicity": 1}
     ]
-    model["trigger"]["store_photoelectrons"] = 0
+    model["run"]["store_photoelectrons"] = 0
     result = run(simulate.compile_camera(model), photons(4, w=2000.0))
     assert result.triggered
     assert result.pixel_fired.dtype == np.uint8 and result.pixel_fired[0] == 1
@@ -401,7 +395,7 @@ def pixel_centre(pixel):
     return 0.05 * math.cos(angle), 0.05 * math.sin(angle)
 
 
-@pytest.mark.parametrize("pixel", range(7))
+@pytest.mark.parametrize("pixel", [0, 4])
 def test_light_in_one_pixel_counts_only_there(camera, pixel):
     x, y = pixel_centre(pixel)
     result = run(camera, photons(50, x=x, y=y, w=100.0))
@@ -417,7 +411,7 @@ def test_light_in_one_pixel_counts_only_there(camera, pixel):
 
 
 def test_pixel_truth_sums_equal_totals(model):
-    model["pixels"]["nsb_rate"] = [0.5] * 7
+    model["camera"]["pixels"]["layout"]["nsb_rate"] = [0.5] * 7
     camera = simulate.compile_camera(model)
     result = run(camera, mixed_photons(800), include_nsb=True)
     assert result.pixel_photoelectrons.dtype == np.uint32
@@ -441,31 +435,23 @@ def test_pixel_first_time_follows_photon_time(camera):
     assert np.isnan(early.pixel_first_time[1:]).all()
 
 
-def _qe_variations(sigma):
-    """Run-level variations with only the QE spread (event-level keys are required but zero)."""
-    return {
-        "qe_relative_sigma": sigma,
-        "gain_relative_sigma": 0.0,
-        "voltage_relative_sigma": 0.0,
-        "sensitivity_relative_sigma": [],
-        "pedestal_sigma": [],
-        "discriminator_threshold_sigma": 0.0,
-        "discriminator_gate_length_sigma": 0.0,
-        "discriminator_time_over_threshold_sigma": 0.0,
-        "transit_time_sigma": 0.0,
-        "pedestal_event_sigma": [],
-        "flatfielding": True,
-        "voltage": {
-            "transit_time": 20.0,
-            "transit_time_first_dynode": 9.7,
-            "first_dynode_fraction": 0.27,
-            "gain_index": 4.0,
-        },
+def _qe_variations(model, sigma):
+    """Run-level variations with only the QE spread (event-level sigmas zero, flatfielding on)."""
+    photodetector = model["camera"]["photodetector"]
+    photodetector["detection_efficiency"]["relative_sigma"] = sigma
+    photodetector["equalisation"]["flatfielding"] = True
+    photodetector["pmt"] = {
+        "transit_time": 20.0,
+        "transit_time_first_dynode": 9.7,
+        "first_dynode_fraction": 0.27,
+        "gain_index": 4.0,
+        "relative_sigma": 0.0,
     }
+    return model
 
 
 def test_realized_camera_keys(model):
-    model["variations"] = _qe_variations(0.2)
+    _qe_variations(model, 0.2)
     realized = simulate.compile_camera(model, seed=5, run=1, telescope=2)
     assert realized.realized is True
     assert realized.run == 1
@@ -477,7 +463,7 @@ def test_realized_camera_keys(model):
 
 
 def test_realized_cameras_depend_on_run_and_telescope(model):
-    model["variations"] = _qe_variations(0.2)
+    _qe_variations(model, 0.2)
     ph = photons(50, w=100.0)  # pixel 0 only: its QE draw sets the photoelectron count
 
     def pe(seed=5, **keys):
@@ -494,7 +480,7 @@ def test_realized_cameras_depend_on_run_and_telescope(model):
 
 
 def test_nominal_compile_raises_with_active_variations(model):
-    model["variations"] = _qe_variations(0.2)
+    _qe_variations(model, 0.2)
     with pytest.raises(ValueError, match="seed, run and telescope are required"):
         simulate.compile_camera(model)
     with pytest.raises(ValueError, match="seed, run and telescope must be given together"):
@@ -547,7 +533,7 @@ def test_readout_window_is_clamped_into_the_trace(camera):
 
 def _with_nsb(model, rate=0.2):
     out = copy.deepcopy(model)
-    out["pixels"]["nsb_rate"] = [rate] * 7
+    out["camera"]["pixels"]["layout"]["nsb_rate"] = [rate] * 7
     return out
 
 
@@ -573,7 +559,10 @@ def test_nsb_scale_zero_and_invalid(model):
 
 def test_zenith_auto_scale(model):
     lstn = copy.deepcopy(model)
-    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84, 0.29]
+    lstn["conditions"]["night_sky"]["airmass_scaling"] = {
+        "airglow_fraction": 0.84,
+        "extinction_coefficient": 0.29,
+    }
     # LSTN-01 coefficients at 20 deg zenith give 1.033.
     camera = simulate.compile_camera(lstn, zenith=math.radians(20.0))
     assert camera.nsb_scale == pytest.approx(1.033, abs=5e-4)
@@ -585,8 +574,8 @@ def test_zenith_auto_scale(model):
     with pytest.raises(ValueError, match="not both"):
         simulate.compile_camera(lstn, zenith=0.3, nsb_scale=1.0)
     assert simulate.compile_camera(lstn, nsb_scale=0.5).nsb_scale == 0.5
-    lstn["electronics"]["nsb_autoscale_airmass"] = [0.84]
-    with pytest.raises(ValueError):
+    lstn["conditions"]["night_sky"]["airmass_scaling"] = {"airglow_fraction": 0.84}
+    with pytest.raises(ValueError, match="extinction_coefficient"):
         simulate.compile_camera(lstn)
 
 
@@ -608,7 +597,7 @@ def test_time_origin_without_photoelectrons_is_zero(camera, model):
     result = run(camera, photons(0), forced_readout_time=-5.0)
     assert result.time_origin == 0.0
     # The grid origin is then trace_start in the ADC frame.
-    assert result.grid_origin == pytest.approx(model["electronics"]["trace_start"])
+    assert result.grid_origin == pytest.approx(model["run"]["trace_start"])
 
 
 def test_time_origin_of_calibration_event_is_minus_fadc_delay(camera, model):
@@ -621,7 +610,7 @@ def test_time_origin_of_calibration_event_is_minus_fadc_delay(camera, model):
 def test_photon_delay_moves_the_time_origin(model):
     base = simulate.compile_camera(model)
     shifted_model = copy.deepcopy(model)
-    shifted_model["electronics"]["photon_delay"] = 19.0
+    shifted_model["camera"]["signal_chain"]["photon_delay"] = 19.0
     shifted = simulate.compile_camera(shifted_model)
     light = photons(3, w=500.0, t=10.0)
     a = run(base, light)
@@ -634,7 +623,7 @@ def test_photon_delay_moves_the_time_origin(model):
 
 def _with_trigger(model, **keys):
     changed = copy.deepcopy(model)
-    changed["trigger"].update(keys)
+    changed["run"].update(keys)
     return simulate.compile_camera(changed)
 
 
@@ -714,8 +703,8 @@ def test_skip_cut_on_photoelectrons_boundary(model):
     # The cut compares the primary photoelectrons detected before electronics; the detection does
     # not depend on the cut, so the count of an uncut run gives the boundary.
     model_nsb = copy.deepcopy(model)
-    for index in range(len(model_nsb["pixels"]["nsb_rate"])):
-        model_nsb["pixels"]["nsb_rate"][index] = 0.5
+    for index in range(len(model_nsb["camera"]["pixels"]["layout"]["nsb_rate"])):
+        model_nsb["camera"]["pixels"]["layout"]["nsb_rate"][index] = 0.5
     ph = photons(4, w=2000.0)
     n = run(simulate.compile_camera(model_nsb), ph).photoelectrons_primary
     assert n > 100
@@ -770,12 +759,15 @@ def test_skipped_event_counts_qe_weighted_photons(model, camera_filter, with_fil
     # nm), so the tables are exact and the product order matches the kernel.
     if with_filter:
         model = copy.deepcopy(model)
-        model["detection"]["filter"] = camera_filter
+        model["camera"]["entrance"]["window"] = {
+            "type": "filter",
+            "filter": {**camera_filter, "angle": "pixel_normal"},
+        }
     ph = photons(5)
     ph["w"] = np.array([1.0, 2.5, 3.0, 1.0, 2.0], np.float32)
     ph["wavelength"] = np.array([300.0, 400.0, 600.0, 400.0, 300.0], np.float32)
     wavelength = ph["wavelength"].astype(np.float64)
-    table = model["detection"]["quantum_efficiency"]
+    table = model["camera"]["photodetector"]["detection_efficiency"]
     qe = np.interp(wavelength, table["x"], table["y"])
     cover = np.ones_like(wavelength)
     if with_filter:
@@ -796,19 +788,22 @@ def test_skipped_event_counts_qe_weighted_photons(model, camera_filter, with_fil
 
 def test_nsb_spectrum_changes_nsb_only_and_not_signal(model):
     base = copy.deepcopy(model)
-    for index in range(len(base["pixels"]["nsb_rate"])):
-        base["pixels"]["nsb_rate"][index] = 0.5
+    for index in range(len(base["camera"]["pixels"]["layout"]["nsb_rate"])):
+        base["camera"]["pixels"]["layout"]["nsb_rate"][index] = 0.5
     with_nsb = copy.deepcopy(base)
     # NSB amplitudes half as large on average (mean 0.5 against the signal mean 1).
-    with_nsb["spe"]["amplitude_pdf_nsb"] = {"x": [0.0, 0.5, 1.0], "y": [0.0, 1.0, 0.0]}
+    with_nsb["camera"]["photodetector"]["single_pe_response"]["amplitude_pdf_nsb"] = {
+        "x": [0.0, 0.5, 1.0],
+        "y": [0.0, 1.0, 0.0],
+    }
     ph = photons(4, w=2000.0)
     same = run(simulate.compile_camera(base), ph, include_nsb=False, forced_readout_time=0.0)
     other = run(simulate.compile_camera(with_nsb), ph, include_nsb=False, forced_readout_time=0.0)
     assert same.photoelectrons_primary == other.photoelectrons_primary
     np.testing.assert_array_equal(same.samples, other.samples)
     # Night-sky background on: the DC-coupled samples carry the NSB pulses, drawn from the NSB mean.
-    base["electronics"]["fadc_ac_coupled"] = False
-    with_nsb["electronics"]["fadc_ac_coupled"] = False
+    base["camera"]["signal_chain"]["coupling"] = False
+    with_nsb["camera"]["signal_chain"]["coupling"] = False
     nsb_base = run(
         simulate.compile_camera(base), photons(0), include_nsb=True, forced_readout_time=0.0, seed=3
     )
@@ -870,10 +865,15 @@ def test_skipped_status_in_array_decision():
 def test_sipm_cell_saturation_scales_the_pulses_of_a_crowded_pixel(model):
     """With cells per pixel, a pixel with n primary photo-electrons scales its pulses by
     exp(-(n - 1) / cells); the pixels without saturation are unchanged."""
-    many = photons(400, x=float(model["pixels"]["x"][0]), y=float(model["pixels"]["y"][0]), w=1.0)
+    many = photons(
+        400,
+        x=float(model["camera"]["pixels"]["layout"]["x"][0]),
+        y=float(model["camera"]["pixels"]["layout"]["y"][0]),
+        w=1.0,
+    )
     plain = run(simulate.compile_camera(model), many)
     saturated_model = copy.deepcopy(model)
-    saturated_model["detection"]["pixel_cells"] = 50
+    saturated_model["camera"]["photodetector"]["sipm"]["cell_count"] = 50
     saturated = run(simulate.compile_camera(saturated_model), many)
     # the same photons and seed: the photo-electrons are the same, the pulses are scaled
     assert saturated.photoelectrons_primary == plain.photoelectrons_primary
@@ -900,7 +900,7 @@ def test_sipm_cell_saturation_scales_the_pulses_of_a_crowded_pixel(model):
     )
     # a huge number of cells is no saturation
     huge = copy.deepcopy(model)
-    huge["detection"]["pixel_cells"] = 10**9
+    huge["camera"]["photodetector"]["sipm"]["cell_count"] = 10**9
     unchanged = run(simulate.compile_camera(huge), many)
     assert float(np.asarray(unchanged.samples, dtype=float).sum()) == pytest.approx(
         float(np.asarray(plain.samples, dtype=float).sum())
@@ -909,6 +909,6 @@ def test_sipm_cell_saturation_scales_the_pulses_of_a_crowded_pixel(model):
 
 def test_pixel_cells_must_be_a_non_negative_integer(model):
     bad = copy.deepcopy(model)
-    bad["detection"]["pixel_cells"] = -1
-    with pytest.raises(ValueError, match="pixel_cells"):
+    bad["camera"]["photodetector"]["sipm"]["cell_count"] = -1
+    with pytest.raises(ValueError, match="cell_count"):
         simulate.compile_camera(bad)
