@@ -6,12 +6,15 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 SRC = Path(__file__).resolve().parents[3]
 PROPAGATION = SRC / "propagation/examples/ground"
 TELESCOPE = SRC / "ray_tracing/examples/telescope.json"
 CAMERA = SRC / "camera/examples/hex7/camera.json"
 CLI = Path(sys.executable).parent / "obdeect"
+
+pytestmark = pytest.mark.integration
 
 
 def obdeect(*arguments):
