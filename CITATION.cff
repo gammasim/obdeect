@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use obdeect, please cite it using the metadata below."
 title: "obdeect: a simulation chain for imaging atmospheric Cherenkov telescopes"
-version: 0.19.0
-date-released: 2026-12-22
+version: 0.19.1
+date-released: 2026-12-23
 license: BSD-3-Clause
 type: software
 doi: "10.5281/zenodo.23942573"
