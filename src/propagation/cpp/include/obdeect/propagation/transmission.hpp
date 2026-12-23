@@ -42,8 +42,9 @@ inline void check_wavelength(double wavelength_nm) {
 //             floor(lambda)+1; the telescope depths and the efficiency bound are interpolated the
 //             same way, so every lookup is continuous in lambda.
 //   floor:  the row at floor(lambda), as sim_telarray does (for comparisons with sim_telarray).
-// A wavelength below the first or above the last table row is an error (no clamping, no
-// extrapolation).
+// A table row w covers [w, w+1) nm, so wavelengths from the first row up to, but excluding, one
+// nanometre past the last row are valid. Above the last row, its values apply in both modes. Any
+// other wavelength is an error (no extrapolation).
 enum class WavelengthInterpolation { floor, linear };
 
 // "linear" or "floor"; throws std::invalid_argument for any other text.
@@ -176,7 +177,7 @@ public:
   // between the table heights, zero at and below the observation level, constant above the
   // last table height. The wavelength selects the rows as set by wavelength_interpolation()
   // (floor: truncated to integer nm; linear: interpolated). It must lie within the table rows
-  // (first_wavelength_nm() to last_wavelength_nm()); otherwise std::invalid_argument.
+  // ([first_wavelength_nm(), last_wavelength_nm() + 1)); otherwise std::invalid_argument.
   template <class T> [[nodiscard]] T optical_depth(T wavelength_nm, T height_m) const {
     const Lookup at = lookup_of(static_cast<double>(wavelength_nm));
     const double h = static_cast<double>(height_m);
@@ -376,14 +377,14 @@ private:
     double frac;
   };
 
-  // Validates the wavelength and selects its rows (absolute nm). A wavelength outside the table
-  // rows is an error: the lookup never clamps to the edge rows.
+  // Validates the wavelength and selects its rows (absolute nm). A wavelength outside
+  // [first row, last row + 1) is an error.
   [[nodiscard]] Lookup lookup_of(double wavelength_nm) const {
     if (!std::isfinite(wavelength_nm)) {
       throw std::invalid_argument("wavelength must be finite");
     }
     if (wavelength_nm < static_cast<double>(first_) ||
-        wavelength_nm > static_cast<double>(last_wavelength_nm())) {
+        wavelength_nm >= static_cast<double>(last_wavelength_nm()) + 1.0) {
       throw std::invalid_argument("wavelength " + std::to_string(wavelength_nm) +
                                   " nm is outside the transmission table rows (" +
                                   std::to_string(first_) + " to " +

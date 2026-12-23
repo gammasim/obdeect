@@ -40,7 +40,9 @@ struct WavelengthRange {
 
 // Set the wavelength of every row whose wavelength is 0. The draw of row r uses the key
 // (seed, stage_atmosphere, event, telescope, first_index + r, stream_wavelength), so it
-// does not depend on how the photons are split into chunks.
+// does not depend on how the photons are split into chunks. For lo < hi the stored value is
+// below hi: a draw that float32 rounds up to hi takes the next float32 below, so that a range
+// ending where the transmission table coverage ends stays within it.
 // Rows [begin, end) only (default: all rows); rows are independent, so blocks may run in parallel.
 inline void assign_wavelengths(obdeect::stream::PhotonChunk &chunk, const WavelengthRange &range,
                                std::uint64_t seed, std::uint32_t event, std::uint32_t telescope,
@@ -48,6 +50,8 @@ inline void assign_wavelengths(obdeect::stream::PhotonChunk &chunk, const Wavele
                                std::size_t end = std::numeric_limits<std::size_t>::max()) {
   auto &wavelength = chunk[obdeect::stream::Column::wavelength];
   end = std::min(end, chunk.rows());
+  const auto hi = static_cast<float>(range.hi_nm);
+  const float below_hi = std::nextafter(hi, 0.0F);
   for (std::size_t row = begin; row < end; ++row) {
     if (wavelength[row] != 0.0F) {
       continue;
@@ -55,8 +59,9 @@ inline void assign_wavelengths(obdeect::stream::PhotonChunk &chunk, const Wavele
     const obdeect::stream::DrawKey key{seed,      stage_atmosphere,        event,
                                        telescope, chunk.first_index + row, stream_wavelength};
     const double u = obdeect::stream::uniform4(key)[0];
-    wavelength[row] = static_cast<float>(
+    const auto value = static_cast<float>(
         obdeect::stream::inverse_square_wavelength_nm(u, range.lo_nm, range.hi_nm));
+    wavelength[row] = range.lo_nm < range.hi_nm && value >= hi ? below_hi : value;
   }
 }
 
