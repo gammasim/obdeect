@@ -391,8 +391,7 @@ void test_linear_halfway() {
   CHECK_NEAR(floor_table.optical_depth<double>(400.5, height), row_400, 1e-15);
 }
 
-// Wavelengths below the first and above the last row are an error (no clamping, no
-// extrapolation); the edge rows themselves are valid.
+// Valid wavelengths are [first row, last row + 1): the last row covers one nanometre.
 void test_wavelength_outside_rows_rejected() {
   using obdeect::propagation::TransmissionTable;
   using obdeect::propagation::WavelengthInterpolation;
@@ -408,8 +407,12 @@ void test_wavelength_outside_rows_rejected() {
                floor_table.optical_depth<double>(400.0, height), 1e-15);
     CHECK_NEAR(linear_table.optical_depth<double>(401.0, height),
                floor_table.optical_depth<double>(401.0, height), 1e-15);
-    CHECK(throws_with([&] { (void)linear_table.optical_depth<double>(401.7, height); },
-                      "outside the transmission table rows"));
+    for (const auto *table : {&floor_table, &linear_table}) {
+      CHECK_NEAR(table->optical_depth<double>(401.7, height),
+                 table->optical_depth<double>(401.0, height), 1e-15);
+      CHECK(throws_with([&] { (void)table->optical_depth<double>(402.0, height); },
+                        "outside the transmission table rows"));
+    }
     CHECK_NEAR(linear_table.optical_depth<double>(401.0, height),
                floor_table.optical_depth<double>(401.0, height), 1e-15);
     CHECK(throws_with([&] { (void)linear_table.optical_depth<double>(450.0, height); },

@@ -18,8 +18,10 @@ Vertical optical depth τ(λ, h) between the observation level H2 and the height
   decrease with height.
 - H2 must match `--site-altitude` within 25 m.
 - τ is linear in log₁₀ h between the heights and linear in λ between the rows
-  ([extinction](extinction.md)). The rows must cover the wavelength range of the run; a
-  wavelength outside them is an error.
+  ([extinction](extinction.md)). A row w covers the wavelengths from w to below w + 1 nm; past
+  the last row, its values apply. The rows must cover the wavelength range of the run in this
+  sense (a table ending at 999 nm covers a range up to 1000 nm); a wavelength outside them is an
+  error.
 
 ### Legacy tables
 

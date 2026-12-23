@@ -925,8 +925,9 @@ private:
       // A lookup outside the table rows is an error: refuse a run range that would need one.
       const auto &table = *config_.transmission;
       const double lowest = std::floor(wavelengths.lo_nm);
-      const double highest = std::min(std::ceil(wavelengths.hi_nm), double(max_lambda - 1));
-      if (lowest < table.first_wavelength_nm() || highest > table.last_wavelength_nm()) {
+      const double highest = std::min(std::ceil(wavelengths.hi_nm), double(max_lambda));
+      // The last row covers one nanometre (TransmissionTable).
+      if (lowest < table.first_wavelength_nm() || highest > table.last_wavelength_nm() + 1.0) {
         throw std::invalid_argument(
             "the wavelength range is not covered by the transmission table (" +
             std::to_string(table.first_wavelength_nm()) + " to " +
