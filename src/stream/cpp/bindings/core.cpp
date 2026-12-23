@@ -7,6 +7,7 @@
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include "obdeect/stream/file_output.hpp"
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/interop/grisu.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -23,11 +24,13 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -147,6 +150,7 @@ public:
   }
 
   nb::dict next() {
+    const auto lock = lock_without_gil();
     if (!reader_) {
       throw nb::value_error("obdeect stream: reader is closed");
     }
@@ -157,12 +161,7 @@ public:
       more = reader_->next(record_);
     }
     if (!more) {
-      if (!reader_->ended()) {
-        throw std::runtime_error("obdeect stream: truncated stream (no stream_end record)");
-      }
-      if (!reader_->at_clean_end()) {
-        throw std::runtime_error("obdeect stream: data after stream_end");
-      }
+      reader_->require_complete();
       throw nb::stop_iteration();
     }
     nb::dict out;
@@ -174,6 +173,7 @@ public:
       out["telescope_id"] = nb::int_(chunk.telescope_id);
       out["frame"] = nb::int_(static_cast<std::uint32_t>(chunk.frame));
       out["first_index"] = nb::int_(chunk.first_index);
+      out["rows"] = nb::int_(chunk.rows());
       const std::uint32_t mask = chunk.mask();
       nb::dict columns;
       for (std::uint32_t i = 0; i < obdeect::stream::n_columns; ++i) {
@@ -199,13 +199,23 @@ public:
     return out;
   }
 
-  // Releases the file. Further calls to next() raise ValueError.
+  // Releases the file. Further calls to next() raise ValueError. Waits for a next() running in
+  // another thread.
   void close() {
+    const auto lock = lock_without_gil();
     reader_.reset();
     input_.reset();
   }
 
 private:
+  // Takes the reader lock without holding the GIL: next() keeps the lock while it releases the GIL
+  // to read, so a thread that waits for the lock while holding the GIL would deadlock it.
+  [[nodiscard]] std::unique_lock<std::mutex> lock_without_gil() {
+    nb::gil_scoped_release release;
+    return std::unique_lock<std::mutex>(mutex_);
+  }
+
+  std::mutex mutex_; // serialises next() and close(); guards reader_, input_ and record_
   // The input is declared first, so the reader (which refers to it) is destroyed first.
   std::unique_ptr<InputStream> input_;
   std::unique_ptr<obdeect::stream::Reader> reader_;
@@ -322,6 +332,26 @@ std::string producer_name(const char *tool = "obdeect stream from-corsika") {
          std::to_string(obdeect::stream::version_patch);
 }
 
+// Runs one conversion from the stream or EventIO file `input` ("-" is standard input) to the file
+// `output`: refuses the same file for both, opens the input before the output (a missing input
+// leaves the output alone) and publishes the output only when `convert(std::istream &,
+// std::ostream &)` succeeded. Runs without the GIL: `convert` must not touch Python objects, and
+// it must not throw Python exceptions that need the GIL to be created (nb::value_error is fine).
+template <class Convert>
+auto convert_file(const std::string &input, const std::string &output, Convert &&convert) {
+  obdeect::stream::reject_same_file(input, output);
+  InputStream in{input};
+  obdeect::stream::FileOutput out{output};
+  if constexpr (std::is_void_v<decltype(convert(in.get(), out.stream()))>) {
+    convert(in.get(), out.stream());
+    out.commit();
+  } else {
+    auto result = convert(in.get(), out.stream());
+    out.commit();
+    return result;
+  }
+}
+
 using CameraEntries = std::vector<std::tuple<std::uint32_t, int, double>>;
 
 } // namespace
@@ -370,18 +400,11 @@ NB_MODULE(_core, module) {
   module.def(
       "corsika_to_stream",
       [](const std::string &input, const std::string &output) {
-        InputStream in{input};
-        std::ofstream out(output, std::ios::binary);
-        if (!out) {
-          throw nb::value_error(("cannot open " + output + " for writing").c_str());
-        }
-        obdeect::stream::corsika_to_stream(in.get(), out, producer_name());
-        out.close();
-        if (out.fail()) {
-          throw std::runtime_error("failed to write " + output);
-        }
+        convert_file(input, output, [](std::istream &in, std::ostream &out) {
+          obdeect::stream::corsika_to_stream(in, out, producer_name());
+        });
       },
-      nb::arg("input_path"), nb::arg("output_path"));
+      nb::arg("input_path"), nb::arg("output_path"), nb::call_guard<nb::gil_scoped_release>());
   module.def(
       "stream_to_simtel",
       [](const std::string &input, const std::string &output, const CameraEntries &camera,
@@ -394,25 +417,19 @@ NB_MODULE(_core, module) {
             throw nb::value_error(("telescope " + std::to_string(id) + " listed twice").c_str());
           }
         }
-        InputStream in{input};
-        std::ofstream out(output, std::ios::binary);
-        if (!out) {
-          throw nb::value_error(("cannot open " + output + " for writing").c_str());
-        }
         obdeect::stream::SimtelOptions options;
         options.camera = std::move(map);
         options.allow_pending = std::set<std::string>(allow_pending.begin(), allow_pending.end());
         options.scaled = std::set<std::string>(scaled.begin(), scaled.end());
         options.unity = std::set<std::string>(unity.begin(), unity.end());
         options.bypass_optics = bypass_optics;
-        obdeect::stream::stream_to_simtel(in.get(), out, std::move(options));
-        out.close();
-        if (out.fail()) {
-          throw std::runtime_error("failed to write " + output);
-        }
+        convert_file(input, output, [&options](std::istream &in, std::ostream &out) {
+          obdeect::stream::stream_to_simtel(in, out, std::move(options));
+        });
       },
       nb::arg("input_path"), nb::arg("output_path"), nb::arg("camera"), nb::arg("allow_pending"),
-      nb::arg("scaled_factors"), nb::arg("unity_factors"), nb::arg("bypass_optics").none());
+      nb::arg("scaled_factors"), nb::arg("unity_factors"), nb::arg("bypass_optics").none(),
+      nb::call_guard<nb::gil_scoped_release>());
   module.def(
       "stream_to_grisu",
       [](const std::string &input, const std::string &output, const std::string &telescope_config,
@@ -439,23 +456,16 @@ NB_MODULE(_core, module) {
         }
         std::ostringstream warnings;
         options.warnings = &warnings;
-        InputStream in{input};
-        std::ofstream out(output, std::ios::binary);
-        if (!out) {
-          throw nb::value_error(("cannot open " + output + " for writing").c_str());
-        }
-        obdeect::stream::stream_to_grisu(in.get(), out, std::move(options));
-        out.close();
-        if (out.fail()) {
-          throw std::runtime_error("failed to write " + output);
-        }
+        convert_file(input, output, [&options](std::istream &in, std::ostream &out) {
+          obdeect::stream::stream_to_grisu(in, out, std::move(options));
+        });
         return warnings.str();
       },
       nb::arg("input_path"), nb::arg("output_path"), nb::arg("telescope_config"),
       nb::arg("qe").none(), nb::arg("expand_bunches"), nb::arg("event_details"),
       nb::arg("primary_id").none(), nb::arg("energy_gev").none(),
       nb::arg("telescope_zenith_deg").none(), nb::arg("telescope_azimuth_deg").none(),
-      nb::arg("first_interaction_m").none());
+      nb::arg("first_interaction_m").none(), nb::call_guard<nb::gil_scoped_release>());
   module.def(
       "stream_to_unit_photons",
       [](const std::string &input, const std::string &output, double keep,
@@ -469,21 +479,22 @@ NB_MODULE(_core, module) {
         options.seed = seed;
         options.max_photons = max_photons;
         options.producer = producer_name("obdeect stream to-photons");
-        InputStream in{input};
-        std::ofstream out(output, std::ios::binary);
-        if (!out) {
-          throw nb::value_error(("cannot open " + output + " for writing").c_str());
-        }
-        const double n = obdeect::stream::stream_to_unit_photons(in.get(), out, std::move(options));
-        out.close();
-        if (out.fail()) {
-          throw std::runtime_error("failed to write " + output);
-        }
+        const double n =
+            convert_file(input, output, [&options](std::istream &in, std::ostream &out) {
+              return obdeect::stream::stream_to_unit_photons(in, out, std::move(options));
+            });
         return static_cast<std::uint64_t>(n);
       },
       nb::arg("input_path"), nb::arg("output_path"), nb::arg("keep"),
       nb::arg("fov_radius_deg").none(), nb::arg("telescope_zenith_deg").none(),
-      nb::arg("telescope_azimuth_deg").none(), nb::arg("seed"), nb::arg("max_photons"));
+      nb::arg("telescope_azimuth_deg").none(), nb::arg("seed"), nb::arg("max_photons"),
+      nb::call_guard<nb::gil_scoped_release>());
+  module.def(
+      "reject_same_file",
+      [](const std::string &input, const std::string &output) {
+        obdeect::stream::reject_same_file(input, output);
+      },
+      nb::arg("input_path"), nb::arg("output_path"));
   module.def(
       "parse_camera_map",
       [](const std::string &text) {

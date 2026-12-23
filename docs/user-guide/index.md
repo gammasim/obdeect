@@ -1,6 +1,6 @@
 # User guide
 
-Install obdeect, run a first simulation and assemble the pipeline for your application.
+This guide covers installation, a first simulation, simulation pipelines and testing.
 
 ::::{grid} 1 2 2 2
 :gutter: 3
@@ -29,6 +29,14 @@ Create, inspect and propagate photons in a few commands.
 Combine the components for camera simulation or feed the result to sim_telarray.
 :::
 
+:::{grid-item-card} {fas}`vial` Testing and validation
+:link: testing
+:link-type: doc
+:class-card: sd-shadow-sm
+
+Review test coverage and run local checks.
+:::
+
 ::::
 
 ```{toctree}
@@ -38,4 +46,5 @@ Combine the components for camera simulation or feed the result to sim_telarray.
 installation
 quickstart
 pipelines
+testing
 ```

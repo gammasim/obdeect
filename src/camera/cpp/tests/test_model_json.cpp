@@ -18,7 +18,6 @@ namespace {
 // are round numbers, not a real camera.
 constexpr std::string_view kValid = R"JSON({
   "schema": "obdeect.camera.model",
-  "schema_version": "1.0.0",
   "name": "test-json-2",
   "camera": {
     "pixels": {
@@ -305,12 +304,9 @@ int main() {
     CHECK(rejects(edit(std::string(kValid), "\"window\": null", "\"window\": {\"type\": \"x\"}"),
                   "model.camera.entrance.window: expected null or a type of traced, filter"));
 
-    // Schema name and version.
+    // Schema name.
     CHECK(rejects(edit(std::string(kValid), "\"obdeect.camera.model\"", "\"other\""),
                   "model: schema must be 'obdeect.camera.model', not 'other'"));
-    CHECK(rejects(
-        edit(std::string(kValid), "\"schema_version\": \"1.0.0\"", "\"schema_version\": \"0.1.0\""),
-        "unsupported schema_version 0.1.0"));
 
     // Wrong types are reported with the key path.
     CHECK(rejects(edit(std::string(kValid), "\"bins\": 40", "\"bins\": \"40\""),

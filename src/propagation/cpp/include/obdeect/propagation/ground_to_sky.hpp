@@ -1,7 +1,8 @@
 #pragma once
 
 // Frame G to frame sky: the exact inverse of sky_to_ground (sky.hpp) for photons of a CORSIKA
-// stream, used by `obdeect propagation to-sky` (docs/propagation/ground-to-sky.md).
+// stream, used by `obdeect propagation to-sky` (docs/propagation/refraction.md, "Inverse
+// transport").
 //
 // Per row, with the telescope position (X_t, Y_t, Z_t) [m], the observation level h_obs [m a.s.l.],
 // h_t = h_obs + Z_t, cz_m = sqrt(1 - cx^2 - cy^2) and zenith = atan2(sqrt(cx^2 + cy^2), cz_m).
@@ -18,9 +19,9 @@
 // refraction_applied = 0 and a profile is rejected. The emission point is the straight
 // back-projection along the arrival direction.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/streams.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -227,7 +228,7 @@ ground_to_sky(const obdeect::stream::PhotonChunk &input, const GroundPlane &plan
   return split_kept_rows(std::move(converted), keep, dropped);
 }
 
-// Sphere representation (docs/propagation/ground-to-sky.md, "Sphere rows"). A row is the point
+// Sphere representation (docs/propagation/refraction.md, "Inverse transport"). A row is the point
 // where the path inside the telescope sphere begins, relative to the centre C = (telescope x, y,
 // z); the photon travelled the straight path `path` [m] from its emission along the unit direction
 // (cx, cy, cz). The emission point is the straight back-projection row + C - path d (an
@@ -527,9 +528,7 @@ inline ToSkySummary ground_to_sky_stream(std::istream &in, std::ostream &out,
       break;
     }
   }
-  if (!reader.ended()) {
-    throw std::runtime_error("truncated photon stream (no stream_end record)");
-  }
+  reader.require_complete(); // stream_end present and nothing after it
   writer.finish();
   return summary;
 }

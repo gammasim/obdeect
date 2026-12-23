@@ -18,9 +18,8 @@ from types import SimpleNamespace
 import numpy as np
 import obdeect.stream as obdeect_stream
 import pytest
-from conftest import use_majority
-from obdeect.camera import cli
-from obdeect.stream.cli import find_program
+
+from conftest import UPSTREAM_STATUS, native_run_program, run, use_majority
 
 SYNC = b"\x37\x8a\x1f\xd4"  # EventIO sync tag, little-endian 0xD41F8A37
 SUBOBJECTS_FLAG = 0x40000000
@@ -211,6 +210,7 @@ def _write_stream(path, model):
 
     with obdeect_stream.Writer(str(path), "pytest") as writer:
         writer.write("run", run)
+        writer.write("efficiency_status", UPSTREAM_STATUS)
         writer.write("event", {"event_number": 1, **zenith, **shower_values(1)})
         writer.write(
             "telescope",
@@ -275,7 +275,7 @@ def _run_camera(directory, model):
     npz = directory / "out.npz"
     simtel = directory / "out.simtel"
     assert (
-        cli.run([
+        run([
             str(model_file),
             str(stream),
             "--seed",
@@ -672,18 +672,11 @@ def test_mc_block_field_order_as_in_hessio(run_output):
     assert photons_qe[0] == pytest.approx(expected_qe, rel=1e-6)
 
 
-def test_native_eventio_matches_python_with_trigger_pixels_and_photoelectrons(
-    tmp_path, oracle_model
-):
-    """Both writers give the same EventIO bytes with a majority trigger (trigger pixel lists 2027
-    of the triggered telescopes) and photo-electron lists (telescope data 1204 with 1208) of every
-    telescope event (store_photoelectrons 0)."""
-    exe = find_program("obdeect.camera", "obdeect-camera-run")
-    if exe is None:
-        message = "obdeect-camera-run not installed"
-        if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
-            pytest.fail(message)
-        pytest.skip(message)
+def test_eventio_has_trigger_pixels_and_photoelectron_lists(tmp_path, oracle_model):
+    """With a majority trigger the EventIO file has the trigger pixel lists 2027 of the triggered
+    telescopes and the photo-electron lists (telescope data 1204 with 1208) of every telescope
+    event (store_photoelectrons 0)."""
+    exe = native_run_program()
     model = copy.deepcopy(oracle_model)
     use_majority(model, threshold=5.0, multiplicity=1)
     model["run"]["store_photoelectrons"] = 0
@@ -691,17 +684,13 @@ def test_native_eventio_matches_python_with_trigger_pixels_and_photoelectrons(
     model_path.write_text(json.dumps(model), encoding="utf-8")
     stream = tmp_path / "events.pst"
     _write_stream(stream, model)
-    python_simtel, native_simtel = tmp_path / "python.simtel", tmp_path / "native.simtel"
+    simtel = tmp_path / "out.simtel"
     args = ["--seed", "5", "--focal-length", "28"]
-    python_args = [str(model_path), str(stream), *args]
-    python_args += ["--output", str(tmp_path / "py.npz"), "--eventio", str(python_simtel)]
-    assert cli.run(python_args) == 0
     native_args = [exe, str(model_path), str(stream), *args]
-    native_args += ["--output", str(tmp_path / "native.npz"), "--eventio", str(native_simtel)]
+    native_args += ["--output", str(tmp_path / "out.npz"), "--eventio", str(simtel)]
     done = subprocess.run(native_args, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
-    raw = python_simtel.read_bytes()
-    assert raw == native_simtel.read_bytes()
+    raw = simtel.read_bytes()
     layout = [header["type"] for header, _ in _top_level_blocks(raw)]
     assert layout.count(1204) >= 1
     assert layout.count(2010) >= 1

@@ -2,20 +2,20 @@
 // category of DropCounts, bend_upward against a midpoint integration of Snell's law, reciprocity
 // with bend_quadrature, the round trip through ground_to_sky, extinction of upward photons (flat
 // and spherical), and independence of the output from chunking, row order and threads. See
-// docs/propagation/refraction.md ("Upward photons") and docs/propagation/extinction.md.
+// docs/propagation/refraction.md ("Ray bending") and docs/propagation/extinction.md.
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/extinction.hpp"
 #include "obdeect/propagation/ground_to_sky.hpp"
 #include "obdeect/propagation/pipeline.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/refraction_horizon.hpp"
 #include "obdeect/propagation/sky.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
 #include "obdeect/propagation/wavelength.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/photons.hpp"

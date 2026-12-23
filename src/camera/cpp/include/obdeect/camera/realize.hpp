@@ -1,7 +1,7 @@
 #pragma once
 
 // Run-level realization of the channel variations (docs/camera/model.md, section "variations";
-// docs/camera/random-numbers.md, stream run_variation). realize_run draws one value per pixel
+// docs/stream/random-numbers.md, stream run_variation). realize_run draws one value per pixel
 // and setting for a (run, telescope) and returns a model that carries the realized values in
 // its per-pixel columns. The run-level sigmas of the returned model are zero, so realizing it
 // again changes nothing. Event-level settings (transit_time_sigma, pedestal_event_sigma) are

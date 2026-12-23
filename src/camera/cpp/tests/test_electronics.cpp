@@ -174,6 +174,20 @@ int main() {
     CHECK_NEAR(sum / n_draws, 1.0, 1e-3);
     CHECK_NEAR(tri.sample(0.5), 1.0, 1e-3);
     CHECK(tri.sample(0.0) <= tri.sample(0.5));
+    // The last amplitude bin has its full weight: a uniform pdf on nodes 0..4 gives five bins of
+    // width 1 (edges -0.5 ... 4.5), each with probability 1/5, so the mean is 2 and 20 % of the
+    // draws lie above 3.5.
+    {
+      const SpeSampler flat(Curve{.x = {0.0, 1.0, 2.0, 3.0, 4.0}, .y = {1.0, 1.0, 1.0, 1.0, 1.0}});
+      CHECK_NEAR(flat.mean(), 2.0, 1e-3);
+      int above = 0;
+      for (int i = 0; i < n_draws; ++i) {
+        if (flat.sample((i + 0.5) / n_draws) > 3.5) {
+          ++above;
+        }
+      }
+      CHECK_NEAR(static_cast<double>(above) / n_draws, 0.2, 1e-4);
+    }
     // The values are not rescaled to mean 1: the mean is the mean of the table as the sampler
     // builds it. Reference
     // values from the same algorithm in simtools (simtools/camera/native_model_spe.py).
@@ -271,6 +285,26 @@ int main() {
         digitize(varying, varying_pulses, gain, grid0, key, actual);
         CHECK(actual == expected);
       }
+    }
+
+    // The SPE amplitudes and jitter of a pixel do not depend on the PEs of other pixels: pixel 0
+    // has the same pulses with and without two earlier PEs in pixel 1.
+    {
+      const CameraModel base = camera_fixtures::hex7();
+      const SpeSampler base_spe(base.spe.amplitude_pdf);
+      const EventKey rank_key{.seed = 5, .event = 2, .telescope = 4, .reuse = 0};
+      const std::vector<std::uint32_t> alone = {0, 0, 0};
+      const std::vector<double> alone_time = {1.0, 2.0, 3.0};
+      const std::vector<std::uint32_t> mixed = {1, 1, 0, 0, 0};
+      const std::vector<double> mixed_time = {0.5, 0.7, 1.0, 2.0, 3.0};
+      PixelPulses a;
+      PixelPulses b;
+      build_pulses(base, base_spe, alone.data(), alone_time.data(), alone.size(), rank_key, false,
+                   0.0, a);
+      build_pulses(base, base_spe, mixed.data(), mixed_time.data(), mixed.size(), rank_key, false,
+                   0.0, b);
+      CHECK(pixel_slice(a.amplitude, a, 0) == pixel_slice(b.amplitude, b, 0));
+      CHECK(pixel_slice(a.time, a, 0) == pixel_slice(b.time, b, 0));
     }
 
     // Saturation: 1000 PEs at the same time in one pixel.

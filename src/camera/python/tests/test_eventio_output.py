@@ -467,6 +467,10 @@ MC_PHOTONS_QE = [30.0, 11.0]
 def written_with_mc(tmp_path_factory, model):
     """The fixture run with the MC truth of its first event (shower, photo-electron sums)."""
     path = tmp_path_factory.mktemp("eventio_mc") / "instrument_output_mc.simtel"
+    return _write_with_mc(path, model, MC_SHOWER)
+
+
+def _write_with_mc(path, model, shower):
     config = _config()
     lit = [
         {
@@ -491,7 +495,7 @@ def written_with_mc(tmp_path_factory, model):
         for t in (1, 2)
     ]
     mc = {
-        "shower": MC_SHOWER,
+        "shower": shower,
         "telescopes": [1, 2],
         "npe": MC_NPE,
         "photons": MC_PHOTONS,
@@ -515,6 +519,44 @@ def test_mc_truth_is_written_and_read_back(written_with_mc):
     np.testing.assert_array_equal(mc["pe_sum"]["num_pe"], MC_NPE)
     np.testing.assert_allclose(mc["pe_sum"]["photons"], MC_PHOTONS, rtol=1e-6)
     np.testing.assert_allclose(mc["pe_sum"]["photons_atm_qe"], MC_PHOTONS_QE, rtol=1e-6)
+
+
+def _top_level_bodies(path, object_type):
+    """Bodies of the top-level EventIO objects of a type (little-endian, as the writer)."""
+    data = path.read_bytes()
+    bodies, at = [], 0
+    while at < len(data):
+        sync, type_word, _ident, length = struct.unpack_from("<IIII", data, at)
+        assert sync == 0xD41F8A37
+        at += 16
+        if length & (1 << 31):  # extended length
+            (extension,) = struct.unpack_from("<I", data, at)
+            at += 4
+            length = (length & 0x3FFFFFFF) | ((extension & 0xFFF) << 30)
+        else:
+            length &= 0x3FFFFFFF
+        if type_word & 0xFFFF == object_type:
+            bodies.append(data[at : at + length])
+        at += length
+    return bodies
+
+
+def test_unknown_first_interaction_height_is_written_as_nan(tmp_path, model):
+    """A stream without first_interaction_m (CORSIKA 8) gives MC truth with the height None,
+    written as NaN in the MC shower (2020), ctapipe's value for an unknown height."""
+    known = _top_level_bodies(_write_with_mc(tmp_path / "known.simtel", model, MC_SHOWER), 2020)
+    unknown = _write_with_mc(
+        tmp_path / "unknown.simtel", model, {**MC_SHOWER, "first_interaction_m": None}
+    )
+    (body,) = _top_level_bodies(unknown, 2020)
+    assert struct.unpack_from("<f", known[0], 20)[0] == pytest.approx(2.5e4)
+    assert math.isnan(struct.unpack_from("<f", body, 20)[0])
+    np.testing.assert_array_equal(
+        eventio.read(unknown)["events"][0]["mc"]["pe_sum"]["num_pe"], MC_NPE
+    )
+    without_key = {key: value for key, value in MC_SHOWER.items() if key != "first_interaction_m"}
+    with pytest.raises(ValueError, match="first_interaction_m"):
+        _write_with_mc(tmp_path / "missing.simtel", model, without_key)
 
 
 def test_pyeventio_reads_mc_event_as_data_event_with_pe_sums(written_with_mc):
@@ -569,9 +611,11 @@ GOLDEN_DUAL_NORMAL_Y = [0.0, 0.0, -0.08, 0.0, 0.12, 0.0, 0.0]
 GOLDEN_DUAL_HEIGHT = [0.0, 0.021, -0.034, 0.047, 0.012, -0.008, 0.026]
 # sha256 of the camera settings block (EventIO type 2002: sync tag, header and body) at focal
 # length FOCAL_LENGTH, recorded with the writer before the T-frame change (obdeect main at
-# 271317b). Only this block depends on the pixel orientation; the other blocks of the file change
-# with unrelated writer updates, so they are not part of the golden value.
-GOLDEN_DUAL_SHA256 = "6cef0068088bb03386d3b3957d0dd58d7e8655d3229460c37c6d7c74c585490e"
+# 271317b); the dual-mirror value was re-recorded when the normal slopes were rotated with the
+# pixel positions (the decoded slopes are checked independently in _assert_golden). Only this
+# block depends on the pixel orientation; the other blocks of the file change with unrelated
+# writer updates, so they are not part of the golden value.
+GOLDEN_DUAL_SHA256 = "e380e7e1f6e21d7f3b9d4e40f12219a1f0ed2a972cf70098a22992c64d247d31"
 GOLDEN_SINGLE_SHA256 = "8632fd17ec761314577cb2ae6ea84697cff0c516378da2ad14a9041a22eb9c83"
 # Decoded values written for the dual-mirror camera (pixel_x, pixel_y in m) at pixels 1, 3 and 5.
 GOLDEN_DUAL_PIXEL_X = {1: 0.1174667701125145, 3: 0.2088480293750763, 5: -0.19035604596138}
@@ -638,6 +682,13 @@ def _assert_golden(path, camera_in, expected_sha256):
     assert camera["n_pixels"] == N_PIXELS
     assert np.all(camera["pixel_shape"] == 3)
     assert camera["n_mirrors"] == 0
+    if camera["pixels_parallel"] == 0:
+        # Tilted pixels: the normal slopes are in the same rotated file frame as the positions.
+        nx = np.asarray(camera_in["camera"]["pixels"]["layout"]["nx"])
+        ny = np.asarray(camera_in["camera"]["pixels"]["layout"]["ny"])
+        nz = np.asarray(camera_in["camera"]["pixels"]["layout"]["nz"])
+        np.testing.assert_allclose(camera["pixel_nx"], (c * nx + s * ny) / nz, atol=1e-6)
+        np.testing.assert_allclose(camera["pixel_ny"], (-s * nx + c * ny) / nz, atol=1e-6)
     assert _camera_settings_sha256(path) == expected_sha256
 
 

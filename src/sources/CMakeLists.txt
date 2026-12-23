@@ -29,29 +29,14 @@ target_include_directories(obdeect_sources_core INTERFACE ${CMAKE_CURRENT_SOURCE
 target_link_libraries(obdeect_sources_core INTERFACE obdeect::stream)
 obdeect_set_core_options(obdeect_sources_core)
 
-function(obdeect_sources_enable_warnings target)
-  obdeect_enable_warnings(${target})
-  # GCC 13 reports false maybe-uninitialized warnings inside std::variant at -O3.
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(${target} PRIVATE -Wno-error=maybe-uninitialized)
-  endif()
-endfunction()
-
 if(OBDEECT_SOURCES_BUILD_PYTHON_API)
   obdeect_add_python_module(sources obdeect_sources_core)
-  obdeect_sources_enable_warnings(_core)
 endif()
 
 if(OBDEECT_SOURCES_BUILD_TESTING)
   enable_testing()
-  foreach(test_name version density source emit run stream_contract)
-    add_executable(obdeect_sources_test_${test_name} cpp/tests/test_${test_name}.cpp)
-    target_link_libraries(obdeect_sources_test_${test_name} PRIVATE obdeect_sources_core)
-    # check.hpp lives with the stream tests; tests are built from the repository only, never from an sdist.
-    target_include_directories(obdeect_sources_test_${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../stream/cpp/tests)
-    obdeect_sources_enable_warnings(obdeect_sources_test_${test_name})
-    obdeect_add_test(${test_name} sources SOURCE test_${test_name}.cpp
-                     COMMAND obdeect_sources_test_${test_name})
+  foreach(test_name properties_emission version density source emit run stream_contract)
+    obdeect_add_native_test(sources ${test_name} obdeect_sources_core)
   endforeach()
   obdeect_check_test_sources(${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests)
 endif()

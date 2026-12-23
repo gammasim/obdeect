@@ -2,6 +2,7 @@
 
 import struct
 import subprocess
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -423,6 +424,7 @@ def test_reader_skips_photons_of_other_telescopes(tmp_path):
     assert [c["telescope_id"] for c in chunks] == [1, 2]
     assert chunks[0]["columns"] == {}
     assert chunks[0]["first_index"] == 0
+    assert [c["rows"] for c in chunks] == [50, 50]  # the count survives the filter
     assert set(chunks[1]["columns"]) == set(REQUIRED)
     assert len(chunks[1]["columns"]["w"]) == 50
     everything = [c for c in obdeect_stream.Reader(str(path)) if c["type"] == "photons"]
@@ -684,3 +686,40 @@ def test_metadata_record_names_come_from_the_core():
     assert set(stream_module.__all__) <= set(dir(stream_module))
     for name in stream_module.__all__:
         assert getattr(obdeect_stream, name) is getattr(stream_module, name)
+
+
+def test_reader_close_waits_for_next_in_other_threads(tmp_path):
+    """close() while other threads are in next() neither crashes nor hangs."""
+    path = tmp_path / "long.pst"
+    with obdeect_stream.Writer(str(path), "pytest") as writer:
+        writer.write("run", {"run_number": 1})
+        writer.write("event", {"event_number": 1})
+        writer.write("telescope", {"telescope_id": 1, "frame": "telescope"})
+        for first in range(0, 20000, 100):
+            writer.write_photons(1, "telescope", first, _columns(100, REQUIRED))
+        writer.write("telescope_end", {"photons": 20000.0})
+        writer.write("event_end", {})
+        writer.write("run_end", {})
+    reader = obdeect_stream.Reader(str(path))
+    started = threading.Event()
+    outcomes = []
+
+    def consume():
+        try:
+            for _ in reader:
+                started.set()
+        except ValueError as error:  # closed while reading
+            outcomes.append(str(error))
+        else:
+            outcomes.append("end")
+
+    threads = [threading.Thread(target=consume) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    started.wait(timeout=30)
+    reader.close()
+    for thread in threads:
+        thread.join(timeout=60)
+        assert not thread.is_alive()
+    assert len(outcomes) == 4
+    assert all(item == "end" or "closed" in item for item in outcomes)

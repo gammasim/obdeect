@@ -3,6 +3,9 @@
 A photon stream is a sequence of records. Integers and floats are little-endian. Lengths are in
 metres, times in nanoseconds, wavelengths in nanometres and altitudes in metres above sea level.
 
+For the physical meaning of the columns, start with [Photon properties and coordinate frames](frames.md).
+For the distinction between rows, weights and photoelectrons, see [Photon streams](index.md).
+
 ## Record
 
 | Field | Type | Meaning |
@@ -23,18 +26,25 @@ Readers skip records of unknown type. A stream starts with one `stream` record a
 | 3 | `event` | metadata (event keys below) |
 | 4 | `telescope` | metadata: `telescope_id` (int), `frame` (int), optional `array_index` (int, CORSIKA array reuse; missing: array 0), `x_m`, `y_m`, `z_m`, `r_m` |
 | 5 | `photons` | photon chunk (below) |
-| 6 | `telescope_end` | metadata: `telescope_id` (int), `photons` (float, sum of weights; from CORSIKA: the photon sum of its block header), optional `photons_fiducial` (float; from CORSIKA the same sum: the photons at the fiducial sphere before mirrors and QE, passed through unchanged by downstream stages and used by the camera for the min_photons skip cut) |
+| 6 | `telescope_end` | metadata: `telescope_id` (int), `photons` (float, sum of weights; from CORSIKA: the photon sum of its block header), optional `photons_fiducial` (float, note below) |
 | 7 | `event_end` | metadata (optional keys) |
 | 8 | `run_end` | metadata (optional keys): `misses_sphere` (int, sphere runs from CORSIKA 1217: bunches that miss the telescope sphere and are not written) |
 | 9 | `blob` | u32 `eventio_type`, u32 `eventio_id`, then the raw EventIO block (header + body) |
 | 10 | `efficiency_status` | metadata: efficiency status (below) |
 | 15 | `stream_end` | empty |
 
-Nesting: `stream` (`run` (`efficiency_status`* (`event` (`telescope` `photons`*
-`telescope_end`)* `event_end`)* `run_end`)*) `stream_end`. `blob` records may appear anywhere
-between `run` and `run_end`. An `efficiency_status` record after a `telescope` record applies to
-that telescope only, and comes before that telescope's photons. A run `efficiency_status` comes
-before the first event of its run.
+`photons_fiducial` is the photon count at the fiducial sphere, before mirrors and QE (from CORSIKA:
+the same block-header sum). Downstream stages pass it on unchanged; the camera uses it for its
+`min_photons` cut.
+
+## Record order
+
+- A stream contains runs. Each run contains events, each event contains telescope
+  blocks, and each telescope block contains zero or more photon chunks.
+- Each of these four levels has a matching end record.
+- A run's efficiency status precedes the first event. A telescope's status follows
+  its `telescope` record and precedes its photons.
+- A `blob` can occur anywhere between `run` and `run_end`.
 
 Readers reject a record that breaks this nesting, for example photons outside a `telescope`
 record, `telescope_end` without `telescope`, `event` inside an `event`, `run` inside a `run`, or
@@ -46,6 +56,8 @@ Blobs keep the input order (CORSIKA: RUNH and TELPOS after `run`; EVTH and TELOF
 telescopes; EVTE after them; RUNE before `run_end`). Writers of EventIO output emit them in that
 order. CORSIKA split-mode markers (1213, 1214) are blobs between the telescopes of an event;
 `obdeect stream to-simtel` does not write them.
+
+## Format versions
 
 The format has a major and a minor version (`obdeect --version` prints them). Readers
 reject a stream whose `format_major` differs from theirs. Minor versions are compatible within a
@@ -75,42 +87,59 @@ A metadata payload is a u32 entry count followed by entries:
 
 Keys are unique within one payload. Unknown keys are kept.
 
-Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources): `run_number`,
-`observation_level_m`, `energy_min_gev`, `energy_max_gev`, `spectral_index`,
-`n_telescopes`, `telescope_x_m`, `telescope_y_m`, `telescope_z_m`,
-`telescope_r_m` (float arrays), `atmosphere_id`, `wavelength_min_nm`,
-`wavelength_max_nm`, `refraction_applied` (int 0/1), `curvature_applied` (int 0/1).
-`telescope_photons_identical` (int 1, optional) says that all telescope blocks of a run hold the same photons (obdeect sources with more than one telescope). Single scattering then needs exactly one `--scattering-primaries` ID, because scattering multiple blocks counts each photon more than once. `curvature_applied` is 1 if the producer already applied Earth curvature (CORSIKA CURVED
-option, EVTH word 79 = 1 or 2); sources write 0.
+Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources):
 
-Run key `ground_representation` (string, format 1.2): `plane` or `sphere`. Absent means `plane`;
-any other value is rejected by readers and writers. It sets how the G-frame photons of the run
-are represented (see "Ground frame" below). `from-corsika` writes `sphere` for runs with 1217 blocks; runs with 1205
-blocks have no key (plane); see [](command-line.md).
+| Key | Unit | Meaning |
+|---|---|---|
+| `run_number` | | run number |
+| `observation_level_m` | m a.s.l. | observation level |
+| `energy_min_gev`, `energy_max_gev` | GeV | simulated energy range |
+| `spectral_index` | | spectral index of the simulated power law |
+| `n_telescopes` | | number of telescopes |
+| `telescope_x_m`, `telescope_y_m`, `telescope_z_m`, `telescope_r_m` | m | telescope sphere centres and radii (float arrays, TELPOS) |
+| `atmosphere_id` | | atmospheric profile number |
+| `wavelength_min_nm`, `wavelength_max_nm` | nm | Cherenkov wavelength band |
+| `refraction_applied` | int 0/1 | producer applied atmospheric refraction |
+| `curvature_applied` | int 0/1 | producer applied Earth curvature (CORSIKA CURVED, EVTH word 79 = 1 or 2); sources write 0 |
+| `telescope_photons_identical` | int 1, optional | all telescope blocks hold the same photons (sources with more than one telescope) |
+| `ground_representation` | string, format 1.2 | `plane` (default) or `sphere` |
+| `telescope_pointing_zenith_rad`, `telescope_pointing_azimuth_rad` | rad | telescope pointing; both or neither |
 
-Run keys `telescope_pointing_zenith_rad` and `telescope_pointing_azimuth_rad` (float, rad; give
-both or neither): the telescope pointing, zenith from the vertical and azimuth from north towards
-east (not the CORSIKA shower azimuth). `trace-stream` reads them
-when it gets no pointing on its command line, and writes the pointing it used to its output run
-record under the same keys: the command-line value if one is given (it overrides the input keys),
-else the input keys. A stream without a pointing has neither key.
+- `telescope_photons_identical`: single scattering then needs exactly one
+  `--scattering-primaries` ID, because scattering several identical blocks counts each photon more
+  than once.
+- `ground_representation` sets how the G-frame photons of the run are represented
+  ([frame definitions](#frame-definitions)); absent means `plane`, any other value is rejected by
+  readers and writers. `from-corsika` writes `sphere` for runs with 1217 blocks; runs with 1205
+  blocks have no key ([](corsika7.md)).
+- Pointing: zenith from the vertical, azimuth from north through east (not the CORSIKA shower
+  azimuth). `trace-stream` uses the command-line pointing if given, else these keys, and writes the
+  pointing it used under the same keys. A stream without a pointing has neither key.
 
-Event keys (from CORSIKA EVTH and TELOFF): `event_number`,
-`primary_id` (integer: the CORSIKA particle code of the primary, EVTH word 3, in the producer's
-CORSIKA numbering; 1 is the gamma ray), `energy_gev` (primary energy, GeV), `zenith_rad`
-(zenith angle of the shower direction, rad, EVTH word 11), `azimuth_rad` (azimuth of the shower
-direction, rad, EVTH word 12), `array_rotation_rad` (rotation of the array x-direction, rad, EVTH
-word 93; sim_telarray `evth[92]`; the N->E azimuth of the shower is `180 deg - (azimuth_rad -
-array_rotation_rad)`), `first_interaction_m` (height of the first interaction, m), `core_x_m`,
-`core_y_m` (shower core on the observation level, m, sky axes) and `time_offset_ns` (float arrays,
-one entry per array reuse). One `event` record per shower; telescope records carry the
-`array_index`.
+Event keys (from CORSIKA EVTH and TELOFF), one `event` record per shower:
 
-The azimuth is measured in the sky axes (x north, y west), so the same angle as `atan2(cy, cx)`
-of a direction in those axes; the stream stores the value that the producer wrote and does not
-transform it. The sign convention of the CORSIKA azimuth is the producer's and is not checked by
-the stream. The telescope pointing azimuth (run keys below) uses a different convention, from north
-towards east.
+| Key | Unit | Meaning |
+|---|---|---|
+| `event_number` | | event (shower) number |
+| `primary_id` | int | CORSIKA particle code of the primary (EVTH word 3, producer's numbering; 1 = gamma ray) |
+| `energy_gev` | GeV | primary energy |
+| `zenith_rad` | rad | zenith angle of the shower direction (EVTH word 11) |
+| `azimuth_rad` | rad | CORSIKA azimuth φ of the shower direction (EVTH word 12) |
+| `array_rotation_rad` | rad | rotation of the array x-direction (EVTH word 93; sim_telarray `evth[92]`) |
+| `first_interaction_m` | m | height of the first interaction, never negative: the sign of EVTH word 7 (time start at the top of the atmosphere) stays in the EVTH blob |
+| `core_x_m`, `core_y_m` | m | offset of the array relative to the shower core, TELOFF convention, sky axes: CORSIKA 7 TELOFF / 100 and CORSIKA 8 `xOffset`, `yOffset`; the shower core in the array frame is minus this value (float arrays, one entry per shower reuse) |
+| `time_offset_ns` | ns | time offset (float array, one entry per shower reuse) |
+
+Telescope records carry the `array_index` of the shower reuse.
+
+The camera writes MC truth for an event only when its record names the primary (`primary_id` or
+`energy_gev`); then `primary_id`, `energy_gev`, `zenith_rad`, `azimuth_rad`, `core_x_m` and
+`core_y_m` must be present ([camera output](../camera/output.md#mc-truth)).
+
+`azimuth_rad` is measured in the sky axes from x (north) towards y (west), the angle
+`atan2(cy, cx)` of the direction of travel. The stream stores the producer's value unchanged and
+does not check its sign convention. The arrival azimuth of the shower, from north through east, is
+`180 deg - (azimuth_rad - array_rotation_rad)`.
 
 ## Photon chunk
 
@@ -119,7 +148,7 @@ towards east.
 | telescope_id | u32 | as in the enclosing `telescope` record |
 | frame | u32 | 0 = sky, 1 = ground (G), 2 = telescope (T), 3 = camera (C) |
 | columns | u32 | bit mask of present columns (table below) |
-| rows | u32 | number of photons, at most 2^16 |
+| rows | u32 | number of rows (photon bunches), at most 2^16 |
 | first_index | u64 | index of the first row among all photons of this telescope and event; continues across array reuses (same `telescope_id`, different `array_index`) |
 | data | f32 | one contiguous column of `rows` values per set bit, in bit order |
 
@@ -127,7 +156,7 @@ towards east.
 |---|---|---|
 | 0 | `x` | position x [m] |
 | 1 | `y` | position y [m] |
-| 2 | `z` | position z [m]: frames sky and T, and G of a sphere run; in G of a plane run and in C the plane is z = 0 |
+| 2 | `z` | position z [m]: frames sky and T, and G of a sphere run; in C for curved focal surfaces. Plane runs in G and planar hits in C have z = 0 |
 | 3 | `cx` | direction cosine x |
 | 4 | `cy` | direction cosine y |
 | 5 | `cz` | direction cosine z: negative downwards, positive upwards (format 1.1), zero horizontal (format 1.1); if absent: cz = −sqrt(1 − cx² − cy²), i.e. downwards |
@@ -156,11 +185,14 @@ a `cz` column, (cx, cy) outside the unit disc), and in a format 1.0 stream an up
 that decodes only some telescopes
 (`keep_photons_of`) checks the header and the payload size of the others, not their values.
 
+### Frame definitions
+
 Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
 
 - sky: emission positions and directions in a frame fixed to the ground. Origin: the array centre
   on the observation level. Axes: x points north, y west, z up (the vertical). These are the axes
-  of CORSIKA, which the stream keeps. z is the height above the plane through the origin. With
+  of CORSIKA, which the stream keeps (for CORSIKA input, x is magnetic north, rotated by ARRANG
+  when set; [](frames.md)). z is the height above the plane through the origin. With
   Earth curvature (run key `curvature_applied`, [](../propagation/curvature.md))
   the Earth centre lies on the vertical through the origin at z = −(R + observation level).
 - G, plane (`ground_representation` absent or `plane`): horizontal plane through the telescope
@@ -182,7 +214,7 @@ Frames are Cartesian frames with a fixed origin and axes. Lengths are in m.
 
 Sphere rows are not plane rows: a consumer that reads G rows must check the run's
 `ground_representation` and either handle `sphere` runs or reject them. `obdeect stream to-simtel`
-converts downward sphere rows on the sphere to plane rows (docs/stream/command-line.md) and rejects
+converts downward sphere rows on the sphere to plane rows ([sphere runs](../simtools/sim-telarray.md#sphere-runs-ground-frame)) and rejects
 the others; `obdeect stream to-grisu` rejects sphere runs.
 
 (camera-frame-convention)=
@@ -203,7 +235,7 @@ lies below the secondary).
 - Directions: camera-frame photons keep their direction from T. A single-mirror photon travels
   towards the camera plane, cz > 0; a dual-mirror photon has cz < 0. Reflected photons from
   `obdeect ray-tracing` have cz > 0 (single mirror) or cz < 0 (dual mirror) in this frame
-  ([](../ray-tracing/photon-stream.md#output-frame-c)). Photons with the other sign are rejected:
+  ([](../ray-tracing/output.md#photon-stream)). Photons with the other sign are rejected:
   `obdeect stream to-simtel` checks cz against the mirror class of the camera map, and a camera
   model checks it against its `camera.pixels.frame` and `camera.pixels.mirror_class`
   ([](../camera/model.md#pixel-frame)). The rule has one
@@ -211,7 +243,7 @@ lies below the secondary).
   and the optical model applies it to emitter photons (`trace_emitter_blocks(frame="camera")`)
   through the binding `obdeect.ray_tracing.camera_frame`. Callers do not apply it again.
   `obdeect stream to-simtel` converts to the sim_telarray convention: single mirror, y and cy change
-  sign; dual mirror in mode 2, the camera rotation only (see [](command-line.md)).
+  sign; dual mirror in mode 2, the camera rotation only (see [](../simtools/sim-telarray.md)).
 - Consistency: a photon emitted at (x_s, y_s, z_s) with direction (cx, cy, cz) moves towards the
   plane z = 0 when z_s cz < 0: z_s < 0 and cz > 0 for a single mirror, z_s > 0 and cz < 0 for a
   dual mirror. It reaches the plane at x = x_s - z_s cx / cz and y = y_s - z_s cy / cz, after the
@@ -220,9 +252,9 @@ lies below the secondary).
 - sim_telarray: `obdeect stream to-simtel` moves curved dual-mirror hits with
   `camera_focal_surface_group_index` back to the vertex plane. The move uses a signed path
   `-z/cz`, changes x, y and arrival time, and lets sim_telarray reconstruct the same ray from the
-  plane. Streams without the metadata retain their previous conversion. See [](command-line.md).
+  plane. Streams without the metadata retain their previous conversion. See [](../simtools/sim-telarray.md).
 
 Sources ([](../sources/presets.md#flasher)) and the camera ([](../camera/model.md)) follow this
 convention.
 
-The efficiency factors that modules apply are recorded in `efficiency_status` records: [](efficiency-status.md). Random numbers: [](random-numbers.md). Reading and writing from code: [](programming.md).
+The efficiency factors that modules apply are recorded in `efficiency_status` records: [](efficiency-status.md). Random numbers: [](random-numbers.md).

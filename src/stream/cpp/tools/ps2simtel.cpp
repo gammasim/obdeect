@@ -50,7 +50,6 @@ int main(int argc, char **argv) {
     std::set<std::string> scaled;
     std::set<std::string> unity;
     std::optional<int> bypass_optics;
-    bool keep_telpos_height = false;
     bool have_input = false;
     std::string arg;
     while (args.next(arg)) {
@@ -75,8 +74,6 @@ int main(int argc, char **argv) {
                                                  "modes");
         }
         bypass_optics = mode;
-      } else if (arg == "--keep-telpos-height") {
-        keep_telpos_height = true;
       } else if (arg == "--atmprof") {
         atmprof_path = args.value(arg);
       } else if (arg == "--camera-map") {
@@ -89,18 +86,6 @@ int main(int argc, char **argv) {
         input = arg;
         have_input = true;
       }
-    }
-
-    // --keep-telpos-height is a deprecated alias of --bypass-optics 3 (heights are kept in mode 3).
-    if (keep_telpos_height) {
-      std::cerr << "obdeect stream to-simtel: warning: --keep-telpos-height is deprecated; it "
-                   "implies --bypass-optics 3\n";
-      if (bypass_optics && *bypass_optics != 3) {
-        throw obdeect::stream::cli::UsageError("--keep-telpos-height implies --bypass-optics 3 "
-                                               "and cannot be combined with --bypass-optics " +
-                                               std::to_string(*bypass_optics));
-      }
-      bypass_optics = 3;
     }
 
     obdeect::stream::SimtelOptions options;
@@ -124,6 +109,7 @@ int main(int argc, char **argv) {
       options.atmprof = obdeect::stream::read_atmprof_text(table_file, atmprof_path);
     }
 
+    obdeect::stream::reject_same_file(input, output);
     obdeect::stream::tool::Input in{input};
     obdeect::stream::tool::Output out{output};
     obdeect::stream::stream_to_simtel(in.stream(), out.stream(), std::move(options));

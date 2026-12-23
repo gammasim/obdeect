@@ -1,6 +1,5 @@
 {
-  "version": 1,
-  "model": "de-naurois-rolland-v1.json",
+  "model": "de-naurois-rolland.json",
   "atmosphere": "atmosphere.dat",
   "observation_level_m": 2156,
   "seed": 1349,

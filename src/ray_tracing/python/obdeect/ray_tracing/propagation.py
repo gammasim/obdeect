@@ -1,4 +1,4 @@
-"""Ambient group index at the observation level, from an explicit site profile."""
+"""Ambient refractive index at the observation level, from an explicit site profile."""
 
 import bisect
 import math
@@ -10,14 +10,14 @@ from obdeect.ray_tracing.numerics import interval_coefficients
 AMBIENT_GRID_POINTS = 40_000
 
 
-def ambient_group_index(
+def ambient_refractive_index(
     altitudes_km: Sequence[float], refractivities: Sequence[float], observation_level_m: float
 ) -> float:
     """Return the air index 1 + (n - 1) at the observation level, from a profile of n - 1.
 
     The profile gives the altitudes (km) and the refractivities n - 1 at the profile's reference
-    wavelength, so the returned value is the phase index n at that wavelength. It is used as the
-    group index of the air: the dispersion term n_g - n is neglected (k_group = 1).
+    wavelength, so the returned value is the phase index n at that wavelength. Callers use it as
+    the group index of the air: the dispersion term n_g - n is neglected (k_group = 1).
 
     Model: natural cubic spline of ln(n - 1) against height through the profile levels, sampled
     on a uniform height grid of `AMBIENT_GRID_POINTS` nodes and interpolated linearly in

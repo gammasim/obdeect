@@ -46,13 +46,6 @@ def test_vectorised_lookups_match_scalar_and_keep_shape(profile):
     )
 
 
-def test_group_index_matches_obdeect(profile):
-    # obdeect propagation.ambient_group_index() on the same table (see test_profile.cpp).
-    assert profile.group_index(2180.0) == pytest.approx(1.000225191893913, abs=1e-12)
-    assert profile.group_index(1000.0) == pytest.approx(1.000255944992766, abs=1e-12)
-    assert profile.group_index(60000.0) == pytest.approx(1.0000000583180002, abs=1e-12)
-
-
 def test_vertical_photon_is_not_displaced(tables):
     height = np.array([3000.0, 10000.0])
     zero = np.zeros(2)
@@ -129,8 +122,6 @@ def test_non_finite_heights_raise(profile, bad):
         profile.refractive_index_minus_one(bad)
     with pytest.raises(ValueError, match="profile height must be finite"):
         profile.density(np.array([1000.0, bad]))
-    with pytest.raises(ValueError, match="ambient index: height must be finite"):
-        profile.group_index(bad)
     with pytest.raises(ValueError, match="air delay needs finite heights"):
         obdeect_propagation.air_delay_ns(profile, 2180.0, bad, 0.0)
     with pytest.raises(ValueError, match="air delay needs finite heights"):

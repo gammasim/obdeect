@@ -1,22 +1,28 @@
 [build-system]
 build-backend = "scikit_build_core.build"
-requires = [ "scikit-build-core>=0.11", "setuptools-scm>=8" ]
+requires = [ "scikit-build-core>=1", "setuptools-scm>=8" ]
 
 [project]
 name = "obdeect"
-description = "Cherenkov-telescope light simulation: all obdeect components"
+description = "Simulation chain for imaging atmospheric Cherenkov telescopes"
 readme = "README.md"
 license = "BSD-3-Clause"
 license-files = [ "LICENSE" ]
-authors = [ { name = "obdeect contributors" } ]
+authors = [ { name = "Gernot Maier (DESY)" }, { name = "obdeect contributors" } ]
 requires-python = ">=3.14"
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
 ]
 dynamic = [ "dependencies", "version" ]
+optional-dependencies.docs = [ "myst-parser", "pydata-sphinx-theme", "pyyaml", "sphinx", "sphinx-design" ]
+urls.Changelog = "https://github.com/gammasim/obdeect/blob/main/CHANGELOG.md"
+urls.Documentation = "https://gammasim.github.io/obdeect/"
+urls.DOI = "https://doi.org/10.5281/zenodo.23942573"
+urls.Issues = "https://github.com/gammasim/obdeect/issues"
+urls.Repository = "https://github.com/gammasim/obdeect"
 
 [tool.setuptools_scm]
 fallback_version = "0.1.0"
@@ -29,12 +35,9 @@ wheel.packages = []
 
 # Settings shared by all components (src/*/pyproject.toml).
 [tool.cibuildwheel]
-# The plot tests need matplotlib, which has no musllinux wheels (a source build
-# needs network downloads); they are skipped there.
-test-requires = [ "matplotlib", "pytest", "pytest-xdist" ]
+test-requires = [ "pytest", "pytest-xdist" ]
 # Oldest macOS release supported by the binary wheels.
 macos.environment = { MACOSX_DEPLOYMENT_TARGET = "13.3" }
-overrides = [ { select = "*-musllinux_*", test-requires = [ "pytest", "pytest-xdist" ] } ]
 
 [tool.ruff]
 target-version = "py314"
@@ -59,6 +62,13 @@ include = [ "**/tests/**" ]
 
 [tool.ty.overrides.rules]
 all = "ignore"
+
+[tool.pytest]
+ini_options.markers = [
+  "integration: interactions across component boundaries",
+  "property: invariants checked across generated inputs",
+  "statistical: sampling distributions and moments",
+]
 
 [tool.towncrier]
 directory = "docs/changes"

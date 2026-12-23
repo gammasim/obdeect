@@ -1,11 +1,11 @@
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/scattering.hpp"
 #include "obdeect/propagation/streams.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/photons.hpp"
 
@@ -401,6 +401,17 @@ void test_determinism_across_chunk_splits() {
   CHECK(whole.size() == 2);
   CHECK(whole[0].front().telescope_id == 3);
   CHECK(whole[1].front().telescope_id == 9);
+
+  // The draws are keyed on the telescope of the primary block: another block id gives another
+  // result, the same id the same result.
+  obdeect::stream::PhotonChunk other = all;
+  other.telescope_id = all.telescope_id + 1;
+  std::vector<std::vector<obdeect::stream::PhotonChunk>> moved;
+  obdeect::propagation::scatter_chunk(config, table, tr, sphere, other, seed, 4, 0, moved);
+  CHECK(flatten(moved) != a);
+  std::vector<std::vector<obdeect::stream::PhotonChunk>> again;
+  obdeect::propagation::scatter_chunk(config, table, tr, sphere, all, seed, 4, 0, again);
+  CHECK(flatten(again) == a);
 }
 
 // Invalid input is rejected: decreasing tau_mol with altitude is an error; so is a wavelength
@@ -819,7 +830,7 @@ void test_parsing_rules() {
   CHECK(rejected_with(small_table(angles3 + phase_line(354, "1", "0 0.1 0.1")),
                       "phase values must be > 0"));
   CHECK(rejected_with(small_table(angles3 + phase_line(354, "1", "nan 0.1 0.1")),
-                      "invalid phase value"));
+                      "phase value 'nan' is not a finite number"));
   CHECK(rejected_with(small_table(phase_line(354, "1", cv)), "need angles_deg"));
   CHECK(rejected_with(small_table(angles3), "needs phase rows"));
   // Angles: at most once, 2 to 721 values, first 0, last 180, strictly ascending.
@@ -1438,12 +1449,13 @@ std::string exponential_transmission_text(double k, double scale_m) {
   return text.str();
 }
 
-// Sphere runs, horizontal primaries (docs/propagation/scattering.md, "Sphere runs"). A horizontal
-// beam (weight 1) at the telescope's height h0, emitted at the origin along +x. Its extinction is
-// the scattering table's (central difference at h0), alpha; the scattering probability per metre
-// is alpha exp(-alpha s), truncated at exp(-D) = 1e-9. The scattered photon goes to the telescope
-// centre at (3000, 2000) m, horizontal, so its transmission is the chord integral alpha_T d with
-// alpha_T the transmission table's coefficient at h0. The expected weight per primary is
+// Sphere runs, horizontal primaries (docs/propagation/scattering.md, "Next-event estimation"). A
+// horizontal beam (weight 1) at the telescope's height h0, emitted at the origin along +x. Its
+// extinction is the scattering table's (central difference at h0), alpha; the scattering
+// probability per metre is alpha exp(-alpha s), truncated at exp(-D) = 1e-9. The scattered photon
+// goes to the telescope centre at (3000, 2000) m, horizontal, so its transmission is the chord
+// integral alpha_T d with alpha_T the transmission table's coefficient at h0. The expected weight
+// per primary is
 //   W = int_0^{s_end} alpha exp(-alpha s) P(cos theta) Omega(d) exp(-alpha_T d) ds,
 // with P the Rayleigh phase (no aerosol), cos theta = (3000 - s) / d, d(s) the distance to the
 // centre, Omega the solid angle of the sphere and s_end = 20.72 / alpha. The per-primary totals of

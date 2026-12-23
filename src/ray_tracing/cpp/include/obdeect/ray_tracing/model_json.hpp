@@ -1,9 +1,9 @@
 #pragma once
 
-#include "obdeect/ray_tracing/json.hpp"
 #include "obdeect/ray_tracing/model.hpp"
 #include "obdeect/ray_tracing/model_hash.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/json.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,8 @@
 
 namespace obdeect::ray_tracing {
 
-inline constexpr std::string_view kModelFormat = "obdeect.optical-model.v2";
+// Optical-model document: schema name.
+inline constexpr std::string_view kModelSchema = "obdeect.optical-model";
 
 namespace detail {
 
@@ -297,40 +298,40 @@ inline Asphere asphere(const Node &node, std::uint32_t id) {
   return a;
 }
 
-inline RigidPose rigid_pose(const Node &node) {
+inline Alignment alignment(const Node &node) {
   constexpr double degree = obdeect::stream::pi / 180.0;
   (void)node.object({"translation_m", "rotation_xyz_deg"});
-  RigidPose pose;
-  pose.translation = node["translation_m"].vec3();
+  Alignment alignment;
+  alignment.translation = node["translation_m"].vec3();
   const Vec3 degrees = node["rotation_xyz_deg"].vec3();
   const double rx = degrees.x * degree, ry = degrees.y * degree, rz = degrees.z * degree;
   const double cx = std::cos(rx), sx = std::sin(rx), cy = std::cos(ry), sy = std::sin(ry),
                cz = std::cos(rz), sz = std::sin(rz);
-  pose.rotation = {cz * cy,
-                   cz * sy * sx - sz * cx,
-                   cz * sy * cx + sz * sx,
-                   sz * cy,
-                   sz * sy * sx + cz * cx,
-                   sz * sy * cx - cz * sx,
-                   -sy,
-                   cy * sx,
-                   cy * cx};
-  pose.enabled = pose.translation.x != 0.0 || pose.translation.y != 0.0 ||
-                 pose.translation.z != 0.0 || degrees.x != 0.0 || degrees.y != 0.0 ||
-                 degrees.z != 0.0;
-  return pose;
+  alignment.rotation = {cz * cy,
+                        cz * sy * sx - sz * cx,
+                        cz * sy * cx + sz * sx,
+                        sz * cy,
+                        sz * sy * sx + cz * cx,
+                        sz * sy * cx - cz * sx,
+                        -sy,
+                        cy * sx,
+                        cy * cx};
+  alignment.enabled = alignment.translation.x != 0.0 || alignment.translation.y != 0.0 ||
+                      alignment.translation.z != 0.0 || degrees.x != 0.0 || degrees.y != 0.0 ||
+                      degrees.z != 0.0;
+  return alignment;
 }
 
 inline Segment segment(const Node &node) {
   constexpr double degree = obdeect::stream::pi / 180.0;
   Segment s;
-  if (node.has("pose"))
-    s.pose = rigid_pose(node["pose"]);
+  if (node.has("alignment"))
+    s.alignment = alignment(node["alignment"]);
   const auto shape = node["shape"].string();
   if (shape == "annular_sector") {
     (void)node.object({"id", "shape", "inner_radius_m", "outer_radius_m", "start_deg", "span_deg",
                        "gap_m", "gap_at_start", "diameter_m", "zernike_noll_4_11_m", "residual_map",
-                       "reflectivity", "scatter", "pose"});
+                       "reflectivity", "scatter", "alignment"});
     s.shape = Segment::Shape::annular_sector;
     s.inner_radius = node["inner_radius_m"].non_negative();
     s.outer_radius = node["outer_radius_m"].positive();
@@ -342,7 +343,7 @@ inline Segment segment(const Node &node) {
       s.half_width = 0.5 * node["diameter_m"].positive();
   } else if (shape == "polygon") {
     (void)node.object({"id", "shape", "vertices_xy_m", "diameter_m", "zernike_noll_4_11_m",
-                       "residual_map", "reflectivity", "scatter", "pose"});
+                       "residual_map", "reflectivity", "scatter", "alignment"});
     s.shape = Segment::Shape::polygon;
     for (const auto &vertex : node["vertices_xy_m"].array()) {
       const auto xy = vertex.numbers(2);
@@ -356,7 +357,7 @@ inline Segment segment(const Node &node) {
       s.half_width = 0.5 * node["diameter_m"].positive();
   } else {
     (void)node.object({"id", "shape", "centre_xy_m", "diameter_m", "rotation_deg", "reflectivity",
-                       "scatter", "pose", "zernike_noll_4_11_m", "residual_map"});
+                       "scatter", "alignment", "zernike_noll_4_11_m", "residual_map"});
     if (shape == "hexagon")
       s.shape = Segment::Shape::hexagon;
     else if (shape == "square")
@@ -388,10 +389,10 @@ inline Segment segment(const Node &node) {
 
 inline Mirror mirror(const Node &node, std::vector<std::uint32_t> &ids) {
   (void)node.object({"facets", "asphere", "asphere_id", "segments", "reflectivity", "scatter",
-                     "degradation", "vertex_z_m", "pose"});
+                     "degradation", "vertex_z_m", "alignment"});
   Mirror m;
-  if (node.has("pose"))
-    m.pose = rigid_pose(node["pose"]);
+  if (node.has("alignment"))
+    m.alignment = alignment(node["alignment"]);
   if (node.has("facets") == node.has("asphere"))
     node.fail("expected exactly one of 'facets' and 'asphere'");
   if (node.has("vertex_z_m")) {
@@ -451,10 +452,10 @@ inline Mirror mirror(const Node &node, std::vector<std::uint32_t> &ids) {
   return m;
 }
 
-inline bool has_non_identity_pose(const Mirror &mirror) {
-  return mirror.pose.enabled ||
+inline bool has_non_nominal_alignment(const Mirror &mirror) {
+  return mirror.alignment.enabled ||
          std::any_of(mirror.segments.begin(), mirror.segments.end(),
-                     [](const Segment &segment) { return segment.pose.enabled; });
+                     [](const Segment &segment) { return segment.alignment.enabled; });
 }
 
 inline std::uint8_t legs(const Node &node) {
@@ -566,14 +567,14 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
 
 } // namespace detail
 
-// Validate an already structured optical model (format obdeect.optical-model.v2).
+// Validate an already structured optical model (schema obdeect.optical-model).
 [[nodiscard]] inline OpticalModel load_model(json::Value root_value) {
   using detail::Node;
   using detail::PathPart;
   const Node root{root_value, std::make_shared<const PathPart>(PathPart{nullptr, "", 0, false})};
-  (void)root.object({"format", "sha256", "provenance", "notes", "sampling", "optics"});
-  if (root["format"].string() != kModelFormat)
-    root["format"].fail("expected '" + std::string(kModelFormat) + "'");
+  (void)root.object({"schema", "sha256", "provenance", "notes", "sampling", "optics"});
+  if (root["schema"].string() != kModelSchema)
+    root["schema"].fail("expected '" + std::string(kModelSchema) + "'");
   // The sha256 entry is checked against the text by load_model(string_view); a structured
   // document carries no canonical text here (the Python caller checks it).
   if (!root["provenance"].is_object())
@@ -625,10 +626,10 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
   if (model.secondary_blocks_incoming && !model.secondary)
     optics["secondary_blocks_incoming"].fail("there is no secondary mirror");
   const Node focal = optics["focal_surface"];
-  (void)focal.object({"id", "plane_z_m", "asphere", "pose"});
+  (void)focal.object({"id", "plane_z_m", "asphere", "alignment"});
   model.focal_surface.id = focal["id"].id();
-  if (focal.has("pose"))
-    model.focal_surface.pose = detail::rigid_pose(focal["pose"]);
+  if (focal.has("alignment"))
+    model.focal_surface.alignment = detail::alignment(focal["alignment"]);
   ids.push_back(model.focal_surface.id);
   if (focal.has("plane_z_m") == focal.has("asphere"))
     focal.fail("expected exactly one of 'plane_z_m' and 'asphere'");
@@ -702,9 +703,9 @@ inline Obscurer obscurer(const Node &node, std::vector<Plane> &planes) {
       w["internal_transmittance"].fail("must not vary with incidence angle (only [0])");
     ids.push_back(window.id);
     model.camera_window = std::move(window);
-    if (detail::has_non_identity_pose(model.primary) ||
-        (model.secondary && detail::has_non_identity_pose(*model.secondary)) ||
-        model.focal_surface.pose.enabled)
+    if (detail::has_non_nominal_alignment(model.primary) ||
+        (model.secondary && detail::has_non_nominal_alignment(*model.secondary)) ||
+        model.focal_surface.alignment.enabled)
       w.fail("camera window cannot be combined with moved mirrors or focal surface");
   }
   std::vector<Obscurer> obscurers;

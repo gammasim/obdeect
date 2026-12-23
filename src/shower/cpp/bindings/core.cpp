@@ -88,13 +88,19 @@ void write_run_py(const nb::dict &config, const std::string &path) {
     }
     events.push_back(input);
   }
-  const ShowerStreamMetadata metadata{nb::cast<std::string>(config["model_sha256"]),
-                                      nb::cast<std::string>(config["atmosphere_sha256"]),
-                                      nb::cast<std::string>(config["first_interaction_sha256"])};
+  ShowerStreamMetadata metadata{nb::cast<std::string>(config["model_sha256"]),
+                                nb::cast<std::string>(config["atmosphere_sha256"]),
+                                nb::cast<std::string>(config["first_interaction_sha256"]),
+                                nb::cast<std::string>(model["provenance"]),
+                                nb::cast<bool>(model["calibrated"]),
+                                {}};
 
   nb::gil_scoped_release release;
   const AtmosphereProfile profile(atmosphere);
   const LateralXCdf x_cdf(points);
+  for (const auto &event : events)
+    metadata.first_interaction_m.push_back(
+        detail::altitude_for_slant_depth(event.first_interaction_g_cm2, event, profile));
   // Each cached band holds two angular tables of 4097 doubles. Keep large
   // configurations on the one-band-at-a-time path.
   constexpr std::size_t max_cached_bands = 1024;
@@ -132,6 +138,6 @@ void write_run_py(const nb::dict &config, const std::string &path) {
 
 } // namespace
 
-NB_MODULE(_shower, module) {
+NB_MODULE(_core, module) {
   module.def("write_run", &write_run_py, nb::arg("config"), nb::arg("path"));
 }

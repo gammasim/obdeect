@@ -28,13 +28,25 @@ int main() {
     };
 
     std::stringstream buffer;
-    write_run(buffer, {event}, {target}, {"model", "atmosphere", ""}, sample, 2);
+    write_run(buffer, {event}, {target},
+              {"model", "atmosphere", "", "provenance text", false, {9000.}}, sample, 2);
     Reader reader(buffer);
     Record record;
     std::size_t rows = 0;
     while (reader.next(record)) {
-      if (record.type == RecordType::run)
+      if (record.type == RecordType::run) {
         CHECK(!record.metadata.contains("ground_representation"));
+        CHECK(std::get<std::int64_t>(record.metadata.at("shower_model_calibrated")) == 0);
+        CHECK(std::get<std::string>(record.metadata.at("shower_model_provenance")) ==
+              "provenance text");
+      }
+      if (record.type == RecordType::event) {
+        // The keys the camera EventIO writer needs for the MC truth.
+        for (const char *key : {"primary_id", "energy_gev", "zenith_rad", "azimuth_rad",
+                                "first_interaction_m", "core_x_m", "core_y_m"})
+          CHECK(record.metadata.contains(key));
+        CHECK(std::get<double>(record.metadata.at("first_interaction_m")) == 9000.);
+      }
       if (record.type == RecordType::photons) {
         const auto &chunk = record.chunk;
         CHECK(chunk.frame == Frame::sky);
@@ -44,5 +56,13 @@ int main() {
       }
     }
     CHECK(rows == 3);
+    bool rejected = false;
+    try {
+      std::stringstream other;
+      write_run(other, {event}, {target}, {"model", "atmosphere", "", "", false, {}}, sample, 2);
+    } catch (const std::invalid_argument &) {
+      rejected = true;
+    }
+    CHECK(rejected);
   });
 }

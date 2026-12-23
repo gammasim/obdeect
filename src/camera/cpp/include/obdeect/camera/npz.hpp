@@ -1,7 +1,7 @@
 #pragma once
 
 // Header-only writer for NumPy .npz archives, for standalone C++ tools that must write the
-// arrays of the Python writer (np.savez_compressed in obdeect/camera/cli.py) without Python.
+// arrays of `obdeect camera run` in NumPy's format without Python.
 //
 // Layout: a ZIP archive with one member "<name>.npy" per array, in the order added. Members are
 // STORED (no compression), names are UTF-8 (general purpose flag 0x0800), the DOS time stamp is

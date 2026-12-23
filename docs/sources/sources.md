@@ -99,14 +99,14 @@ Each kind and its keys: [run file](spec/run-file.md).
 - Lengths in metres, times in ns, wavelengths in nm, angles in degrees.
 - Directions are unit vectors of the propagation direction, and sources always write `cz`:
   `cz < 0` is downward, `cz > 0` upward and `cz = 0` horizontal (see
-  [ray tracing](../ray-tracing/light-sources.md) and the [stream format](../stream/format.md)).
+  [ray tracing](../ray-tracing/simulation.md#calibration-light) and the [stream format](../stream/format.md)).
   Camera-frame (C) emissions travel towards the camera plane from the side the light comes from:
   `cz > 0` from z < 0 for a single mirror, `cz < 0` from z > 0 for a dual mirror
   ([](../stream/format.md#camera-frame-convention)).
   Emission produces all directions. Horizontal photons (`cz = 0`) are written in every frame. In
   the sky, T and C frames they are ordinary rows; a consumer that works in the G frame needs the
   sphere representation (`ground` runs), since plane-mode consumers (propagation,
-  `obdeect stream to-simtel`) cannot take horizontal or upward photons.
+  [`obdeect stream to-simtel`](../simtools/sim-telarray.md)) cannot take horizontal or upward photons.
 
 ## Photon count and weights
 
@@ -175,8 +175,10 @@ than candidates; in the run example above the 1e5-photon line has an expected we
   way as `not_on_plane`: reported by the CLI, the Python summary and the `run_end` record.
 - `not_on_plane` counts the dropped photons of the whole run (all events, counted once for all
   telescopes). It is reported by `obdeect sources run` (summary line), by the Python `run.write`
-  summary and in the `run_end` record. It is not an efficiency factor: no efficiency status
-  record is written, since the record is written before the photons exist. `expected` still counts
+  summary and in the `run_end` record. It is not an efficiency factor. The run-level
+  efficiency status is written before the photons exist, from the optional run key
+  `efficiency_status` (see [](spec/run-file.md)); the presets for a source outside the
+  telescope write none. `expected` still counts
   all emitted candidates, so `expected - weight` is the weight of the dropped photons plus the
   weight lost to targets.
 

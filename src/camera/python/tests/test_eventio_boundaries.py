@@ -1,9 +1,10 @@
-"""Boundary and negative cases of the EventIO writer and of the MC truth written by the camera CLI.
+"""Boundary and negative cases of the EventIO writer.
 
 The pixel normals (0, 0, 1), (0, 0, -1), a small tilt and nz = 0 are written through the native
-writer and read back with obdeect.camera.eventio. The reuse index, missing energies, empty events,
-zero photons and one core per reuse index are checked on the CLI helpers that build the MC truth
-and the MC run header, with a real writer. Expected failures are matched on their messages.
+writer and read back with obdeect.camera.eventio. The reuse index, invalid MC values, empty events
+and zero photons are checked with a real writer. The MC truth of an event record and the MC run
+header of `obdeect camera run` are tested natively (test_run_eventio.cpp). Expected failures are
+matched on their messages.
 Cases where the code's behaviour is a bug are strict xfail tests that keep the expected behaviour
 as their assertion; the reason of each marker names the defect.
 """
@@ -11,15 +12,13 @@ as their assertion; the reason of each marker names the defect.
 import copy
 import math
 import re
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from obdeect.camera import _core, cli, eventio, simulate
+from obdeect.camera import _core, eventio, simulate
 
 N_PIXELS = 7
 FOCAL_LENGTH = 28.0
-MC_RUN_HEADER = 2001
 CONFIG = {
     "telescopes": [
         {"telescope": 1, "x": 0.0, "y": 0.0, "z": 0.0},
@@ -92,33 +91,6 @@ def _write_events(path, events):
     return eventio.read(path)
 
 
-def _result(telescope, reuse, photoelectrons=0, photons=0.0):
-    """Telescope result as the CLI helpers read it."""
-    return SimpleNamespace(
-        telescope=telescope,
-        photoelectrons_primary=photoelectrons,
-        weight_in=photons,
-        weight_qe=photons,
-        reuse=reuse,
-    )
-
-
-def _record(**overrides):
-    """Event record of the stream with one shower core per reuse index (three reuses)."""
-    record = {
-        "primary_id": 14,
-        "energy_gev": 2.5,
-        "zenith_rad": 0.3,
-        "azimuth_rad": 0.5,
-        "array_rotation_rad": 0.0,
-        "first_interaction_m": 9000.0,
-        "core_x_m": [3.0, 5.0, -2.0],
-        "core_y_m": [4.0, 6.0, 8.0],
-    }
-    record.update(overrides)
-    return record
-
-
 def _one_photon():
     columns = {
         "x": np.zeros(1, np.float32),
@@ -131,18 +103,6 @@ def _one_photon():
         "wavelength": np.full(1, 400.0, np.float32),
     }
     return columns
-
-
-def _mc_run_header_count(path, events):
-    """Write the MC run header for the array events of the stream (CLI helper); return the number
-    of MC run headers read back."""
-    writer = _core.EventioWriter(str(path))
-    try:
-        writer.write_run(11, 1700000000, "t", "o", CONFIG)
-        cli._write_mc_run_header(writer, events)
-    finally:
-        writer.close()
-    return eventio.read(path)["skipped"].get(MC_RUN_HEADER, 0)
 
 
 # Pixel normals (writer, read back with the native reader).
@@ -200,69 +160,7 @@ def test_zero_or_non_unit_normal_is_rejected_by_the_model(tmp_path, model, nz):
         _written_camera(tmp_path / "non_unit.simtel", _uniform(model, 0.0, 0.0, nz))
 
 
-def test_mc_truth_photons_use_the_weight_sum_without_photons_fiducial():
-    """Without photons_fiducial (light-source runs) the photons are the weight sum; the stream's
-    photons_fiducial takes precedence."""
-    truth = cli._mc_truth(7, [_result(1, 0, photons=12.5)], {7: _record()})
-    assert truth["photons"] == [12.5]
-    with_fiducial = _result(1, 0, photons=12.5)
-    with_fiducial.photons_fiducial = 30.0
-    assert cli._mc_truth(7, [with_fiducial], {7: _record()})["photons"] == [30.0]
-    nan_fiducial = _result(1, 0, photons=12.5)
-    nan_fiducial.photons_fiducial = float("nan")
-    assert cli._mc_truth(7, [nan_fiducial], {7: _record()})["photons"] == [12.5]
-
-
-# Reuse index and one shower core per reuse index.
-
-
-@pytest.mark.parametrize(
-    ("reuse", "core_x_m", "core_y_m"),
-    [(0, -3.0, -4.0), (2, 2.0, -8.0)],
-)
-def test_each_reuse_index_takes_its_own_core(reuse, core_x_m, core_y_m):
-    """The hessio core is -TELOFF (m): the sign of the stream's core is flipped."""
-    truth = cli._mc_truth(7, [_result(1, reuse)], {7: _record()})
-    assert truth["shower"]["core_x_m"] == pytest.approx(core_x_m)
-    assert truth["shower"]["core_y_m"] == pytest.approx(core_y_m)
-
-
-@pytest.mark.parametrize("reuse", [3, -1])
-def test_reuse_index_without_a_core_is_rejected(reuse):
-    with pytest.raises(
-        ValueError,
-        match=rf"event 7: array index {reuse} has no core_x_m \(the record has 3\)",
-    ):
-        cli._mc_truth(7, [_result(1, reuse)], {7: _record()})
-
-
-def test_core_arrays_of_different_length_are_checked_per_key():
-    """The core of y has two indices; reuse 2 exists for x but not for y."""
-    record = _record(core_y_m=[4.0, 6.0])
-    assert cli._mc_truth(7, [_result(1, 1)], {7: record})["shower"]["core_y_m"] == pytest.approx(
-        -6.0
-    )
-    with pytest.raises(
-        ValueError, match=r"event 7: array index 2 has no core_y_m \(the record has 2\)"
-    ):
-        cli._mc_truth(7, [_result(1, 2)], {7: record})
-
-
-@pytest.mark.parametrize(
-    ("azimuth", "rotation", "expected"),
-    [
-        (0.5, 0.0, math.pi - 0.5),  # 180 deg - azimuth (sim_skeleton.c:809)
-        (0.5, 0.5, math.pi),  # the array x-direction along the shower: 180 deg (N->E)
-        (-0.0753, -0.0753, math.pi),
-        (0.5, 1.0, math.pi + 0.5),
-        (-4.0, 0.0, math.pi + 4.0),  # above 2 pi: wrapped into [0, 2 pi)
-    ],
-)
-def test_mc_truth_azimuth_is_north_to_east(azimuth, rotation, expected):
-    record = _record(azimuth_rad=azimuth, array_rotation_rad=rotation)
-    truth = cli._mc_truth(7, [_result(1, 0)], {7: record})
-    assert truth["shower"]["azimuth_rad"] == pytest.approx(expected % (2 * math.pi), abs=1e-12)
-    assert 0.0 <= truth["shower"]["azimuth_rad"] < 2 * math.pi
+# Reuse index.
 
 
 @pytest.mark.parametrize("reuse", [-1, 4096])
@@ -279,61 +177,7 @@ def test_largest_reuse_index_is_accepted_by_the_simulation(model):
     simulate.simulate_telescope(camera, _one_photon(), seed=11, event=1, telescope=3, reuse=4095)
 
 
-# Missing energies and shower values.
-
-
-@pytest.mark.parametrize(
-    "key",
-    [
-        "primary_id",
-        "energy_gev",
-        "zenith_rad",
-        "azimuth_rad",
-        "first_interaction_m",
-        "core_x_m",
-        "core_y_m",
-    ],
-)
-def test_record_missing_a_shower_value_has_no_mc_truth(key):
-    record = _record()
-    del record[key]
-    assert cli._mc_truth(7, [_result(1, 0)], {7: record}) is None
-
-
-def test_record_without_array_rotation_uses_zero_rotation():
-    """Streams without array_rotation_rad (older producers) keep their MC truth, with the
-    azimuth taken as in the array frame (rotation 0)."""
-    record = _record(azimuth_rad=0.5)
-    del record["array_rotation_rad"]
-    truth = cli._mc_truth(7, [_result(1, 0)], {7: record})
-    assert truth is not None
-    assert truth["shower"]["azimuth_rad"] == pytest.approx(math.pi - 0.5)
-    assert truth == cli._mc_truth(
-        7, [_result(1, 0)], {7: _record(azimuth_rad=0.5, array_rotation_rad=0.0)}
-    )
-
-
-def test_event_without_a_record_has_no_mc_truth():
-    assert cli._mc_truth(3, [_result(1, 0)], {7: _record()}) is None
-
-
-@pytest.mark.parametrize(
-    ("events", "headers"),
-    [
-        ({}, 0),
-        ({1: {}}, 0),
-        ({1: {"energy_gev": 2.0}, 2: {}}, 0),
-        ({1: {"energy_gev": 2.0}, 2: {"energy_gev": None}}, 0),
-        ({1: {"energy_gev": 2.0}, 2: {"energy_gev": 0.5}}, 1),
-    ],
-)
-def test_mc_run_header_needs_every_shower_energy(tmp_path, events, headers):
-    """The MC run header is written once, and only when every event has its energy."""
-    assert _mc_run_header_count(tmp_path / "header.simtel", events) == headers
-
-
-def test_mc_truth_with_energy_none_is_no_mc_truth():
-    assert cli._mc_truth(7, [_result(1, 0)], {7: _record(energy_gev=None)}) is None
+# Invalid MC truth and MC run header values.
 
 
 @pytest.mark.parametrize(
@@ -400,16 +244,11 @@ def test_event_without_telescope_results_is_not_written(tmp_path):
     data = _write_events(tmp_path / "no_telescopes.simtel", [(1, [], [], None)])
     assert data["events"] == []
     assert data["mc_without_event"] == {}
-    assert cli._summaries([], {}) == []
 
 
 def test_zero_photon_mc_truth_round_trips(tmp_path):
     """Telescopes with no photo-electrons and no photons give zero MC sums, not missing ones."""
-    results = [_result(1, 0), _result(2, 0)]
-    truth = cli._mc_truth(7, results, {7: _record()})
-    assert truth["npe"] == [0, 0]
-    assert truth["photons"] == [0.0, 0.0]
-    assert truth["photons_atm_qe"] == [0.0, 0.0]
+    truth = MC_TRUTH
 
     # A triggered telescope (multiplicity 1) makes the array event, with its photo-electron sum.
     config = {**CONFIG, "groups": [{**CONFIG["groups"][0], "multiplicity": 1}]}
@@ -450,8 +289,7 @@ def test_zero_photon_mc_truth_round_trips(tmp_path):
 
 def test_untriggered_mc_truth_writes_no_pe_sum(tmp_path):
     """Without a triggered telescope the MC event has no array event and no photo-electron sum."""
-    truth = cli._mc_truth(7, [_result(1, 0), _result(2, 0)], {7: _record()})
-    data = _write_events(tmp_path / "untriggered.simtel", [(1, DARK, [], truth)])
+    data = _write_events(tmp_path / "untriggered.simtel", [(1, DARK, [], MC_TRUTH)])
     assert data["events"] == []
     assert data["mc_without_event"] == {}
 

@@ -1,100 +1,16 @@
 # Gamma-ray showers
 
+:::{warning}
+**Development tool, not for physics.** The shower model is a parametrized approximation for
+developing and testing the simulation chain. Its results must not be used for physics analyses,
+performance estimates or publications. Use a full air-shower simulation such as CORSIKA instead.
+:::
+
 `obdeect shower run` simulates Cherenkov emission from gamma-ray air showers in a flat
 atmosphere and writes weighted photons in the sky frame. It uses the average particle
 distributions of [de Naurois and Rolland](https://arxiv.org/abs/0907.2610v3). These depend on
 the first-interaction depth; remaining shower-to-shower fluctuations are not simulated. Particle
 arrival delays, hadronic showers and trigger efficiencies are outside the model.
-
-Assess the model's suitability for image-shape and timing studies against an appropriate
-reference simulation.
-
-## Example
-
-The repository ships a self-contained example in
-`src/shower/examples/gamma-1tev/` with typical values: one 1 TeV gamma at
-20° zenith, a compact four-telescope array (LST-, MST- and SST-class
-radii), and a standard atmosphere. Run it with a single command:
-
-```sh
-obdeect shower run src/shower/examples/gamma-1tev/run.json -o gamma-1tev.pst
-```
-
-from the repository root, or `obdeect shower run run.json -o emission.pst`
-from the example directory. Installed packages carry the same directory
-under `obdeect/shower/examples/`. The `README.md` there lists each value
-and its provenance; the stream it produces feeds the pipeline below.
-
-## Run configuration
-
-Use a version 1 JSON file. Input artifact paths are relative to that file.
-
-```json
-{
-  "version": 1,
-  "model": "de-naurois-rolland-v1.json",
-  "atmosphere": "atmprof1.dat",
-  "observation_level_m": 2156,
-  "seed": 1701,
-  "wavelength_nm": [300, 600],
-  "events": [{
-    "id": 1,
-    "energy_gev": 1000,
-    "zenith_deg": 20,
-    "azimuth_deg": 0,
-    "core_xy_m": [0, 0],
-    "first_interaction_g_cm2": 35
-  }],
-  "telescopes": [{"id": 1, "centre_m": [100, 0, 0], "radius_m": 12}],
-  "sampling": {
-    "depth_strata": 64,
-    "candidates_per_band_stratum": 64,
-    "refraction_margin_rad": 0.002,
-    "minimum_axis_cosine": 0.1
-  }
-}
-```
-
-The repository model artifact is at
-`src/shower/models/de-naurois-rolland-v1.json`. Its energy and zenith
-limits restrict inputs. Scientific qualification is required within those
-limits. The sampling settings above are illustrative. Check integration
-precision and angular proposal support against forward sampling for the
-atmosphere and geometry in use. The refraction margin widens the proposal
-around the telescope sphere. The propagation stage applies the actual ray
-bending and sphere acceptance. The minimum axis cosine excludes electron
-tracks close to parallel with the shower front, where converting slant
-depth to track length becomes singular. The native sampling test compares
-forward and targeted estimates of both the sphere yield and a late-arrival
-tail in straight-line vacuum geometry.
-
-Positions are in metres, with axes north, west, and up. The origin is the
-array centre at observation altitude. Telescope IDs start at one and occur
-without gaps. The primary travel azimuth (`azimuth_deg`) is measured from
-north towards west, the y axis, so it increases counterclockwise seen from
-above. The sources presets measure azimuth clockwise from north towards east,
-so the two conventions differ. Emission time is in nanoseconds relative to
-the planar shower front at the core on the observation plane. Wavelengths
-are in nanometres. The first-interaction input is slant depth in g/cm²,
-measured along the primary axis.
-
-For ensemble draws, supply a top-level `first_interaction_file` with
-`{"version": 1, "depths_g_cm2": [...]}`. Each entry represents one equally
-weighted calibration shower. Events with explicit depths use those depths.
-The generated stream records the selected depth and the SHA-256 hashes of
-the input artifacts.
-
-```sh
-obdeect shower run run.json -o emission.pst
-obdeect propagation run --no-extinction --profile atmprof1.dat \
-    --site-altitude 2156 --ground-representation sphere --seed 42 \
-    --mode weighted -i emission.pst -o arrivals.pst
-```
-
-Use the same atmosphere profile in both commands. The example carries
-geometrical acceptance and travel time through propagation. Supply the
-site transmission when modelling extinction. The resulting ground-frame
-stream can go to the existing ray tracing and camera stages.
 
 ## Physics inputs
 
@@ -117,5 +33,46 @@ The lateral Xr density (`lateral_x_points` in the model file) is a digitised,
 rescaled trace of Figure 8 of de Naurois and Rolland. Its mean matches the
 published value (0.02359), but its standard deviation is 1.39371, not the
 published RMS of 1.021. The model file records this mismatch in its
-provenance. Tails outside the plotted range are truncated. The model is a
-research prototype, not a calibrated production model.
+provenance. Truncation at the plotted limits also removes the outer tails.
+Both effects limit predictions of the lateral light distribution and image width.
+
+The supplied model declares `"calibrated": false`. Its energy and zenith limits
+define the accepted inputs. They provide no guarantee of accuracy within that range.
+
+## Sampling and geometry
+
+Photons are sampled independently for each telescope, with directions concentrated
+around its sphere. The refraction margin widens this angular range to include rays
+that can bend into the sphere during propagation. Too small a margin can exclude
+such rays and bias the light yield low. Comparisons with forward sampling can
+test angular coverage and integration precision for a given atmosphere and geometry.
+
+The minimum axis cosine excludes electron tracks nearly parallel to the shower
+front, where the conversion from slant depth to track length becomes singular.
+
+Positions are in metres, with axes north, west, and up. The origin is the
+array centre at observation altitude. Telescope IDs start at one and occur
+without gaps. The primary travel azimuth (`azimuth_deg`) is measured from
+north towards west, the y axis, so it increases counterclockwise seen from
+above. The sources presets measure azimuth clockwise from north towards east,
+so the two conventions differ. Emission time is in nanoseconds relative to
+the planar shower front at the core on the observation plane. Wavelengths
+are in nanometres. The first-interaction input is slant depth in g/cm²,
+measured along the primary axis.
+
+The first-interaction depth can be fixed per event or sampled from equally weighted
+calibration showers. Varying this depth changes the altitude of shower development
+and hence the air density and refractive index at emission. Repeated sampling at
+fixed depth probes numerical fluctuations in the light yield.
+
+## Example
+
+The [1 TeV example](https://github.com/gammasim/obdeect/tree/main/src/shower/examples/gamma-1tev)
+includes a run configuration, model and atmosphere profile for four telescopes at 20° zenith.
+
+```sh
+obdeect shower run src/shower/examples/gamma-1tev/run.json -o emission.pst
+```
+
+[Propagation](../propagation/simulation.md) requires the same atmospheric profile for
+consistent refraction and timing. Extinction requires a site transmission table.

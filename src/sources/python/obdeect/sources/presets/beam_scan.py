@@ -103,17 +103,21 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def scan_positions(
     start: tuple[float, float], extent_x: float, extent_y: float, step: float
 ) -> list[tuple[float, float]]:
-    """Positions along x at the start y, then along y at the start x (start once)."""
+    """Positions along x at the start y, then along y at the start x (start once).
+
+    A line has ``floor(extent / step + 1e-9) + 1`` positions: the end point ``start + extent`` is
+    included when the extent is a multiple of the step (to the rounding of the quotient, 1e-9), and
+    an extent of 0 gives the start only.
+    """
     if not step > 0.0:
         raise ValueError("--scan-step must be > 0")
     if extent_x < 0.0 or extent_y < 0.0:
         raise ValueError("--scan-extent-x and --scan-extent-y must be >= 0")
     x0, y0 = start
-    positions = [(x0 + k * step, y0) for k in range(math.ceil(extent_x / step))]
-    first_y = 1 if positions else 0  # the start is already on the x line
-    positions += [(x0, y0 + k * step) for k in range(first_y, math.ceil(extent_y / step))]
-    if not positions:
-        raise ValueError("the scan has no positions (check the extents and the start)")
+    count_x = math.floor(extent_x / step + 1e-9) + 1
+    count_y = math.floor(extent_y / step + 1e-9) + 1
+    positions = [(x0 + k * step, y0) for k in range(count_x)]
+    positions += [(x0, y0 + k * step) for k in range(1, count_y)]  # the start is on the x line
     return positions
 
 

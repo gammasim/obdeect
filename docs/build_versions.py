@@ -13,13 +13,19 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+FIRST_RELEASE = (0, 8, 0)  # the first release with one Sphinx site and the src/ components
 
 
 def release_tags(tags):
-    """Select final vMAJOR.MINOR.PATCH tags, newest first."""
+    """Select final vMAJOR.MINOR.PATCH tags from the first documented release, newest first."""
+    parsed = {
+        tag: tuple(map(int, tag[1:].split(".")))
+        for tag in tags
+        if re.fullmatch(r"v\d+\.\d+\.\d+", tag)
+    }
     return sorted(
-        (tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)),
-        key=lambda tag: tuple(map(int, tag[1:].split("."))),
+        (tag for tag, number in parsed.items() if number >= FIRST_RELEASE),
+        key=parsed.__getitem__,
         reverse=True,
     )
 
@@ -33,22 +39,6 @@ def switcher_entries(base_url, tags):
             entry.update(name=f"{tag} (stable)", preferred=True)
         entries.append(entry)
     return entries
-
-
-def prepare_legacy_docs(source):
-    """Give pre-Sphinx releases a root and navigation without replacing their text."""
-    legacy = source / "INDEX.md"
-    if "index.md" not in {path.name for path in source.iterdir()} and legacy.exists():
-        text = legacy.read_text()
-        legacy.unlink()
-        pages = [
-            name
-            for name in ("USER_GUIDE", "PHYSICS", "VALIDATION")
-            if (source / f"{name}.md").exists()
-        ]
-        (source / "index.md").write_text(
-            text.rstrip() + "\n\n```{toctree}\n:hidden:\n\n" + "\n".join(pages) + "\n```\n"
-        )
 
 
 def publish_dev(build, site):
@@ -122,10 +112,9 @@ def build_site(site, base_url, dev_ref=None, dev_only=False):
         for tag in tags:
             checkout = export_ref(tag, work / tag)
             source = checkout / "docs"
-            if not any((source / name).exists() for name in ("index.md", "INDEX.md")):
+            if not (source / "index.md").exists():
                 print(f"Omitting {tag}: no public documentation index", flush=True)
                 continue
-            prepare_legacy_docs(source)
             package = install_package(checkout, work / f"{tag}-package", tag.removeprefix("v"))
             build_docs(source, site / tag, base_url, tag, package)
             published.append(tag)
@@ -140,26 +129,12 @@ def export_ref(ref, destination):
 
 
 def package_paths(checkout):
-    """The components in src/ (one repository since v0.8), or the single package before."""
-    components = sorted(path.parent for path in Path(checkout).glob("src/*/pyproject.toml"))
-    return [str(path) for path in components] or [str(checkout)]
-
-
-def prepare_legacy_binding(checkout):
-    """Include Python before C++ headers in exported pre-v0.7.2 bindings."""
-    binding = Path(checkout) / "cpp/bindings/core.cpp"
-    if not binding.exists():
-        return
-    text = binding.read_text()
-    header = "#include <nanobind/nanobind.h>"
-    if header in text and text.index(header) > text.index("#include"):
-        text = text.replace(header + "\n", "", 1)
-        binding.write_text(header + "\n" + text)
+    """The components in src/."""
+    return [str(path.parent) for path in sorted(Path(checkout).glob("src/*/pyproject.toml"))]
 
 
 def install_package(checkout, destination, version=None):
     # --target keeps historical APIs separate from the development installation.
-    prepare_legacy_binding(checkout)
     env = dict(os.environ)
     if version is not None:
         env["SETUPTOOLS_SCM_PRETEND_VERSION"] = version

@@ -906,7 +906,7 @@ void value_checks() {
   CHECK(!throws([&] { read_all(wrap(0, block(photons_of(horizontal))), nullptr); }));
 }
 
-// After an error the reader has failed: every later call throws, as the C API does.
+// After an error the reader has failed: every later call throws.
 void reader_failed_state() {
   std::istringstream in(stream_header(format_minor) + raw_metadata(RecordType::run, {}) +
                         raw_metadata(RecordType::run, {}) + stream_end());
@@ -1002,7 +1002,7 @@ void writer_refuses_nesting() {
   CHECK(!throws([&] { read_all(status_out.str(), nullptr); }));
 }
 
-// The reader's errors have their own types (the C API maps them by type): a truncated stream is
+// The reader's errors have their own types: a truncated stream is
 // a truncated (and malformed) stream, a stream of another major version an unsupported version.
 void typed_errors() {
   const std::string bytes = blocks_stream(Metadata{}, {make_chunk(1, Frame::sky, 0, 10, 0)});
@@ -1020,6 +1020,75 @@ void typed_errors() {
         wrap(format_minor, raw_metadata(RecordType::run, {}) + raw_metadata(RecordType::run, {})),
         nullptr);
   }));
+}
+
+// Reader::require_complete is the one end-of-stream check of every whole-stream consumer: a
+// missing stream_end is a truncated stream, any byte after it is malformed.
+void require_complete_check() {
+  std::ostringstream out;
+  {
+    Writer writer(out, "test");
+    writer.finish();
+  }
+  const std::string clean = out.str();
+  const auto check = [](const std::string &bytes) {
+    std::istringstream in(bytes);
+    Reader reader(in);
+    Record record;
+    while (reader.next(record)) {
+    }
+    reader.require_complete();
+  };
+  CHECK(!throws([&] { check(clean); }));
+  CHECK(throws_with<TruncatedStreamError>([&] { check(clean.substr(0, clean.size() - 16)); },
+                                          "no stream_end"));
+  CHECK(throws_with<MalformedStreamError>([&] { check(clean + raw_record(12, "trailing")); },
+                                          "data after stream_end"));
+  CHECK(throws_with<MalformedStreamError>([&] { check(clean + "abc"); }, "data after stream_end"));
+}
+
+// A buffer that holds some bytes and then fails like a broken disk or network mount.
+class BrokenBuffer : public std::streambuf {
+public:
+  explicit BrokenBuffer(std::string data) : data_(std::move(data)) {
+    setg(data_.data(), data_.data(), data_.data() + data_.size());
+  }
+
+protected:
+  int_type underflow() override { throw std::runtime_error("input/output error"); }
+
+private:
+  std::string data_;
+};
+
+// An I/O error inside a record header or payload is a StreamReadError, not a truncated stream.
+void read_error_is_not_truncation() {
+  const std::string valid = blocks_stream(Metadata{}, {make_chunk(1, Frame::sky, 0, 10, 0)});
+  const std::string header = stream_header(format_minor);
+  // Cut inside the header of the second record, then inside its payload.
+  for (const std::size_t cut : {header.size() + 5, valid.size() - 20}) {
+    BrokenBuffer buffer(valid.substr(0, cut));
+    std::istream in(&buffer);
+    Reader reader(in);
+    Record record;
+    CHECK(throws_as<StreamReadError>([&] {
+      while (reader.next(record)) {
+      }
+    }));
+  }
+}
+
+// A metadata record that cannot be encoded leaves the writer's nesting state unchanged, so the
+// same record can be retried.
+void writer_retries_after_encoding_error() {
+  std::ostringstream out;
+  Writer writer(out, "test");
+  const Metadata too_long{{std::string(70000, 'k'), std::int64_t{1}}};
+  CHECK(throws_invalid_argument([&] { writer.write_metadata(RecordType::run, too_long); }));
+  writer.write_metadata(RecordType::run, Metadata{{"run_number", std::int64_t{1}}});
+  writer.write_metadata(RecordType::run_end, Metadata{});
+  writer.finish();
+  CHECK(reads_complete(out.str()));
 }
 
 } // namespace
@@ -1054,5 +1123,8 @@ int main() {
     reader_failed_state();
     writer_refuses_nesting();
     typed_errors();
+    require_complete_check();
+    read_error_is_not_truncation();
+    writer_retries_after_encoding_error();
   });
 }

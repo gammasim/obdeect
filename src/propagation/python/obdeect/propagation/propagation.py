@@ -105,9 +105,9 @@ def propagate(
             with refraction_applied = 1. Default None: no dispersion.
         ground_representation: ``"plane"`` (default: rows at z = 0 relative to the telescope) or
             ``"sphere"`` (rows where the path enters the telescope sphere, columns z, cz, zem and
-            path; docs/propagation/propagation.md, "Sphere representation"). Sphere needs the run
+            path; docs/propagation/output.md, "Sphere representation"). Sphere needs the run
             key telescope_r_m. Sphere rows take extinction along the chord through the sphere
-            (docs/propagation/extinction.md, "Chord integral").
+            (docs/propagation/extinction.md, "Near-horizontal paths").
 
     Returns:
         Dict with photons_in, photons_out, dropped (sky-frame photons not reaching the
@@ -117,7 +117,7 @@ def propagate(
         primaries), scattered_dropped and scattered_dropped_by_reason (the scattered photons that do
         not reach the telescope, by reason), scattered_thinned_out (weight of the scattered photons
         removed by the acceptance) and weight_out (sum of w of the output). See
-        docs/propagation/propagation.md, "Accounting".
+        docs/propagation/output.md, "Photon accounting".
 
     Raises:
         ValueError: invalid settings or input, a setting that is missing or given where it is not
@@ -144,8 +144,6 @@ def propagate(
         given = [name for name, is_set in rejected.items() if is_set]
         if given:
             raise ValueError(f"extinction=False cannot be combined with {', '.join(given)}")
-    if earth_radius_m is not None and curvature == "none":
-        raise ValueError("earth_radius_m needs curvature corsika or spherical")
     if scattering_points is not None and scattering is None:
         raise ValueError("scattering_points needs scattering")
 
@@ -200,7 +198,7 @@ def to_sky(
     The command ``obdeect propagation to-sky`` with the same arguments. For a run with a profile
     (refraction_applied = 1), ``propagate(..., extinction=False, profile=...)`` on the output
     reproduces the input's x, y, cx, cy, t and zem to float32 rounding; see
-    docs/propagation/ground-to-sky.md.
+    docs/propagation/refraction.md, "Inverse transport".
 
     Args:
         input_path: input photon stream with frame G photons (for example from CORSIKA).

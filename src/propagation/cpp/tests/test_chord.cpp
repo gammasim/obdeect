@@ -1,10 +1,11 @@
-// Chord integrals and the extinction of sphere rows (docs/propagation/extinction.md, "Chord
-// integral" and "Sphere rows"): closed forms of the chord quadrature (constant and exponential
-// extinction, split at table heights), the table's exact extinction coefficient against finite
-// differences, the flat chord against the plane formula, the spherical chord against an independent
-// integral and its dip in closed form, continuity at the switch |u| = near_horizontal_cos (100 km
-// chords), sphere rows against the plane rows (flat and spherical, same photon: Q at the telescope
-// centre), zero-path rows, input checks, and independence of row order and ranges.
+// Chord integrals and the extinction of sphere rows (docs/propagation/extinction.md,
+// "Near-horizontal paths" and "Sphere rows"): closed forms of the chord quadrature (constant and
+// exponential extinction, split at table heights), the table's exact extinction coefficient against
+// finite differences, the flat chord against the plane formula, the spherical chord against an
+// independent integral and its dip in closed form, continuity at the switch |u| =
+// near_horizontal_cos (100 km chords), sphere rows against the plane rows (flat and spherical, same
+// photon: Q at the telescope centre), zero-path rows, input checks, and independence of row order
+// and ranges.
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 
@@ -540,6 +541,40 @@ void test_sphere_input_checks(const TransmissionTable &table) {
 
 } // namespace
 
+// A downward photon emitted below the telescope moves away from it and cannot arrive: p = 0 in
+// every geometry (plane, curved plane rows, flat and spherical sphere rows). The same photon
+// emitted above the telescope is accepted; an upward photon emitted below it is accepted.
+void test_downward_below_telescope_is_dropped(const TransmissionTable &table) {
+  using obdeect::propagation::CurvedPath;
+  const double h_t = kObs + kTelescopeZ;
+  const TelescopeDepths depths = table.telescope_depths(h_t, 20.0);
+  const std::size_t n = 3; // downward above, downward below, upward below
+  const double zem[n] = {h_t + 500.0, h_t - 20.0, h_t - 20.0};
+  const bool upward[n] = {false, false, true};
+  std::vector<Row> rows;
+  for (std::size_t r = 0; r < n; ++r) {
+    rows.push_back(direction_row(0.6, upward[r], 0.0, 0.0, 0.0, 1000.0, kLambda));
+    rows.back().zem = zem[r];
+  }
+  PhotonChunk plane = sphere_chunk(rows); // has the plane columns (cx, cy, cz, zem, wavelength)
+  std::vector<double> p(n, -1.0);
+  const auto expect = [&] {
+    CHECK(p[0] > 0.0);
+    CHECK(p[1] == 0.0);
+    CHECK(p[2] > 0.0);
+  };
+  obdeect::propagation::atmospheric_acceptance<double>(plane, table, depths, p);
+  expect();
+  const CurvedPath path{kR, h_t, 0.0, 0.0, 1.0};
+  obdeect::propagation::atmospheric_acceptance_curved<double>(plane, table, depths, path, p);
+  expect();
+  for (const double radius : {0.0, kR}) {
+    const obdeect::propagation::SphereGeometry geometry{kObs, radius, 0.0, 0.0, kTelescopeZ};
+    obdeect::propagation::atmospheric_acceptance_sphere<double>(plane, table, depths, geometry, p);
+    expect();
+  }
+}
+
 int main() {
   return run_checks([] {
     const TransmissionTable linear = site_table(WavelengthInterpolation::linear);
@@ -555,6 +590,7 @@ int main() {
     test_continuity_at_switch(floor_table);
     test_sphere_rows_match_plane_rows(linear);
     test_sphere_rows_match_plane_rows(floor_table);
+    test_downward_below_telescope_is_dropped(floor_table);
     test_sphere_row_chord_normalised(linear);
     test_order_and_range_invariance(linear);
     test_sphere_input_checks(linear);

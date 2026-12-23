@@ -1,83 +1,64 @@
 # Atmospheric propagation
 
-This component propagates photons through the atmosphere to the telescope. It calculates arrival
-positions and times, atmospheric extinction and, optionally, light scattered towards the telescope.
-The output is a ground-frame photon stream for ray tracing.
+Transport of Cherenkov and light-source photons from their emission point through the atmosphere
+to the telescopes. Effects are applied as an ordered list of independent factors, each recorded
+in the [efficiency status](../stream/efficiency-status.md) of the photon stream.
 
-Effects are applied in a fixed order and recorded in the stream's
-[efficiency status](../stream/efficiency-status.md). The [atmosphere stage](propagation.md)
-describes the interface; the other pages describe the physics.
+## Overview
 
-::::{grid} 1 2 2 2
-:gutter: 3
+```text
+photons in the sky frame (emission point, direction, time, bunch size)
+  │
+  ├─ single scattering (optional) ─────► scattered photons towards each telescope
+  │
+  ├─ transport to the telescope: straight line or refracted ray, air delay
+  ├─ wavelength (1/λ² Cherenkov spectrum, if not given)
+  ├─ extinction: slant optical depth, plane-parallel or spherical atmosphere
+  └─ thinning with the efficiency bound of later stages (mirrors, QE, …)
+  │
+  ▼
+photons at the telescope (frame G), input of the ray tracing
+```
 
-:::{grid-item-card} {fas}`play;pst-color-primary` Atmosphere stage
-:link: propagation
-:link-type: doc
-:class-card: sd-shadow-sm
+The output keeps, per photon, the arrival position, direction and time at the telescope. A photon
+either survives with weight 1 (thinned output) or carries its transmission in its weight
+(weighted output).
 
-The command `obdeect propagation run`: steps, options, output and Python interface.
-:::
+## Inputs and outputs
 
-:::{grid-item-card} {fas}`arrows-rotate;pst-color-primary` Ground frame to sky frame
-:link: ground-to-sky
-:link-type: doc
-:class-card: sd-shadow-sm
+| Data | Content |
+|---|---|
+| Input | Photon stream in the sky frame (light sources, shower simulation), or in frame G (CORSIKA) |
+| Atmosphere | Transmission table (optical depth versus height and wavelength); optional atmospheric profile (density, refractive index) for refraction and air delay |
+| Optional input | Scattering table (molecular and aerosol optical depth, albedo, phase function); efficiency bounds of later stages |
+| Output | Photon stream in frame G, with the efficiency status of all applied factors |
 
-Convert CORSIKA photons in frame G to the sky frame, the inverse of the atmosphere stage.
-:::
+## Physical scope and limitations
 
-:::{grid-item-card} {fas}`cloud;pst-color-primary` Extinction
-:link: extinction
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Transmission, wavelength assignment and thinning.
-:::
-
-:::{grid-item-card} {fas}`globe;pst-color-primary` Earth curvature
-:link: curvature
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Spherical atmosphere: curvature modes and the slant depth.
-:::
-
-:::{grid-item-card} {fas}`wave-square;pst-color-primary` Refraction and timing
-:link: refraction
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Ray bending and air delay from an atmospheric profile.
-:::
-
-:::{grid-item-card} {fas}`burst;pst-color-primary` Scattering
-:link: scattering
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Single scattering of light-source photons towards the telescope.
-:::
-
-:::{grid-item-card} {fas}`table;pst-color-primary` Legacy tables
-:link: legacy-tables
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Convert older extinction tables to the current format.
-:::
-
-::::
+- [Extinction](extinction.md) removes light from the direct beam. The optional
+  [single-scattering model](scattering.md) adds light redirected towards a telescope
+  along straight paths in a plane-parallel atmosphere. Multiple scattering is omitted.
+- The plane-parallel approximation overestimates the air mass near the horizon.
+  [Earth curvature](curvature.md) affects both transmission and ray geometry.
+  For curved CORSIKA input only the slant optical depth remains to be calculated.
+- [Refraction](refraction.md) changes where a ray arrives. Air delay changes when
+  it arrives. A transmission table alone supplies neither correction.
 
 ```{toctree}
-:hidden:
 :maxdepth: 1
+:caption: Physics
 
-propagation
-ground-to-sky
+refraction
 extinction
 curvature
-refraction
 scattering
-legacy-tables
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Use
+
+simulation
+output
+formats
 ```

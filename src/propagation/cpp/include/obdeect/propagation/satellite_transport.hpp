@@ -1,8 +1,8 @@
 #pragma once
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/satellite_scattering.hpp"
 #include "obdeect/propagation/scattering.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <array>
 #include <limits>

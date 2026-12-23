@@ -442,3 +442,127 @@ def test_point_source_telescope_list():
     assert [t["position_m"] for t in d["telescopes"]] == [[0.0, 0.0, 0.0], [100.0, 0.0, 2.0]]
     assert [t["radius_m"] for t in d["telescopes"]] == [12.0, 6.0]
     assert_normalizes(d)
+
+
+def test_beam_scan_includes_the_end_point_and_is_robust_to_rounding():
+    # 2.1 / 0.7 = 3.0000000000000004 and 1.4 / 0.7 = 2.0: the same rule gives the end point.
+    x = [p[0] for p in beam_scan.scan_positions((0.0, 0.0), 2.1, 0.0, 0.7)]
+    assert x == pytest.approx([0.0, 0.7, 1.4, 2.1])
+    x = [p[0] for p in beam_scan.scan_positions((0.0, 0.0), 1.4, 0.0, 0.7)]
+    assert x == pytest.approx([0.0, 0.7, 1.4])
+    assert beam_scan.scan_positions((1.0, 2.0), 0.0, 0.0, 0.5) == [(1.0, 2.0)]
+    y = beam_scan.scan_positions((0.0, 0.0), 0.0, 0.3, 0.1)
+    assert len(y) == 4  # 0.3 / 0.1 = 2.9999999999999996
+
+
+def test_flasher_secondary_rejects_inclination_with_an_isotropic_profile():
+    inclined = SECONDARY[: SECONDARY.index("--flasher-inclination") + 1] + ["2"]
+    inclined += SECONDARY[SECONDARY.index("--flasher-inclination") + 2 :]
+    with pytest.raises(ValueError, match="no effect with an isotropic"):
+        flasher.build(parse(flasher, inclined))
+    d = flasher.build(parse(flasher, [*inclined, "--angular", "cone:angle_deg=20"]))
+    assert d["events"][0]["emissions"][0]["axis"][2] > -1.0
+
+
+REAL_CAMERA = """\
+# excerpt in the form of sim_telarray camera files
+Rotate 0
+DefaultTrigger Majority
+FlipX
+Pixel 0 1 10.0 5.0
+Pixel 1 1 -10.0 5.0
+Trigger  * of 0 +1
+MajorityTrigger 2 of 0 1
+"""
+
+
+def test_led_camera_file_ignores_default_trigger_and_applies_flips(tmp_path):
+    path = tmp_path / "camera.dat"
+    path.write_text(REAL_CAMERA)
+    pixels, triggers = led.read_camera(str(path), keep_slaves=False)
+    assert triggers == ["0 +1", "0 1"]  # DefaultTrigger is not a group
+    assert pixels == {0: (-10.0, 5.0), 1: (10.0, 5.0)}  # FlipX acts on the Pixel lines after it
+    d = led.build(parse(led, ["--camera-file", str(path), "--use-trg-all"] + LED))
+    assert len(d["events"]) == 2
+
+
+def test_led_camera_file_rotates_like_sim_telarray(tmp_path):
+    # sim_config.c:3037: x' = x cos(a) - y sin(a), y' = x sin(a) + y cos(a); the flips act first,
+    # keywords are case-insensitive, the last Rotate line wins, wherever it stands in the file.
+    path = tmp_path / "camera.dat"
+    path.write_text("ROTATE 3\nFlip-Y\nPixel 0 1 10.0 5.0\nrotation 10.893\nPixel 1 1 -2.0 7.0\n")
+    pixels, _ = led.read_camera(str(path), keep_slaves=False)
+    a = math.radians(10.893)
+    for pixel_id, (x, y) in {0: (10.0, -5.0), 1: (-2.0, -7.0)}.items():
+        expected = (x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a))
+        assert pixels[pixel_id] == pytest.approx(expected)
+
+
+def test_flasher_depth_is_added_to_the_mirror_camera_distance_as_in_ff_gct():
+    # ff-gct.cc:227: z = mirror-camera distance + flasher depth (positive depth is towards +z).
+    deep = SECONDARY.copy()
+    deep[deep.index("--flasher-depth") + 1] = "-0.05"
+    z = flasher.build(parse(flasher, deep))["events"][0]["emissions"][0]["position_m"][2]
+    assert z == pytest.approx(3.5 - 0.05)
+
+
+# efficiency status of a source inside the telescope -----------------------------------------
+
+INSIDE = "not on the light path (source inside the telescope)"
+CAMERA_FACTORS = {
+    "atmosphere",
+    "mirror_reflectivity",
+    "telescope_transmission",
+    "telescope_transmission_constant",
+}
+
+
+def status_names(description):
+    status = description["run"]["efficiency_status"]
+    assert all(v == {"state": "applied", "source": INSIDE} for v in status.values())
+    return set(status)
+
+
+def test_dish_flasher_status_has_the_telescope_factors():
+    d = flasher.build(parse(flasher, DISH))
+    assert status_names(d) == CAMERA_FACTORS
+    assert_normalizes(d)
+
+
+def test_secondary_flasher_status_is_the_atmosphere_only():
+    d = flasher.build(parse(flasher, SECONDARY))
+    assert status_names(d) == {"atmosphere"}
+    assert_normalizes(d)
+
+
+def test_led_status_has_the_telescope_factors(camera_file):
+    d = led.build(parse(led, ["--camera-file", camera_file, "--use", "1 2"] + LED))
+    assert status_names(d) == CAMERA_FACTORS
+    assert_normalizes(d)
+
+
+def test_other_presets_write_no_status():
+    d = point_source.build(parse(point_source, POINT))
+    assert "efficiency_status" not in d["run"]
+
+
+def test_status_is_written_before_the_first_event(tmp_path, camera_file):
+    stream = pytest.importorskip("obdeect.stream")
+    run = pytest.importorskip("obdeect.sources.run")
+    d = led.build(parse(led, ["--camera-file", camera_file, "--use", "1 2"] + LED))
+    path = tmp_path / "led.pst"
+    run.write(d, path)
+    records = [r for r in stream.Reader(str(path)) if r["type"] != "photons"]
+    types = [r["type"] for r in records]
+    assert types.index("efficiency_status") == types.index("run") + 1
+    metadata = records[types.index("efficiency_status")]["metadata"]
+    assert set(metadata["factors"].split(",")) == CAMERA_FACTORS
+    assert metadata["atmosphere.state"] == "applied"
+
+
+def test_config_rejects_an_unknown_status_state():
+    config = pytest.importorskip("obdeect.sources.config")
+    d = flasher.build(parse(flasher, SECONDARY))
+    d["run"]["efficiency_status"] = {"atmosphere": {"state": "done", "source": "x"}}
+    with pytest.raises(ValueError, match="efficiency_status.atmosphere.state"):
+        config.normalize(d)

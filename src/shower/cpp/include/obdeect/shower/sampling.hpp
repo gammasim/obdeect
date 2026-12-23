@@ -4,9 +4,9 @@
 // Depths are slant grammage [g/cm^2], lengths [m], times [ns], wavelengths [nm],
 // and photon weights are expected photon counts.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/shower/particles.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/profile.hpp"
 #include "obdeect/stream/random.hpp"
 #include "obdeect/stream/stages.hpp"
 #include "obdeect/stream/vec3.hpp"
@@ -31,7 +31,6 @@ using obdeect::stream::Vec3;
 inline constexpr double electron_mass_mev = 0.51099895000;
 inline constexpr double fine_structure_constant = 7.2973525693e-3;
 inline constexpr double speed_of_light_m_per_ns = obdeect::stream::speed_of_light_m_per_ns;
-inline constexpr double speed_of_light_m_per_s = 299792458.0;
 
 struct WavelengthBand {
   double minimum_nm{};
@@ -173,7 +172,7 @@ inline double density_at(const obdeect::propagation::AtmosphereProfile &profile,
 
 namespace detail {
 
-inline constexpr std::uint32_t sampler_stream_depth = 1;
+inline constexpr std::uint32_t sampler_stream_wavelength = 1;
 inline constexpr std::uint32_t sampler_stream_energy = 2;
 inline constexpr std::uint32_t sampler_stream_angle = 3;
 inline constexpr std::uint32_t sampler_stream_lateral = 4;
@@ -441,7 +440,7 @@ void sample_event(const PreparedEvent &prepared, const LateralXCdf &x_cdf,
         const auto photon_draw = draw(input, telescope_id, serial, sampler_stream_photon);
         const Vec3 photon_direction = sample_cherenkov_direction(
             electron_direction, cone_angle, obdeect::stream::two_pi * photon_draw[0]);
-        const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_depth);
+        const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_wavelength);
         const double wavelength = sample_cherenkov_wavelength_nm(wavelength_draw[0], wavelengths);
         emit(CherenkovPhoton{
             position, photon_direction,
@@ -502,7 +501,7 @@ void sample_event(const PreparedEvent &prepared, const LateralXCdf &x_cdf,
           count * prepared.delta_depth * cherenkov_per_m / (100.0 * rho * compatible_cosine * n);
       const double corrected =
           weight * omega * angular_pdf * target_pdf / (proposal_lateral_pdf * azimuth_ratio);
-      const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_depth);
+      const auto wavelength_draw = draw(input, telescope_id, serial, sampler_stream_wavelength);
       const double wavelength = sample_cherenkov_wavelength_nm(wavelength_draw[0], wavelengths);
       emit(CherenkovPhoton{
           position, photon_direction,
@@ -528,7 +527,7 @@ template <class Emit>
 void sample_forward(const ShowerSamplingInput &input,
                     const obdeect::propagation::AtmosphereProfile &profile, Emit &&emit,
                     std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
-                    const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
+                    const LateralXCdf &x_cdf = figure8_x_cdf()) {
   detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf, 0,
                        nullptr, std::forward<Emit>(emit), &profile, energy_thresholds_mev);
 }
@@ -549,7 +548,7 @@ public:
 
   template <class Emit>
   void sample(const TelescopeTarget &target, Emit &&emit,
-              const LateralXCdf &x_cdf = figure8_x_cdf_v1()) const {
+              const LateralXCdf &x_cdf = figure8_x_cdf()) const {
     detail::validate_target(target);
     detail::sample_event(event_, x_cdf, target.telescope_id, &target, std::forward<Emit>(emit));
   }
@@ -565,7 +564,7 @@ void sample_targeted(const ShowerSamplingInput &input,
                      const obdeect::propagation::AtmosphereProfile &profile,
                      const TelescopeTarget &target, Emit &&emit,
                      std::span<const double> energy_thresholds_mev = default_energy_thresholds_mev,
-                     const LateralXCdf &x_cdf = figure8_x_cdf_v1()) {
+                     const LateralXCdf &x_cdf = figure8_x_cdf()) {
   detail::validate_target(target);
   detail::sample_event(detail::prepare_event(input, profile, energy_thresholds_mev), x_cdf,
                        target.telescope_id, &target, std::forward<Emit>(emit), &profile,

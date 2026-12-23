@@ -1,13 +1,11 @@
 #pragma once
 
-// Array configuration of `obdeect camera run --array-config` (docs/camera/array-trigger.md; schema
-// obdeect.camera.array_trigger, major 0). The C++ counterpart of _ArrayConfig and
-// load_array_config in python/obdeect/camera/cli.py: the same key and value checks and messages.
+// Array configuration of `obdeect camera run --array-config` (docs/camera/model.md, array
+// configuration; schema obdeect.camera.array_trigger).
 // The file is read with the shared JSON reader (obdeect/stream/json.hpp). Errors are
 // std::invalid_argument (a file that cannot be opened is std::runtime_error).
 //
-// Integers: a telescope id, group member or multiplicity must be an integer from 0 to 2^32 - 1
-// (Python accepts any integer here and the decision rejects it later; the message differs).
+// Integers: a telescope id, group member or multiplicity must be an integer from 0 to 2^32 - 1.
 
 #include "obdeect/camera/array_trigger.hpp"
 #include "obdeect/camera/model_json.hpp"
@@ -46,10 +44,10 @@ using Kind = json::Value::Kind;
 using Keys = std::initializer_list<std::string_view>;
 
 inline constexpr std::string_view schema_name = "obdeect.camera.array_trigger";
-inline constexpr std::string_view schema_major = "0";
-inline const Keys array_keys{"schema",          "schema_version",  "name",
-                             "provenance",      "telescopes",      "groups",
-                             "wavefront_speed", "pointing_zenith", "pointing_azimuth"};
+inline const Keys array_keys{"schema",          "name",
+                             "provenance",      "telescopes",
+                             "groups",          "wavefront_speed",
+                             "pointing_zenith", "pointing_azimuth"};
 inline const Keys telescope_keys{"telescope", "name", "x", "y", "z", "delay"};
 inline const Keys group_keys{"telescopes", "multiplicity", "window", "hard_stereo",
                              "min_separation"};
@@ -174,16 +172,6 @@ inline CoincidenceGroup group_of(const json::Value &entry, const std::string &wh
   return group;
 }
 
-// Python: the major of schema_version (str(value), "" when absent) must be 0.
-inline void check_version(const json::Value &document, const std::string &where) {
-  const json::Value *value = document.find("schema_version");
-  const std::string version = value == nullptr ? std::string() : json_model::py_str(*value);
-  const std::string major = version.substr(0, version.find('.'));
-  if (major != schema_major) {
-    fail(where + ": unsupported schema_version '" + version + "' (major 0 is read)");
-  }
-}
-
 } // namespace array_config_detail
 
 // Parses an array configuration (`where` names it in the messages, as the path in Python).
@@ -204,7 +192,6 @@ inline ArrayConfig parse_array_config(std::string_view text, const std::string &
       std::get<std::string>(schema->data) != detail::schema_name) {
     detail::fail(where + ": schema must be '" + std::string(detail::schema_name) + "'");
   }
-  detail::check_version(document, where);
 
   ArrayConfig config;
   for (const json::Value &entry :
@@ -245,7 +232,7 @@ inline ArrayConfig parse_array_config(std::string_view text, const std::string &
   return config;
 }
 
-// Reads and validates an array configuration file (Python load_array_config).
+// Reads and validates an array configuration file.
 inline ArrayConfig load_array_config(const std::string &path) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {

@@ -1,10 +1,10 @@
 #include "check.hpp"
 #include "stream_fixtures.hpp"
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <array>
 #include <cmath>

@@ -7,10 +7,10 @@
 
 #include "obdeect/propagation/curved_refraction.hpp"
 #include "obdeect/propagation/dispersion.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/refraction_horizon.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/format.hpp"
 #include "obdeect/stream/photons.hpp"
@@ -214,7 +214,7 @@ enum class Drop : std::uint8_t {
   misses_sphere
 };
 
-// Dropped rows of sky_to_ground by reason (docs/propagation/propagation.md, "Dropped photons").
+// Dropped rows of sky_to_ground by reason (docs/propagation/output.md, "Photon accounting").
 // total() is the number of dropped rows.
 struct DropCounts {
   std::uint64_t moving_away{};  // downward emitted below the plane, or upward emitted above it

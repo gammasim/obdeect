@@ -1,12 +1,13 @@
-"""Photon bunches: thinning, roulette, fractional sizes, frames and invariances."""
+"""Photon bunches: thinning, unweighting, fractional sizes, frames and invariances."""
 
 import math
 
 import numpy as np
 import pytest
 from obdeect.ray_tracing import OpticalModel, ThreadPool
+from obdeect.ray_tracing.bounds import mirror_support as _mirror_support
+from obdeect.ray_tracing.bounds import obscurer_top_z_m as _obscurer_top_z_m
 from obdeect.ray_tracing.hashing import model_hash
-from obdeect.ray_tracing.model import _mirror_support, _obscurer_top_z_m
 from telescopes import NO_BODY, NO_TRANSMISSION, compile_telescope, deg, number, segmented
 from telescopes import dual as telescopes_dual
 
@@ -150,9 +151,9 @@ def test_expected_count_with_reflectivity_and_acceptance():
     assert abs(count - expected) < 5 * math.sqrt(expected)
     assert np.all(out["weight"] == 1.0)
     # The thinning already contains the response bound, so the ratio is 1 and the
-    # roulette keeps everything; without it the weight is that ratio.
+    # unweighting keeps everything; without it the weight is that ratio.
     kept = trace_bunches(
-        model, bunches, plane_z, acceptance=constant_acceptance(0.3), roulette=False
+        model, bunches, plane_z, acceptance=constant_acceptance(0.3), unweighting=False
     )
     assert len(kept["weight"]) == count
     assert np.allclose(kept["weight"], 1.0, rtol=2e-12, atol=0.0)
@@ -343,6 +344,15 @@ def test_non_finite_or_out_of_range_bunch_row_is_rejected(name, bad):
         trace_bunches(model, bunches, plane_z)
 
 
+def test_bunch_larger_than_the_random_counter_block_is_rejected_up_front():
+    # The sub-photon index is a 24-bit random-counter block: a larger bunch is invalid input.
+    model = compiled(NO_TRANSMISSION)
+    bunches, plane_z = star_bunches(model, 4)
+    bunches["size"] = np.full(4, 2.0**25, dtype=np.float32)
+    with pytest.raises(ValueError, match="at most 16777216"):
+        trace_bunches(model, bunches, plane_z)
+
+
 def test_horizontal_bunch_without_cz_is_rejected():
     # Without cz the direction is derived: a horizontal bunch (cx^2 + cy^2 = 1) is rejected.
     model = compiled(NO_TRANSMISSION)
@@ -384,13 +394,22 @@ def test_sampled_wavelengths_follow_the_density():
     assert out["wavelength_nm"].min() >= 300.0 and out["wavelength_nm"].max() <= 600.0
 
 
+def test_inverse_square_law_gives_wavelengths_in_range():
+    model = edited(compiled(NO_TRANSMISSION), constant_reflectivity(1.0))
+    bunches, plane_z = star_bunches(model, 20000, wavelength_nm=0.0)
+    out = trace_bunches(model, bunches, plane_z, wavelength_law=(300.0, 600.0), unweighting=False)
+    w = out["wavelength_nm"]
+    assert len(w) > 1000
+    assert np.all((w >= 300.0) & (w <= 600.0))
+
+
 def test_inverse_square_law_follows_the_law():
     # Density p(l) = (1/l^2) / (1/lo - 1/hi) on [lo, hi] has E[l] = ln(hi/lo) / (1/lo - 1/hi).
     lo, hi = 300.0, 600.0
     model = edited(compiled(NO_TRANSMISSION), constant_reflectivity(1.0))
     n = 200_000
     bunches, plane_z = star_bunches(model, n, wavelength_nm=0.0)
-    out = trace_bunches(model, bunches, plane_z, wavelength_law=(lo, hi), roulette=False)
+    out = trace_bunches(model, bunches, plane_z, wavelength_law=(lo, hi), unweighting=False)
     w = out["wavelength_nm"]
     expected = math.log(hi / lo) / (1.0 / lo - 1.0 / hi)
     sd = w.std(ddof=1)
@@ -405,7 +424,7 @@ def test_inverse_square_law_follows_the_law():
 def test_wavelength_law_with_equal_limits_is_one_wavelength():
     model = edited(compiled(NO_TRANSMISSION), constant_reflectivity(1.0))
     bunches, plane_z = star_bunches(model, 2000, wavelength_nm=0.0)
-    out = trace_bunches(model, bunches, plane_z, wavelength_law=(400.0, 400.0), roulette=False)
+    out = trace_bunches(model, bunches, plane_z, wavelength_law=(400.0, 400.0), unweighting=False)
     assert len(out["wavelength_nm"]) > 100
     assert np.all(out["wavelength_nm"] == 400.0)
 
@@ -476,17 +495,17 @@ def with_transmission(on_axis):
 def test_normalised_transmission_is_off_by_default_and_weights_stay_within_bound():
     model = with_transmission(0.8)
     bunches, plane_z = star_bunches(model, 20000)
-    default = trace_bunches(model, bunches, plane_z, roulette=False)
-    off = trace_bunches(model, bunches, plane_z, roulette=False, normalise_transmission=False)
+    default = trace_bunches(model, bunches, plane_z, unweighting=False)
+    off = trace_bunches(model, bunches, plane_z, unweighting=False, normalise_transmission=False)
     assert len(default["weight"]) > 1000
     for name in default:
         assert np.array_equal(default[name], off[name]), name
-    # Roulette-off weights are the ratio t / bound, so they lie in (0, 1].
+    # Without unweighting the weights are the ratio t / bound, so they lie in (0, 1].
     assert np.all(off["weight"] > 0.0) and np.all(off["weight"] <= 1.0)
 
 
 def test_normalised_transmission_count_scales_by_inverse_on_axis():
-    # Reflectivity 1: the bound is the on-axis transmission. With roulette, the
+    # Reflectivity 1: the bound is the on-axis transmission. With unweighting, the
     # normalised bound keeps 1 / on_axis more photons, so N_norm * on_axis ~ N_abs.
     on_axis = 0.8
     model = edited(with_transmission(on_axis), constant_reflectivity(1.0))
@@ -510,7 +529,7 @@ def test_normalised_transmission_count_scales_by_inverse_on_axis():
 
 
 def test_normalised_transmission_scales_weight_sums_by_inverse_on_axis():
-    # Roulette off: the weights are t / bound, and the thinning keeps more photons,
+    # Unweighting off: the weights are t / bound, and the thinning keeps more photons,
     # so the expected sum of weights grows by 1 / on_axis. The tolerance uses the
     # plug-in variance sum(w^2) of each output (a Bernoulli sum with w <= 1); the
     # two runs share photons, so this is an approximate check, not a bound.
@@ -519,13 +538,13 @@ def test_normalised_transmission_scales_weight_sums_by_inverse_on_axis():
     n = 200_000
     bunches, plane_z = star_bunches(model, n)
     absolute = trace_bunches(
-        model, bunches, plane_z, roulette=False, acceptance=constant_acceptance(1.0)
+        model, bunches, plane_z, unweighting=False, acceptance=constant_acceptance(1.0)
     )
     normalised = trace_bunches(
         model,
         bunches,
         plane_z,
-        roulette=False,
+        unweighting=False,
         acceptance=constant_acceptance(1.0),
         normalise_transmission=True,
     )

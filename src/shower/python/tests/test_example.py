@@ -14,7 +14,7 @@ EXAMPLE = Path(__file__).resolve().parents[4] / "src" / "shower" / "examples" / 
 
 
 def test_example_runs_and_records_input_hashes(tmp_path):
-    for name in ("run.json", "atmosphere.dat", "de-naurois-rolland-v1.json"):
+    for name in ("run.json", "atmosphere.dat", "de-naurois-rolland.json"):
         shutil.copyfile(EXAMPLE / name, tmp_path / name)
     output = tmp_path / "emission.pst"
     assert run([str(tmp_path / "run.json"), "-o", str(output)]) == 0
@@ -23,7 +23,7 @@ def test_example_runs_and_records_input_hashes(tmp_path):
     run_metadata = next(r["metadata"] for r in records if r["type"] == "run")
     assert (
         run_metadata["shower_model_sha256"]
-        == hashlib.sha256((tmp_path / "de-naurois-rolland-v1.json").read_bytes()).hexdigest()
+        == hashlib.sha256((tmp_path / "de-naurois-rolland.json").read_bytes()).hexdigest()
     )
     assert (
         run_metadata["atmosphere_profile_sha256"]
@@ -44,9 +44,9 @@ def test_example_runs_and_records_input_hashes(tmp_path):
 
 
 def test_example_model_matches_package_model():
-    example_model = (EXAMPLE / "de-naurois-rolland-v1.json").read_bytes()
+    example_model = (EXAMPLE / "de-naurois-rolland.json").read_bytes()
     package_model = (
-        resources.files("obdeect.shower") / "models" / "de-naurois-rolland-v1.json"
+        resources.files("obdeect.shower") / "models" / "de-naurois-rolland.json"
     ).read_bytes()
     assert example_model == package_model
 
@@ -56,5 +56,5 @@ def test_example_is_installed_with_package():
     if package_root == EXAMPLE.parents[1] / "python" / "obdeect" / "shower":
         pytest.skip("source-tree layout: the install rule only applies to built wheels")
     installed = package_root / "examples" / "gamma-1tev"
-    for name in ("run.json", "atmosphere.dat", "de-naurois-rolland-v1.json", "README.md"):
+    for name in ("run.json", "atmosphere.dat", "de-naurois-rolland.json", "README.md"):
         assert (installed / name).is_file(), name

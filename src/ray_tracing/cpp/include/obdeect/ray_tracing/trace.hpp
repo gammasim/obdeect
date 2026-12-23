@@ -30,20 +30,25 @@ enum class Status : std::uint8_t {
   blocked,               // Absorbed by an obscurer or a back face (terminal_surface names it).
   invalid_input,         // Non-finite input, wavelength <= 0 or non-unit direction.
   numerical_failure,     // An intersection did not converge.
-  non_sequential,        // Retired: the reflecting face of the secondary is traced on (no longer
-                         // produced).
   direct_focal,          // A plane focal surface (no extent) met from below before the last mirror.
   bounce_limit,          // kMaxReflections reflections reached.
   blocked_camera_window, // Lost at the rim or the outer ring of the camera window.
   camera_window_total_reflection, // Total internal reflection at a camera window surface.
 };
-inline constexpr std::size_t kStatusCount = 12;
+inline constexpr std::size_t kStatusCount = 11;
 
 [[nodiscard]] constexpr std::string_view to_string(Status status) {
-  constexpr std::string_view names[kStatusCount] = {
-      "detected",     "missed_primary", "missed_secondary",      "missed_focal_surface",
-      "blocked",      "invalid_input",  "numerical_failure",     "non_sequential",
-      "direct_focal", "bounce_limit",   "blocked_camera_window", "camera_window_total_reflection"};
+  constexpr std::string_view names[kStatusCount] = {"detected",
+                                                    "missed_primary",
+                                                    "missed_secondary",
+                                                    "missed_focal_surface",
+                                                    "blocked",
+                                                    "invalid_input",
+                                                    "numerical_failure",
+                                                    "direct_focal",
+                                                    "bounce_limit",
+                                                    "blocked_camera_window",
+                                                    "camera_window_total_reflection"};
   return names[static_cast<std::size_t>(status)];
 }
 
@@ -88,13 +93,13 @@ struct MirrorHit {
 
 // Nearest hit on a mirror (lowest id on exact ties). `failed` reports a
 // non-converged aspheric intersection.
-// With `any_side` a flat or curved facet is hit from its back too (photons from below).
+// A flat or curved facet is hit from its back too (photons from below), as an asphere is.
 inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, const Ray &ray,
-                                                       bool &failed, bool any_side = false) {
+                                                       bool &failed) {
   failed = false;
   if (mirror.asphere) {
     const auto &a = *mirror.asphere;
-    if (mirror.segment_grid.has_poses()) {
+    if (mirror.segment_grid.has_alignments()) {
       std::optional<MirrorHit> nearest;
       for (std::size_t i = 0; i < mirror.segments.size(); ++i) {
         const auto &segment = mirror.segments[i];
@@ -102,14 +107,20 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
             segment.residual_map.has_value() ||
             std::any_of(segment.figure_error_m.begin(), segment.figure_error_m.end(),
                         [](double value) { return value != 0.0; });
-        const auto &pose = segment.pose;
-        const Vec3 pivot = segment.pose_pivot(a);
+        const auto &alignment = segment.alignment;
+        const Vec3 pivot = segment.alignment_pivot(a);
         const auto local_point = [&](const Vec3 &p) {
-          return pose.enabled ? pivot + pose.inverse_rotate(p - pivot - pose.translation) : p;
+          return alignment.enabled
+                     ? pivot + alignment.inverse_rotate(p - pivot - alignment.translation)
+                     : p;
         };
-        const Ray local{local_point(ray.origin),
-                        pose.enabled ? pose.inverse_rotate(ray.direction) : ray.direction};
-        if (!figure_error && !a.may_meet(local, kMinDistanceM))
+        const Ray local{local_point(ray.origin), alignment.enabled
+                                                     ? alignment.inverse_rotate(ray.direction)
+                                                     : ray.direction};
+        // Cheap rejections before the surface solve (exact, without figure errors): the ray must
+        // meet the mirror's height band and the segment's footprint box in its own frame.
+        if (!figure_error && (!a.may_meet(local, kMinDistanceM) ||
+                              !a.may_meet_box(local, kMinDistanceM, mirror.segment_grid.box(i))))
           continue;
         bool segment_failed = false;
         const auto accept = [&](const Vec3 &p) {
@@ -124,9 +135,9 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
         failed = failed || segment_failed;
         if (!hit)
           continue;
-        if (pose.enabled) {
-          hit->point = pivot + pose.translation + pose.rotate(hit->point - pivot);
-          hit->normal = pose.rotate(hit->normal);
+        if (alignment.enabled) {
+          hit->point = pivot + alignment.translation + alignment.rotate(hit->point - pivot);
+          hit->normal = alignment.rotate(hit->normal);
         }
         hit->id = segment.id;
         if (!nearest || hit->t < nearest->hit.t ||
@@ -286,8 +297,7 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
   mirror.grid.candidates(ray, mirror.facets.size(), [&](std::size_t i) {
     const auto &f = mirror.facets[i];
     bool unresolved = false;
-    const auto hit = any_side ? f.intersect_any_side(ray, kMinDistanceM, unresolved)
-                              : f.intersect(ray, kMinDistanceM, unresolved);
+    const auto hit = f.intersect_any_side(ray, kMinDistanceM, unresolved);
     failed = failed || unresolved;
     if (hit)
       if (!nearest || hit->t < nearest->hit.t ||
@@ -297,16 +307,16 @@ inline std::optional<MirrorHit> intersect_mirror_local(const Mirror &mirror, con
   return nearest;
 }
 
-inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray, bool &failed,
-                                                 bool any_side = false) {
-  if (!mirror.pose.enabled)
-    return intersect_mirror_local(mirror, ray, failed, any_side);
-  const Ray local{mirror.pose.inverse_rotate(ray.origin - mirror.pose.translation),
-                  mirror.pose.inverse_rotate(ray.direction)};
-  auto hit = intersect_mirror_local(mirror, local, failed, any_side);
+inline std::optional<MirrorHit> intersect_mirror(const Mirror &mirror, const Ray &ray,
+                                                 bool &failed) {
+  if (!mirror.alignment.enabled)
+    return intersect_mirror_local(mirror, ray, failed);
+  const Ray local{mirror.alignment.inverse_rotate(ray.origin - mirror.alignment.translation),
+                  mirror.alignment.inverse_rotate(ray.direction)};
+  auto hit = intersect_mirror_local(mirror, local, failed);
   if (hit) {
-    hit->hit.point = mirror.pose.translation + mirror.pose.rotate(hit->hit.point);
-    hit->hit.normal = mirror.pose.rotate(hit->hit.normal);
+    hit->hit.point = mirror.alignment.translation + mirror.alignment.rotate(hit->hit.point);
+    hit->hit.normal = mirror.alignment.rotate(hit->hit.normal);
   }
   return hit;
 }
@@ -344,7 +354,7 @@ inline Vec3 reflect_at(const Mirror &mirror, const MirrorHit &mh, const Vec3 &di
     // Graph-surface normal (-dz/dx, -dz/dy, 1): perturb each slope by half
     // the angle, so the reflected ray deviates by about the full angle where
     // the surface is flat. A slope is not an angle: on a tilted surface the
-    // effective width is smaller (docs/ray-tracing/optics.md, mirror scatter conventions).
+    // effective width is smaller (docs/ray-tracing/physics.md, mirror scattering).
     const Vec3 tilted{n.x / n.z + 0.5 * a1, n.y / n.z + 0.5 * a2, 1.0};
     return reflect(direction, normalized(tilted));
   }
@@ -354,8 +364,9 @@ inline Vec3 reflect_at(const Mirror &mirror, const MirrorHit &mh, const Vec3 &di
   // are orthonormal (the rotations need unit axes).
   Vec3 e1 = cross(std::abs(n.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, n);
   if (!mirror.facets.empty()) {
-    const Vec3 u = mirror.pose.enabled ? mirror.pose.rotate(mirror.facets[mh.facet_index].u)
-                                       : mirror.facets[mh.facet_index].u;
+    const Vec3 u = mirror.alignment.enabled
+                       ? mirror.alignment.rotate(mirror.facets[mh.facet_index].u)
+                       : mirror.facets[mh.facet_index].u;
     const Vec3 projected = u - n * dot(u, n);
     // Near a steep cap edge the normal can align with u; keep the generic axis then.
     if (dot(projected, projected) > 1e-12)
@@ -389,17 +400,18 @@ inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double 
   double r = response ? response->at(wavelength_nm, incidence) : 1.0;
   if (mirror.degradation) {
     const Vec3 &p = mh.hit.point;
-    const Vec3 local =
-        mirror.pose.enabled ? mirror.pose.inverse_rotate(p - mirror.pose.translation) : p;
+    const Vec3 local = mirror.alignment.enabled
+                           ? mirror.alignment.inverse_rotate(p - mirror.alignment.translation)
+                           : p;
     if (mirror.facets.empty()) {
       Vec3 map_point = local;
-      if (mirror.segment_grid.has_poses() && mh.segment_index < mirror.segments.size()) {
+      if (mirror.segment_grid.has_alignments() && mh.segment_index < mirror.segments.size()) {
         const auto &segment = mirror.segments[mh.segment_index];
-        const auto &pose = segment.pose;
+        const auto &alignment = segment.alignment;
         const auto &a = *mirror.asphere;
-        const Vec3 pivot = segment.pose_pivot(a);
-        if (pose.enabled)
-          map_point = pivot + pose.inverse_rotate(local - pivot - pose.translation);
+        const Vec3 pivot = segment.alignment_pivot(a);
+        if (alignment.enabled)
+          map_point = pivot + alignment.inverse_rotate(local - pivot - alignment.translation);
       }
       r *= mirror.degradation->at(map_point.x, map_point.y);
     } else {
@@ -411,6 +423,12 @@ inline double mirror_response(const Mirror &mirror, const MirrorHit &mh, double 
 }
 
 } // namespace detail
+
+// Whether a photon with this z direction (telescope frame) is traced as moving up from below the
+// optics (TraceOptions::from_below). Every caller (trace blocks and bunches) decides with this
+// function: a horizontal photon (z == 0) is not assumed to come from the sky, so it also meets the
+// secondary and the obscurers of the incoming leg.
+[[nodiscard]] constexpr bool moves_up_from_below(double direction_z) { return direction_z >= 0.0; }
 
 // Per-photon switches of trace_photon (see the comment there). `sub_photon` numbers the photons
 // that share one photon_id; `from_below` traces a photon that moves up from below the optics.
@@ -643,10 +661,13 @@ struct TraceOptions {
     const double vertex_z = fs.asphere ? fs.asphere->vertex_z : fs.plane_z;
     const Vec3 pivot{0.0, 0.0, vertex_z};
     const auto to_local = [&](const Vec3 &p) {
-      return fs.pose.enabled ? pivot + fs.pose.inverse_rotate(p - pivot - fs.pose.translation) : p;
+      return fs.alignment.enabled
+                 ? pivot + fs.alignment.inverse_rotate(p - pivot - fs.alignment.translation)
+                 : p;
     };
-    const Ray local{to_local(ray.origin),
-                    fs.pose.enabled ? fs.pose.inverse_rotate(ray.direction) : ray.direction};
+    const Ray local{to_local(ray.origin), fs.alignment.enabled
+                                              ? fs.alignment.inverse_rotate(ray.direction)
+                                              : ray.direction};
     std::optional<SurfaceHit> hit;
     if (fs.asphere) {
       if (!fs.asphere->may_meet(local, kMinDistanceM))
@@ -657,9 +678,9 @@ struct TraceOptions {
       if (t > kMinDistanceM)
         hit = SurfaceHit{t, local.at(t), Vec3{0.0, 0.0, 1.0}, fs.id};
     }
-    if (hit && fs.pose.enabled) {
-      hit->point = pivot + fs.pose.translation + fs.pose.rotate(hit->point - pivot);
-      hit->normal = fs.pose.rotate(hit->normal);
+    if (hit && fs.alignment.enabled) {
+      hit->point = pivot + fs.alignment.translation + fs.alignment.rotate(hit->point - pivot);
+      hit->normal = fs.alignment.rotate(hit->normal);
     }
     return hit;
   };
@@ -671,23 +692,23 @@ struct TraceOptions {
     // (see Asphere::single_crossing): the ray starts on it and meets it nowhere else.
     if (!direct) {
       const bool skip_primary = last_primary && model.primary.asphere &&
-                                !model.primary.pose.enabled &&
-                                !model.primary.segment_grid.has_poses() &&
+                                !model.primary.alignment.enabled &&
+                                !model.primary.segment_grid.has_alignments() &&
                                 model.primary.asphere->single_crossing(ray.direction);
       if (!skip_primary) {
-        m1 = intersect_mirror(model.primary, ray, failed, true);
+        m1 = intersect_mirror(model.primary, ray, failed);
         if (failed)
           return finish(Status::numerical_failure, ray.origin, kNoSurface);
       }
       if (!classify_losses && !from_below && leg == Leg::incoming && !m1)
         return finish(Status::missed_primary, ray.origin, kNoSurface);
       const bool skip_secondary = last_secondary && model.secondary && model.secondary->asphere &&
-                                  !model.secondary->pose.enabled &&
-                                  !model.secondary->segment_grid.has_poses() &&
+                                  !model.secondary->alignment.enabled &&
+                                  !model.secondary->segment_grid.has_alignments() &&
                                   model.secondary->asphere->single_crossing(ray.direction);
       if (model.secondary && !skip_secondary &&
           (leg != Leg::incoming || model.secondary_blocks_incoming || from_below)) {
-        m2 = intersect_mirror(*model.secondary, ray, failed, true);
+        m2 = intersect_mirror(*model.secondary, ray, failed);
         if (failed)
           return finish(Status::numerical_failure, ray.origin, kNoSurface);
       }
@@ -1114,7 +1135,7 @@ private:
                          .direct = direct_,
                          .incidence_angles = wants_angles_,
                          .classify_losses = classify_losses_,
-                         .from_below = ray.direction.z > 0.0,
+                         .from_below = moves_up_from_below(ray.direction.z),
                          .window_transmission = out_.window_transmission != nullptr});
   }
 

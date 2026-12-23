@@ -17,7 +17,7 @@
 
 namespace obdeect::stream {
 
-// A read error of the input (not the end of the input): the C API maps it to an I/O error.
+// A read error of the input (not the end of the input).
 class InputReadError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;

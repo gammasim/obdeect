@@ -30,7 +30,10 @@ Limits:
 - Fluorescence yield per particle and metre is an input, not a model.
 
 Run description: one telescope, one event entry with ``repeat = --events``. The event metadata
-holds the core position and Xmax.
+holds the core position (a list with one entry), Xmax, the direction (``zenith_rad``,
+``azimuth_rad``), the height above sea level of the first interaction X0 (``first_interaction_m``)
+and, with ``--primary`` and ``--energy``, ``primary_id`` and ``energy_gev``: the keys of the camera
+EventIO Monte Carlo truth.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ from collections.abc import Callable
 
 from obdeect.sources.presets import _cherenkov, _common
 from obdeect.sources.presets._beam import travel_from_source
+from obdeect.sources.presets.muon import primary_id
 
 NAME = "shower"
 HELP = "Cherenkov and fluorescence light of a straight air shower (simple model, sky frame)"
@@ -91,6 +95,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     axis.add_argument("--core-x", type=float, default=0.0, metavar="M")
     axis.add_argument("--core-y", type=float, default=0.0, metavar="M")
     axis.add_argument("--step", type=float, required=True, metavar="M", help="step length")
+    primary = parser.add_argument_group("primary (event metadata)")
+    primary.add_argument(
+        "--primary",
+        metavar="ID|NAME",
+        help="CORSIKA id or name of the primary; with --energy it gives the Monte Carlo truth of "
+        "the camera EventIO file",
+    )
+    primary.add_argument("--energy", type=float, metavar="GEV", help="primary energy")
 
     profile = parser.add_argument_group("longitudinal profile (Gaisser-Hillas)")
     profile.add_argument("--nmax", type=float, required=True, metavar="N")
@@ -149,6 +161,12 @@ def _check(args: argparse.Namespace) -> None:
         raise ValueError("Gaisser-Hillas needs X0 < Xmax")
     if args.events < 1:
         raise ValueError("events must be >= 1")
+    if args.x0 <= 0.0:
+        raise ValueError("X0 must be > 0 g/cm^2 (it sets the first-interaction height)")
+    if (args.primary is None) != (args.energy is None):
+        raise ValueError("--primary and --energy are given together or not at all")
+    if args.energy is not None and not (math.isfinite(args.energy) and args.energy > 0.0):
+        raise ValueError("energy must be finite and > 0 GeV")
 
 
 def _fluorescence_spectrum(text: str) -> dict:
@@ -226,17 +244,26 @@ def build(args: argparse.Namespace) -> dict:
     if not emissions:
         raise ValueError("no light: the profile is zero along the whole axis")
 
+    # First interaction: the height where the slant depth is X0 (the profile's inverse).
+    height_m = -args.scale_height * math.log(
+        args.x0 * math.cos(math.radians(args.zenith)) / args.atmosphere_depth0
+    )
+    metadata: dict = {
+        "core_x_m": [args.core_x],
+        "core_y_m": [args.core_y],
+        "xmax_g_cm2": args.xmax,
+        **_common.sky_truth_metadata(args.zenith, direction, args.observation_level + height_m),
+    }
+    if args.primary is not None:
+        metadata["primary_id"] = primary_id(args.primary)
+        metadata["energy_gev"] = args.energy
     return {
         "run": _common.run_section(args, frame="sky", preset=NAME),
         "telescopes": _common.single_telescope(args.telescope_radius, args.telescope_position),
         "events": [
             {
                 "repeat": args.events,
-                "metadata": {
-                    "core_x_m": args.core_x,
-                    "core_y_m": args.core_y,
-                    "xmax_g_cm2": args.xmax,
-                },
+                "metadata": metadata,
                 "emissions": emissions,
             }
         ],

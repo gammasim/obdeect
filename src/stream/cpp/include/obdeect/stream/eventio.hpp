@@ -705,26 +705,48 @@ struct TelPhotons {
   std::vector<Bunch> bunches;
 };
 
-// Decodes a 1205 payload given as its version and bytes (a block body or a view into a container).
-inline TelPhotons decode_photons(std::uint32_t version, const std::uint8_t *data,
-                                 std::size_t size) {
-  if (version % iact::compact_version != 0 || version / iact::compact_version > 1) {
-    throw std::runtime_error("EventIO: unsupported photon block version");
+// Header of a 1205 block: int16 array, int16 telescope, float32 photon sum, int32 bunch count.
+inline constexpr std::size_t photons_header_size = 12;
+
+// A checked 1205 payload whose bunches are decoded one at a time, so a converter need not hold a
+// second copy of the bunches. It refers to the payload bytes, which must outlive it.
+class PhotonsView {
+public:
+  int array{};
+  int tel{};       // 0-based index into TELPOS, as written in the block ident (1000*array+tel)
+  float photons{}; // photon sum as stored in the header
+  bool compact{};  // compact format (version 1000), decoded to the same units
+
+  // Checks the version, the header, the bunch count against the payload size and the end of the
+  // payload (at most 3 padding bytes). Throws std::runtime_error.
+  PhotonsView(std::uint32_t version, const std::uint8_t *data, std::size_t size) {
+    if (version % iact::compact_version != 0 || version / iact::compact_version > 1) {
+      throw std::runtime_error("EventIO: unsupported photon block version");
+    }
+    ByteReader in{data, size};
+    array = in.i16();
+    tel = in.i16();
+    photons = in.f32();
+    compact = version == iact::compact_version;
+    const std::int32_t n = in.i32();
+    const std::size_t bytes_per_bunch = compact ? 16 : 32;
+    if (n < 0 || static_cast<std::size_t>(n) * bytes_per_bunch > in.remaining()) {
+      throw std::runtime_error("EventIO: photon count does not match block size");
+    }
+    count_ = static_cast<std::size_t>(n);
+    bunches_ = data + photons_header_size;
+    if (in.remaining() - count_ * bytes_per_bunch >= 4) {
+      throw std::runtime_error("EventIO: trailing bytes after photon block");
+    }
   }
-  ByteReader in{data, size};
-  TelPhotons p;
-  p.array = in.i16();
-  p.tel = in.i16();
-  p.photons = in.f32();
-  p.compact = version == iact::compact_version;
-  const std::int32_t n = in.i32();
-  const std::size_t bytes_per_bunch = p.compact ? 16 : 32;
-  if (n < 0 || static_cast<std::size_t>(n) * bytes_per_bunch > in.remaining()) {
-    throw std::runtime_error("EventIO: photon count does not match block size");
-  }
-  p.bunches.resize(static_cast<std::size_t>(n));
-  for (Bunch &b : p.bunches) {
-    if (!p.compact) {
+
+  [[nodiscard]] std::size_t size() const { return count_; }
+
+  // Bunch i in CORSIKA units (cm, ns, cm a.s.l., nm).
+  [[nodiscard]] Bunch bunch(std::size_t i) const {
+    Bunch b;
+    ByteReader in{bunches_ + i * (compact ? 16 : 32), compact ? std::size_t{16} : std::size_t{32}};
+    if (!compact) {
       b.x = in.f32();
       b.y = in.f32();
       b.cx = in.f32();
@@ -733,7 +755,7 @@ inline TelPhotons decode_photons(std::uint32_t version, const std::uint8_t *data
       b.zem = in.f32();
       b.photons = in.f32();
       b.lambda = in.f32();
-      continue;
+      return b;
     }
     // Compact bunches store positions and directions as scaled int16.
     b.x = static_cast<float>(0.1 * in.i16());
@@ -748,8 +770,27 @@ inline TelPhotons decode_photons(std::uint32_t version, const std::uint8_t *data
     b.zem = static_cast<float>(std::pow(10.0, 0.001 * in.i16()));
     b.photons = static_cast<float>(0.01 * in.i16());
     b.lambda = static_cast<float>(in.i16());
+    return b;
   }
-  require_payload_end(in, "photon block");
+
+private:
+  std::size_t count_{};
+  const std::uint8_t *bunches_{nullptr};
+};
+
+// Decodes a 1205 payload given as its version and bytes (a block body or a view into a container).
+inline TelPhotons decode_photons(std::uint32_t version, const std::uint8_t *data,
+                                 std::size_t size) {
+  const PhotonsView view{version, data, size};
+  TelPhotons p;
+  p.array = view.array;
+  p.tel = view.tel;
+  p.photons = view.photons;
+  p.compact = view.compact;
+  p.bunches.resize(view.size());
+  for (std::size_t i = 0; i < p.bunches.size(); ++i) {
+    p.bunches[i] = view.bunch(i);
+  }
   return p;
 }
 
@@ -761,9 +802,6 @@ inline TelPhotons decode_photons(const EventioBlock &block) {
 // version 1000 with fixed quantisation steps; values that do not fit
 // throw std::out_of_range. The array and telescope indices are int16 on disk
 // and must be 0..32767.
-// Header of a 1205 block: int16 array, int16 telescope, float32 photon sum, int32 bunch count.
-inline constexpr std::size_t photons_header_size = 12;
-
 inline void put_photons_header(ByteWriter &out, int array, int tel, float photons,
                                std::int32_t count) {
   out.i16(static_cast<std::int16_t>(array));
@@ -827,23 +865,37 @@ struct TelPhotons3d {
   std::vector<Bunch3d> bunches;
 };
 
-// Decodes a 1217 payload given as its version and bytes (a block body or a view into a container).
-inline TelPhotons3d decode_photons3d(std::uint32_t version, const std::uint8_t *data,
-                                     std::size_t size) {
-  if (version != 0) {
-    throw std::runtime_error("EventIO: unsupported 3D photon block version");
+// A checked 1217 payload whose bunches are decoded one at a time (see PhotonsView).
+class Photons3dView {
+public:
+  int array{};
+  int tel{};
+  float photons{};
+
+  Photons3dView(std::uint32_t version, const std::uint8_t *data, std::size_t size) {
+    if (version != 0) {
+      throw std::runtime_error("EventIO: unsupported 3D photon block version");
+    }
+    ByteReader in{data, size};
+    array = in.i16();
+    tel = in.i16();
+    photons = in.f32();
+    const std::int32_t n = in.i32();
+    if (n < 0 || static_cast<std::size_t>(n) * bytes_per_bunch > in.remaining()) {
+      throw std::runtime_error("EventIO: 3D photon count does not match block size");
+    }
+    count_ = static_cast<std::size_t>(n);
+    bunches_ = data + header_size;
+    if (in.remaining() - count_ * bytes_per_bunch >= 4) {
+      throw std::runtime_error("EventIO: trailing bytes after 3D photon block");
+    }
   }
-  ByteReader in{data, size};
-  TelPhotons3d p;
-  p.array = in.i16();
-  p.tel = in.i16();
-  p.photons = in.f32();
-  const std::int32_t n = in.i32();
-  if (n < 0 || static_cast<std::size_t>(n) * 40 > in.remaining()) {
-    throw std::runtime_error("EventIO: 3D photon count does not match block size");
-  }
-  p.bunches.resize(static_cast<std::size_t>(n));
-  for (Bunch3d &b : p.bunches) {
+
+  [[nodiscard]] std::size_t size() const { return count_; }
+
+  [[nodiscard]] Bunch3d bunch(std::size_t i) const {
+    ByteReader in{bunches_ + i * bytes_per_bunch, bytes_per_bunch};
+    Bunch3d b;
     b.x = in.f32();
     b.y = in.f32();
     b.z = in.f32();
@@ -854,8 +906,28 @@ inline TelPhotons3d decode_photons3d(std::uint32_t version, const std::uint8_t *
     b.dist = in.f32();
     b.photons = in.f32();
     b.lambda = in.f32();
+    return b;
   }
-  require_payload_end(in, "3D photon block");
+
+private:
+  static constexpr std::size_t header_size = 12;
+  static constexpr std::size_t bytes_per_bunch = 40;
+  std::size_t count_{};
+  const std::uint8_t *bunches_{nullptr};
+};
+
+// Decodes a 1217 payload given as its version and bytes (a block body or a view into a container).
+inline TelPhotons3d decode_photons3d(std::uint32_t version, const std::uint8_t *data,
+                                     std::size_t size) {
+  const Photons3dView view{version, data, size};
+  TelPhotons3d p;
+  p.array = view.array;
+  p.tel = view.tel;
+  p.photons = view.photons;
+  p.bunches.resize(view.size());
+  for (std::size_t i = 0; i < p.bunches.size(); ++i) {
+    p.bunches[i] = view.bunch(i);
+  }
   return p;
 }
 

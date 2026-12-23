@@ -104,6 +104,7 @@ inline void bind_propagator(nb::module_ &module) {
             obdeect::propagation::parse_ground_representation(ground_representation);
         if (earth_radius_m) {
           config.earth_radius_m = *earth_radius_m;
+          config.earth_radius_given = true;
         }
         config.default_pathlen_m = pathlen_m;
         for (const auto &[id, metres] : telescope_pathlen_m) {
@@ -169,7 +170,7 @@ inline void bind_propagator(nb::module_ &module) {
       nb::arg("scattering_primaries"), nb::arg("wavelength_interpolation"),
       nb::arg("dispersion_reference_nm"), nb::arg("ground_representation"),
       "Run the atmosphere stage on a photon stream file (geometry_only: no extinction, see "
-      "docs/propagation/propagation.md). envelope_paths: (name, file) pairs of two-column text "
+      "docs/propagation/simulation.md). envelope_paths: (name, file) pairs of two-column text "
       "tables (nm, value). scattering_path: optional scattering table (single scattering of the "
       "primaries, off when None). pathlen_m: path inside each telescope [m]; telescope_pathlen_m: "
       "{telescope_id (1-based): metres} overrides. curvature: none, corsika or spherical (see "

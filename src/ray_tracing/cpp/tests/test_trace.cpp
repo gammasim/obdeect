@@ -562,7 +562,7 @@ void per_element_optics() {
   sector.outer_radius = 3.0;
   sector.start = 0.0;
   sector.span = obdeect::stream::pi;
-  const Vec3 sector_pivot = sector.pose_pivot(*segmented.asphere);
+  const Vec3 sector_pivot = sector.alignment_pivot(*segmented.asphere);
   CHECK_NEAR(sector_pivot.x, 0.0, 1e-14);
   CHECK_NEAR(sector_pivot.y, 2.0, 1e-14);
   for (int i = 0; i < 2; ++i) {
@@ -593,8 +593,8 @@ void per_element_optics() {
       CHECK_NEAR(segment_hit->hit.point.z, i == 0 ? -std::sqrt(3.0) * 1e-6 : 0.0, 1e-12);
     }
   }
-  segmented.segments[0].pose.enabled = true;
-  segmented.segments[0].pose.translation = {0.0, 0.0, 0.1};
+  segmented.segments[0].alignment.enabled = true;
+  segmented.segments[0].alignment.translation = {0.0, 0.0, 0.1};
   segmented.segment_grid =
       SegmentGrid(segmented.segments, segmented.segment_frames, *segmented.asphere);
   for (int i = 0; i < 2; ++i) {
@@ -978,6 +978,8 @@ void block_invariance() {
     CHECK(trace_blocks(requests, 4, pool) == expected_rows);
     for (std::size_t b = 0; b < cases.size(); ++b) {
       const std::size_t rows = expected_rows[b];
+      if (rows == 0)
+        continue; // An empty vector's data() may be null, and memcmp rejects null even for 0 bytes.
       CHECK(std::memcmp(separate[b]->status.data(), together[b]->status.data(), rows) == 0);
       CHECK(std::memcmp(separate[b]->pos.data(), together[b]->pos.data(),
                         3 * rows * sizeof(double)) == 0);
@@ -1358,10 +1360,48 @@ void from_below_obscurers() {
   // A ray that meets nothing at all: missed_primary.
   CHECK(trace_photon(m, {{0.0, 0.0, -5.0}, {1, 0, 0}}, 400.0, 0.0, 1.0, 0, 1, {.from_below = true})
             .status == Status::missed_primary);
-  CHECK(to_string(Status::non_sequential) == "non_sequential");
   CHECK(to_string(Status::direct_focal) == "direct_focal");
   CHECK(to_string(Status::bounce_limit) == "bounce_limit");
-  CHECK(kStatusCount == 12);
+  CHECK(kStatusCount == 11);
+}
+
+// A horizontal photon (direction z = 0) is traced as from below by trace_block as it is by
+// trace_bunches: both use moves_up_from_below.
+void horizontal_photon_from_below_in_blocks() {
+  CHECK(moves_up_from_below(0.0));
+  CHECK(moves_up_from_below(0.3));
+  CHECK(!moves_up_from_below(-1e-9));
+  auto m = single_facet(10.0, 0.5);
+  Obscurer rod;
+  rod.kind = Obscurer::Kind::cylinder;
+  rod.id = 9;
+  rod.a = {-1, 0.2, -2};
+  rod.b = {1, 0.2, -2};
+  rod.radius_a = 0.05;
+  rod.bound_a = rod.a;
+  rod.bound_b = rod.b;
+  rod.bound_radius = rod.radius_a;
+  rod.legs = Leg::after_secondary;
+  m.obscurers = Obscurers({rod}, {});
+  const Ray ray{{0.0, -3.0, -2.0}, {0, 1, 0}};
+  const auto from_below = trace_photon(m, ray, 400.0, 0.0, 1.0, 0, 1, {.from_below = true});
+  CHECK(from_below.status == Status::blocked);
+  const double position[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+  const double direction[3] = {0.0, 1.0, 0.0};
+  const double wavelength = 400.0, time = 0.0, weight = 1.0;
+  const std::uint64_t id = 0;
+  const PhotonBlock in{.position = position,
+                       .direction = direction,
+                       .wavelength_nm = &wavelength,
+                       .time_ns = &time,
+                       .weight = &weight,
+                       .photon_id = &id,
+                       .size = 1};
+  std::uint8_t status = 0;
+  ResultBlock out{};
+  out.status = &status;
+  CHECK(trace_block(m, in, out, 1, false, 1, false, false, false) == 1);
+  CHECK(status == static_cast<std::uint8_t>(Status::blocked));
 }
 
 // Bunches moving up and down in one block: the downward bunches give the same photons as without
@@ -1572,6 +1612,26 @@ void bunch_direction_validation() {
   in.path_m = &nan_path;
   CHECK(run(in, frame));
   in.path_m = nullptr;
+
+  std::vector<EfficiencyBound> bounds{{{400.0}, {1.0}}};
+  const BunchOptions options{.upstream_bounds = &bounds};
+  const auto rejected = [&] {
+    return throws_invalid_argument(
+        [&] { trace_bunches(model, in, frame, options, 1, pool, allocate_all); });
+  };
+  CHECK(!rejected());
+  bounds.emplace_back();
+  for (const auto &invalid : std::vector<EfficiencyBound>{{},
+                                                          {{300, 400}, {1}},
+                                                          {{400, 400}, {1, 1}},
+                                                          {{std::nan("")}, {1}},
+                                                          {{400}, {0}},
+                                                          {{400}, {-1}},
+                                                          {{400}, {1.1}},
+                                                          {{400}, {std::nan("")}}}) {
+    bounds.back() = invalid;
+    CHECK(rejected());
+  }
 }
 
 // A photon that moves down in the input frame can move up in the telescope frame, arriving from
@@ -1804,7 +1864,7 @@ void sequential_regression() {
     // The stored sha256 is the canonical hash of the document; the Python fixture tests and
     // obdeect.ray_tracing.hashing write and check the same value.
     CHECK(model_hash(text.str()) ==
-          "ebd56b8945f4bcf5e7d2bffc8c9cbb9374d35af13455b91ec6457784853e739c");
+          "b5b2e5805562a5455ba6b3443994a946f2f2ee40d902786207c2c2ee26fcb29c");
     models.push_back(load_model(text.str()));
   }
   constexpr std::uint64_t n = 40000;
@@ -2017,7 +2077,7 @@ void asphere_prefilter() {
   CHECK(hits > 1000 && skipped > 1000 && crossings > 1000);
 }
 
-void rigid_segment_pose() {
+void rigid_segment_alignment() {
   Mirror mirror;
   mirror.asphere = prepared(Asphere{.id = 10,
                                     .vertex_z = 0.0,
@@ -2029,12 +2089,19 @@ void rigid_segment_pose() {
   segment.id = 11;
   segment.shape = Segment::Shape::circle;
   segment.half_width = 0.5;
-  segment.pose.translation = {1.0, 0.0, 0.0};
-  segment.pose.enabled = true;
+  segment.alignment.translation = {1.0, 0.0, 0.0};
+  segment.alignment.enabled = true;
   mirror.segments.push_back(segment);
   mirror.segment_frames.push_back(segment.tangent_frame(*mirror.asphere));
   mirror.segment_grid = SegmentGrid(mirror.segments, mirror.segment_frames, *mirror.asphere);
   bool failed = false;
+  // The box test of an aligned segment (in its own frame): a ray over the footprint passes, a ray
+  // far from it is rejected without a surface solve.
+  const auto &flat_asphere = *mirror.asphere;
+  const auto &box = mirror.segment_grid.box(0);
+  CHECK(flat_asphere.may_meet_box({{0.1, 0.0, 2.0}, {0.0, 0.0, -1.0}}, kMinDistanceM, box));
+  CHECK(!flat_asphere.may_meet_box({{1.5, 0.0, 2.0}, {0.0, 0.0, -1.0}}, kMinDistanceM, box));
+  CHECK(!flat_asphere.may_meet_box({{0.1, 0.0, 2.0}, {0.0, 0.0, 1.0}}, kMinDistanceM, box));
   const Ray ray{.origin = {1.4, 0.0, 2.0}, .direction = {0.0, 0.0, -1.0}};
   const auto hit = detail::intersect_mirror(mirror, ray, failed);
   CHECK(!failed && hit.has_value());
@@ -2046,8 +2113,8 @@ void rigid_segment_pose() {
     CHECK_NEAR(hit->hit.normal.z, 1.0, 1e-12);
   }
   const double angle = 0.1;
-  mirror.segments[0].pose.rotation = {std::cos(angle),  0.0, std::sin(angle), 0.0, 1.0, 0.0,
-                                      -std::sin(angle), 0.0, std::cos(angle)};
+  mirror.segments[0].alignment.rotation = {std::cos(angle),  0.0, std::sin(angle), 0.0, 1.0, 0.0,
+                                           -std::sin(angle), 0.0, std::cos(angle)};
   const auto tilted = detail::intersect_mirror(mirror, ray, failed);
   CHECK(!failed && tilted.has_value());
   if (tilted) {
@@ -2057,15 +2124,15 @@ void rigid_segment_pose() {
   }
 
   OpticalModel moved_mirror = single_facet(10.0, 0.5);
-  moved_mirror.primary.pose.translation = {1.0, 0.0, 0.0};
-  moved_mirror.primary.pose.enabled = true;
+  moved_mirror.primary.alignment.translation = {1.0, 0.0, 0.0};
+  moved_mirror.primary.alignment.enabled = true;
   const auto mirror_hit = shoot(moved_mirror, {1.0, 0.0, 2.0}, {0, 0, -1});
   CHECK(mirror_hit.status == Status::detected);
 
   OpticalModel moved_focal;
   moved_focal.focal_surface = {2, 0.0, std::nullopt};
-  moved_focal.focal_surface.pose.translation = {0.0, 0.0, 1.0};
-  moved_focal.focal_surface.pose.enabled = true;
+  moved_focal.focal_surface.alignment.translation = {0.0, 0.0, 1.0};
+  moved_focal.focal_surface.alignment.enabled = true;
   const auto focal_hit =
       trace_photon(moved_focal, {{0, 0, 2}, {0, 0, -1}}, 400.0, 0.0, 1.0, 0, 1, {.direct = true});
   CHECK(focal_hit.status == Status::detected);
@@ -2078,8 +2145,8 @@ void rigid_segment_pose() {
                                            .outer_radius = 2.0,
                                            .scale = 1.0,
                                            .coefficients = {0.0}});
-  mapped_mirror.pose.translation = {1.0, 0.0, 0.0};
-  mapped_mirror.pose.enabled = true;
+  mapped_mirror.alignment.translation = {1.0, 0.0, 0.0};
+  mapped_mirror.alignment.enabled = true;
   mapped_mirror.degradation = Map2D{.x_m = {-2.0, 2.0},
                                     .y_m = {-1.0, 1.0},
                                     .values = {0.0, 0.0, 1.0, 1.0},
@@ -2211,10 +2278,10 @@ void segment_figure_error_root_isolation() {
   CHECK(failed);
 }
 
-void posed_facet_figure_error_and_element_response() {
+void aligned_facet_figure_error_and_element_response() {
   OpticalModel model = single_facet(10.0, 0.5);
-  model.primary.pose.translation = {0.4, -0.2, 0.03};
-  model.primary.pose.enabled = true;
+  model.primary.alignment.translation = {0.4, -0.2, 0.03};
+  model.primary.alignment.enabled = true;
   auto &facet = model.primary.facets[0];
   facet.figure_error_m[0] = 2e-6;
   facet.optics.reflectivity = Response{.wavelength_min_nm = 300.0,
@@ -2237,18 +2304,20 @@ void posed_facet_figure_error_and_element_response() {
   CHECK_NEAR(detail::mirror_response(model.primary, *hit, 400.0, 0.0), 0.4, 1e-14);
 }
 
-// The bunch roulette is unbiased for photons whose weight exceeds the response bound. The model:
-// a dish of radius 0.5 with reflectivity 0.5 (the bound), and a focal asphere of extent 1 m. Upward
+// The bunch unweighting is unbiased for photons whose weight exceeds the response bound, and its
+// output weights are integers. The model:
+// a dish of radius 0.5 with reflectivity 0.4 (the bound), and a focal asphere of extent 1 m. Upward
 // bunches between r = 0.5 and 1 reach the focal asphere from below without a reflection (weight 1,
-// above the bound); downward bunches with r < 0.4 reflect (weight 0.5, the bound). Over many seeds,
+// above the bound, ratio 2.5, output weight 2 or 3); downward bunches with r < 0.4 reflect (weight
+// 0.4, the bound). Over many seeds,
 // the mean output weight is the exact sum of the traced weights, within statistical errors.
-void bunch_roulette_unbiased() {
+void bunch_unweighting_unbiased() {
   OpticalModel m = single_facet(10.0, 0.5);
   m.primary.reflectivity = Response{.wavelength_min_nm = 300.0,
                                     .wavelength_step_nm = 100.0,
                                     .wavelength_count = 3,
                                     .incidence_deg = {0.0},
-                                    .values = {0.5, 0.5, 0.5}};
+                                    .values = {0.4, 0.4, 0.4}};
   m.focal_surface = {2, 10.0,
                      prepared(Asphere{.id = 2,
                                       .vertex_z = 10.0,
@@ -2322,8 +2391,10 @@ void bunch_roulette_unbiased() {
     };
     const auto rows = trace_bunches(m, in, frame, BunchOptions{}, 100 + s, pool, allocate);
     double total = 0.0;
-    for (std::size_t k = 0; k < rows; ++k)
+    for (std::size_t k = 0; k < rows; ++k) {
+      CHECK(weight[k] == std::floor(weight[k]) && weight[k] >= 1.0);
       total += weight[k];
+    }
     totals[s] = total;
   }
   double mean = 0.0;
@@ -2333,7 +2404,7 @@ void bunch_roulette_unbiased() {
   for (const double v : totals)
     variance += (v - mean) * (v - mean) / (seeds - 1);
   const double pull = (mean - exact) / std::sqrt(variance / seeds);
-  std::fprintf(stderr, "roulette: exact %g mean %g pull %g\n", exact, mean, pull);
+  std::fprintf(stderr, "unweighting: exact %g mean %g pull %g\n", exact, mean, pull);
   CHECK(std::abs(pull) < 4.0);
 }
 
@@ -2364,6 +2435,7 @@ void all_tests() {
   from_below_tilted_facet();
   from_below_dual_mirror();
   from_below_obscurers();
+  horizontal_photon_from_below_in_blocks();
   mixed_direction_bunches();
   bunch_direction_validation();
   tilted_telescope_from_behind();
@@ -2374,9 +2446,9 @@ void all_tests() {
   multi_bounce_invariance();
   asphere_prefilter();
   segment_figure_error_root_isolation();
-  rigid_segment_pose();
-  posed_facet_figure_error_and_element_response();
-  bunch_roulette_unbiased();
+  rigid_segment_alignment();
+  aligned_facet_figure_error_and_element_response();
+  bunch_unweighting_unbiased();
 }
 
 int main() { return run_checks(all_tests); }

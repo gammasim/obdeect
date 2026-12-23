@@ -26,6 +26,7 @@ DSUM_PRESUM_NONE = 16777215
 
 GAIN_LABELS = {"high_gain": "HG", "low_gain": "LG"}
 # Digital-sum zero clipping: 0 none, 1 after shaping, -1 after presummation (sim_telarray).
+PIXEL_SHAPES = ("circle", "hexagon", "square")
 ZERO_CLIPPING = ("none", "after_shaping", "after_presummation")
 TRIGGER_LOGIC = "telescope.camera.trigger.logic"
 TRIGGER_ALGORITHMS = ("analog_sum", "majority", "digital_sum")
@@ -188,7 +189,7 @@ def _pixel_shape(pixel_types, type_ids):
     if len(descriptors) != 1:
         raise ValueError(f"All pixel types must share one shape and size, found {descriptors}")
     shape, diameter, rotation = descriptors.pop()
-    if shape not in camera_schema.PIXEL_SHAPES:
+    if shape not in PIXEL_SHAPES:
         raise ValueError(f"Unsupported pixel shape {shape!r}")
     return shape, diameter, rotation
 
@@ -854,7 +855,6 @@ def camera_model_from_bundle(
     )
     model = {
         "schema": camera_schema.SCHEMA,
-        "schema_version": camera_schema.SCHEMA_VERSION,
         "name": bundle.instrument,
         "camera": {
             "pixels": pixels,

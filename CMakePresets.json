@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 2,
   "cmakeMinimumRequired": {
     "major": 3,
     "minor": 20,
@@ -16,7 +16,9 @@
         "OBDEECT_STREAM_BUILD_TESTING": "ON",
         "OBDEECT_PROPAGATION_BUILD_TESTING": "ON",
         "OBDEECT_SOURCES_BUILD_TESTING": "ON",
-        "OBDEECT_RAY_TRACING_BUILD_TESTING": "ON"
+        "OBDEECT_SHOWER_BUILD_TESTING": "ON",
+        "OBDEECT_RAY_TRACING_BUILD_TESTING": "ON",
+        "OBDEECT_CAMERA_BUILD_TESTING": "ON"
       }
     },
     {
@@ -34,6 +36,46 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "sanitize",
+      "displayName": "Debug with AddressSanitizer and UBSan (as CI)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_C_FLAGS": "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug with ThreadSanitizer (as CI)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-free-nonheap-object",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
+      }
+    },
+    {
+      "name": "fma",
+      "displayName": "Release with the ray tracing FMA option (as CI)",
+      "inherits": "release",
+      "cacheVariables": {
+        "OBDEECT_RAY_TRACING_USE_FMA": "ON"
+      }
+    },
+    {
+      "name": "tidy",
+      "displayName": "Debug with benchmarks, for clang-tidy (as CI)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OBDEECT_STREAM_BUILD_BENCH": "ON",
+        "OBDEECT_RAY_TRACING_BUILD_BENCH": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -44,6 +86,18 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    },
+    {
+      "name": "fma",
+      "configurePreset": "fma"
     }
   ],
   "testPresets": [
@@ -57,6 +111,27 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "fma",
+      "configurePreset": "fma",
       "output": {
         "outputOnFailure": true
       }

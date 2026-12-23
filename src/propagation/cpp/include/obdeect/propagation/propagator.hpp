@@ -1,6 +1,6 @@
 #pragma once
 
-// Atmosphere stage of a photon stream (docs/propagation/propagation.md). Records are read with
+// Atmosphere stage of a photon stream (docs/propagation/simulation.md). Records are read with
 // obdeect::stream::Reader, passed to Propagator::process, and written with obdeect::stream::Writer.
 //
 // Per photon chunk, in this order (Propagator::photons):
@@ -21,7 +21,6 @@
 #include "obdeect/propagation/dispersion.hpp"
 #include "obdeect/propagation/extinction.hpp"
 #include "obdeect/propagation/pipeline.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/scattering.hpp"
 #include "obdeect/propagation/sky.hpp"
@@ -31,6 +30,7 @@
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
 #include "obdeect/propagation/wavelength.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/stream/constants.hpp"
 #include "obdeect/stream/format.hpp"
@@ -84,7 +84,7 @@ inline Curvature parse_curvature(std::string_view text) {
                               std::string(text) + "'");
 }
 
-// Ground representation of the output (docs/propagation/propagation.md, "Sphere representation"):
+// Ground representation of the output (docs/propagation/output.md, "Sphere representation"):
 // plane (default, rows at z = 0 relative to the telescope) or sphere (rows on the telescope sphere,
 // columns path and cz). "plane" or "sphere"; throws std::invalid_argument for other text.
 inline obdeect::stream::GroundRepresentation parse_ground_representation(std::string_view text) {
@@ -148,10 +148,12 @@ struct PropagatorConfig {
   // efficiency status) and spherical. Must be finite and above 1e6 m.
   Curvature curvature{Curvature::none};
   double earth_radius_m{obdeect::stream::earth_radius_m};
+  // Set by the interfaces when the user gave earth_radius_m; rejected with curvature none.
+  bool earth_radius_given{false};
   // Ground representation of the output (see parse_ground_representation). Sphere needs the run key
   // telescope_r_m (one radius per telescope). Input sphere runs are kept as sphere rows and need
   // this setting too. Sphere rows take extinction and scattering (docs/propagation/extinction.md,
-  // "Sphere rows"; docs/propagation/scattering.md, "Sphere runs").
+  // "Sphere rows"; docs/propagation/scattering.md, "Next-event estimation").
   obdeect::stream::GroundRepresentation ground_representation{
       obdeect::stream::GroundRepresentation::plane};
   // Threads for the extinction of each chunk and for the curved tables (1: in place). The output
@@ -168,8 +170,8 @@ struct PropagatorConfig {
   std::optional<std::vector<std::uint32_t>> scattering_primaries;
 };
 
-// Counts of a run. Every photon of the input has one fate (docs/propagation/propagation.md,
-// "Accounting"): the primaries are written, dropped by reason, or removed by the acceptance
+// Counts of a run. Every photon of the input has one fate (docs/propagation/output.md,
+// "Photon accounting"): the primaries are written, dropped by reason, or removed by the acceptance
 // (thinned_out); the scattered photons are written, dropped by reason or removed by the acceptance
 // (scattered_thinned_out).
 struct PropagationSummary {
@@ -656,6 +658,9 @@ private:
       throw std::invalid_argument("earth radius must be finite and above 1e6 m");
     }
     if (config_.curvature == Curvature::none) {
+      if (config_.earth_radius_given) {
+        throw std::invalid_argument("earth_radius_m needs curvature corsika or spherical");
+      }
       return;
     }
     if (scattering_on()) {
@@ -801,7 +806,7 @@ private:
   }
 
   // Merges an efficiency status `add` into `base` (one run status record,
-  // docs/propagation/propagation.md, "Efficiency status"): a factor that `base` has in the same
+  // docs/propagation/output.md, "Efficiency status"): a factor that `base` has in the same
   // state is not written again; a factor that advances (pending -> envelope -> applied) takes the
   // keys of `add` (its own keys in `base` are replaced); a factor in a backward state is an error.
   // Factors of `base` that `add` does not name are kept.
@@ -916,6 +921,19 @@ private:
                      number_field(metadata, "wavelength_max_nm")};
     }
     wavelengths.validate();
+    if (config_.transmission) {
+      // A lookup outside the table rows is an error: refuse a run range that would need one.
+      const auto &table = *config_.transmission;
+      const double lowest = std::floor(wavelengths.lo_nm);
+      const double highest = std::min(std::ceil(wavelengths.hi_nm), double(max_lambda - 1));
+      if (lowest < table.first_wavelength_nm() || highest > table.last_wavelength_nm()) {
+        throw std::invalid_argument(
+            "the wavelength range is not covered by the transmission table (" +
+            std::to_string(table.first_wavelength_nm()) + " to " +
+            std::to_string(table.last_wavelength_nm()) +
+            " nm): align the run wavelength range with the table (no clamping)");
+      }
+    }
     if (config_.dispersion_reference_nm) {
       if (refraction_applied) {
         throw std::invalid_argument(
@@ -979,15 +997,17 @@ private:
     have_event_ = false;
   }
 
-  // Product of the envelope factors on the integer wavelengths of the range.
+  // Envelope of the run: the factors (each must cover the range), multiplied per call. The grid
+  // only carries the integer wavelength range that pipeline.hpp checks; its values are 1 (the
+  // envelope without factors).
   [[nodiscard]] Envelope product_envelope(const WavelengthRange &range) const {
     const double first = std::floor(range.lo_nm);
     const double last = std::ceil(range.hi_nm);
-    std::vector<double> grid;
-    for (double lambda = first; lambda <= last; lambda += 1.0) {
-      grid.push_back(lambda);
+    std::vector<double> grid{first};
+    if (last > first) {
+      grid.push_back(last);
     }
-    std::vector<double> product(grid.size(), 1.0);
+    std::vector<double> ones(grid.size(), 1.0);
     std::vector<Envelope> factors;
     for (const auto &factor : config_.envelope) {
       if (factor.wavelength_nm.front() > first || factor.wavelength_nm.back() < last) {
@@ -995,11 +1015,8 @@ private:
                                     " does not cover the wavelength range");
       }
       factors.emplace_back(factor.wavelength_nm, factor.value);
-      for (std::size_t i = 0; i < grid.size(); ++i) {
-        product[i] *= factors.back()(grid[i]);
-      }
     }
-    return Envelope(std::move(grid), std::move(product), std::move(factors));
+    return Envelope(std::move(grid), std::move(ones), std::move(factors));
   }
 
   [[nodiscard]] obdeect::stream::Metadata
@@ -1324,14 +1341,13 @@ private:
     return out;
   }
 
-  // Single scattering of the primary photons of one event, in stream order over all telescope
-  // blocks. The draws are keyed on the running index of the primary photon in the event, so the
-  // result does not depend on the chunking. Fills scattered_ (one list per telescope).
+  // Single scattering of the primary photons of one event. The draws are keyed on the telescope
+  // of the primary block and the photon index in it, so the result does not depend on the
+  // chunking or on the order of the blocks. Fills scattered_ (one list per telescope).
   void scatter_event(const std::vector<obdeect::stream::Record> &records, std::uint32_t event) {
     if (!run_) {
       throw std::invalid_argument("event record before run record");
     }
-    scatter_index_ = 0;
     for (auto &list : scattered_) {
       list.clear();
     }
@@ -1348,8 +1364,7 @@ private:
       assign_wavelengths(primaries, run_->wavelengths, config_.seed, event, input.telescope_id);
       obdeect::propagation::scatter_chunk(config_.scattering, *config_.scattering_table,
                                           *config_.transmission, sphere_, primaries, config_.seed,
-                                          event, scatter_index_, scattered_);
-      scatter_index_ += input.rows();
+                                          event, input.first_index, scattered_);
     }
   }
 
@@ -1366,10 +1381,10 @@ private:
     for (auto &scattered : list) {
       obdeect::stream::PhotonChunk plane_input = std::move(scattered);
       // The stored cz of the scattering gives the direction (use_cz_column).
-      const DropCounts counts =
-          run_->sphere
-              ? sky_to_sphere(plane_input, sky_plane(plane_input), telescope_.radius_m, true)
-              : sky_to_ground(plane_input, sky_plane(plane_input), true);
+      const DropCounts counts = run_->sphere
+                                    ? sky_to_sphere(plane_input, sky_plane(plane_input),
+                                                    telescope_.radius_m, true, &pool_)
+                                    : sky_to_ground(plane_input, sky_plane(plane_input), true);
       summary_.scattered_dropped_by_reason += counts;
       summary_.scattered_dropped = summary_.scattered_dropped_by_reason.total();
       const double weight_in = weight_sum(plane_input);
@@ -1471,9 +1486,9 @@ private:
         }
         assign_wavelengths(chunk_, run_->wavelengths, config_.seed, event_number_, telescope_.id);
       }
-      const DropCounts counts = run_->sphere
-                                    ? sky_to_sphere(chunk_, sky_plane(chunk_), telescope_.radius_m)
-                                    : sky_to_ground(chunk_, sky_plane(chunk_));
+      const DropCounts counts = run_->sphere ? sky_to_sphere(chunk_, sky_plane(chunk_),
+                                                             telescope_.radius_m, false, &pool_)
+                                             : sky_to_ground(chunk_, sky_plane(chunk_));
       summary_.dropped_by_reason += counts;
       summary_.dropped = summary_.dropped_by_reason.total();
     } else if (run_->sphere) {
@@ -1550,12 +1565,11 @@ private:
   std::map<std::pair<double, bool>, CurvedRefractionTables> curved_tables_; // (level, accurate)
   obdeect::stream::PhotonChunk chunk_;                                      // reused by photons()
   // Single scattering: sphere of telescope i+1, scattered photons per telescope (sky frame),
-  // the records of the held event, and the running index of its primary photons.
+  // and the records of the held event.
   std::vector<ScatterTelescope> sphere_;
   std::vector<std::vector<obdeect::stream::PhotonChunk>> scattered_;
   std::vector<obdeect::stream::Record> event_records_;
   bool in_event_{};
-  std::uint64_t scatter_index_{};
 };
 
 // Propagates a whole stream: reads records from in and writes them to out, with the
@@ -1590,9 +1604,7 @@ inline PropagationSummary propagate_stream(std::istream &in, std::ostream &out,
   while (reader.next(record)) {
     propagator.process(record, sink);
   }
-  if (!reader.ended()) {
-    throw std::runtime_error("truncated photon stream (no stream_end record)");
-  }
+  reader.require_complete(); // stream_end present and nothing after it
   propagator.finish(sink);
   writer.finish();
   return propagator.summary();

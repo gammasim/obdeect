@@ -33,6 +33,7 @@ def scatter(
     event: int,
     first_index: int,
     n_points: int,
+    telescope: int,
 ) -> dict[int, dict[str, np.ndarray]]:
     """Single scattering of primary photons (frame sky) towards telescope spheres.
 
@@ -61,6 +62,8 @@ def scatter(
         seed, event: Philox key of the draws (integers).
         first_index: index of the first primary photon of the event (integer).
         n_points: scattering points per primary photon (1 to 1024, integer).
+        telescope: telescope id of the photon block of the primaries, part of the Philox key
+            (integer; the propagation run uses the block's telescope_id).
 
     Returns:
         Dict keyed by telescope_id of dicts of float32 arrays (x, y, z, cx, cy, cz, t, zem, w,
@@ -79,4 +82,5 @@ def scatter(
         integer(event, "event"),
         integer(first_index, "first_index"),
         integer(n_points, "n_points"),
+        integer(telescope, "telescope"),
     )

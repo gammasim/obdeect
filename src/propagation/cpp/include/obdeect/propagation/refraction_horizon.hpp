@@ -3,7 +3,7 @@
 // Exact plane-parallel bending near the horizon. The series of refraction.hpp (bend) is only
 // valid up to about 87 degrees zenith; this header evaluates the same quantities directly from
 // Snell's law, n(h) sin(theta(h)) = n_e sin(theta_e), with Gauss-Legendre quadrature. See
-// docs/propagation/refraction.md ("Near the horizon").
+// docs/propagation/refraction.md ("Ray bending").
 //
 // With h the height, nu = n - 1, s = sin(theta), and the path from the emission level h_e down
 // to the observation level:
@@ -20,13 +20,13 @@
 // bend_series_limit_exceeded() is defined in refraction.hpp; a photon that bend() rejects for that
 // reason is bent by bend_quadrature() instead of being dropped.
 //
-// Upward photons (bend_upward, docs/propagation/refraction.md, "Upward photons") leave an emission
+// Upward photons (bend_upward, docs/propagation/refraction.md, "Ray bending") leave an emission
 // level h_e below the plane h_t and travel up. Snell's law gives sin theta increasing with height
 // (n decreases), so they bend away from the vertical and can turn over before the plane.
 
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include "obdeect/propagation/quadrature.hpp"
 

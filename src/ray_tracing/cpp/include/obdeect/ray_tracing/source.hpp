@@ -22,7 +22,9 @@ namespace obdeect::ray_tracing {
 // centred on the axis at height `disk_z_m`. `distance_m` is measured from
 // the disk centre. Each ray then starts where it crosses the plane `start_z_m`, above
 // all telescope structure. The disk area is the sampled area for
-// effective-area estimates.
+// effective-area estimates (projected on that plane, not perpendicular to an off-axis direction).
+// A finite-distance photon has weight 1: the 1/r^2 fluence variation over the disk, of relative
+// order (disk_radius / distance)^2, is not modelled.
 struct PointSource {
   Vec3 towards_source{0.0, 0.0, 1.0}; // Unit vector from the telescope to the source.
   double distance_m{std::numeric_limits<double>::infinity()};

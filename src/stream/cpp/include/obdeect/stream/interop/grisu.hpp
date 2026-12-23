@@ -653,12 +653,7 @@ inline void stream_to_grisu(std::istream &in, std::ostream &out, GrisuOptions op
   while (reader.next(record)) {
     converter.write(record);
   }
-  if (!reader.ended()) {
-    throw std::runtime_error("obdeect stream: no stream_end (truncated stream)");
-  }
-  if (in.peek() != std::char_traits<char>::eof()) {
-    throw std::runtime_error("obdeect stream: data after stream_end");
-  }
+  reader.require_complete();
   converter.finish();
 }
 

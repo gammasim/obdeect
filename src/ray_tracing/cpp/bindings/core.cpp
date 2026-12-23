@@ -3,6 +3,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
@@ -15,6 +16,7 @@
 #include "obdeect/stream/cli.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -94,21 +96,73 @@ unsigned thread_count(unsigned requested) {
   return requested ? requested : std::max(1U, std::thread::hardware_concurrency());
 }
 
+// Runs `function`, turning a ModelError into a ValueError.
+template <class F> auto guarded(F &&function) {
+  try {
+    return function();
+  } catch (const obdeect::ray_tracing::ModelError &error) {
+    throw nb::value_error(error.what());
+  }
+}
+
 class Model {
 public:
   explicit Model(const std::string &json) {
     try {
       model_ = obdeect::ray_tracing::load_model(json);
+      document_ = obdeect::ray_tracing::json::Parser::parse(json);
     } catch (const obdeect::ray_tracing::ModelError &error) {
+      throw nb::value_error(error.what());
+    } catch (const std::runtime_error &error) {
       throw nb::value_error(error.what());
     }
   }
   explicit Model(nb::dict document) {
     try {
-      model_ = obdeect::ray_tracing::load_model(python_value(document));
+      document_ = python_value(document);
+      model_ = obdeect::ray_tracing::load_model(document_);
     } catch (const obdeect::ray_tracing::ModelError &error) {
       throw nb::value_error(error.what());
     }
+  }
+
+  // Supports of the optics record (stream_trace.hpp): the one implementation of the input-plane
+  // and bound logic, also used by trace-stream.
+  [[nodiscard]] std::vector<std::pair<std::string, double>>
+  mirrors_support(In1<double> direction) const {
+    return guarded([&] {
+      return obdeect::ray_tracing::stream_trace_detail::mirrors_support_of(optics(),
+                                                                           vec3(direction));
+    });
+  }
+
+  [[nodiscard]] std::vector<std::pair<std::string, double>>
+  optics_bottoms(In1<double> normal) const {
+    return guarded([&] {
+      return obdeect::ray_tracing::stream_trace_detail::optics_bottoms_of(optics(), vec3(normal));
+    });
+  }
+
+  [[nodiscard]] std::optional<std::pair<double, std::string>> incoming_top() const {
+    return guarded(
+        [&] { return obdeect::ray_tracing::stream_trace_detail::incoming_top_of(optics()); });
+  }
+
+  // Throws ValueError if the input plane cuts an optic photons must not start below.
+  void check_input_plane(In1<double> rotation, In1<double> offset_m, double plane_z,
+                         double length_unit_m, bool lower) const {
+    guarded([&] {
+      namespace sd = obdeect::ray_tracing::stream_trace_detail;
+      if (rotation.shape(0) != 9)
+        throw nb::value_error("rotation must have nine elements");
+      std::array<double, 9> matrix{};
+      std::copy(rotation.data(), rotation.data() + 9, matrix.begin());
+      if (lower)
+        sd::check_lower_input_plane(optics(), matrix, vec3(offset_m), plane_z, length_unit_m);
+      else
+        sd::check_input_plane(optics(), matrix, vec3(offset_m), plane_z, length_unit_m);
+      return 0;
+    });
   }
 
   // Output columns of trace(): name, element type and values per row.
@@ -216,15 +270,23 @@ public:
     return columns;
   }
 
-  // With detected_only the arrays become views of the first `count` rows.
+  // With detected_only the arrays hold the first `count` rows: a view if most rows are kept,
+  // otherwise an exact-size copy, so that the allocation for all input rows is released.
   static nb::dict finish(Columns &columns, std::size_t count, bool detected_only) {
     if (detected_only)
       for (const auto &name : columns.requested) {
         const nb::object array = columns.result[name.c_str()];
-        columns.result[name.c_str()] = array[nb::slice(
-            std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(count), std::ptrdiff_t{1})];
+        columns.result[name.c_str()] = first_rows(array, count);
       }
     return columns.result;
+  }
+
+  // The first `count` rows of `array`: a view, or a copy when the view would keep an allocation
+  // more than twice as large alive.
+  static nb::object first_rows(const nb::object &array, std::size_t count) {
+    const nb::object view =
+        array[nb::slice(std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(count), std::ptrdiff_t{1})];
+    return 2 * count < nb::len(array) ? view.attr("copy")() : view;
   }
 
   static obdeect::ray_tracing::PhotonBlock photons(const In3 &position, const In3 &direction,
@@ -276,7 +338,7 @@ public:
       std::uint32_t event, std::uint32_t telescope,
       const std::optional<std::tuple<In1<double>, In1<double>, In1<double>>> &acceptance,
       const std::optional<std::tuple<In1<double>, In1<double>>> &density,
-      const std::optional<std::tuple<double, double>> &wavelength_law, bool roulette,
+      const std::optional<std::tuple<double, double>> &wavelength_law, bool unweighting,
       bool classify_losses, bool normalise_transmission, const std::optional<In1<float>> &cz,
       std::optional<double> lower_plane_z, const std::optional<In1<float>> &z,
       const std::optional<In1<double>> &path, obdeect::ray_tracing::ThreadPool &pool) const {
@@ -306,7 +368,7 @@ public:
     obdeect::ray_tracing::LinearDensity wavelength_density;
     obdeect::ray_tracing::InverseSquareLaw law;
     obdeect::ray_tracing::BunchOptions options;
-    options.roulette = roulette;
+    options.unweighting = unweighting;
     options.classify_losses = classify_losses;
     options.normalise_transmission = normalise_transmission;
     try {
@@ -386,11 +448,8 @@ public:
     } catch (const obdeect::ray_tracing::ModelError &error) {
       throw nb::value_error(error.what());
     }
-    for (const char *name : names) {
-      const nb::object array = result[name];
-      result[name] = array[nb::slice(std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(count),
-                                     std::ptrdiff_t{1})];
-    }
+    for (const char *name : names)
+      result[name] = first_rows(result[name], count);
     return result;
   }
 
@@ -429,8 +488,25 @@ public:
   [[nodiscard]] const obdeect::ray_tracing::OpticalModel &optical_model() const { return model_; }
 
 private:
+  static obdeect::ray_tracing::stream_trace_detail::Vec vec3(In1<double> v) {
+    if (v.shape(0) != 3)
+      throw nb::value_error("expected three components");
+    return {v.data()[0], v.data()[1], v.data()[2]};
+  }
+
+  [[nodiscard]] const obdeect::ray_tracing::json::Value &optics() const {
+    return obdeect::ray_tracing::stream_trace_detail::at(document_, "optics");
+  }
+
   obdeect::ray_tracing::OpticalModel model_;
+  obdeect::ray_tracing::json::Value document_;
 };
+
+obdeect::ray_tracing::stream_trace_detail::Vec direction_of(In1<double> v) {
+  if (v.shape(0) != 3)
+    throw nb::value_error("direction must have three components");
+  return {v.data()[0], v.data()[1], v.data()[2]};
+}
 
 // Photon arrays of `count` rows filled by photon(i) -> (ray, time, weight).
 template <class Photon>
@@ -801,14 +877,61 @@ NB_MODULE(_core, module) {
            "zem"_a, "size"_a, "wavelength_nm"_a, "bunch_id"_a, "rotation"_a, "offset_m"_a,
            "length_unit_m"_a, "plane_z"_a, nb::kw_only(), "seed"_a, "event"_a = 0,
            "telescope"_a = 0, "acceptance"_a = nb::none(), "wavelength_density"_a = nb::none(),
-           "wavelength_law"_a = nb::none(), "roulette"_a = true, "classify_losses"_a = true,
+           "wavelength_law"_a = nb::none(), "unweighting"_a = true, "classify_losses"_a = true,
            "normalise_transmission"_a = false, "cz"_a = nb::none(), "lower_plane_z"_a = nb::none(),
            "z"_a = nb::none(), "path"_a = nb::none(), "pool"_a)
-      .def("obscurer_crossings", &Model::obscurer_crossings, "start"_a, "end"_a, "leg"_a);
+      .def("obscurer_crossings", &Model::obscurer_crossings, "start"_a, "end"_a, "leg"_a)
+      .def("mirrors_support", &Model::mirrors_support, "direction"_a)
+      .def("optics_bottoms", &Model::optics_bottoms, "normal"_a)
+      .def("incoming_top", &Model::incoming_top)
+      .def("check_input_plane", &Model::check_input_plane, "rotation"_a, "offset_m"_a, "plane_z"_a,
+           "length_unit_m"_a, "lower"_a);
   module.def("trace_many", &trace_many, "items"_a, nb::kw_only(), "seed"_a, "pool"_a);
   module.def("trace_stream", &trace_stream_files, "input"_a, "output"_a, "models"_a, nb::kw_only(),
              "seed"_a, "threads"_a = 0U, "telescopes"_a = nb::none(), "pointing"_a = nb::none(),
              "telescope_transmission"_a = std::string("full"));
+  namespace sd = obdeect::ray_tracing::stream_trace_detail;
+  module.def(
+      "circumradius",
+      [](const std::string &aperture, double diameter_m) {
+        return guarded([&] { return sd::circumradius(aperture, diameter_m); });
+      },
+      "aperture"_a, "diameter_m"_a);
+  module.def(
+      "obscurer_top_z",
+      [](nb::dict obscurer) {
+        return guarded([&] { return sd::obscurer_top_z(python_value(obscurer)); });
+      },
+      "obscurer"_a);
+  module.def(
+      "obscurer_support",
+      [](nb::dict obscurer, In1<double> direction) {
+        return guarded(
+            [&] { return sd::obscurer_support(python_value(obscurer), direction_of(direction)); });
+      },
+      "obscurer"_a, "direction"_a);
+  module.def(
+      "asphere_support",
+      [](nb::dict asphere, In1<double> direction, bool margin) {
+        return guarded([&] {
+          return sd::asphere_support(python_value(asphere), direction_of(direction), margin);
+        });
+      },
+      "asphere"_a, "direction"_a, nb::kw_only(), "margin"_a = true);
+  module.def(
+      "mirror_support",
+      [](nb::dict mirror, In1<double> direction, bool margin) {
+        return guarded([&] {
+          return sd::aligned_mirror_support(python_value(mirror), direction_of(direction), margin);
+        });
+      },
+      "mirror"_a, "direction"_a, nb::kw_only(), "margin"_a = true);
+  module.def(
+      "optics_top_z",
+      [](nb::dict optics, bool margin) {
+        return guarded([&] { return sd::optics_top_z(python_value(optics), margin); });
+      },
+      "optics"_a, nb::kw_only(), "margin"_a = true);
   module.def("input_planes", &input_planes, "model"_a, "zenith_deg"_a, "azimuth_deg"_a);
   module.def("ground_to_telescope_rotation", &ground_rotation, "zenith_deg"_a, "azimuth_deg"_a);
   module.def("camera_frame", &camera_frame, "position_m"_a, "direction"_a, nb::kw_only(),
@@ -836,5 +959,5 @@ NB_MODULE(_core, module) {
         std::string(obdeect::ray_tracing::to_string(static_cast<obdeect::ray_tracing::Status>(i)))
             .c_str()));
   module.attr("STATUS_NAMES") = nb::tuple(names);
-  module.attr("MODEL_FORMAT") = std::string(obdeect::ray_tracing::kModelFormat);
+  module.attr("MODEL_SCHEMA") = std::string(obdeect::ray_tracing::kModelSchema);
 }

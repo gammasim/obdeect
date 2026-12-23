@@ -7,6 +7,7 @@
 // analog paths, FADC counts for digital sums).
 
 #include "obdeect/camera/curve.hpp"
+#include "obdeect/camera/random.hpp"
 #include "obdeect/camera/variations.hpp"
 
 #include <algorithm>
@@ -20,6 +21,10 @@
 #include <vector>
 
 namespace obdeect::camera {
+
+// Discriminator sub-bins per FADC sample (dimensionless): the trigger time_step of analog and
+// majority triggers is 1 / (disc_bits_per_bin x sampling_rate).
+inline constexpr int disc_bits_per_bin = 4;
 
 // Pixel shape in the focal-surface x/y projection (C frame). `size` is the flat-to-flat width
 // of a hexagon, the side of a square and the diameter of a circle. At rotation 0 a hexagon has
@@ -131,9 +136,9 @@ struct GainChannel {
   std::vector<IntensityTemplate> intensity_templates{};
 };
 
-// Pixel DC (anode) current limit. The DC current of a pixel
-// in uA is nsb_rate (GHz) x 1e9 x gain_scale x pm_gain x elementary_charge (C) x 1e6 x spe_norm
-// (with the realized rate and gain). A pixel whose current is at or above the
+// Pixel DC (anode) current limit. The DC current of a pixel in uA is
+// pixel_nsb_rate (GHz) x 1e9 x gain_scale x pm_gain x elementary_charge (C) x 1e6 x spe_norm,
+// with the effective (realized) NSB rate and gain. A pixel whose current is at or above the
 // limit cannot trigger: realize_run sets Trigger::pixel_trigger_disabled. Inactive when `active`
 // is false.
 struct PixelCurrentLimit {
@@ -360,6 +365,11 @@ inline void CameraModel::validate() const {
   check_size(pixels.gain_scale.size(), "gain_scale");
   check_size(pixels.nsb_rate.size(), "nsb_rate");
   check_size(pixels.time_offset.size(), "time_offset");
+  if (n > static_cast<std::size_t>(max_pixel) + 1) {
+    fail("a camera has at most " + std::to_string(max_pixel + 1) +
+         " pixels (the random-number identity holds 16 bits of pixel index), not " +
+         std::to_string(n));
+  }
   for (std::size_t i = 0; i < n; ++i) {
     const double norm =
         pixels.nx[i] * pixels.nx[i] + pixels.ny[i] * pixels.ny[i] + pixels.nz[i] * pixels.nz[i];
@@ -606,7 +616,7 @@ inline void CameraModel::validate() const {
   if (t.kind == TriggerKind::majority || t.kind == TriggerKind::analog_sum) {
     // The discriminator input is evaluated on sub-bins of one FADC sample.
     const double sub_bins = (1.0 / electronics.sampling_rate) / t.time_step;
-    if (!(sub_bins >= 1.0) || std::abs(sub_bins - std::round(sub_bins)) > 1e-6) {
+    if (std::abs(sub_bins - disc_bits_per_bin) > 1e-6) {
       fail("analog and majority triggers need time_step = 1 / (4 x sampling_rate)");
     }
   }
@@ -745,8 +755,9 @@ inline void CameraModel::validate() const {
 
 // Effective NSB photoelectron rate of pixel p (GHz): the nightsky rate of the model times the
 // collection efficiency of the detection times the pixel QE scale.
-// The model's nsb_rate is the rate before the QE; realize_run changes qe_scale (the QE draw), so
-// the realized rate follows it without a second factor.
+// The model's nsb_rate already includes the QE (averaged over the NSB spectrum); it is the rate
+// before the collection efficiency and the relative QE qe_scale. realize_run changes qe_scale
+// (the QE draw), so the realized rate follows it without a second factor.
 [[nodiscard]] inline double pixel_nsb_rate(const CameraModel &m, std::size_t p) {
   return m.pixels.nsb_rate[p] * m.detection.collection_efficiency * m.pixels.qe_scale[p];
 }

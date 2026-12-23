@@ -28,11 +28,12 @@ def _trace(args: argparse.Namespace) -> None:
     )
     if args.output:
         _write(args.output, photons, arrivals)
-    print(
-        json.dumps(
-            {"model_sha256": model.sha256, **summary(arrivals, model.sampling_area_m2)}, indent=1
-        )
+    fx, fy = (math.radians(a) for a in args.field_deg)
+    field_angle_deg = math.degrees(
+        math.acos(1.0 / math.sqrt(1.0 + math.tan(fx) ** 2 + math.tan(fy) ** 2))
     )
+    result = summary(arrivals, model.sampling_area_m2, field_angle_deg=field_angle_deg)
+    print(json.dumps({"model_sha256": model.sha256, **result}, indent=1))
 
 
 def _compile(args: argparse.Namespace) -> None:

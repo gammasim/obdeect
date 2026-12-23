@@ -50,7 +50,7 @@ def test_fixed_optical_model_loads():
     """Load a model compiled from the synthetic segmented telescope records."""
     path = Path(__file__).parent / "data" / "optical-models" / "segmented.json"
     model = OpticalModel.load(path)
-    assert model.document["format"] == "obdeect.optical-model.v2"
+    assert model.document["schema"] == "obdeect.optical-model"
     assert model.sampling_area_m2 > 0
 
 
@@ -141,9 +141,9 @@ def test_star_launch_height_does_not_change_wavefront_time():
         np.testing.assert_allclose(arrival_a, arrival_b, rtol=0.0, atol=1e-6)
 
 
-def test_star_launch_plane_clears_a_raised_mirror_pose():
+def test_star_launch_plane_clears_a_raised_mirror_alignment():
     document = model_of(segmented()).document
-    document["optics"]["primary"]["pose"] = {
+    document["optics"]["primary"]["alignment"] = {
         "translation_m": [0.0, 0.0, 100.0],
         "rotation_xyz_deg": [0.0, 0.0, 0.0],
     }
@@ -161,6 +161,22 @@ def test_native_errors_name_the_json_path():
         OpticalModel(document)
 
 
+def test_star_disk_is_perpendicular_to_the_axis_for_an_off_axis_source():
+    # The sampled area (`sampling_area_m2`) is the disk perpendicular to the optical axis, so the
+    # effective area is the projection on that plane, not on the plane perpendicular to the source.
+    model = model_of(segmented())
+    sampling = model.document["sampling"]
+    alpha = math.radians(10.0)
+    towards = (math.sin(alpha), 0.0, math.cos(alpha))
+    photons = model.star_photons(20000, seed=4, towards_source=towards)
+    path = (sampling["disk_z_m"] - photons["position_m"][:, 2]) / photons["direction"][:, 2]
+    on_disk = photons["position_m"] + path[:, None] * photons["direction"]
+    radius = np.hypot(on_disk[:, 0], on_disk[:, 1])
+    assert radius.max() <= sampling["disk_radius_m"] * (1.0 + 1e-9)
+    assert np.mean(radius**2) == pytest.approx(0.5 * sampling["disk_radius_m"] ** 2, rel=0.03)
+    assert model.sampling_area_m2 == pytest.approx(math.pi * sampling["disk_radius_m"] ** 2)
+
+
 def test_on_axis_star():
     model = model_of(segmented())
     photons = model.star_photons(200000, seed=4)
@@ -170,7 +186,7 @@ def test_on_axis_star():
     # camera shadow (inside the central mirror).
     normals = [f["normal"][2] for f in model.document["optics"]["primary"]["facets"]]
     expected = math.pi * 0.25 * sum(normals) - 0.6**2
-    assert result["effective_area_m2"] == pytest.approx(expected, rel=0.005)
+    assert result["effective_area_axis_plane_m2"] == pytest.approx(expected, rel=0.005)
     assert abs(result["centroid_x_m"]) < 1e-4 and abs(result["centroid_y_m"]) < 1e-4
     detected = arrivals["status"] == DETECTED
     assert np.allclose(arrivals["position_m"][detected, 2], 8.5)
@@ -482,7 +498,7 @@ def test_dual_mirror_focus():
     detected = arrivals["status"] == DETECTED
     assert np.all(np.isfinite(arrivals["secondary_point_m"][detected]))
     assert np.count_nonzero(arrivals["status"] == STATUS_NAMES.index("numerical_failure")) == 0
-    assert 6.0 < result["effective_area_m2"] < 10.0
+    assert 6.0 < result["effective_area_axis_plane_m2"] < 10.0
 
 
 def test_reflections_count_the_bounces_of_each_photon():
@@ -582,6 +598,29 @@ def test_trace_commands(tmp_path, capsys):
     capsys.readouterr()
     assert main(f"obscurers --model {model_path} --seed 1 --photons 2000".split()) == 0
     assert "camera-front" in capsys.readouterr().out
+
+
+def test_summary_reports_the_effective_area_perpendicular_to_the_source(tmp_path, capsys):
+    # A source 10 degrees off axis: the area perpendicular to the incoming direction is the area
+    # projected on the plane perpendicular to the axis times cos(10 deg).
+    model = model_of(segmented())
+    alpha = math.radians(10.0)
+    photons = model.star_photons(
+        20000, seed=3, towards_source=(math.sin(alpha), 0.0, math.cos(alpha))
+    )
+    arrivals = model.trace(photons, seed=3, apply_responses=False)
+    result = summary(arrivals, model.sampling_area_m2, field_angle_deg=10.0)
+    assert result["effective_area_axis_plane_m2"] > 0.0
+    assert result["effective_area_source_plane_m2"] / result[
+        "effective_area_axis_plane_m2"
+    ] == pytest.approx(math.cos(alpha), rel=1e-12)
+    path = tmp_path / "model.json"
+    model.save(path)
+    assert main(f"trace --model {path} --seed 1 --photons 2000 --field-deg 10 0".split()) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["effective_area_source_plane_m2"] / report[
+        "effective_area_axis_plane_m2"
+    ] == pytest.approx(math.cos(alpha), rel=1e-9)
 
 
 def _photons_and_full_trace(count=30_000):
@@ -819,7 +858,7 @@ def test_camera_frame_needs_matching_rows():
 
 
 @pytest.mark.parametrize("records_files", [segmented(), dual()], ids=["single", "dual"])
-def test_camera_frame_emitter_is_the_plane_projection_in_the_camera_frame(records_files):
+def test_camera_frame_emitter_keeps_the_hit_on_the_focal_surface(records_files):
     model = model_of(records_files)
     camera = model.focal_surface_z_m
     emitter = {
@@ -833,25 +872,17 @@ def test_camera_frame_emitter_is_the_plane_projection_in_the_camera_frame(record
     telescope = model.trace_emitter(2e6, **emitter)
     camera_photons = model.trace_emitter(2e6, frame="camera", **emitter)
     assert len(telescope["weight"]) > 0
-    # Oracle: move each telescope-frame photon along its direction to z = camera and add the
-    # flight time at the group index. The camera frame is T translated along z, so x, y and the
-    # direction are kept for single and dual mirrors (a dual-mirror photon has cz < 0).
-    path = (camera - telescope["position_m"][:, 2]) / telescope["direction"][:, 2]
-    position = telescope["position_m"] + path[:, None] * telescope["direction"]
-    speed_m_per_ns = 0.299792458
-    time_ns = telescope["time_ns"] + path * model.propagation_group_index / speed_m_per_ns
-    expected_position = np.column_stack([
-        position[:, 0],
-        position[:, 1],
-        0.0 * position[:, 2],
-    ])
+    # Oracle: the camera frame is T translated along z by the focal-surface vertex. The photon
+    # stays at its hit (no move to the vertex plane, as in trace-stream), so z is the sag of a
+    # curved focal surface; direction and time are kept for single and dual mirrors.
+    expected_position = telescope["position_m"] - np.array([0.0, 0.0, camera])
     expected_direction = telescope["direction"]
+    time_ns = telescope["time_ns"]
     np.testing.assert_allclose(camera_photons["position_m"], expected_position, rtol=0, atol=1e-12)
     np.testing.assert_allclose(camera_photons["direction"], expected_direction, rtol=0, atol=1e-12)
     np.testing.assert_allclose(camera_photons["time_ns"], time_ns, rtol=0, atol=1e-9)
     np.testing.assert_array_equal(camera_photons["weight"], telescope["weight"])
     np.testing.assert_array_equal(camera_photons["wavelength_nm"], telescope["wavelength_nm"])
-    np.testing.assert_array_equal(camera_photons["position_m"][:, 2], 0.0)
 
 
 def test_emitter_frame_must_be_known():

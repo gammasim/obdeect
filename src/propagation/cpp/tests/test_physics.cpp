@@ -5,11 +5,11 @@
 #include "stream_fixtures.hpp"
 
 #include "obdeect/propagation/extinction.hpp"
-#include "obdeect/propagation/profile.hpp"
 #include "obdeect/propagation/refraction.hpp"
 #include "obdeect/propagation/timing.hpp"
 #include "obdeect/propagation/transmission.hpp"
 #include "obdeect/stream/constants.hpp"
+#include "obdeect/stream/profile.hpp"
 
 #include <cmath>
 #include <functional>

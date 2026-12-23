@@ -33,8 +33,8 @@ input data.
 
 ## Provenance
 
-- `de-naurois-rolland-v1.json`: copy of the versioned model artifact from
-  `../../models/de-naurois-rolland-v1.json` (de Naurois & Rolland,
+- `de-naurois-rolland.json`: copy of the model artifact from
+  `../../models/de-naurois-rolland.json` (de Naurois & Rolland,
   arXiv:0907.2610v3). The run records the file's SHA-256.
 - `atmosphere.dat`: US Standard Atmosphere 1976 (CIRA-86) below 84.852 km with
   an isothermal extension above, 50 levels to 120 km. Density from the layer

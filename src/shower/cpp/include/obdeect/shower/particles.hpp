@@ -20,7 +20,6 @@
 namespace obdeect::shower {
 
 inline constexpr double radiation_length_g_cm2 = 36.66;
-inline constexpr int figure8_x_cdf_version = 1;
 inline constexpr std::array<double, 9> default_energy_thresholds_mev{
     10.0, 20.0, 40.0, 80.0, 150.0, 300.0, 600.0, 1000.0, 2000.0};
 
@@ -260,16 +259,6 @@ inline double reduced_angle(double kinetic_energy_mev, double theta_rad) {
   return 2.0 * (1.0 - std::cos(theta_rad)) * std::pow(kinetic_energy_mev / 21.0, 2.0);
 }
 
-inline double sample_particle_angle(double primary_energy_mev, double kinetic_energy_mev,
-                                    double age, double uniform, double min_log10_u = -12.0) {
-  const double mean = mean_reduced_angle(kinetic_energy_mev, age);
-  const double q = detail::sample_angle_q(kinetic_energy_mev, mean, uniform, min_log10_u);
-  const double w = mean * std::pow(10.0, q);
-  const double cos_theta = 1.0 - 0.5 * w * std::pow(21.0 / kinetic_energy_mev, 2.0);
-  (void)primary_energy_mev; // Equation 8 is independent of primary energy.
-  return std::acos(std::clamp(cos_theta, -1.0, 1.0));
-}
-
 // Reusable, normalized Eq. 11 law. Construct once per particle-energy/age band
 // and reuse in the sampling loop; the tabulated CDF keeps per-draw work bounded.
 class ParticleAngleDistribution {
@@ -373,23 +362,6 @@ private:
   std::vector<double> q_, density_, cdf_;
 };
 
-// Equation 11 density transformed to solid angle; units are sr^-1. The azimuth
-// is uniform. The lower log10(u) cutoff is part of the normalized model.
-inline double particle_angle_density_per_solid_angle(double primary_energy_mev,
-                                                     double kinetic_energy_mev, double age,
-                                                     double theta_rad, double min_log10_u = -12.0) {
-  (void)primary_energy_mev;
-  const double w = reduced_angle(kinetic_energy_mev, theta_rad);
-  if (!(w > 0.0))
-    return 0.0;
-  const double mean = mean_reduced_angle(kinetic_energy_mev, age);
-  const double q = std::log10(w / mean);
-  const double p_q = detail::normalized_angle_log_pdf(q, kinetic_energy_mev, mean, min_log10_u);
-  if (p_q == 0.0)
-    return 0.0;
-  return p_q / (2.0 * std::acos(-1.0) * std::log(10.0) * (1.0 - std::cos(theta_rad)));
-}
-
 // Equations 13–16. w is the reduced angle from equation 6, not u=w/<w>.
 inline LateralScales lateral_scales(double kinetic_energy_mev, double w, double age) {
   detail::require_positive_finite(kinetic_energy_mev,
@@ -477,8 +449,7 @@ inline const ReducedYCdf &reduced_y_cdf() {
 // over -12 <= Xr <= 12. The negative and positive sides were independently
 // rescaled to reproduce the paper's reported mean and RMS, then normalized as
 // a piecewise-linear density. Tails outside the plotted range are truncated.
-// The table is deliberately versioned: replacing it requires a new artifact
-// version and provenance note.
+// Replacing the table requires a provenance note.
 class LateralXCdf {
 public:
   struct Point {
@@ -573,7 +544,7 @@ private:
   std::vector<double> x_, density_, cdf_;
 };
 
-inline const LateralXCdf &figure8_x_cdf_v1() {
+inline const LateralXCdf &figure8_x_cdf() {
   // Approximate trace of Figure 8's Xr histogram in log10(count) space. The
   // separate side factors (3.35 and 4.88) were fitted with an incorrect second moment;
   // normalization is in LateralXCdf. Truncation limits are the visible figure.

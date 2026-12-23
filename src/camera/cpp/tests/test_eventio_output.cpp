@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -57,6 +58,44 @@ PhotonChunk photons(std::size_t n, double x, double y, double t) {
     c[Column::wavelength][i] = 400.0F;
   }
   return c;
+}
+
+// Test fixture: one telescope readout from the camera's readout samples. `grid_origin` is the FADC
+// grid origin of the event and `trigger_time` the local trigger time (ns) the window is anchored
+// to.
+TelescopeReadout make_readout(std::uint32_t telescope, const CameraModel &m, double grid_origin,
+                              double trigger_time, std::uint32_t local_count,
+                              std::vector<std::uint16_t> samples) {
+  const Electronics &e = m.electronics;
+  const double start = readout_start(e, grid_origin, trigger_time);
+  TelescopeReadout r;
+  r.telescope = telescope;
+  r.local_count = local_count;
+  r.n_gains = static_cast<std::uint32_t>(e.gains.size());
+  r.n_pixels = static_cast<std::uint32_t>(m.pixels.size());
+  r.n_samples = e.n_samples;
+  r.start_bin = static_cast<std::uint32_t>(std::llround((start - grid_origin) * e.sampling_rate));
+  r.readout_time = start;
+  r.relative_trigger_time = trigger_time - start;
+  const std::size_t expected = std::size_t{r.n_gains} * r.n_pixels * r.n_samples;
+  if (samples.size() != expected) {
+    throw std::invalid_argument("readout has " + std::to_string(samples.size()) +
+                                " samples, expected " + std::to_string(expected));
+  }
+  r.samples = std::move(samples);
+  return r;
+}
+
+// Test fixture: calibration event (2028, v0): the array event (2010) in a container whose
+// identifier is the calibration type.
+void write_calibration_event(std::ostream &stream, std::uint32_t calibration_type,
+                             std::uint32_t event_id, const ArrayTriggerConfig &config,
+                             const ArrayDecision &decision,
+                             const std::vector<TelescopeSummary> &summaries,
+                             const std::vector<TelescopeReadout> &readouts) {
+  write_block(stream,
+              make_container(out::calibration_event_type, 0, calibration_type,
+                             {make_array_event(event_id, config, decision, summaries, readouts)}));
 }
 
 // Camera run of one telescope: photons, local trigger and readout of its own trigger.
@@ -496,7 +535,7 @@ int main() {
     }
 
     // Layouts that the hessio writers produce and this writer does not: bytes built here from the
-    // hessio writers (see docs/camera/eventio.md), read back by the native reader.
+    // hessio writers (see docs/camera/output.md), read back by the native reader.
     {
       using obdeect::stream::ByteWriter;
       auto half = [](std::uint16_t bits, ByteWriter &w) { w.put(bits, 2); };
@@ -883,6 +922,30 @@ int main() {
       write_camera(curved_out, tel_a, curved, focal_m);
       CHECK(!curved_out.str().empty());
 
+      // Tilted pixels of a rotated camera: the normal slopes are in the same file frame as the
+      // pixel positions, R(-rotation) applied to both.
+      {
+        CameraModel tilted = camera.model();
+        const double rotation = 0.5;
+        const double tilt = 0.1;
+        tilted.pixel_rotation = rotation;
+        tilted.pixels.nx[1] = tilt;
+        tilted.pixels.nz[1] = std::sqrt(1.0 - tilt * tilt);
+        std::ostringstream tilted_out;
+        write_camera(tilted_out, tel_a, tilted, focal_m);
+        std::istringstream tilted_in(tilted_out.str());
+        const InstrumentFile f = read_instrument(tilted_in);
+        const CameraSettings &c = *f.telescopes.at(tel_a).camera;
+        CHECK(c.pixels_parallel == 0);
+        CHECK(c.pixel_nx.size() == tilted.pixels.size());
+        if (c.pixel_nx.size() == tilted.pixels.size()) {
+          const double nz = tilted.pixels.nz[1];
+          CHECK_NEAR(c.pixel_nx[1], std::cos(rotation) * tilt / nz, 1e-6);
+          CHECK_NEAR(c.pixel_ny[1], -std::sin(rotation) * tilt / nz, 1e-6);
+          CHECK_NEAR(c.pixel_nx[0], 0.0, 1e-9);
+        }
+      }
+
       // A normal along -z cannot be written (the reader would rebuild it as +z).
       CameraModel downward = camera.model();
       downward.pixels.nx[1] = 0.0;
@@ -1158,6 +1221,12 @@ int main() {
       CHECK(f32_at(shower_body, 4) == 2.0F);                                 // energy, TeV
       CHECK(f32_at(shower_body, 8) == static_cast<float>(std::numbers::pi)); // azimuth, rad
       CHECK(f32_at(shower_body, 20) == 17836.63F);                           // first interaction, m
+      // An unknown height (NaN) is written as NaN; an infinite one is rejected.
+      McShower unknown = s;
+      unknown.first_interaction_m = std::numeric_limits<double>::quiet_NaN();
+      CHECK(std::isnan(f32_at(make_mc_shower_block(unknown).body, 20)));
+      unknown.first_interaction_m = std::numeric_limits<double>::infinity();
+      CHECK(throws_with([&] { (void)make_mc_shower_block(unknown); }, "first interaction height"));
       const auto event_body = make_mc_event_block(7, s).body;
       CHECK(f32_at(event_body, 4) == 17.26F);   // core x, m
       CHECK(f32_at(event_body, 8) == -124.05F); // core y, m

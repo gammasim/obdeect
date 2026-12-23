@@ -1,80 +1,79 @@
-# Photon stream
+# Photon streams
 
-A photon stream connects the obdeect components. Its binary records describe runs, events,
-telescopes and photon chunks with columnar position, direction, time, weight and wavelength.
-Efficiency status records track which factors have been applied. Sequential reading and writing
-allow components to run together in a pipe.
+A photon stream (`.pst`) holds photon bunches on one surface of the light path: at
+emission, at the telescope fiducial sphere after atmospheric transmission, or on the focal plane
+after the optics. Each stage reads a stream from a file or pipe and writes the bunches on the next
+surface. The same bunches can thus be passed to different optical models or cameras, and the
+[efficiency status](efficiency-status.md) records which responses are already folded in.
 
-The component provides readers and writers in C++, Python and C. `obdeect stream from-corsika`
-reads CORSIKA IACT output; `obdeect stream to-simtel` writes sim_telarray input; and
-`obdeect stream to-grisu` writes photon text for GrOptics and GrISUDet. The `cat` and `tee`
-commands join and copy streams.
+## Photon locations along the light path
 
-All components share the frames, units, random-number rules and efficiency records defined here.
+```text
+Air showers or light sources
+             │  Sky frame · emission
+             ▼
+ Atmospheric propagation  ◀── CORSIKA 7 or 8 · ground coordinates
+             │  Ground frame (G) · telescope plane or sphere
+             ▼
+       Ray tracing        ◀── Telescope frame (T) · local light source
+             │  Camera frame (C) · focal surface
+             ▼
+    Camera simulation     ◀── Direct illumination of the camera
+             │
+             ▼
+ Photoelectrons, triggers and readout
+```
 
-::::{grid} 1 2 2 2
-:gutter: 3
+- A source can enter the chain at any of the four [coordinate frames](frames.md).
+- CORSIKA ground coordinates describe where a ray crosses a reference surface.
+  The efficiency status identifies atmospheric effects already applied.
+- The [camera](../camera/index.md) consumes photons and produces detector results.
+  A saved camera input allows repeated detection simulations.
 
-:::{grid-item-card} {fas}`terminal;pst-color-primary` Command line
-:link: command-line
-:link-type: doc
-:class-card: sd-shadow-sm
+## Run summary
 
-Join, copy and convert streams; connect to sim_telarray.
-:::
+```sh
+obdeect stream cat --summary run.pst
+```
 
-:::{grid-item-card} {fas}`table-list;pst-color-primary` Format
-:link: format
-:link-type: doc
-:class-card: sd-shadow-sm
+Bunches are grouped by **run, shower (event) and telescope**. With shower reuse (CORSIKA CSCAT),
+each shower is placed at several core positions; `array_index` numbers them.
 
-Records, metadata, photon columns and frames.
-:::
+| Quantity | Meaning |
+|---|---|
+| Rows | Photon bunches stored |
+| Sum of weights | Photons represented (sum of bunch sizes, can be non-integer) |
+| Photoelectrons | Detected signal; needs a camera model |
 
-:::{grid-item-card} {fas}`scale-balanced;pst-color-primary` Efficiency status
-:link: efficiency-status
-:link-type: doc
-:class-card: sd-shadow-sm
+Examples include a [worked summary](command-line.md#stream-summary) and an
+[air-shower simulation through camera readout](../user-guide/pipelines.md#air-showers-through-the-full-chain).
 
-How modules record which efficiencies they have applied.
-:::
-
-:::{grid-item-card} {fas}`dice;pst-color-primary` Random numbers
-:link: random-numbers
-:link-type: doc
-:class-card: sd-shadow-sm
-
-One generator, reproducible results, independent modules.
-:::
-
-:::{grid-item-card} {fas}`code;pst-color-primary` Programming interfaces
-:link: programming
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Read and write streams from C++, Python and C.
-:::
-
-:::{grid-item-card} {fas}`file-export;pst-color-primary` GrOptics and GrISU
-:link: grisu
-:link-type: doc
-:class-card: sd-shadow-sm
-
-Export photons as GrISU photon text.
-:::
-
-::::
+## Using photon streams
 
 ```{toctree}
-:hidden:
 :maxdepth: 1
 
-command-line
-corsika8
-format
-efficiency-status
-random-numbers
-programming
-grisu
 frames
+efficiency-status
+command-line
+python
+```
+
+## Interfaces to other simulations
+
+```{toctree}
+:maxdepth: 1
+
+corsika7
+corsika8
+grisu
+```
+
+## Technical reference
+
+```{toctree}
+:maxdepth: 1
+
+format
+random-numbers
 ```

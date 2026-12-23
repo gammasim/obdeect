@@ -35,10 +35,10 @@ from obdeect.ray_tracing.importers.tables import (
     interpolate_linear,
     read_structure_rows,
 )
-from obdeect.ray_tracing.propagation import ambient_group_index
+from obdeect.ray_tracing.propagation import ambient_refractive_index
 from obdeect.stream.model_bundle import BundleError, ModelBundle, Table, convert
 
-MODEL_FORMAT = "obdeect.optical-model.v2"
+MODEL_SCHEMA = "obdeect.optical-model"
 ALL_LEGS = ["incoming", "after_primary", "after_secondary"]
 REFERENCE_RADIUS_NAME = "reference_radius"
 POLYNOMIAL_TERMS = 20
@@ -117,7 +117,7 @@ def compile_telescope_bundle(
     zenith_deg: float | None = None,
     propagation_group_index: float | None = None,
 ) -> dict[str, Any]:
-    """Compile a telescope bundle into an optical model document (``obdeect.optical-model.v2``).
+    """Compile a telescope bundle into an optical model document (``obdeect.optical-model``).
 
     Parameters
     ----------
@@ -204,7 +204,7 @@ def _compile_telescope_bundle(
         optics["axes_offset_m"] = axes_offset
 
     model: dict[str, Any] = {
-        "format": MODEL_FORMAT,
+        "schema": MODEL_SCHEMA,
         "sampling": _sampling(overall, optics),
         "provenance": {
             "instrument": telescope.instrument,
@@ -239,7 +239,7 @@ def _site_group_index(site: Bundle) -> float:
     level = _length(
         _field(site.value(PATH["site_location"]), "observation_level"), "observation_level"
     )
-    return ambient_group_index(
+    return ambient_refractive_index(
         profile.values("altitude", "km"),
         profile.values("refractive_index"),
         level,
@@ -744,7 +744,9 @@ def _dual(b: Bundle, zenith: float | None, traced: bool) -> tuple[dict[str, Any]
     focal_surface = _polynomial(
         _field(b.value(PATH["focal_surface"]), "shape"), "focal_surface shape"
     )
-    # Rotate the secondary frame by pi about y; its sag changes sign.
+    # Rotate the secondary frame by pi about y; its sag changes sign. As sim_telarray
+    # (common/sim_config.c, "Secondary must always be in front of primary mirror"): a secondary
+    # offset below the primary offset is mirrored, so the secondary is always in front of it.
     coefficients = secondary_surface["coefficients_m"]
     if coefficients[0] < primary_surface["coefficients_m"][0]:
         coefficients[0] = -coefficients[0]

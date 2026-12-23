@@ -405,7 +405,7 @@ std::string signed_document(std::string text) {
 
 void json_window_round_trip() {
   const std::string doc =
-      R"({"format":"obdeect.optical-model.v2","sha256":"ignored","sampling":{"disk_radius_m":1.2,"disk_z_m":0,"start_z_m":2},
+      R"({"schema":"obdeect.optical-model","sha256":"ignored","sampling":{"disk_radius_m":1.2,"disk_z_m":0,"start_z_m":2},
     "provenance":{},"notes":[],"optics":{"propagation_group_index":1.0,
     "primary":{"facets":[{"id":0,"centre_m":[0,0,0],"normal":[0,0,1],
     "tangent":[1,0,0],"shape":"circle","diameter_m":1,"radius_of_curvature_m":0}]},
@@ -427,7 +427,7 @@ void json_window_round_trip() {
   const auto flat_rim_window = load_model(signed_document(flat_rim_doc)).camera_window;
   CHECK(flat_rim_window->flat_rim && !flat_rim_window->opaque_rim);
   CHECK_NEAR(model.camera_window->radius_of_curvature, 3.5, 1e-15);
-  const auto window_pose_rejected = [](const std::string &changed) {
+  const auto window_alignment_rejected = [](const std::string &changed) {
     try {
       (void)load_model(signed_document(changed));
     } catch (const ModelError &error) {
@@ -443,14 +443,14 @@ void json_window_round_trip() {
     if (at == std::string::npos)
       return;
     changed.replace(at, needle.size(), replacement);
-    CHECK(window_pose_rejected(changed));
+    CHECK(window_alignment_rejected(changed));
   };
   rejects_moved_surface(
       doc, R"("primary":{"facets")",
-      R"("primary":{"pose":{"translation_m":[0,0,30],"rotation_xyz_deg":[0,0,0]},"facets")");
+      R"("primary":{"alignment":{"translation_m":[0,0,30],"rotation_xyz_deg":[0,0,0]},"facets")");
   rejects_moved_surface(
       doc, R"("secondary":null)",
-      R"("secondary":{"asphere_id":3,"asphere":{"vertex_z_m":0,"inner_radius_m":0,"outer_radius_m":1,"radial_scale_m":1,"coefficients_m":[0]},"pose":{"translation_m":[0,0,-30],"rotation_xyz_deg":[0,0,0]}})");
+      R"("secondary":{"asphere_id":3,"asphere":{"vertex_z_m":0,"inner_radius_m":0,"outer_radius_m":1,"radial_scale_m":1,"coefficients_m":[0]},"alignment":{"translation_m":[0,0,-30],"rotation_xyz_deg":[0,0,0]}})");
   auto moved_segment = doc;
   const auto primary_value =
       moved_segment.find(R"("primary":{)") + std::string(R"("primary":)").size();
@@ -459,23 +459,25 @@ void json_window_round_trip() {
   if (primary_value != std::string::npos && primary_end != std::string::npos)
     moved_segment.replace(
         primary_value, primary_end - primary_value + 1,
-        R"({"asphere_id":0,"asphere":{"vertex_z_m":0,"inner_radius_m":0,"outer_radius_m":1,"radial_scale_m":1,"coefficients_m":[0]},"segments":[{"id":3,"shape":"circle","centre_xy_m":[0,0],"diameter_m":1,"rotation_deg":0,"pose":{"translation_m":[0,0,30],"rotation_xyz_deg":[0,0,0]}}]})");
-  CHECK(window_pose_rejected(moved_segment));
+        R"({"asphere_id":0,"asphere":{"vertex_z_m":0,"inner_radius_m":0,"outer_radius_m":1,"radial_scale_m":1,"coefficients_m":[0]},"segments":[{"id":3,"shape":"circle","centre_xy_m":[0,0],"diameter_m":1,"rotation_deg":0,"alignment":{"translation_m":[0,0,30],"rotation_xyz_deg":[0,0,0]}}]})");
+  CHECK(window_alignment_rejected(moved_segment));
   rejects_moved_surface(
       doc, R"("focal_surface":{"id":1,"plane_z_m":1)",
-      R"("focal_surface":{"id":1,"plane_z_m":1,"pose":{"translation_m":[0,0,-1],"rotation_xyz_deg":[0,0,0]})");
-  auto identity_poses = doc;
-  const auto primary_at = identity_poses.find(R"("primary":{"facets")");
-  const auto focal_at = identity_poses.find(R"("focal_surface":{"id":1,"plane_z_m":1})");
+      R"("focal_surface":{"id":1,"plane_z_m":1,"alignment":{"translation_m":[0,0,-1],"rotation_xyz_deg":[0,0,0]})");
+  auto nominal_alignments = doc;
+  const auto primary_at = nominal_alignments.find(R"("primary":{"facets")");
+  const auto focal_at = nominal_alignments.find(R"("focal_surface":{"id":1,"plane_z_m":1})");
   CHECK(primary_at != std::string::npos && focal_at != std::string::npos);
   if (primary_at != std::string::npos && focal_at != std::string::npos) {
-    identity_poses.insert(primary_at + std::string(R"("primary":{)").size(),
-                          R"("pose":{"translation_m":[0,0,0],"rotation_xyz_deg":[0,0,0]},)");
-    const auto focal_at_after = identity_poses.find(R"("focal_surface":{"id":1,"plane_z_m":1})");
-    identity_poses.insert(focal_at_after +
-                              std::string(R"("focal_surface":{"id":1,"plane_z_m":1)").size(),
-                          R"(,"pose":{"translation_m":[0,0,0],"rotation_xyz_deg":[0,0,0]})");
-    CHECK(load_model(signed_document(identity_poses)).camera_window.has_value());
+    nominal_alignments.insert(
+        primary_at + std::string(R"("primary":{)").size(),
+        R"("alignment":{"translation_m":[0,0,0],"rotation_xyz_deg":[0,0,0]},)");
+    const auto focal_at_after =
+        nominal_alignments.find(R"("focal_surface":{"id":1,"plane_z_m":1})");
+    nominal_alignments.insert(
+        focal_at_after + std::string(R"("focal_surface":{"id":1,"plane_z_m":1)").size(),
+        R"(,"alignment":{"translation_m":[0,0,0],"rotation_xyz_deg":[0,0,0]})");
+    CHECK(load_model(signed_document(nominal_alignments)).camera_window.has_value());
   }
   auto beyond_inner_surface = doc;
   const auto outer = beyond_inner_surface.find("\"outer_radius_m\":1.2517");

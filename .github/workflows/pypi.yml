@@ -99,8 +99,6 @@ jobs:
           python -m build --sdist --outdir dist src/stream
           # Bundle the stream sources so each component sdist builds in an isolated
           # environment, with exactly the stream version it is released with.
-          mkdir -p src/shower/propagation-profile/obdeect/propagation
-          cp src/propagation/cpp/include/obdeect/propagation/profile.hpp src/shower/propagation-profile/obdeect/propagation/
           for component in propagation sources ray_tracing shower camera; do
             mkdir "src/${component}/stream-src"
             cp -R src/stream/CMakeLists.txt src/stream/cmake src/stream/cpp "src/${component}/stream-src/"

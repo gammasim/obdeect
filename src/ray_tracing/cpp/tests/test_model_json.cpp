@@ -22,7 +22,7 @@ using namespace obdeect::ray_tracing;
 namespace {
 
 const std::string kValid = R"({
-  "format": "obdeect.optical-model.v2",
+  "schema": "obdeect.optical-model",
   "sha256": "ignored by the loader",
   "provenance": {"model": "test"},
   "notes": [],
@@ -103,7 +103,7 @@ bool contains(const std::string &text, const std::string &part) {
   return text.find(part) != std::string::npos;
 }
 
-// Columns of one trace_bunches call without roulette: positions and their row count.
+// Columns of one trace_bunches call without unweighting: positions and their row count.
 struct Traced {
   std::vector<double> position;
   std::size_t rows{};
@@ -189,20 +189,21 @@ void axes_offset_is_applied_by_the_tracer() {
   CHECK(unshifted.position != offset_model.position);
 }
 
-void segment_pose_is_loaded() {
+void segment_alignment_is_loaded() {
   std::string text = kValid;
   const auto begin = text.find("\"primary\": {");
   const auto end = text.find("\"secondary\": null", begin);
   CHECK(begin != std::string::npos && end != std::string::npos);
   if (begin == std::string::npos || end == std::string::npos)
     return;
-  text.replace(begin, end - begin,
-               R"("primary": {"pose": {"translation_m": [0.2, 0, 0], "rotation_xyz_deg": [0, 0, 0]},
+  text.replace(
+      begin, end - begin,
+      R"("primary": {"alignment": {"translation_m": [0.2, 0, 0], "rotation_xyz_deg": [0, 0, 0]},
                  "asphere_id": 5, "asphere": {"vertex_z_m": 0,
                  "inner_radius_m": 0, "outer_radius_m": 2, "radial_scale_m": 1,
                  "coefficients_m": [0]}, "segments": [{"id": 6, "shape": "circle",
                  "centre_xy_m": [1, 0], "diameter_m": 1, "rotation_deg": 0,
-                 "pose": {"translation_m": [0.1, 0, 0], "rotation_xyz_deg": [0, 1, 0]}}]},
+                 "alignment": {"translation_m": [0.1, 0, 0], "rotation_xyz_deg": [0, 1, 0]}}]},
     )");
   const std::string focal_plane = R"("plane_z_m": 16.0)";
   const auto focal_at = text.find(focal_plane);
@@ -210,18 +211,18 @@ void segment_pose_is_loaded() {
   if (focal_at != std::string::npos)
     text.replace(
         focal_at, focal_plane.size(),
-        R"("plane_z_m": 16.0, "pose": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]})");
+        R"("plane_z_m": 16.0, "alignment": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]})");
   const auto model = load_model(signed_text(text));
-  CHECK(model.primary.pose.enabled);
-  CHECK_NEAR(model.primary.pose.translation.x, 0.2, 0.0);
-  CHECK(model.focal_surface.pose.enabled);
-  CHECK_NEAR(model.focal_surface.pose.translation.z, 0.1, 0.0);
+  CHECK(model.primary.alignment.enabled);
+  CHECK_NEAR(model.primary.alignment.translation.x, 0.2, 0.0);
+  CHECK(model.focal_surface.alignment.enabled);
+  CHECK_NEAR(model.focal_surface.alignment.translation.z, 0.1, 0.0);
   CHECK(model.primary.segments.size() == 1);
   if (!model.primary.segments.empty()) {
-    const auto &pose = model.primary.segments[0].pose;
-    CHECK(pose.enabled);
-    CHECK_NEAR(pose.translation.x, 0.1, 0.0);
-    CHECK_NEAR(pose.rotation[2], std::sin(obdeect::stream::pi / 180.0), 1e-15);
+    const auto &alignment = model.primary.segments[0].alignment;
+    CHECK(alignment.enabled);
+    CHECK_NEAR(alignment.translation.x, 0.1, 0.0);
+    CHECK_NEAR(alignment.rotation[2], std::sin(obdeect::stream::pi / 180.0), 1e-15);
   }
   const std::string provenance = R"("provenance": {"model": "test"})";
   const auto provenance_at = text.find(provenance);
@@ -229,26 +230,26 @@ void segment_pose_is_loaded() {
   if (provenance_at != std::string::npos)
     text.replace(provenance_at, provenance.size(),
                  R"("provenance": {"model": "test", "structure": false})");
-  const std::string focal_pose =
-      R"("plane_z_m": 16.0, "pose": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]})";
-  const auto focal_pose_at = text.find(focal_pose);
-  CHECK(focal_pose_at != std::string::npos);
-  if (focal_pose_at != std::string::npos)
-    text.replace(focal_pose_at, focal_pose.size(),
+  const std::string focal_alignment =
+      R"("plane_z_m": 16.0, "alignment": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]})";
+  const auto focal_alignment_at = text.find(focal_alignment);
+  CHECK(focal_alignment_at != std::string::npos);
+  if (focal_alignment_at != std::string::npos)
+    text.replace(focal_alignment_at, focal_alignment.size(),
                  R"("asphere": {"vertex_z_m": 16.0, "inner_radius_m": 0,
                    "outer_radius_m": 2.0, "radial_scale_m": 1, "coefficients_m": [0]},
-                   "pose": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 90, 0]})");
-  const auto posed_stream = stream_trace_detail::load_stream_model(signed_text(text));
-  const auto &primary = stream_trace_detail::at(posed_stream->optics(), "primary");
-  CHECK(posed_stream->posed_mirror_support(primary, "primary", {1.0, 0.0, 0.0}) >=
+                   "alignment": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 90, 0]})");
+  const auto aligned_stream = stream_trace_detail::load_stream_model(signed_text(text));
+  const auto &primary = stream_trace_detail::at(aligned_stream->optics(), "primary");
+  CHECK(stream_trace_detail::aligned_mirror_support(primary, {1.0, 0.0, 0.0}) >=
         stream_trace_detail::mirror_support(primary, {1.0, 0.0, 0.0}) + 3.0);
-  const auto focal_bounds = stream_trace_detail::enclosure_distances(*posed_stream);
+  const auto focal_bounds = stream_trace_detail::enclosure_distances(*aligned_stream);
   CHECK(!focal_bounds.empty());
   if (!focal_bounds.empty())
     CHECK(focal_bounds.back().second >= 18.1);
 }
 
-void stream_trace_bounds_include_pose() {
+void stream_trace_bounds_include_alignment() {
   std::string text = kValid;
   const std::string key = R"("primary": {)";
   const auto at = text.find(key);
@@ -257,7 +258,7 @@ void stream_trace_bounds_include_pose() {
     return;
   text.replace(
       at, key.size(),
-      R"("primary": {"pose": {"translation_m": [1, 0, 10], "rotation_xyz_deg": [0, 0, 0]},)");
+      R"("primary": {"alignment": {"translation_m": [1, 0, 10], "rotation_xyz_deg": [0, 0, 0]},)");
   const std::string provenance = R"("provenance": {"model": "test"})";
   const auto provenance_at = text.find(provenance);
   CHECK(provenance_at != std::string::npos);
@@ -270,15 +271,15 @@ void stream_trace_bounds_include_pose() {
   if (plain_provenance_at != std::string::npos)
     plain.replace(plain_provenance_at, provenance.size(),
                   R"("provenance": {"model": "test", "structure": false})");
-  const auto posed = stream_trace_detail::load_stream_model(signed_text(text));
-  const auto unposed = stream_trace_detail::load_stream_model(signed_text(plain));
-  const auto posed_bounds = stream_trace_detail::enclosure_distances(*posed);
-  const auto unposed_bounds = stream_trace_detail::enclosure_distances(*unposed);
-  CHECK(posed_bounds.size() == unposed_bounds.size());
-  if (!posed_bounds.empty() && !unposed_bounds.empty())
-    CHECK(posed_bounds.front().second >= unposed_bounds.front().second + 5.0);
-  CHECK(stream_trace_detail::minimum_input_plane_height_m(*posed, 0.0, 0.0) >=
-        stream_trace_detail::minimum_input_plane_height_m(*unposed, 0.0, 0.0));
+  const auto aligned = stream_trace_detail::load_stream_model(signed_text(text));
+  const auto nominal = stream_trace_detail::load_stream_model(signed_text(plain));
+  const auto aligned_bounds = stream_trace_detail::enclosure_distances(*aligned);
+  const auto nominal_bounds = stream_trace_detail::enclosure_distances(*nominal);
+  CHECK(aligned_bounds.size() == nominal_bounds.size());
+  if (!aligned_bounds.empty() && !nominal_bounds.empty())
+    CHECK(aligned_bounds.front().second >= nominal_bounds.front().second + 5.0);
+  CHECK(stream_trace_detail::minimum_input_plane_height_m(*aligned, 0.0, 0.0) >=
+        stream_trace_detail::minimum_input_plane_height_m(*nominal, 0.0, 0.0));
   std::string figure_text = plain;
   const auto primary_position = figure_text.find(R"("primary": {)");
   const auto segment_position = figure_text.find(R"("facets": [)", primary_position);
@@ -294,14 +295,14 @@ void stream_trace_bounds_include_pose() {
       stream_trace_detail::mirror_support(figure_primary, {0.0, 0.0, 1.0});
   CHECK(figure_support >= baseline_support + 8.6e-6 + 4.0e-6);
   std::string lowered = text;
-  const std::string raised_pose = R"("translation_m": [1, 0, 10])";
-  const auto raised_at = lowered.find(raised_pose);
+  const std::string raised_alignment = R"("translation_m": [1, 0, 10])";
+  const auto raised_at = lowered.find(raised_alignment);
   CHECK(raised_at != std::string::npos);
   if (raised_at != std::string::npos)
-    lowered.replace(raised_at, raised_pose.size(), R"("translation_m": [1, 0, -10])");
+    lowered.replace(raised_at, raised_alignment.size(), R"("translation_m": [1, 0, -10])");
   const auto lowered_model = stream_trace_detail::load_stream_model(signed_text(lowered));
   CHECK(stream_trace_detail::lower_input_plane_m(*lowered_model, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}) <
-        stream_trace_detail::lower_input_plane_m(*unposed, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}));
+        stream_trace_detail::lower_input_plane_m(*nominal, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}));
 }
 
 // Numbers parse the same under a locale with a decimal comma. Without one installed the
@@ -397,7 +398,7 @@ void all_tests() {
                     "zernike_noll_4_11_m": [1e-6, 0, 0, 0, 0, 0, 0, 0],
                     "residual_map": {"x_m": [-1, 1], "y_m": [-1, 1],
                                      "values_m": [[0, 1e-6], [2e-6, 3e-6]]},
-                    "pose": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]},
+                    "alignment": {"translation_m": [0, 0, 0.1], "rotation_xyz_deg": [0, 0, 0]},
                     "scatter": {"sigma1_rad": 0.0003, "fraction2": 0,
                     "sigma2_rad": 0, "method": "outgoing_angles"}}],
       )");
@@ -409,7 +410,7 @@ void all_tests() {
             segmented.primary.segments[0].optics.scatter->sigma1_rad == 0.0003);
       CHECK_NEAR(segmented.primary.segments[0].figure_error_m[0], 1e-6, 0.0);
       CHECK(segmented.primary.segments[0].residual_map.has_value());
-      CHECK(segmented.primary.segments[0].pose.enabled);
+      CHECK(segmented.primary.segments[0].alignment.enabled);
     }
   }
   CHECK(model.obscurers.items().size() == 3 && model.obscurers.planes().size() == 4);
@@ -431,8 +432,9 @@ void all_tests() {
   CHECK(contains(
       error_after(R"("normal": [0, 0, 1], "tangent")", R"("normal": [0, 0, 2], "tangent")"),
       "model.optics.primary.facets[0].normal: expected a unit vector"));
-  CHECK(contains(error_after(R"("format": "obdeect.optical-model.v2")", R"("format": "v1")"),
-                 "model.format"));
+  CHECK(
+      contains(error_after(R"("schema": "obdeect.optical-model")", R"("schema": "obdeect.other")"),
+               "model.schema: expected 'obdeect.optical-model'"));
   CHECK(contains(error_after(R"("notes": [],)", R"("notes": [], "extra": 1,)"),
                  "unknown key 'extra'"));
   CHECK(contains(error_after(R"("id": 3, "name": "box")", R"("id": 2, "name": "box")"),
@@ -488,8 +490,8 @@ void all_tests() {
                              R"("provenance": {"model": "test", "deep": )" + nested + "}"),
                  "nesting too deep"));
   axes_offset_is_applied_by_the_tracer();
-  segment_pose_is_loaded();
-  stream_trace_bounds_include_pose();
+  segment_alignment_is_loaded();
+  stream_trace_bounds_include_alignment();
 }
 
 int main() { return run_checks(all_tests); }

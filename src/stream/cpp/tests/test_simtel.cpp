@@ -642,6 +642,21 @@ void test_telescope_zem_kept() {
   CHECK_NEAR(none[Column::zem][0], 2150.5, 1e-3);
 }
 
+// The time correction to the plane z = 0 uses the signed path s = -z / cz, as the sphere
+// conversion does: a photon below the plane moving down (s < 0) arrives earlier, not later.
+void test_telescope_time_uses_signed_path() {
+  // z = -0.5 m, cz = -0.8: s = -0.625 m. z = +0.5 m: s = +0.625 m.
+  PhotonChunk chunk = telescope_chunk(1, {0.1, 0.1}, {0.2, 0.2}, {-0.5, 0.5}, {0.6, 0.6},
+                                      {0.0, 0.0}, {-0.8, -0.8}, {3.0, 3.0});
+  telescope_to_bypass_convention(chunk, 2200.0);
+  const double dt = 0.625 / 0.299792458;
+  CHECK_NEAR(chunk[Column::t][0], 3.0 - dt, 1e-4);
+  CHECK(chunk[Column::t][0] < 3.0);
+  CHECK_NEAR(chunk[Column::t][1], 3.0 + dt, 1e-4);
+  // The crossing point is the back-extrapolated one: x = 0.1 - 0.625 * 0.6.
+  CHECK_NEAR(chunk[Column::x][0], 0.1 - 0.625 * 0.6, 1e-5);
+}
+
 void test_telescope_frame_through_adapter() {
   const CameraMap camera{{1, CameraTelescope{.mirror_class = 2, .rotation_deg = 30.0}}};
   const double t_out = 3.0 + 0.625 / 0.299792458;
@@ -2046,6 +2061,7 @@ int main() {
     test_camera_direction_by_mirror_class();
     test_camera_zem_added();
     test_telescope_zem_kept();
+    test_telescope_time_uses_signed_path();
     test_telpos_zeroed_for_camera_only();
     test_telpos_height_kept_with_option();
     test_synthesised_telpos_heights();

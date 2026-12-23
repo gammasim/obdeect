@@ -149,24 +149,6 @@ def test_command_line(tmp_path, capsys):
     assert "obdeect propagation convert-table" in capsys.readouterr().err
 
 
-def test_command_line_observation_level_is_a_deprecated_alias(tmp_path, capsys):
-    source = write_atmabs(tmp_path / "atmabs.dat")
-    out = tmp_path / "alias.dat"
-    status = main([
-        str(source),
-        "-o",
-        str(out),
-        "--format",
-        "corsika-atmabs",
-        "--observation-level",
-        "2000",
-    ])
-    assert status == 0
-    err = capsys.readouterr().err
-    assert "--observation-level is deprecated, use --site-altitude" in err
-    check_against_expected(out)
-
-
 def test_command_line_requires_site_altitude(tmp_path):
     source = write_atmabs(tmp_path / "atmabs.dat")
     with pytest.raises(SystemExit) as error:

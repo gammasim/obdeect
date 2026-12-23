@@ -91,7 +91,7 @@ inline void validate_ground_chunk(obdeect::stream::PhotonChunk &chunk, bool need
     }
     if (chunk.has(Column::cz)) {
       const auto cz_given = static_cast<double>(chunk[Column::cz][row]);
-      // cz of either sign (upward photons, docs/propagation/propagation.md). cz_is_consistent is
+      // cz of either sign (upward photons, docs/propagation/refraction.md). cz_is_consistent is
       // false for NaN; the finiteness test is kept as the first check.
       if (!std::isfinite(cz_given) ||
           !obdeect::stream::cz_is_consistent(cz_given, cx[row], cy[row])) {

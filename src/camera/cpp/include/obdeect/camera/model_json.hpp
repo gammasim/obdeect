@@ -1,8 +1,9 @@
 #pragma once
 
-// Loads a camera model JSON file without Python (docs/camera/model.md). The steps follow
-// python/obdeect/camera/model.py: the key and schema checks (a port of check() there), then the
-// shared conversion obdeect::camera::source::to_model, the same code the nanobind loader runs.
+// Loads a camera model JSON file without Python (docs/camera/model.md): the key and schema checks
+// (check_model, the only definition of the key tables; the Python check() calls it through
+// _core.check_model), then the shared conversion obdeect::camera::source::to_model, the same code
+// the nanobind loader runs.
 //
 // Number rules (see JsonSection::to_integer): json::Value keeps every number as a double, and
 // json::Value::integer_literal tells whether the literal was an integer (no fraction or exponent).
@@ -255,15 +256,12 @@ inline Keys concat(std::initializer_list<Keys> parts) {
 }
 
 inline constexpr std::string_view kSchema = "obdeect.camera.model";
-inline constexpr std::string_view kSchemaVersion = "1.0.0";
-
 inline const Keys kCurve{"x", "y"};
 inline const Keys kTable{"u", "v", "values"};
 inline const Keys kLayout{
     "id", "module",      "enabled",       "x",        "y",          "z", "nx", "ny",
     "nz", "relative_qe", "relative_gain", "nsb_rate", "time_offset"};
-inline const Keys kTop{"schema", "schema_version", "name", "camera", "conditions",
-                       "run",    "provenance"};
+inline const Keys kTop{"schema", "name", "camera", "conditions", "run", "provenance"};
 inline const Keys kTopOptional{"optics"};
 inline const Keys kCamera{"pixels",    "entrance", "photodetector", "signal_chain",
                           "digitiser", "readout",  "trigger"};
@@ -342,9 +340,8 @@ inline std::string joined(std::vector<std::string> names) {
   return list;
 }
 
-// Python _keys(section, where, required, optional): an object with every required key that is not
-// optional, and no key outside required and optional. Missing keys are reported before unknown
-// keys, both sorted.
+// An object with every required key that is not optional, and no key outside required and
+// optional. Missing keys are reported before unknown keys, both sorted.
 inline void check_keys(const json::Value &section, const std::string &where, const Keys &required,
                        const Keys &optional = {}) {
   if (section.kind() != Kind::object)
@@ -585,19 +582,13 @@ inline void check_trigger(const json::Value &trigger,
   }
 }
 
-// Mirrors check() in model.py, in the same order, so the first error is the same one.
+// Structure check of a model document: schema name, keys, enumerations.
 inline void check_model(const json::Value &model) {
   check_keys(model, "model", kTop, kTopOptional);
   const json::Value &schema = at(model, "schema");
   if (schema.kind() != Kind::string || std::get<std::string>(schema.data) != kSchema)
     source::bad("model", "schema must be " + py_string_repr(std::string(kSchema)) + ", not " +
                              py_repr(schema));
-  const std::string version = py_str(at(model, "schema_version"));
-  const std::string major = version.substr(0, version.find('.'));
-  const std::string reader_major(kSchemaVersion.substr(0, kSchemaVersion.find('.')));
-  if (major != reader_major)
-    source::bad("model", "unsupported schema_version " + version + " (reader " +
-                             std::string(kSchemaVersion) + ")");
   const json::Value &camera = at(model, "camera");
   check_keys(camera, "model.camera", kCamera);
   const json::Value &pixels = at(camera, "pixels");

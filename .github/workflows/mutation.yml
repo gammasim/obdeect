@@ -1,0 +1,296 @@
+---
+name: CI-mutation
+# Mutation testing of the C++ core headers with mull. It never runs on a push or a pull request:
+# it is started manually (by default it mutates the core headers changed against `base`) and once
+# a month on the default branch, when it mutates all core headers of all components. A scheduled
+# run has no inputs; the defaults below apply.
+
+on:
+  schedule:
+    - cron: "0 1 1 * *"  # 01:00 UTC on the 1st: 02:00 or 03:00 in Berlin
+  workflow_dispatch:
+    inputs:
+      component:
+        description: "Component to test, or 'all'"
+        type: choice
+        default: all
+        options: [all, stream, propagation, sources, shower, ray_tracing, camera]
+      base:
+        description: "Mutate core headers changed against this ref (used when paths is empty)"
+        type: string
+        default: origin/main
+      paths:
+        description: "Space-separated core headers to mutate (overrides base), or all"
+        type: string
+        default: ""
+      timeout:
+        description: "Seconds allowed for one test run, the warm-up run included"
+        type: number
+        default: 180
+      max_minutes:
+        description: "Wall-clock budget per test executable; one that exceeds it is killed and listed"
+        type: number
+        default: 90
+      include_slow:
+        description: "Also run the tests labelled slow"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  LLVM_VERSION: "21"  # clang and mull must use the same LLVM major version
+
+jobs:
+  # One shard per (component, header): a whole component in one job exceeds the six-hour limit.
+  matrix:
+    runs-on: ubuntu-slim
+    outputs:
+      shards: ${{ steps.set.outputs.shards }}
+      count: ${{ steps.set.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0  # the base ref must be available for the diff
+      - id: set
+        env:
+          COMPONENT: ${{ inputs.component || 'all' }}
+          BASE: ${{ inputs.base || 'origin/main' }}
+          PATHS: ${{ inputs.paths || (github.event_name == 'schedule' && 'all') || '' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          all_components = ["stream", "propagation", "sources", "shower", "ray_tracing", "camera"]
+          components = all_components if os.environ["COMPONENT"] == "all" else [os.environ["COMPONENT"]]
+          paths = os.environ["PATHS"].strip()
+          base = os.environ["BASE"]
+
+          def git(*args):
+              return subprocess.run(["git", *args], capture_output=True, text=True,
+                                    check=True).stdout.split()
+
+          if paths == "all":
+              candidates = git("ls-files")
+          elif paths:
+              candidates = paths.split()
+          else:
+              candidates = git("diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD")
+          shards = []
+          for component in components:
+              prefix = f"src/{component}/cpp/include/obdeect/{component}/"
+              for path in sorted(set(candidates)):
+                  if path.startswith(prefix) and path.endswith(".hpp"):
+                      name = path[len(prefix):-len(".hpp")].replace("/", "_")
+                      shards.append({"component": component, "header": path, "name": name})
+          if len(shards) > 256:
+              raise SystemExit(f"{len(shards)} shards exceed the matrix limit of 256")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"shards={json.dumps(shards)}\n")
+              out.write(f"count={len(shards)}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"{len(shards)} header(s) to mutate.\n")
+              for shard in shards:
+                  summary.write(f"- `{shard['header']}`\n")
+          PY
+
+  mutation:
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
+    name: mutation (${{ matrix.component }}, ${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.shards) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Select the header to mutate
+        env:
+          HEADER: ${{ matrix.header }}
+        run: echo "${HEADER}" > headers.txt
+
+      # mull is installed from its own package repository; the package names carry the LLVM
+      # major version. Versions are pinned by LLVM_VERSION above.
+      - name: Install clang and mull
+        run: |
+          curl -1sLf 'https://dl.cloudsmith.io/public/mull-project/mull-stable/setup.deb.sh' \
+            | sudo -E bash
+          sudo apt-get install -y "clang-${LLVM_VERSION}" "mull-${LLVM_VERSION}" python3
+
+      # Debug info and the command line are what mull needs to find the mutation sites. The
+      # build is limited to two jobs: with -g and the plugin, an unbounded parallel build of the
+      # camera tests was killed by the out-of-memory killer on the 4-core runner.
+      - name: Configure and build with the mull plugin
+        run: >-
+          cmake -S "src/${{ matrix.component }}" -B build-mull -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER="clang++-${LLVM_VERSION}"
+          -DCMAKE_C_COMPILER="clang-${LLVM_VERSION}"
+          -DCMAKE_CXX_FLAGS="-O1 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-${LLVM_VERSION}"
+          && cmake --build build-mull --parallel 2
+
+      - name: Write the mull configuration
+        env:
+          TIMEOUT_S: ${{ inputs.timeout || 180 }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          paths = [line.strip() for line in open("headers.txt") if line.strip()]
+          base = ["includePaths:"] + [f"  - .*/{re.escape(p)}" for p in paths]
+          base += ["excludePaths:", "  - .*/tests/.*", "  - .*/_deps/.*"]
+          seconds = int(float(os.environ["TIMEOUT_S"]))
+          # mull.yml is the normal configuration. An executable whose warm-up run exceeds it is
+          # retried once with mull-slow.yml (five times the timeout).
+          for name, factor in (("mull.yml", 1), ("mull-slow.yml", 5)):
+              with open(name, "w") as out:
+                  out.write("\n".join([*base, f"timeout: {seconds * factor * 1000}"]) + "\n")
+          PY
+          cat mull.yml
+
+      # Every test is a ctest command; the fast set is used unless include_slow is set. The
+      # build tree holds one component, so no label filter is needed. mull-runner sees only the
+      # executable and its arguments, not the CTest assertions (pass/fail regular expressions,
+      # WILL_FAIL); tests that depend on them are skipped and listed in the summary.
+      - name: Run mutation testing
+        env:
+          INCLUDE_SLOW: ${{ inputs.include_slow }}
+          COMPONENT: ${{ matrix.component }}
+          HEADER: ${{ matrix.header }}
+          NAME: ${{ matrix.name }}
+          MAX_MINUTES: ${{ inputs.max_minutes || 90 }}
+        run: |
+          label_args=()
+          if [ "${INCLUDE_SLOW}" != "true" ]; then label_args+=(-LE slow); fi
+          ctest --test-dir build-mull --show-only=json-v1 "${label_args[@]}" > tests.json
+          python3 - <<'PY'
+          import json
+          import os
+          import resource
+          import signal
+          import subprocess
+          import sys
+          import time
+
+          # A mutant that changes a size or a loop bound can allocate without limit and take the
+          # runner down (shutdown signal, "lost communication"). Cap the address space of every
+          # mull-runner process and its children at 6 GiB.
+          def limit_memory():
+              limit = 6 * 1024**3
+              resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+          ctest_assertions = {
+              "PASS_REGULAR_EXPRESSION",
+              "FAIL_REGULAR_EXPRESSION",
+              "WILL_FAIL",
+              "SKIP_REGULAR_EXPRESSION",
+              "SKIP_RETURN_CODE",
+          }
+          with open("tests.json") as handle:
+              tests = json.load(handle)["tests"]
+          os.makedirs("mull-reports", exist_ok=True)
+          env = dict(os.environ, MULL_CONFIG=os.path.abspath("mull.yml"))
+          ran, skipped, failed, over_budget = [], [], [], []
+          budget = float(os.environ["MAX_MINUTES"]) * 60
+          for test in tests:
+              command = test["command"]
+              properties = {p["name"] for p in test.get("properties", [])}
+              if "/build-mull/" not in command[0] or properties & ctest_assertions:
+                  skipped.append(test["name"])
+                  continue
+              # Low priority keeps the runner agent responsive; starving it ends the job with
+              # "lost communication with the server".
+              name = test["name"]
+              deadline = time.monotonic() + budget
+              timed_out = False
+              for attempt, config in enumerate(("mull.yml", "mull-slow.yml")):
+                  with open(f"mull-reports/{name}.txt", "w") as log:
+                      # Own process group, so that a run over its budget is killed together
+                      # with its worker processes.
+                      process = subprocess.Popen(
+                          ["nice", "-n", "10", "mull-runner", "--workers=2",
+                           "--reporters=Elements", "--report-dir=mull-reports",
+                           f"--report-name={name}", command[0], "--", *command[1:]],
+                          env=dict(env, MULL_CONFIG=os.path.abspath(config)),
+                          stdout=log, stderr=subprocess.STDOUT,
+                          preexec_fn=limit_memory, start_new_session=True,
+                      )
+                      try:
+                          returncode = process.wait(timeout=max(1.0, deadline - time.monotonic()))
+                      except subprocess.TimeoutExpired:
+                          try:
+                              os.killpg(process.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                          process.wait()
+                          timed_out = True
+                          break
+                  with open(f"mull-reports/{name}.txt") as log:
+                      text = log.read()
+                  if attempt == 0 and "Original test failed (warmup run)" in text and "Timedout" in text:
+                      print(f"{name}: warm-up timed out, retrying with a longer timeout", flush=True)
+                      continue
+                  break
+              if timed_out:
+                  over_budget.append(name)
+                  print(f"{name}: over budget, killed", flush=True)
+                  continue
+              # mull-runner exits 1 when mutants survive; that is a result, not an error. An
+              # error is a non-zero exit without a report (a report is absent only when no
+              # mutant was found, which exits 0).
+              report = os.path.exists(f"mull-reports/{name}.json")
+              (ran if returncode == 0 or report else failed).append(name)
+              print(f"{name}: exit {returncode}", flush=True)
+          # A mutant is detected when any test executable kills it or makes it time out; it
+          # survives when every executable that reaches it lets it survive.
+          mutants = {}
+          for name in ran:
+              path = f"mull-reports/{name}.json"
+              if not os.path.exists(path):
+                  continue
+              with open(path) as handle:
+                  for file, entry in json.load(handle)["files"].items():
+                      for mutant in entry["mutants"]:
+                          key = (file.split("/src/", 1)[-1], mutant["id"].split(":", 1)[0],
+                                 mutant["location"]["start"]["line"],
+                                 mutant["location"]["start"]["column"], mutant["replacement"])
+                          killed = mutant["status"] in ("Killed", "Timeout", "RuntimeError")
+          survivors = sorted(k for k, killed in mutants.items() if not killed)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Mutation testing: {os.environ['HEADER']}\n\n")
+              summary.write(f"Mutants: {len(mutants)}, killed: {len(mutants) - len(survivors)}, ")
+              summary.write(f"survived: {len(survivors)}\n\n")
+              summary.write(f"Executables run: {len(ran)}, failed: {len(failed)}, ")
+              summary.write(f"skipped: {len(skipped)}\n\n")
+              if survivors:
+                  summary.write("| File | Line:column | Mutator | Replacement |\n|---|---|---|---|\n")
+                  for file, mutator, line, column, replacement in survivors:
+                      summary.write(f"| `{file}` | {line}:{column} | {mutator} | `{replacement}` |\n")
+                  summary.write("\n")
+              if over_budget:
+                  summary.write(f"Over the {os.environ['MAX_MINUTES']} min budget, killed, no ")
+                  summary.write("result: " + ", ".join(over_budget) + "\n\n")
+              if failed:
+                  summary.write("Failed (mull-runner error): " + ", ".join(failed) + "\n\n")
+              if skipped:
+                  summary.write("Skipped (no executable, or CTest assertions that mull-runner ")
+                  summary.write("cannot represent): " + ", ".join(skipped) + "\n\n")
+              summary.write("Reports are in the `mull-" + os.environ["COMPONENT"] + "-")
+              summary.write(os.environ["NAME"] + "` artifact.\n")
+          # Advisory: survivors do not fail the job, runner errors do.
+          sys.exit(1 if failed else 0)
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with:
+          name: mull-${{ matrix.component }}-${{ matrix.name }}
+          path: |
+            mull-reports
+            mull.yml
+            headers.txt

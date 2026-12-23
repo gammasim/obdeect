@@ -17,7 +17,10 @@
 - The telescope is a sphere; ``target: auto`` samples the photons that reach it.
 
 Run description: one telescope, one event entry per core position with ``repeat = --events``.
-The event metadata holds primary id, energy [GeV] and core position.
+The event metadata holds the primary id, the core position (a list with one entry), the
+direction (``zenith_rad``, ``azimuth_rad``), the start height above sea level
+(``first_interaction_m``) and, when known (``--energy``, ``--momentum`` or ``--beta`` < 1), the
+total energy ``energy_gev``: the keys of the camera EventIO Monte Carlo truth.
 """
 
 from __future__ import annotations
@@ -139,6 +142,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     speed = track.add_mutually_exclusive_group()
     speed.add_argument("--momentum", type=float, metavar="GEV")
     speed.add_argument("--beta", type=float, metavar="B", help="default 1")
+    speed.add_argument(
+        "--energy", type=float, metavar="GEV", help="total energy; gives beta from the mass"
+    )
     track.add_argument("--impact-x", type=float, default=0.0, metavar="M")
     track.add_argument("--impact-y", type=float, default=0.0, metavar="M")
     track.add_argument("--start-height", type=float, required=True, metavar="M")
@@ -192,6 +198,8 @@ def _check(args: argparse.Namespace) -> None:
         raise ValueError("mass must lie in [0.0005, 100] GeV")
     if args.beta is not None and not (0.0 < args.beta <= 1.0):
         raise ValueError("beta must lie in (0, 1]")
+    if args.energy is not None and not (args.energy > 0.0 and math.isfinite(args.energy)):
+        raise ValueError("energy must be > 0 GeV")
 
 
 def _shifted(line: dict, x: float, y: float) -> dict:
@@ -209,11 +217,21 @@ def build(args: argparse.Namespace) -> dict:
         mass = args.mass
     if args.charge is not None:
         charge = args.charge
-    if args.momentum is not None:
+    # The total energy [GeV] is known from --energy or --momentum, or from --beta < 1 and the
+    # mass; with beta = 1 (the default) it is not, and the event has no energy_gev.
+    energy_gev: float | None = None
+    if args.energy is not None:
+        if not args.energy > mass:
+            raise ValueError(f"energy must exceed the mass ({mass:g} GeV)")
+        beta = math.sqrt(1.0 - (mass / args.energy) ** 2)
+        energy_gev = args.energy
+    elif args.momentum is not None:
         beta = args.momentum / math.sqrt(args.momentum**2 + mass**2)
+        energy_gev = math.sqrt(args.momentum**2 + mass**2)
     else:
         beta = 1.0 if args.beta is None else args.beta
-    energy_gev = mass / math.sqrt(1.0 - beta * beta) if beta < 1.0 and mass > 0.0 else 1e-9
+        if beta < 1.0 and mass > 0.0:
+            energy_gev = mass / math.sqrt(1.0 - beta * beta)
 
     index = _cherenkov.index_from_args(args)
     step = None if args.n_minus_one is not None else PROFILE_STEP_M
@@ -247,14 +265,22 @@ def build(args: argparse.Namespace) -> dict:
     )
     for core_x, core_y in cores:
         emissions = [_shifted(line, core_x, core_y) for line in base]
+        metadata: dict = {
+            # One entry per array reuse, as the stream event record (docs/stream/format.md).
+            "core_x_m": [core_x],
+            "core_y_m": [core_y],
+            # The track starts at --start-height above the observation level.
+            **_common.sky_truth_metadata(
+                args.zenith, direction, args.observation_level + args.start_height
+            ),
+        }
+        if energy_gev is not None:
+            # The primary is MC truth only with its energy (the camera needs both or neither).
+            metadata["primary_id"] = pid
+            metadata["energy_gev"] = float(energy_gev)
         events.append({
             "repeat": args.events,
-            "metadata": {
-                "primary_id": pid,
-                "energy_gev": float(energy_gev),
-                "core_x_m": core_x,
-                "core_y_m": core_y,
-            },
+            "metadata": metadata,
             "emissions": emissions,
         })
 

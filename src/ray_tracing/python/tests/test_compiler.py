@@ -1,5 +1,6 @@
 """Compilation of canonical telescope bundles into optical models."""
 
+import copy
 import math
 
 import numpy as np
@@ -210,6 +211,17 @@ def test_dual_mirror_telescope():
     assert side["start_m"][2] == pytest.approx(2.0888) and side["end_m"][2] == pytest.approx(2.5888)
     assert optics["telescope_transmission"]["outer_power"] == 1.0
     assert model["sampling"]["disk_radius_m"] == pytest.approx(1.2 * 2.1205)
+
+
+def test_secondary_below_the_primary_is_mirrored_in_front_of_it():
+    # sim_telarray (common/sim_config.c): "Secondary must always be in front of primary mirror".
+    telescope = dual()
+    surface = copy.deepcopy(telescope.values["telescope.optics.secondary.surface"])
+    surface["coefficients"]["p0"]["value"] = -surface["coefficients"]["p0"]["value"]
+    flipped = build(dual({"telescope.optics.secondary.surface": surface}), zenith_deg=20.0)
+    assert (
+        flipped["optics"]["secondary"] == build(telescope, zenith_deg=20.0)["optics"]["secondary"]
+    )
 
 
 def test_secondary_baffle_wall_and_cone():

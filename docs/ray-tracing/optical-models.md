@@ -1,213 +1,128 @@
 # Optical models
 
-## Frames and units
+An optical model describes the optics of a telescope: one JSON
+document with `"schema": "obdeect.optical-model"`.
 
-Lengths are metres; angles are degrees unless named `_rad`. In the telescope frame,
-+z points along the optical axis towards the sky, and the dish vertex is at
-z = -`mirror_offset`. The x and y axes follow the mirror-list coordinates; when the
-telescope points above the horizon, x points down.
+## Units and frames
 
-`star_photons` samples a disk centred on the dish vertex, perpendicular to the optical
-axis, with radius 1.2 times the dish radius. `sampling_area_m2` is its area. The distance
-of a point source is measured from the disk centre. Star photons start on a plane `start_z_m`,
-1 m above the highest optical element: the larger of the vertex and facet heights used before,
-and the bound of the optics (asphere rims and obscurer walls included, as `trace_bunches` checks
-its input planes). Light is unchanged by the start height; the photon times are referenced to
-the start plane.
+- Lengths in m, angles in degrees unless named `_rad`.
+- Telescope frame: +z along the optical axis towards the sky, dish vertex at z = −`mirror_offset`,
+  x and y as in the mirror list (x points down for a telescope pointing above the horizon).
+- Star light is sampled on a disk centred on the dish vertex, perpendicular to the optical axis,
+  of 1.2 times the dish radius; photons start 1 m above the highest optical element.
 
-## File format
+## Document
 
-An optical model (`obdeect.optical-model.v2`) is one JSON document:
+| Key | Content |
+|---|---|
+| `schema` | Optical-model identifier (`obdeect.optical-model`) |
+| `sha256` | Hash of the document excluding the `sha256` field |
+| `provenance`, `notes` | Parameter versions, file hashes, seed, zenith angle; compiler notes |
+| `sampling` | Star-light disk: `disk_radius_m`, `disk_z_m`, `start_z_m` |
+| `optics.primary`, `optics.secondary` | `facets` or an `asphere` with `segments`; `reflectivity` table, `scatter`, optional `degradation` map; facets and segments may override reflectivity and scatter |
+| `optics.focal_surface` | Plane or asphere |
+| `optics.obscurers` | Cylinders, polyhedra, plates, frusta, each on the legs `incoming`, `after_primary` or `after_secondary` |
+| `optics.telescope_transmission` | t₀ (`on_axis`), a (`amplitude`), s (`angular_scale_rad`), p (`power`), q (`outer_power`) of T(θ) ([physics](physics.md#optical-responses)) |
+| `optics.propagation_group_index` | Group index of air for the flight time |
+| `optics.camera_transmission` | Constant in (0, 1], only if different from 1 |
+| `optics.axes_offset_m` | Optical origin relative to the rotation axes (below) |
 
-- `format`, `sha256` (of the document without it), `provenance` (parameter versions,
-  file hashes, seed, zenith angle, structure flag; its keys `configuration_seed`, `zenith_deg`,
-  `structure`, `parameters` and `files_sha256` belong to the compiler, with `instrument`, `model_version`,
-  `design`, `site`, `site_parameters` and `site_files_sha256`), `notes`;
-- `sampling`: the star-light disk (`disk_radius_m` > 0, `disk_z_m`, `start_z_m`);
-- `optics`: `primary`, optional `secondary` (each `facets` or an `asphere` with
-  `segments`, a `reflectivity` table, `scatter`, optional `degradation` map; a facet or segment may
-  include `reflectivity` and `scatter` objects using the same formats as the mirror. Each omitted
-  field inherits the mirror value; facets may store the
-  dish vertex `vertex_z_m` = -`mirror_offset` in metres, written by the compiler for segmented
-  primaries and used for the in-telescope path, see [](../propagation/propagation.md)),
-  `focal_surface` (plane or asphere), `obscurers` (cylinder, polyhedron, plate, frustum;
-  acting on the legs `incoming`, `after_primary`, `after_secondary`),
-  `telescope_transmission`, `propagation_group_index`, and optional `camera_transmission` (a
-  constant in (0, 1], present only when it differs from 1) and `axes_offset_m`.
-
-An optical mirror or focal surface may include the same `pose` object. A mirror pose moves all its
-facets, or its asphere and segments, together. A focal pose moves its plane or asphere. An asphere
-segment may include `pose`: `{"translation_m": [dx, dy, dz],
-"rotation_xyz_deg": [rx, ry, rz]}`. The rotation is active XYZ (applied x, then y, then z)
-in the telescope frame. It is about the telescope origin for a mirror, the nominal plane centre or
-asphere vertex for a focal surface, and the nominal segment centre for a segment. Translation is in
-telescope-frame metres. Both fields are required when `pose` is present. A segment pose moves the
-segment surface and its aperture together.
-
-The C++ loader accepts either a structured JSON-compatible Python object or JSON text. It accepts
-only known keys, checks every value and reports the path of the first error. Surface and obscurer
-ids are unique. The `sampling`, `provenance` and `notes` blocks are validated too.
-
-Facets and segments may include `zernike_noll_4_11_m`: eight RMS-normalized surface-height
-coefficients in metres, ordered Noll Z4 through Z11 in the element's local tangent frame.
-Polygon and annular-sector segments require `diameter_m` for Zernike normalization.
-Facets and segments may also include `residual_map` with uniformly spaced increasing `x_m` and `y_m` axes and a
-`values_m` table (rows by y, columns by x); the clamped bicubic height and its analytic gradient
-perturb the nominal surface.
-Intersections and normals use the same perturbed sag; omitted terms are zero. An intersection
-that cannot be resolved safely reports numerical failure, including some near segment boundaries.
-
-Text is checked against `sha256`: `load_model(text)` compares the entry with the canonical hash
-(see `obdeect/ray_tracing/model_hash.hpp`), and so does the Python loader (`OpticalModel`, through
-`obdeect.ray_tracing.hashing`). A structured object has no canonical text in C++, so the Python
-caller checks it. The text parser and the canonical hash accept the same documents: the four JSON
-white-space characters, `\uXXXX` escapes (surrogate pairs decoded, lone surrogates rejected) and a
-nesting depth of 64.
+- **Alignments.** Mirrors, asphere segments and the focal surface may have
+  `alignment = {"translation_m": [dx, dy, dz], "rotation_xyz_deg": [rx, ry, rz]}`: an active rotation
+  (x, then y, then z) about the telescope origin (mirror), the nominal vertex (focal surface) or
+  the segment centre, then a translation in the telescope frame.
+- **Surface errors.** Facets and segments may have `zernike_noll_4_11_m` (RMS-normalised Zernike
+  coefficients Z4–Z11 in m, local tangent frame; polygonal segments need `diameter_m`) and a
+  `residual_map` (height map on a regular x–y grid, bicubic).
+- **In-telescope path.** Segmented primaries store the dish vertex `vertex_z_m`, used for the
+  [atmospheric path inside the telescope](../propagation/extinction.md#in-telescope-path).
 
 ## Compiling from resolved model bundles
 
-`obdeect.ray_tracing.importers.bundle` is the only code that knows the canonical parameter paths
-and how they map to the optical model. It reads a resolved bundle (`simulation-model.resolved`,
-format version 1.x: `model.json` and the ECSV assets it names) with `obdeect.stream.model_bundle`,
-the reader shared with the camera component. A telescope compile takes:
+`obdeect ray-tracing compile` and `optical_model_from_bundle` read a resolved model bundle
+(`simulation-model.resolved`, format version 1.x: `model.json` and the ECSV assets it names, written
+by simtools) with `obdeect.stream.model_bundle`, the reader shared with the camera component.
+`obdeect.ray_tracing.importers.bundle` is the only code that knows the canonical parameter paths.
 
-- the telescope bundle (`telescope.*`);
-- its site bundle, which gives the air group index at the observation
-  level from the atmospheric profile, unless `propagation_group_index` is given explicitly;
-- `configuration_seed` and, for the zenith-dependent terms, `zenith_deg`.
+| Input | Content |
+|---|---|
+| `--bundle` | Resolved bundle of the telescope (`telescope.*`) |
+| `--site-bundle` | Resolved bundle of its site: the air group index at the observation level, from the atmospheric profile |
+| `--propagation-group-index` | Air group index, required without a site bundle |
+| `--seed` | Realisation of the random mirror alignment and focal-length errors |
+| `--zenith-deg` | Zenith angle for zenith-dependent parameters (optional) |
 
-Without a site bundle, `propagation_group_index` is required.
+The same inputs always give the same document and `sha256`.
 
-The camera window is read from the bundle. `telescope.camera.window.model` selects the branch
-that applies; records of the other branch may be given and are ignored. With `traced`, the
-window is compiled into `camera_window`
-from `telescope.camera.window.traced.geometry` (`shape` `flat` or `sphere`; `thickness`,
-`aperture_diameter`, `outer_diameter` and `flange_offset` in m; `radius_of_curvature` for a sphere
-only) and the tables `traced.refractive_index` (1-D, n >= 1) and `traced.internal_transmittance`
-(1-D, normal incidence). The window is placed at its flange offset in front of the focal surface;
-its id follows the focal surface and the mirror surfaces. With `filter`, no window is traced: the
-camera applies `telescope.camera.window.filter.transmission` (see [Camera](../camera/model.md)).
+```sh
+obdeect ray-tracing compile --bundle bundles/8.0.0/LSTN-01 --site-bundle bundles/8.0.0/OBS-North \
+    --zenith-deg 20 --seed 1 --output lst.json
+obdeect ray-tracing trace --model lst.json --seed 2 --photons 100000 --field-deg 0.5 0
+```
 
-Quantities are read with their units (lengths in m, cm, mm or km; angles in deg or rad). Tables are read by
-their ECSV column names and declared units; a table or quantity without a declared unit is rejected.
-Rigid-body pose offsets must be zero: the canonical pivot is the element vertex, the optical model
-pivots about the telescope origin, and the conversion is not implemented. A degradation map is
-rejected until bundles carry one. Facet ids are row numbers of the mirror list.
+```python
+from obdeect.ray_tracing import optical_model_from_bundle
 
-The provenance lists the canonical paths of the telescope and site parameters with their versions,
-and the sha256 of every asset the compiler read.
+model = optical_model_from_bundle(
+    "bundles/8.0.0/LSTN-01", "bundles/8.0.0/OBS-North", configuration_seed=1, zenith_deg=20.0
+)
+model.save("lst.json")
+print(model.sha256)
+```
 
-### Simulator conventions
+Rules of the importer:
 
-The Bypass_Optics route of the simtools shower chain takes the telescope transmission with
-`normalise_transmission=False`. In that route, sim_telarray evaluates the atmospheric airmass of
-each bunch from its camera-frame direction, not from its sky direction. The route therefore
-multiplies each weight by the ratio of the native transmission to the transmission sim_telarray
-applies, computed with sim_telarray's formula at the ground airmass and at the bypass airmass.
-sim_telarray then applies the rest (bypass transmission and quantum efficiency), and the total
-equals the native chain. Cross-tool comparisons are in
-[obdeect-validation](https://github.com/gammasim/obdeect-validation).
+- Quantities are read with their units (lengths in m, cm, mm or km; angles in deg or rad).
+  Tables are read by their ECSV column names and declared units; a table or quantity without a
+  declared unit is rejected.
+- The camera window is read from the bundle. `telescope.camera.window.model` selects the branch
+  that applies; records of the other branch are ignored. With `traced`, the window is compiled
+  into `camera_window` from `telescope.camera.window.traced.geometry` (`shape` `flat` or
+  `sphere`; `thickness`, `aperture_diameter`, `outer_diameter` and `flange_offset`;
+  `radius_of_curvature` for a sphere only) and the tables `traced.refractive_index` (n >= 1) and
+  `traced.internal_transmittance` (normal incidence). It is placed at its flange offset in front
+  of the focal surface. With `filter`, no window is traced: the camera applies
+  `telescope.camera.window.filter.transmission` (see [Camera](../camera/model.md)).
+- Rigid-body pose offsets must be zero: the canonical pivot is the element vertex, the optical
+  model pivots about the telescope origin, and the conversion is not implemented. A degradation
+  map is rejected until bundles carry one. Facet ids are row numbers of the mirror list.
+- The provenance lists the canonical paths of the telescope and site parameters with their
+  versions, and the sha256 of every asset the compiler read.
 
-## Axes offset
+### Telescope structure
 
-Some telescopes have the optical origin displaced from the rotation axes. The canonical
-`telescope.positioner.axes_offsets` record gives the horizontal offset between the azimuth and
-altitude axes (`azimuth_to_elevation`), then the altitude-to-optical-axis offset
-(`elevation_to_optical`), each with its length unit.
+`telescope.optics.shadowing.structure_geometry` is an ECSV table in metres, in the frame of the
+mirror list (z = 0 at the dish vertex), one row per element:
 
-The compiler stores the offset in the telescope frame, in metres, as
-`optics.axes_offset_m` = [x, y, z]. The key is written only when the offset is non-zero,
-and needs the compilation zenith angle. For components `(O, T)` and zenith `theta`, the
-offset is `(O cos(theta) - T, 0, O sin(theta))`. The loader requires three numbers.
+| `shape` | Columns |
+|---|---|
+| `cylinder` | Axis end points `x1 y1 z1`, `x2 y2 z2`, `diameter` |
+| `convex_polyhedron` | At least four corners `x1 y1 z1`, … (solid convex hull) |
 
-Only `trace_bunches` applies the offset (see [Air-shower photons](air-shower-photons.md#input-plane)).
-`trace`, `star_photons` and the emitter paths do not use it.
+Text columns `id`, `group` (optional) and `shape`; unused columns are `nan`. With a structure
+table, the telescope transmission is not applied.
 
-For mirrors, obscurers and the telescope-structure table, see
-[Optical elements](optical-elements.md).
+### Axes offset
 
-## Telescope transmission
+The `telescope.positioner.axes_offsets` record gives the horizontal offset O between the azimuth
+and altitude axes (`azimuth_to_elevation`) and the offset T between the altitude axis and the
+optical axis (`elevation_to_optical`). At zenith angle θ the compiler
+stores `axes_offset_m = (O cos θ − T, 0, O sin θ)`. Only `trace_bunches` applies it.
 
-The direction-dependent telescope transmission is
+## Tracing rules
 
-$$T(\theta) = \frac{t_0}{\left(1 + a\,(\sin\theta / s)^{p}\right)^{q}}$$
+| Surface | Reflecting side | Hit from the other side |
+| --- | --- | --- |
+| Primary (facets, asphere) | Facing the sky | Blocked (back face) |
+| Secondary (asphere) | Facing the primary | Blocked (back face) |
+| Focal surface | Receiving side: towards the primary (single mirror), towards the secondary (dual mirror) | Passed |
 
-- $t_0$ (`on_axis`, in (0, 1]): transmission on the optical axis.
-- $a$ (`amplitude`, >= 0): strength of the angular term. With $a = 0$, T is the constant $t_0$.
-- $s$ (`angular_scale_rad`, > 0): scale of the angular term; the term equals $a$ at $\sin\theta = s$.
-- $p$ (`power`, > 0; default 2): exponent of the angular term.
-- $q$ (`outer_power`, >= 0; default 1): exponent of the whole denominator. Dual-mirror models use 1.
-
-$\theta$ is the angle between the optical axis (telescope +z) and the direction of the photon
-at detection, in the telescope frame, so $\sin\theta$ is the length of its transverse part.
-The trace multiplies each detected photon that did not start inside the telescope by $T(\theta)$.
-Photons that start inside the telescope (see [Light sources](light-sources.md)) do not receive it.
-The camera transmission is a separate constant factor (see [Photon streams](photon-stream.md#efficiency-status)).
-
-## Reflecting sides and photons from below
-
-The tracer follows every photon through one loop: after each reflection it
-searches the surfaces again until the photon is detected, absorbed or escapes. Photons from
-above (downward, the usual case) meet the primary on its reflecting face first; photons from
-below (upward, `cz > 0` in the input frame) meet the back of the primary and, if the light passes
-the primary's hole, the reflecting face of the secondary. The side of a hit follows from the
-surface normal the tracer returns:
-
-| Surface | Normal returned by the tracer | Reflecting side | Hit from the other side |
-| --- | --- | --- | --- |
-| Primary facets | towards the reflecting side | the normal side: `n . d < 0` | blocked (back face) |
-| Primary asphere | `+z` | above (`n . d < 0`) | blocked (back face) |
-| Secondary asphere | `+z` (a graph surface) | below, facing the primary (`n . d > 0`) | blocked (back face) |
-| Focal surface | `+z` | the receiving side (below for a single mirror, above for a dual mirror; see below) | passed (see below) |
-
-The secondary is an asphere whose sag is reversed: its reflecting face looks down, against the
-normal. The reflected direction does not depend on the side.
-
-### Focal surface
-
-The focal surface detects light on its receiving side: the side that the light of the sequence
-arrives from. For a single mirror the light leaves the primary upwards, so the receiving side is
-the lower one; for a dual mirror the light leaves the secondary downwards, and the focal surface
-lies below the secondary, so the receiving side is the upper one. The output is written in the
-camera frame, the telescope frame translated along z without rotation, so a dual mirror's photons
-have cz < 0 (they travel towards the camera plane).
-
-- On the leg after the last mirror (the final leg), a hit from either side is detected: the
-  sequential path, unchanged.
-- On any other leg (before the last mirror, including light from below before any reflection),
-  an asphere focal surface is detected inside its extent (`outer_radius_m`) from its receiving
-  side. A plane focal surface has no extent: a hit from its receiving side is `direct_focal`, a
-  counted loss. A hit from the other side is passed: it is not a surface the light meets, and the
-  camera body shadows it (obscurers on the legs; for a dual mirror the camera back plate on the
-  after-primary leg).
-
-The model has no fiducial radius. A plane focal surface is unbounded; the camera body obscurers
-(`telescope.camera.body` diameter and depth) give it a lateral extent only as shadows, not as a
-detection area. The asphere's outer radius is the only lateral extent of a focal surface.
-
-### Loop rules
-
-- Obscurers: those of the current leg, the first one nearer than the surface hit blocks the photon
-  (ties go to the surfaces: primary, secondary, focal surface, then obscurers). Light from below
-  meets the obscurers of every leg before its first reflection, as it crosses them all on its way
-  up. Direct photons start on the final leg and meet its obscurers. The secondary is tested on
-  the incoming leg only where it blocks the sky (`secondary_blocks_incoming`) or the photon comes
-  from below.
-- Legs: `incoming` until the first reflection, then `after_primary` or `after_secondary` after the
-  last reflection on that mirror.
-- A photon with no reflection yet that meets nothing is `missed_primary`; after a reflection on the
-  primary of a dual mirror, `missed_secondary`; otherwise `missed_focal_surface`.
-- Reflections are limited to 16 (`kMaxReflections`); a photon that would reflect again ends as
-  `bounce_limit` on that mirror.
-- A reflection keeps the mirror's reflectivity (at the incidence angle), degradation and scatter.
-  The first reflection on each mirror draws its random numbers from `primary_scatter` and
-  `secondary_scatter`; later reflections use `reflection_stream(k)`, k their reflection number.
-  The output `primary_*` and `secondary_*` columns record the first hit on each mirror;
-  `reflections` counts all reflections.
-
-Status values (`STATUS_NAMES`, in this order): `detected`, `missed_primary`, `missed_secondary`,
-`missed_focal_surface`, `blocked`, `invalid_input`, `numerical_failure`, `non_sequential`,
-`direct_focal`, `bounce_limit`. `non_sequential` is not produced: the reflecting face of the
-secondary is traced on. The value is reserved to keep the numbering stable. `direct_focal` is
-produced only for a plane focal surface (no extent) hit from its receiving side before the last
-mirror. Every status but `detected` has weight zero.
+- Legs: `incoming` until the first reflection, then `after_primary` or `after_secondary`. The
+  first obscurer of the current leg nearer than the surface hit blocks the photon; light from
+  below meets the obscurers of every leg before its first reflection.
+- After the last mirror, a focal-surface hit from either side is detected. Before it, an asphere
+  focal surface detects light from its receiving side within `outer_radius_m`; a plane focal
+  surface gives `direct_focal`.
+- At most 16 reflections, each with the reflectivity at its incidence angle, degradation and
+  scattering. The first reflection on each mirror is recorded in the `primary_*` and
+  `secondary_*` outputs.

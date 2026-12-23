@@ -15,6 +15,7 @@
 #include "obdeect/camera/eventio_input.hpp"
 #include "obdeect/camera/eventio_output.hpp"
 #include "obdeect/camera/model.hpp"
+#include "obdeect/camera/model_json.hpp"
 #include "obdeect/camera/model_source.hpp"
 #include "obdeect/camera/realize.hpp"
 #include "obdeect/camera/simulate.hpp"
@@ -590,7 +591,7 @@ eventio_output::HistoryValues history_values(const nb::dict &d) {
   return values;
 }
 
-// EventIO file of a run (hessio layout, docs/camera/eventio.md): write_run once, then
+// EventIO file of a run (hessio layout, docs/camera/output.md): write_run once, then
 // write_telescope for each telescope, then write_event per array event. Errors are ValueError.
 class PyEventioWriter {
 public:
@@ -635,7 +636,8 @@ public:
 
   // MC truth of the event before its array event (see eventio_output.hpp): ``mc`` is None, or a
   // dict {"shower": {shower, primary_id, energy_gev, azimuth_rad (N->E), altitude_rad,
-  // first_interaction_m, core_x_m, core_y_m (hessio frame)}, "telescopes": telescope ids, "npe",
+  // first_interaction_m (None: unknown), core_x_m, core_y_m (hessio frame)}, "telescopes":
+  // telescope ids, "npe",
   // "photons" (fiducial-sphere photons), "photons_atm_qe"} with one value per listed telescope. The
   // photo-electron sum (written when pe_sum) has one entry per telescope of the array (config
   // order); a telescope of the array that is not listed gets zeros. A listed telescope that is not
@@ -652,7 +654,11 @@ public:
     shower.energy_gev = sh.real("energy_gev");
     shower.azimuth_rad = sh.real("azimuth_rad");
     shower.altitude_rad = sh.real("altitude_rad");
-    shower.first_interaction_m = sh.real("first_interaction_m");
+    // The key is required; None means an unknown height (no first_interaction_m in the stream),
+    // written as NaN.
+    const nb::object height = sh.get("first_interaction_m");
+    shower.first_interaction_m = height.is_none() ? std::numeric_limits<double>::quiet_NaN()
+                                                  : sh.real("first_interaction_m");
     shower.core_x_m = sh.real("core_x_m");
     shower.core_y_m = sh.real("core_y_m");
     const std::vector<std::uint32_t> ids = top.integers<std::uint32_t>("telescopes");
@@ -750,7 +756,7 @@ private:
 };
 
 // EventIO reader (eventio_input.hpp) as nested dictionaries. Fields keep the names of the file's
-// objects in snake case (docs/camera/eventio.md); arrays are NumPy arrays, and an object that is
+// objects in snake case (docs/camera/output.md); arrays are NumPy arrays, and an object that is
 // absent from the file is None. The reader's errors are RuntimeError.
 namespace eventio_read {
 
@@ -1226,6 +1232,12 @@ NB_MODULE(_core, mod) {
                            obdeect::stream::version_patch);
   });
   mod.def(
+      "check_model",
+      [](const std::string &text) { obdeect::camera::json_model::parse_checked(text, "model"); },
+      nb::arg("text"),
+      "Check the structure of a model given as JSON text (schema, required and unknown keys); "
+      "raises ValueError.");
+  mod.def(
       "validate_model",
       [](nb::handle model) {
         const CameraModel m = to_model(model);
@@ -1284,7 +1296,7 @@ NB_MODULE(_core, mod) {
           "Array trigger decision from the compact per-telescope summaries.");
 
   nb::class_<PyEventioWriter>(mod, "EventioWriter",
-                              "EventIO file writer (hessio layout, see eventio.md).")
+                              "EventIO file writer (hessio layout, see docs/camera/output.md).")
       .def(nb::init<std::string>(), nb::arg("path"))
       .def("write_run", &PyEventioWriter::write_run, nb::arg("run"), nb::arg("time"),
            nb::arg("target"), nb::arg("observer"), nb::arg("config"),
