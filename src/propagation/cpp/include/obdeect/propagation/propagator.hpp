@@ -926,8 +926,12 @@ private:
       const auto &table = *config_.transmission;
       const double lowest = std::floor(wavelengths.lo_nm);
       const double highest = std::min(std::ceil(wavelengths.hi_nm), double(max_lambda));
-      // The last row covers one nanometre (TransmissionTable).
-      if (lowest < table.first_wavelength_nm() || highest > table.last_wavelength_nm() + 1.0) {
+      // The last row covers one nanometre, its end excluded (TransmissionTable): a range may end
+      // there, but a fixed wavelength (stored as float32) may not lie on it. At and above
+      // max_lambda there is no lookup.
+      const double end = table.last_wavelength_nm() + 1.0;
+      const bool fixed_at_end = end < max_lambda && static_cast<float>(wavelengths.lo_nm) >= end;
+      if (lowest < table.first_wavelength_nm() || highest > end || fixed_at_end) {
         throw std::invalid_argument(
             "the wavelength range is not covered by the transmission table (" +
             std::to_string(table.first_wavelength_nm()) + " to " +

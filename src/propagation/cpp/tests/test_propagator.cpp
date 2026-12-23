@@ -48,10 +48,10 @@ struct Row {
   double x = 0.0, y = 0.0, z = 0.0, cx = 0.0, cy = 0.0, cz = 0.0, t = 0.0, zem = 0.0, w = 1.0;
 };
 
-// Transmission without absorption (optical depth 0) for 200..999 nm, at the site altitude.
-obdeect::propagation::TransmissionTable zero_table() {
+// Transmission without absorption (optical depth 0) for 200..last nm, at the site altitude.
+obdeect::propagation::TransmissionTable zero_table(int last = 999) {
   std::string text = "# H2= 2.000, H1=    3.000     5.000\n";
-  for (int nm = 200; nm < 1000; ++nm) {
+  for (int nm = 200; nm <= last; ++nm) {
     text += std::to_string(nm) + " 0 0\n";
   }
   return obdeect::propagation::TransmissionTable(
@@ -791,6 +791,24 @@ void test_wavelength_interpolation_stage() {
   CHECK(linear_w[1] != linear_w[0]);
   CHECK(std::abs(linear_w[0] - floor_w[0]) < 1e-6); // integer nm: both modes agree
   CHECK(std::abs(linear_w[3] - floor_w[3]) < 1e-6);
+}
+
+// A table ending at 899 nm covers up to 900 nm, excluded: a run range may end there, a fixed
+// wavelength of 900 nm is refused at the start of the run.
+void test_wavelength_range_at_table_end() {
+  const auto input = sky_wavelength_stream({0.0, 0.0}, 0);
+  auto config = config_for(zero_table(899));
+  config.mode = obdeect::propagation::OutputMode::weighted;
+  for (const double lo : {250.0, 899.5}) {
+    config.wavelength_range = obdeect::propagation::WavelengthRange{lo, 900.0};
+    CHECK(propagate(input, config).summary.photons_out == 2);
+  }
+  config.wavelength_range = obdeect::propagation::WavelengthRange{899.0, 899.0};
+  CHECK(propagate(input, config).summary.photons_out == 2);
+  for (const double fixed : {900.0, 899.99999999}) { // the second rounds to 900 in float32
+    config.wavelength_range = obdeect::propagation::WavelengthRange{fixed, fixed};
+    CHECK(throws_with([&] { propagate(input, config); }, "not covered by the transmission table"));
+  }
 }
 
 // Dispersion: the bent photon at 300 nm (reference 600 nm) follows bend() with k and k_group; the
@@ -2178,6 +2196,7 @@ int main() {
     test_sky_analytic();
     test_sky_refraction();
     test_wavelength_interpolation_stage();
+    test_wavelength_range_at_table_end();
     test_dispersion_stage();
     test_horizon_photons_not_dropped();
     test_rejects_invalid_input();

@@ -189,6 +189,20 @@ void test_wavelength_distribution() {
   CHECK(again[Column::wavelength][0] == 350.0F);
 }
 
+// Draws that float32 would round up to the upper bound stay below it.
+void test_wavelength_below_upper_bound() {
+  obdeect::stream::PhotonChunk chunk;
+  chunk.resize(4096, mask_of({Column::x, Column::y, Column::cx, Column::cy, Column::t, Column::w,
+                              Column::wavelength}));
+  // float32 spacing at 900 nm is 6e-5 nm: many draws of this range are nearest to 900.
+  obdeect::propagation::assign_wavelengths(chunk, {899.9999, 900.0}, seed, 0, 0);
+  bool below = true;
+  for (const float lambda : chunk[Column::wavelength]) {
+    below = below && lambda < 900.0F && lambda > 899.999F;
+  }
+  CHECK(below);
+}
+
 // Binomial(floor(w), p) + Bernoulli(frac(w) p): mean and variance from the draws.
 void test_surviving_photons_moments() {
   const double w = 3.5;
@@ -342,6 +356,7 @@ int main() {
     test_wavelength_range_validation();
     test_non_finite_acceptance_rejected();
     test_wavelength_distribution();
+    test_wavelength_below_upper_bound();
     test_surviving_photons_moments();
     test_thinning_statistics();
     test_chunk_size_determinism();
