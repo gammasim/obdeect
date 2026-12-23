@@ -5,8 +5,9 @@ import math
 
 import numpy as np
 import pytest
-from conftest import use_majority
 from obdeect.camera import _core, simulate
+
+from conftest import use_majority
 
 REQUIRED = ("x", "y", "cx", "cy", "t", "w", "wavelength")
 
