@@ -66,9 +66,10 @@ jobs:
           CIBW_BEFORE_TEST: >-
             ${{ matrix.component == 'propagation' && 'pip install {project}/src/stream {project}/src/ray_tracing' || matrix.component != 'stream' && 'pip install {project}/src/stream' || '' }}
           # Pull requests: the pytest suites already run in tests.yml, so only an import
-          # check here. Releases and manual runs: the full suite against the built wheels.
+          # check here. Releases and manual runs: the component suite against the built
+          # wheels; integration tests need all components and run in tests.yml.
           CIBW_TEST_COMMAND: >-
-            ${{ github.event_name == 'pull_request' && format('python -c "import obdeect.{0}"', matrix.component) || 'python -m pytest {package}/python/tests -q -n auto' }}
+            ${{ github.event_name == 'pull_request' && format('python -c "import obdeect.{0}"', matrix.component) || 'python -m pytest {package}/python/tests -q -n auto -m "not integration"' }}
         # Shared settings: [tool.cibuildwheel] in the root pyproject.toml.
         run: >-
           python -m cibuildwheel src/${{ matrix.component }} --config-file pyproject.toml
