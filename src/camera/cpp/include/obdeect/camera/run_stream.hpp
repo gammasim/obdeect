@@ -228,6 +228,13 @@ template <class Range>
   return std::any_of(range.begin(), range.end(), [&](const char *n) { return s == n; });
 }
 
+// True if a camera window was traced upstream. camera_filter is the flat-window description of
+// the same element, so the camera then does not apply it.
+[[nodiscard]] inline bool upstream_camera_window(const Status &status) {
+  const auto it = status.find("camera_window");
+  return it != status.end() && it->second.state == "applied";
+}
+
 // Efficiency bounds of the camera factors of one telescope event:
 // {factor: (wavelength_nm, bound)} for the camera factors in state envelope. Throws for a status
 // the camera cannot apply.
@@ -239,6 +246,13 @@ envelopes_of(const Status &status, std::uint32_t telescope,
     throw std::invalid_argument(where +
                                 ": the efficiency status lacks atmosphere, which must be applied "
                                 "upstream for camera-frame photons");
+  }
+  if (const auto filter = status.find("camera_filter");
+      upstream_camera_window(status) && filter != status.end() && filter->second.state != "pending") {
+    throw std::invalid_argument(where + ": the efficiency status says camera_window is applied and "
+                                        "camera_filter is " +
+                                filter->second.state +
+                                "; both describe the same window, apply only one upstream");
   }
   EfficiencyBounds out;
   for (const auto &[name, entry] : status) {

@@ -134,10 +134,12 @@ def compile_model(
         Identity of the model (name, version, site), stored unchanged. Its keys must not be
         one of PROVENANCE_KEYS, which the compiler writes.
     camera_window
-        Treatment of a camera window given by its records (see CAMERA_WINDOW_MODES): "flat"
-        (not traced) or "sphere" (trace refraction, delay and transmission). A traced window
-        requires camera_filter to be none to avoid counting its transmission twice.
-        Required when the records contain a camera window, which is recorded in the provenance.
+        Treatment of a camera window given by its records (see CAMERA_WINDOW_MODES). "sphere",
+        the default, traces the window of camera_window_parameters (refraction, delay and
+        transmission, for a flat or a spherical shape); camera_filter then does not apply,
+        since it is the flat-window description of the same element. "flat" does not trace
+        the window and leaves camera_filter to the camera. Without a window the option has no
+        effect. The treatment of a window is recorded in the provenance.
     """
     if isinstance(configuration_seed, bool) or not isinstance(configuration_seed, int):
         raise ModelError("configuration seed must be an integer")
@@ -150,8 +152,11 @@ def compile_model(
     notes: list[str] = []
     mirror_class = p.require("mirror_class")
     window_present = _check_camera_window_records(p, camera_window)
-    trace_window = window_present and camera_window == "sphere"
-    if window_present and not trace_window:
+    trace_window = window_present and camera_window != "flat"
+    if trace_window:
+        p.used.discard("camera_filter")
+        notes.append("camera window traced: camera_filter, its flat-window description, unused")
+    elif window_present:
         p.used.update(name for name in CAMERA_WINDOW_NAMES if name in p)
         _camera_window_tables(p)
         notes.append(
@@ -206,7 +211,7 @@ def compile_model(
             "structure": bool(structure),
             "parameters": {name: records[name].get("parameter_version") for name in sorted(p.used)},
             "files_sha256": dict(sorted(p.files.items())),
-            **({"camera_window": camera_window} if window_present else {}),
+            **({"camera_window": "sphere" if trace_window else "flat"} if window_present else {}),
         },
         "notes": notes,
         "optics": optics,
@@ -396,8 +401,7 @@ CAMERA_WINDOW_NAMES = (
 def _check_camera_window_records(p: _Parameters, camera_window: str | None) -> bool:
     """Check the camera-window records against the chosen treatment; True if a window is given.
 
-    Window records are never ignored silently: they need an explicit treatment, and a traced
-    window must not be counted twice through camera_filter.
+    Window response tables need the window geometry of camera_window_parameters.
     """
     if camera_window is not None and camera_window not in CAMERA_WINDOW_MODES:
         raise ModelError(
@@ -415,17 +419,6 @@ def _check_camera_window_records(p: _Parameters, camera_window: str | None) -> b
         if camera_window == "sphere":
             raise ModelError("camera_window 'sphere' needs camera_window_parameters")
         return False
-    if camera_window is None:
-        raise ModelError(
-            "the model has a camera window (camera_window_parameters): choose its treatment, "
-            "camera_window 'flat' (not traced; camera_filter applies) or 'sphere' (traced)"
-        )
-    if camera_window == "sphere" and "camera_filter" in p:
-        filter_value = p.value("camera_filter")
-        if isinstance(filter_value, str) and filter_value.strip().lower() not in ("", "none"):
-            raise ModelError(
-                "camera window transmission would be counted twice through camera_filter"
-            )
     return True
 
 

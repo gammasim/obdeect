@@ -103,11 +103,11 @@ def stream_to_simtel(
     raises: ``TypeError`` for a non-integer (including bool, float and str), ``ValueError`` for
     an integer outside 1 to 3.
 
-    ``unity_factors`` names factors applied upstream whose sim_telarray setting is 1, so that
-    sim_telarray does not apply them again (only ``camera_transmission``; set
-    ``-C camera_transmission=1`` in sim_telarray). Such a factor must be ``applied`` in the
-    efficiency status of every camera-frame telescope; ``pending``, ``envelope`` or absent raises
-    ``RuntimeError``.
+    ``unity_factors`` names factors that sim_telarray must not apply because they are applied
+    upstream. ``camera_transmission`` (set ``-C camera_transmission=1`` in sim_telarray) must be
+    ``applied`` in the efficiency status of every camera-frame telescope. ``camera_filter`` (set
+    ``-C camera_filter=none``) is required, and accepted only, when ``camera_window`` is
+    ``applied``. Otherwise ``RuntimeError`` is raised.
     """
     for name, value in (
         ("allow_pending", allow_pending),

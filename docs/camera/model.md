@@ -2,8 +2,8 @@
 
 ## Camera model
 
-The camera model describes one telescope camera as JSON (schema `obdeect.camera.model`).
-[simtools](../simtools/index.md) writes it.
+The camera model describes one telescope camera as JSON (schema `obdeect.camera.model`, version
+`0.1.0`; readers reject other major versions). [simtools](../simtools/index.md) writes it.
 Every field is required unless marked optional.
 `obdeect camera check camera.json` validates a model.
 
@@ -24,6 +24,7 @@ Every field is required unless marked optional.
 
 ```text
 schema            "obdeect.camera.model"
+schema_version    "0.1.0"
 name              string
 pixel_shape       "hexagon" | "square" | "circle"
 pixel_size        m
@@ -312,12 +313,12 @@ identity defaults leave a value unchanged.
 
 ## Array configuration
 
-`obdeect camera run --array-config ARRAY.json` (schema `obdeect.camera.array_trigger`).
-[simtools](../simtools/index.md) writes it.
+`obdeect camera run --array-config ARRAY.json` (schema `obdeect.camera.array_trigger`, version
+`0.1.0`; readers accept major version 0 only). [simtools](../simtools/index.md) writes it.
 
 | Key | Type | Content |
 | --- | --- | --- |
-| `schema` | string | `obdeect.camera.array_trigger` |
+| `schema`, `schema_version` | string | `obdeect.camera.array_trigger`, `0.1.0` |
 | `name` | string, optional | Array layout name |
 | `provenance` | object, optional | Free-form source information |
 | `telescopes` | list, non-empty | Telescopes (below) |

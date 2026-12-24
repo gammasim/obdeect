@@ -80,8 +80,10 @@
 // state `envelope` and applied by sim_telarray: its sim_telarray table then
 // holds f/f_env (e.g. a QE table divided by the QE envelope). Any other factor is
 // an error, unless it is listed in `allow_pending`.
-// A factor listed in `unity` (camera_transmission only) must be `applied` in every camera-frame
-// telescope: the trace applied it, and sim_telarray runs with that factor set to 1. An applied
+// A factor listed in `unity` (camera_transmission or camera_filter) is set to 1 (none) in the
+// sim_telarray configuration. camera_transmission must be `applied` in every camera-frame
+// telescope. camera_filter is listed exactly when the trace applied `camera_window`, the other
+// description of the same window, which sim_telarray cannot detect by itself. An applied
 // factor that sim_telarray applies in the frame is never accepted through `allow_pending`. Streams
 // without any efficiency status are converted as before.
 
@@ -596,7 +598,28 @@ inline void check_efficiency_status(const std::vector<Metadata> &run_efficiency_
   }
   const std::string where = "telescope " + std::to_string(telescope_id) +
                             (camera_frame ? " (camera frame)" : " (ground frame)");
+  const auto window = states.find("camera_window");
+  const bool traced_window = camera_frame && window != states.end() && window->second == "applied";
+  if (traced_window && !unity.contains("camera_filter")) {
+    throw std::runtime_error("efficiency status of " + where +
+                             ": camera_window is applied upstream, and sim_telarray would apply "
+                             "the same window again as camera_filter; pass --unity-factor "
+                             "camera_filter and set sim_telarray camera_filter = none, or trace "
+                             "with the camera window 'flat'");
+  }
+  if (camera_frame && unity.contains("camera_filter")) {
+    const auto filter = states.find("camera_filter");
+    if (!traced_window || (filter != states.end() && filter->second != "pending")) {
+      throw std::runtime_error("efficiency status of " + where +
+                               ": --unity-factor camera_filter needs camera_window applied and "
+                               "camera_filter pending");
+    }
+  }
   for (const auto &[name, state] : states) {
+    // camera_filter as a unity factor is checked above, with camera_window.
+    if (name == "camera_filter" && unity.contains(name)) {
+      continue;
+    }
     // Scaled factors are checked first, so no shortcut below accepts them in another state.
     if (scaled.contains(name)) {
       if (!sim_telarray_applies(name, camera_frame) || state != "envelope") {
@@ -670,7 +693,7 @@ inline void check_efficiency_status(const std::vector<Metadata> &run_efficiency_
   }
   // Ground-frame telescopes have no traced photons of their own: a missing factor is not an error.
   for (const std::string &name : unity) {
-    if (camera_frame && !states.contains(name)) {
+    if (camera_frame && name != "camera_filter" && !states.contains(name)) {
       throw std::runtime_error("efficiency status of " + where + ": factor '" + name +
                                "' is missing, but --unity-factor " + name +
                                " needs it applied (sim_telarray is set to " + name + " = 1)");
@@ -698,8 +721,8 @@ struct SimtelOptions {
   // sim_telarray Bypass_Optics mode of the receiving run (1, 2 or 3); required for camera-frame
   // and telescope-frame photons, an error without them. See the file comment.
   std::optional<int> bypass_optics;
-  // Factors applied upstream whose sim_telarray setting is 1 (camera_transmission only): the
-  // photons must be applied, and sim_telarray then applies nothing for them. See the file comment.
+  // Factors applied upstream whose sim_telarray setting is 1 or none (camera_transmission,
+  // camera_filter): sim_telarray then applies nothing for them. See the file comment.
   std::set<std::string> unity;
 };
 
@@ -717,13 +740,14 @@ public:
       throw std::invalid_argument("Bypass_Optics mode must be 1, 2 or 3");
     }
     for (const std::string &name : unity_) {
-      if (name != "camera_transmission") {
-        throw std::invalid_argument("--unity-factor accepts only camera_transmission, not '" +
-                                    name + "'");
+      if (name != "camera_transmission" && name != "camera_filter") {
+        throw std::invalid_argument(
+            "--unity-factor accepts only camera_transmission and camera_filter, not '" + name + "'");
       }
       if (warnings_ != nullptr) {
         *warnings_ << "obdeect stream to-simtel: sim_telarray must run with -C " << name
-                   << "=1: " << name << " is applied upstream (ray tracing)\n";
+                   << (name == "camera_filter" ? "=none" : "=1")
+                   << ": the factor is applied upstream (ray tracing)\n";
       }
     }
     for (const auto &[id, telescope] : camera_) {

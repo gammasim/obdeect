@@ -69,8 +69,8 @@ model.save("lst.json")
 print(model.sha256)
 ```
 
-A model without a site needs `--propagation-group-index`; a model with a camera window needs
-`--camera-window` (rules below):
+A model without a site needs `--propagation-group-index`. The treatment of a camera window is
+set with `--camera-window` (rules below):
 
 ```sh
 obdeect ray-tracing compile --simulation-models ../simulation-models --model TELESCOPE \
@@ -84,9 +84,11 @@ Rules of the importer:
   without a site needs `--propagation-group-index`.
 - Parameters without a neutral default (`mirror_class`, `camera_body_shape`,
   `dish_shape_length`) are required.
-- The camera window parameters (`camera_window_parameters`, `camera_window_refractive_index`,
-  `camera_window_transmittance`) require the choice `--camera-window flat` or `sphere`; `sphere`
-  requires `camera_filter = none`, so that the window transmission is not counted twice.
+- A camera window (`camera_window_parameters`, `camera_window_refractive_index`,
+  `camera_window_transmittance`) and `camera_filter` describe the same element. With
+  `camera_window_parameters`, the window is traced by default and `camera_filter` does not apply.
+  `--camera-window flat` leaves the window out of the trace; the camera then applies
+  `camera_filter`. Without window parameters, `camera_filter` applies.
 
 ### Telescope structure
 

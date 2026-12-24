@@ -166,12 +166,14 @@ focal surface from the other side is shadowed by the camera body.
 
 ## Camera window
 
-With `--camera-window sphere` the window (flat plate or spherical shell) is traced: refraction
+`camera_window_parameters` and `camera_filter` are two descriptions of one window. With window
+parameters the window (flat plate or spherical shell) is traced by default: refraction
 at both surfaces (Snell's law), Fresnel transmission at each surface, bulk transmittance
 τ(λ)^(L/t) for the path L through a window of thickness t, and the flight time with the group
-index of the glass. Total internal reflection and light on the opaque rim are losses. With
-`--camera-window flat` the window is not traced; the camera applies its transmission versus
-wavelength and incidence angle.
+index of the glass. Total internal reflection and light on the opaque rim are losses. The stream
+records `camera_window` as applied, and the camera then does not apply `camera_filter`. With
+`--camera-window flat` the window is not traced; the camera applies `camera_filter`, the
+transmission versus wavelength and incidence angle.
 
 Size of the window effects for a flat plate of refractive index 1.49:
 

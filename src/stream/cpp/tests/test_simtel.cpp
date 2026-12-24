@@ -1372,11 +1372,22 @@ void test_efficiency_status_rules() {
                               {efficiency_status_of("camera_filter", "pending"), atmosphere}, {}),
         camera);
   }));
-  CHECK(!throws_error([&] {
+  // A traced window: sim_telarray would apply it again as camera_filter, so it must be set to none.
+  CHECK(throws_error([&] {
     run_adapter(
         efficiency_status_run(Frame::camera,
                               {efficiency_status_of("camera_window", "applied"), atmosphere}, {}),
         camera);
+  }));
+  CHECK(!throws_error([&] {
+    run_adapter(
+        efficiency_status_run(Frame::camera,
+                              {efficiency_status_of("camera_window", "applied"), atmosphere}, {}),
+        camera, {}, {}, {"camera_filter"});
+  }));
+  CHECK(throws_error([&] {
+    run_adapter(efficiency_status_run(Frame::camera, {atmosphere}, {}), camera, {}, {},
+                {"camera_filter"});
   }));
   CHECK(throws_error([&] {
     run_adapter(

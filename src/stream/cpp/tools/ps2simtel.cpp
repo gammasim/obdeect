@@ -18,7 +18,7 @@ void usage() {
   std::fprintf(stderr, "usage: obdeect stream to-simtel [--camera-map FILE] [--atmprof FILE] "
                        "[--bypass-optics 1|2|3] [--allow-pending FACTOR]... "
                        "[--allow-pending-atmosphere] [--scaled-factor FACTOR]... "
-                       "[--unity-factor camera_transmission]... "
+                       "[--unity-factor camera_transmission|camera_filter]... "
                        "[-o FILE|-] [input|-]\n");
 }
 

@@ -1,6 +1,6 @@
 """Camera models (``docs/camera/model.md``): reading, key checks and summaries.
 
-A model file is JSON written by simtools. :func:`load` checks the schema name and
+A model file is JSON written by simtools. :func:`load` checks the schema name and version and
 rejects missing or unknown keys (``_core.check_model``, the only definition of the key tables);
 the native core (``_core.validate_model``) then checks the values. :func:`check` returns the
 model unchanged: no default is written into it here. The defaults of optional keys are applied by
@@ -15,6 +15,7 @@ from typing import Any
 from obdeect.camera import _core
 
 SCHEMA = "obdeect.camera.model"
+SCHEMA_VERSION = "0.1.0"
 
 
 class ModelError(ValueError):

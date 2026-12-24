@@ -221,7 +221,8 @@ public:
       }
       const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
       const bool upstream = upstream_camera_transmission(block.status);
-      const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream);
+      const bool window = upstream_camera_window(block.status);
+      const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream, window);
       EventOptions eo;
       eo.seed = options_.seed;
       eo.event = block.event;
@@ -289,7 +290,7 @@ private:
   using CameraKey =
       std::tuple<std::uint32_t,
                  std::vector<std::tuple<std::string, std::vector<double>, std::vector<double>>>,
-                 bool>;
+                 bool, bool>;
 
   [[nodiscard]] double forced_readout_time(const CameraModel &model) const {
     return options_.forced_readout_time ? *options_.forced_readout_time
@@ -299,8 +300,8 @@ private:
   // The compiled camera of one telescope (compiled once per telescope, efficiency bounds and
   // camera-transmission state; the NSB scale follows --nsb-scale, --zenith-deg or the pointing).
   Camera camera_of(std::uint32_t telescope, std::optional<double> zenith,
-                   const EfficiencyBounds &envelopes, bool upstream) {
-    CameraKey key{telescope, {}, upstream};
+                   const EfficiencyBounds &envelopes, bool upstream, bool window) {
+    CameraKey key{telescope, {}, upstream, window};
     for (const auto &[name, nodes] : envelopes) {
       std::get<1>(key).emplace_back(name, nodes.first, nodes.second);
     }
@@ -310,6 +311,9 @@ private:
     CameraModel model = models_.at(telescope);
     if (upstream) {
       model.detection.camera_transmission = 1.0;
+    }
+    if (window) {
+      model.detection.filter = {};
     }
     if (options_.zenith_deg) {
       zenith = *options_.zenith_deg * std::numbers::pi / 180.0;
@@ -354,7 +358,8 @@ private:
     for (const std::uint32_t telescope : options_.telescopes) {
       const auto envelopes = envelopes_of(info_.run_status, telescope, std::nullopt);
       const bool upstream = upstream_camera_transmission(info_.run_status);
-      const Camera camera = camera_of(telescope, zenith, envelopes, upstream);
+      const bool window = upstream_camera_window(info_.run_status);
+      const Camera camera = camera_of(telescope, zenith, envelopes, upstream, window);
       const double forced = forced_readout_time(models_.at(telescope));
       for (std::uint32_t number = 0; number < options_.pedestal_events; ++number) {
         EventOptions eo;

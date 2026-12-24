@@ -1,5 +1,6 @@
 {
  "schema": "obdeect.camera.model",
+ "schema_version": "0.1.0",
  "name": "test-hex7",
  "pixel_shape": "hexagon",
  "pixel_size": 0.05,
