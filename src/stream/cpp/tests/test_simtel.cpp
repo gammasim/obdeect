@@ -1372,18 +1372,31 @@ void test_efficiency_status_rules() {
                               {efficiency_status_of("camera_filter", "pending"), atmosphere}, {}),
         camera);
   }));
-  // A traced window is accepted with a warning: sim_telarray must not apply camera_filter.
+  // Telescope 2 inherits the traced window. Telescope 1 overrides it with a pending window.
   {
+    auto records = efficiency_status_run(
+        Frame::camera, {efficiency_status_of("camera_window", "applied"), atmosphere}, {});
+    records.insert(
+        records.end() - 2,
+        {
+            record_of(RecordType::telescope, Metadata{{"telescope_id", std::int64_t{1}},
+                                                      {"array_index", std::int64_t{0}}}),
+            record_of(RecordType::efficiency_status,
+                      efficiency_status_of("camera_window", "pending")),
+            photons_of(chunk_of(1, Frame::camera, {0.5}, {0.2}, {0.1}, {-0.2})),
+            record_of(RecordType::telescope_end, Metadata{{"telescope_id", std::int64_t{1}}}),
+        });
     std::ostringstream warnings;
     SimtelOptions options;
     options.camera = camera;
+    options.camera.emplace(1, camera.at(2));
+    options.allow_pending = {"camera_window"};
     options.warnings = &warnings;
     options.bypass_optics = 1;
-    run_adapter_with(
-        efficiency_status_run(Frame::camera,
-                              {efficiency_status_of("camera_window", "applied"), atmosphere}, {}),
-        options);
-    CHECK(warnings.str().find("-C camera_filter=none") != std::string::npos);
+    run_adapter_with(records, options);
+    CHECK(warnings.str().find("telescope 2: a camera window was traced") != std::string::npos);
+    CHECK(warnings.str().find("telescope 1: a camera window was traced") == std::string::npos);
+    CHECK(warnings.str().find("camera_filter = none for this telescope only") != std::string::npos);
   }
   CHECK(throws_error([&] {
     run_adapter(

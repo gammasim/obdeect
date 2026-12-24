@@ -220,8 +220,8 @@ public:
             "(docs/stream/efficiency-status.md)");
       }
       const auto envelopes = envelopes_of(block.status, block.telescope, wavelength_range(block));
-      const bool upstream = upstream_camera_transmission(block.status);
-      const bool window = upstream_camera_window(block.status);
+      const bool upstream = applied_upstream(block.status, camera_transmission);
+      const bool window = applied_upstream(block.status, "camera_window");
       const Camera camera = camera_of(block.telescope, zenith, envelopes, upstream, window);
       EventOptions eo;
       eo.seed = options_.seed;
@@ -298,7 +298,7 @@ private:
   }
 
   // The compiled camera of one telescope (compiled once per telescope, efficiency bounds and
-  // camera-transmission state; the NSB scale follows --nsb-scale, --zenith-deg or the pointing).
+  // upstream factors; the NSB scale follows --nsb-scale, --zenith-deg or the pointing).
   Camera camera_of(std::uint32_t telescope, std::optional<double> zenith,
                    const EfficiencyBounds &envelopes, bool upstream, bool window) {
     CameraKey key{telescope, {}, upstream, window};
@@ -357,8 +357,8 @@ private:
     }
     for (const std::uint32_t telescope : options_.telescopes) {
       const auto envelopes = envelopes_of(info_.run_status, telescope, std::nullopt);
-      const bool upstream = upstream_camera_transmission(info_.run_status);
-      const bool window = upstream_camera_window(info_.run_status);
+      const bool upstream = applied_upstream(info_.run_status, camera_transmission);
+      const bool window = applied_upstream(info_.run_status, "camera_window");
       const Camera camera = camera_of(telescope, zenith, envelopes, upstream, window);
       const double forced = forced_readout_time(models_.at(telescope));
       for (std::uint32_t number = 0; number < options_.pedestal_events; ++number) {

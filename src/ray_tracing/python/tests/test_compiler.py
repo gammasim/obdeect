@@ -372,6 +372,7 @@ def test_flat_window_approximation_does_not_trace_the_window():
     assert model["provenance"]["camera_window"] == "flat"
     # The window records are reported (their versions in the provenance), never dropped silently.
     assert "camera_window_parameters" in model["provenance"]["parameters"]
+    assert "camera_filter" in model["provenance"]["parameters"]
     assert any("flat-window approximation" in note for note in model["notes"])
     # Same optics as the model without the window records.
     bare = build(segmented())

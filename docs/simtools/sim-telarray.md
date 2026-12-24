@@ -183,7 +183,8 @@ sees the factors downstream of it. The table in `efficiency_policy.hpp`
 holds the list of factors that sim_telarray models itself.
 
 `camera_window` marks a traced [camera window](../ray-tracing/physics.md#camera-window);
-sim_telarray must then run with `-C camera_filter=none`, and the converter warns about this.
+sim_telarray then needs `camera_filter = none` for that telescope, and the converter warns about
+this.
 
 To accept a pending factor outside the table, name it explicitly with
 `obdeect stream to-simtel --allow-pending FACTOR` or `allow_pending=` in Python. Where sim_telarray

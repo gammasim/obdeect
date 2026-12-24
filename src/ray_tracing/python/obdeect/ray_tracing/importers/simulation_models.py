@@ -138,8 +138,8 @@ def compile_model(
         the default, traces the window of camera_window_parameters (refraction, delay and
         transmission, for a flat or a spherical shape); camera_filter then does not apply,
         since it is the flat-window description of the same element. "flat" does not trace
-        the window and leaves camera_filter to the camera. Without a window the option has no
-        effect. The treatment of a window is recorded in the provenance.
+        the window and leaves camera_filter to the camera. Explicit "sphere" requires window
+        geometry. The treatment of a window is recorded in the provenance.
     """
     if isinstance(configuration_seed, bool) or not isinstance(configuration_seed, int):
         raise ModelError("configuration seed must be an integer")
@@ -153,8 +153,9 @@ def compile_model(
     mirror_class = p.require("mirror_class")
     window_present = _check_camera_window_records(p, camera_window)
     trace_window = window_present and camera_window != "flat"
+    if not trace_window and "camera_filter" in p:
+        p.used.add("camera_filter")
     if trace_window:
-        p.used.discard("camera_filter")
         notes.append("camera window traced: camera_filter, its flat-window description, unused")
     elif window_present:
         p.used.update(name for name in CAMERA_WINDOW_NAMES if name in p)
@@ -407,8 +408,6 @@ def _check_camera_window_records(p: _Parameters, camera_window: str | None) -> b
         raise ModelError(
             f"camera_window must be one of {', '.join(CAMERA_WINDOW_MODES)}, not {camera_window!r}"
         )
-    if "camera_filter" in p:
-        p.value("camera_filter")
     tables = [name for name in CAMERA_WINDOW_NAMES[1:] if name in p]
     if tables and "camera_window_parameters" not in p:
         raise ModelError(
