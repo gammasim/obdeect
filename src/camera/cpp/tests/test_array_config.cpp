@@ -98,6 +98,9 @@ void test_invalid() {
   CHECK(throws_with(
       [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": \"0.1.1\"")); },
       "unsupported schema_version '0.1.1'"));
+  CHECK(throws_with(
+      [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": 0")); },
+      "unsupported schema_version '0'"));
   CHECK(throws_with([&] { (void)parse(with("\"obdeect.camera.array_trigger\"", "\"other\"")); },
                     "schema must be 'obdeect.camera.array_trigger'"));
   CHECK(throws_with([&] { (void)parse(with("\"x\": 100.0", "\"x\": \"100\"")); },

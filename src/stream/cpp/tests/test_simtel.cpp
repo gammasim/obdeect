@@ -1398,6 +1398,16 @@ void test_efficiency_status_rules() {
     CHECK(warnings.str().find("telescope 1: a camera window was traced") == std::string::npos);
     CHECK(warnings.str().find("camera_filter = none for this telescope only") != std::string::npos);
   }
+  // The warning does not depend on the frame: sim_telarray applies camera_filter in both.
+  {
+    std::ostringstream warnings;
+    SimtelOptions options;
+    options.warnings = &warnings;
+    run_adapter_with(efficiency_status_run(Frame::ground,
+                                           {efficiency_status_of("camera_window", "applied")}, {}),
+                     options);
+    CHECK(warnings.str().find("telescope 2: a camera window was traced") != std::string::npos);
+  }
   CHECK(throws_error([&] {
     run_adapter(
         efficiency_status_run(Frame::camera,

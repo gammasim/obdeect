@@ -1088,8 +1088,7 @@ private:
 
     // sim_telarray cannot detect a traced window. Other telescopes may still need their filter.
     const auto window = states.find("camera_window");
-    if (!camera_frame || warnings_ == nullptr || window == states.end() ||
-        window->second != "applied" ||
+    if (warnings_ == nullptr || window == states.end() || window->second != "applied" ||
         !warned_.insert("camera_window " + std::to_string(telescope_id_)).second) {
       return;
     }
