@@ -247,13 +247,6 @@ envelopes_of(const Status &status, std::uint32_t telescope,
                                 ": the efficiency status lacks atmosphere, which must be applied "
                                 "upstream for camera-frame photons");
   }
-  if (const auto filter = status.find("camera_filter");
-      upstream_camera_window(status) && filter != status.end() && filter->second.state != "pending") {
-    throw std::invalid_argument(where + ": the efficiency status says camera_window is applied and "
-                                        "camera_filter is " +
-                                filter->second.state +
-                                "; both describe the same window, apply only one upstream");
-  }
   EfficiencyBounds out;
   for (const auto &[name, entry] : status) {
     const std::string &state = entry.state;

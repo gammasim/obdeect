@@ -293,6 +293,9 @@ int main() {
     CHECK(rejects(
         edit(std::string(kValid), "\"schema_version\": \"0.1.0\"", "\"schema_version\": \"1.0.0\""),
         "unsupported schema_version 1.0.0"));
+    CHECK(rejects(
+        edit(std::string(kValid), "\"schema_version\": \"0.1.0\"", "\"schema_version\": \"0.1.1\""),
+        "unsupported schema_version 0.1.1"));
 
     // Wrong types are reported with the key path.
     CHECK(rejects(edit(std::string(kValid), "\"n_samples\": 40", "\"n_samples\": \"40\""),

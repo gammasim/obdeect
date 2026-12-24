@@ -13,7 +13,7 @@ Compiles the optical model of one telescope from a simulation-models checkout.
 |---|---|
 | `--seed` | Realisation of the mirror alignment and focal-length errors |
 | `--zenith-deg` | Zenith angle for zenith-dependent alignment, focus offset and axes offset |
-| `--camera-window flat\|sphere` | Camera window traced (`sphere`, default) or left to the camera as the `camera_filter` table (`flat`) ([camera window](physics.md#camera-window)) |
+| `--camera-window flat\|sphere` | [Camera window](physics.md#camera-window); default `sphere` |
 | `--propagation-group-index` | Group index of air for the flight time, for a telescope without a site |
 
 In Python, `optical_model_from_simulation_models` reads a checkout and `optical_model_from_records`

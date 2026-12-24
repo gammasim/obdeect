@@ -74,7 +74,7 @@ void test_valid() {
 // Optional keys absent: the defaults (speed of light, no pointing, 0 ns, false, 0 m).
 void test_defaults() {
   const std::string text = R"JSON({
-    "schema": "obdeect.camera.array_trigger", "schema_version": "0.2.1",
+    "schema": "obdeect.camera.array_trigger", "schema_version": "0.1.0",
     "telescopes": [{"telescope": 7, "x": 1.0, "y": 2.0, "z": 3.0}],
     "groups": [{"telescopes": [7], "multiplicity": 1, "window": 1.5}]
   })JSON";
@@ -95,6 +95,9 @@ void test_invalid() {
   CHECK(throws_with(
       [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": \"1.0.0\"")); },
       "unsupported schema_version '1.0.0'"));
+  CHECK(throws_with(
+      [&] { (void)parse(with("\"schema_version\": \"0.1.0\"", "\"schema_version\": \"0.1.1\"")); },
+      "unsupported schema_version '0.1.1'"));
   CHECK(throws_with([&] { (void)parse(with("\"obdeect.camera.array_trigger\"", "\"other\"")); },
                     "schema must be 'obdeect.camera.array_trigger'"));
   CHECK(throws_with([&] { (void)parse(with("\"x\": 100.0", "\"x\": \"100\"")); },

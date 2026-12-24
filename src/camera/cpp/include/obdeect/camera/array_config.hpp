@@ -44,7 +44,7 @@ using Kind = json::Value::Kind;
 using Keys = std::initializer_list<std::string_view>;
 
 inline constexpr std::string_view schema_name = "obdeect.camera.array_trigger";
-inline constexpr std::string_view schema_major = "0";
+inline constexpr std::string_view schema_version = "0.1.0";
 inline const Keys array_keys{"schema",          "schema_version",  "name",
                              "provenance",      "telescopes",      "groups",
                              "wavefront_speed", "pointing_zenith", "pointing_azimuth"};
@@ -172,13 +172,13 @@ inline CoincidenceGroup group_of(const json::Value &entry, const std::string &wh
   return group;
 }
 
-// Python: the major of schema_version (str(value), "" when absent) must be 0.
+// schema_version (str(value), "" when absent) must be the known one.
 inline void check_version(const json::Value &document, const std::string &where) {
   const json::Value *value = document.find("schema_version");
   const std::string version = value == nullptr ? std::string() : json_model::py_str(*value);
-  const std::string major = version.substr(0, version.find('.'));
-  if (major != schema_major) {
-    fail(where + ": unsupported schema_version '" + version + "' (major 0 is read)");
+  if (version != schema_version) {
+    fail(where + ": unsupported schema_version '" + version + "' (expected " +
+         std::string(schema_version) + ")");
   }
 }
 

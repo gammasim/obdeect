@@ -412,11 +412,8 @@ inline void check_model(const json::Value &model) {
     source::bad("model", "schema must be " + py_string_repr(std::string(kSchema)) + ", not " +
                              py_repr(schema));
   const std::string version = py_str(*model.find("schema_version"));
-  const auto dot = version.find('.');
-  const std::string major = version.substr(0, dot);
-  const std::string reader_major(kSchemaVersion.substr(0, kSchemaVersion.find('.')));
-  if (major != reader_major)
-    source::bad("model", "unsupported schema_version " + version + " (reader " +
+  if (version != kSchemaVersion)
+    source::bad("model", "unsupported schema_version " + version + " (expected " +
                              std::string(kSchemaVersion) + ")");
   if (!is_in(*model.find("pixel_shape"), {"circle", "hexagon", "square"}))
     source::bad("model.pixel_shape", "expected one of circle, hexagon, square");
