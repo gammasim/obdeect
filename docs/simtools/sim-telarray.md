@@ -182,11 +182,9 @@ sees the factors downstream of it. The table in `efficiency_policy.hpp`
 (`src/stream/cpp/include/obdeect/stream/`) gives these places; `simtel.hpp` in the same directory
 holds the list of factors that sim_telarray models itself.
 
-`camera_window` is the transmission of a camera window traced by the ray tracing (Fresnel loss at
-both surfaces and bulk absorption). sim_telarray has no traced window: it applies the flat-window
-approximation `camera_filter` instead. The optical model that traces the window is compiled only
-when `camera_filter` is `none` (see [](../ray-tracing/physics.md#camera-window)),
-so the sim_telarray configuration written from the same model does not apply the window again.
+`camera_window` marks a traced [camera window](../ray-tracing/physics.md#camera-window);
+sim_telarray then needs `camera_filter = none` for that telescope, and the converter warns about
+this.
 
 To accept a pending factor outside the table, name it explicitly with
 `obdeect stream to-simtel --allow-pending FACTOR` or `allow_pending=` in Python. Where sim_telarray

@@ -576,12 +576,11 @@ inline bool sim_telarray_applies(const std::string &factor, bool camera_frame) {
 // efficiency status records, which override the run efficiency status records per factor. Throws
 // std::runtime_error naming the first factor that sim_telarray would apply twice, or would not
 // apply at all.
-inline void check_efficiency_status(const std::vector<Metadata> &run_efficiency_statuses,
-                                    const std::vector<Metadata> &telescope_efficiency_statuses,
-                                    std::uint32_t telescope_id, bool camera_frame,
-                                    const std::set<std::string> &allow_pending,
-                                    const std::set<std::string> &scaled = {},
-                                    const std::set<std::string> &unity = {}) {
+inline EfficiencyStates check_efficiency_status(
+    const std::vector<Metadata> &run_efficiency_statuses,
+    const std::vector<Metadata> &telescope_efficiency_statuses, std::uint32_t telescope_id,
+    bool camera_frame, const std::set<std::string> &allow_pending,
+    const std::set<std::string> &scaled = {}, const std::set<std::string> &unity = {}) {
   EfficiencyStates states;
   for (const Metadata &efficiency_status : run_efficiency_statuses) {
     apply_efficiency_status_update(states, efficiency_status, "run status records");
@@ -684,6 +683,7 @@ inline void check_efficiency_status(const std::vector<Metadata> &run_efficiency_
                              "it in this frame; apply it upstream (state applied), or pass "
                              "--allow-pending-atmosphere if sim_telarray is meant to apply it");
   }
+  return states;
 }
 
 } // namespace simtel_detail
@@ -1080,10 +1080,21 @@ private:
     if (checked != checked_statuses_.end() && checked->second == telescope_efficiency_statuses_) {
       return;
     }
-    simtel_detail::check_efficiency_status(run_efficiency_statuses_, telescope_efficiency_statuses_,
-                                           telescope_id_, camera_.contains(telescope_id_),
-                                           allow_pending_, scaled_, unity_);
+    const bool camera_frame = camera_.contains(telescope_id_);
+    const auto states = simtel_detail::check_efficiency_status(
+        run_efficiency_statuses_, telescope_efficiency_statuses_, telescope_id_, camera_frame,
+        allow_pending_, scaled_, unity_);
     checked_statuses_[telescope_id_] = telescope_efficiency_statuses_;
+
+    // sim_telarray cannot detect a traced window. Other telescopes may still need their filter.
+    const auto window = states.find("camera_window");
+    if (warnings_ == nullptr || window == states.end() || window->second != "applied" ||
+        !warned_.insert("camera_window " + std::to_string(telescope_id_)).second) {
+      return;
+    }
+    *warnings_ << "obdeect stream to-simtel: warning: telescope " << telescope_id_
+               << ": a camera window was traced; set camera_filter = none for this telescope "
+                  "only in sim_telarray\n";
   }
 
   void begin_event(const Metadata &metadata) {

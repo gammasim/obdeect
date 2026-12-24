@@ -355,9 +355,11 @@ def test_dual_mirror_window_in_flat_mode_compiles_without_tracing_it():
     assert model["provenance"]["camera_window"] == "flat"
 
 
-def test_camera_window_records_need_an_explicit_treatment():
-    with pytest.raises(ModelError, match="choose its treatment"):
-        build(window_records())
+def test_camera_window_is_traced_by_default():
+    model = build(window_records())
+    assert "camera_window" in model["optics"]
+    assert model["provenance"]["camera_window"] == "sphere"
+    assert model["sha256"] == build(window_records(), camera_window="sphere")["sha256"]
     with pytest.raises(ModelError, match="must be one of"):
         build(window_records(), camera_window="curved")
 
@@ -370,6 +372,7 @@ def test_flat_window_approximation_does_not_trace_the_window():
     assert model["provenance"]["camera_window"] == "flat"
     # The window records are reported (their versions in the provenance), never dropped silently.
     assert "camera_window_parameters" in model["provenance"]["parameters"]
+    assert "camera_filter" in model["provenance"]["parameters"]
     assert any("flat-window approximation" in note for note in model["notes"])
     # Same optics as the model without the window records.
     bare = build(segmented())
@@ -394,20 +397,13 @@ def test_sphere_mode_needs_window_records():
 
 
 @pytest.mark.parametrize("value", ["some_filter.ecsv", "camera_filter-1.0.0.ecsv"])
-def test_traced_window_with_camera_filter_is_an_error(value):
+def test_traced_window_replaces_camera_filter(value):
     records, files = window_records()
     records["camera_filter"] = record("camera_filter", value, file=True)
-    with pytest.raises(ModelError, match="counted twice"):
-        build((records, files), camera_window="sphere")
-
-
-@pytest.mark.parametrize("value", ["none", "None", ""])
-def test_traced_window_with_camera_filter_none_compiles(value):
-    records, files = window_records()
-    records["camera_filter"] = record("camera_filter", value, file=True)
-    model = build((records, files), camera_window="sphere")
+    model = build((records, files))
     assert "camera_window" in model["optics"]
-    assert model["provenance"]["camera_window"] == "sphere"
+    assert "camera_filter" not in model["provenance"]["parameters"]
+    assert any("camera_filter" in note for note in model["notes"])
 
 
 def test_no_camera_window_preserves_model_hash():

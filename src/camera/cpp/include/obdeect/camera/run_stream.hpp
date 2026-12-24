@@ -272,9 +272,8 @@ envelopes_of(const Status &status, std::uint32_t telescope,
   return out;
 }
 
-// True if camera_transmission is applied upstream (the camera then uses 1 for it).
-[[nodiscard]] inline bool upstream_camera_transmission(const Status &status) {
-  const auto it = status.find(camera_transmission);
+[[nodiscard]] inline bool applied_upstream(const Status &status, const std::string &factor) {
+  const auto it = status.find(factor);
   return it != status.end() && it->second.state == "applied";
 }
 

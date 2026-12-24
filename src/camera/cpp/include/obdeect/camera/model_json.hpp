@@ -255,10 +255,12 @@ inline Keys concat(std::initializer_list<Keys> parts) {
 }
 
 inline constexpr std::string_view kSchema = "obdeect.camera.model";
+inline constexpr std::string_view kSchemaVersion = "0.1.0";
 
-inline const Keys kTop{"schema",      "name",         "pixel_shape", "pixel_size", "pixel_rotation",
-                       "pixel_frame", "mirror_class", "pixels",      "detection",  "spe",
-                       "electronics", "trigger",      "provenance",  "variations", "optics"};
+inline const Keys kTop{"schema",     "schema_version", "name",        "pixel_shape",
+                       "pixel_size", "pixel_rotation", "pixel_frame", "mirror_class",
+                       "pixels",     "detection",      "spe",         "electronics",
+                       "trigger",    "provenance",     "variations",  "optics"};
 inline const Keys kTopOptional{"variations", "optics", "pixel_frame", "mirror_class"};
 inline const Keys kCurve{"x", "y"};
 inline const Keys kTable{"u", "v", "values"};
@@ -402,13 +404,17 @@ inline void check_variations(const json::Value &v) {
   check_keys(*v.find("voltage"), "model.variations.voltage", kVoltage);
 }
 
-// Structure check of a model document: schema name, keys, enumerations.
+// Structure check of a model document: schema name and version, keys, enumerations.
 inline void check_model(const json::Value &model) {
   check_keys(model, "model", kTop, kTopOptional);
   const json::Value &schema = *model.find("schema");
   if (schema.kind() != Kind::string || std::get<std::string>(schema.data) != kSchema)
     source::bad("model", "schema must be " + py_string_repr(std::string(kSchema)) + ", not " +
                              py_repr(schema));
+  const std::string version = py_str(*model.find("schema_version"));
+  if (version != kSchemaVersion)
+    source::bad("model", "unsupported schema_version " + version + " (expected " +
+                             std::string(kSchemaVersion) + ")");
   if (!is_in(*model.find("pixel_shape"), {"circle", "hexagon", "square"}))
     source::bad("model.pixel_shape", "expected one of circle, hexagon, square");
   check_keys(*model.find("pixels"), "model.pixels", kPixelColumns);
