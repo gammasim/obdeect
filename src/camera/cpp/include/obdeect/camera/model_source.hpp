@@ -166,8 +166,19 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
   const std::size_t gains = el.count("gains");
   for (std::size_t g = 0; g < gains; ++g) {
     const Section gs = el.element("gains", g);
-    e.gains.push_back(GainChannel{gs.curve("pulse_shape"), gs.real("amplitude"),
-                                  gs.real("pedestal"), gs.real("noise"), gs.real("max_signal")});
+    GainChannel channel{gs.curve("pulse_shape"), gs.real("amplitude"), gs.real("pedestal"),
+                        gs.real("noise"), gs.real("max_signal")};
+    if (gs.has_value("response_templates")) {
+      const std::size_t templates = gs.count("response_templates");
+      if (templates < 2)
+        bad(gs.where("response_templates"), "expected at least two templates");
+      for (std::size_t r = 0; r < templates; ++r) {
+        const Section rs = gs.element("response_templates", r);
+        channel.response_templates.push_back(
+            ResponseTemplate{rs.real("intensity"), rs.curve("pulse_shape")});
+      }
+    }
+    e.gains.push_back(std::move(channel));
   }
   // Optional AC coupling (docs/camera/model.md, electronics); absent = decoupled.
   if (el.has_value("fadc_ac_coupled"))

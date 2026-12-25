@@ -139,6 +139,22 @@ def test_bright_pixel_triggers_and_reads_out(camera):
     assert result.samples[0, 0].max() > 400
 
 
+def test_response_templates_change_only_the_configured_gain(model):
+    light = photons(4, w=2000.0)
+    linear = run(simulate.compile_camera(model), light)
+    model["electronics"]["gains"][0]["response_templates"] = [
+        {"intensity": 100, "pulse_shape": {"x": [0, 2, 8, 10], "y": [0, 100, 0, 0]}},
+        {"intensity": 200, "pulse_shape": {"x": [0, 2, 8, 10], "y": [0, 100, 100, 0]}},
+    ]
+    response = run(simulate.compile_camera(model), light)
+    assert response.time == linear.time
+    assert response.readout_start == linear.readout_start
+    np.testing.assert_array_equal(response.samples[1], linear.samples[1])
+    assert linear.samples[0, 0].max() == 4095
+    assert response.samples[0, 0].max() == 1400
+    assert np.count_nonzero(response.samples[0, 0] == 1400) == 6
+
+
 def test_forced_readout_of_untriggered_telescope(camera):
     result = run(camera, photons(0), forced_readout_time=5.0)
     assert not result.triggered

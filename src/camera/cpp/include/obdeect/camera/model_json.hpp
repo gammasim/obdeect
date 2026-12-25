@@ -284,7 +284,10 @@ inline const Keys kElectronicsOptional{"fadc_ac_coupled",     "disc_ac_coupled",
                                        "trigger_path_offset", "photon_delay",
                                        "pixel_current",       "nsb_autoscale_airmass"};
 inline const Keys kPixelCurrent{"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"};
-inline const Keys kGain{"pulse_shape", "amplitude", "pedestal", "noise", "max_signal"};
+inline const Keys kGain{"pulse_shape", "amplitude",  "pedestal",
+                        "noise",       "max_signal", "response_templates"};
+inline const Keys kGainOptional{"response_templates"};
+inline const Keys kResponseTemplate{"intensity", "pulse_shape"};
 inline const Keys kTriggerAnalogPath{"pulse_shape", "amplitude"};
 inline const Keys kTriggerSkip{"min_photons", "min_photoelectrons", "store_photoelectrons"};
 inline const Keys kTriggerSim{"threshold_scale",  "time_over_threshold", "sigsum_over_threshold",
@@ -447,8 +450,20 @@ inline void check_model(const json::Value &model) {
   std::size_t g = 0;
   for (const json::Value &gain : std::get<json::Value::Array>(gains.data)) {
     const std::string where = "model.electronics.gains[" + std::to_string(g) + "]";
-    check_keys(gain, where, kGain);
+    check_keys(gain, where, kGain, kGainOptional);
     check_curve(*gain.find("pulse_shape"), where + ".pulse_shape");
+    if (present(gain, "response_templates")) {
+      const json::Value &templates = *gain.find("response_templates");
+      if (templates.kind() != Kind::array)
+        source::bad(where + ".response_templates", "expected a list");
+      std::size_t r = 0;
+      for (const json::Value &response : std::get<json::Value::Array>(templates.data)) {
+        const std::string response_where = where + ".response_templates[" + std::to_string(r) + "]";
+        check_keys(response, response_where, kResponseTemplate);
+        check_curve(*response.find("pulse_shape"), response_where + ".pulse_shape");
+        ++r;
+      }
+    }
     ++g;
   }
   if (present(electronics, "pixel_current"))

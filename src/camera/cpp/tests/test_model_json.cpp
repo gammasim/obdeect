@@ -224,6 +224,42 @@ int main() {
     CHECK(loaded.pixels.size() == 2);
     CHECK(!loaded.optics.has_value());
 
+    // Gain response templates load in order and retain their tabulated shapes.
+    const std::string with_templates = edit(
+        std::string(kValid), "\"pedestal\": 400.0, \"noise\": 0.0, \"max_signal\": 4095.0}",
+        "\"pedestal\": 400.0, \"noise\": 0.0, \"max_signal\": 4095.0, "
+        "\"response_templates\": ["
+        "{\"intensity\": 1.0, \"pulse_shape\": {\"x\": [0.0, 1.0, 2.0], \"y\": [0.0, 1.0, 0.0]}},"
+        "{\"intensity\": 2.0, \"pulse_shape\": {\"x\": [0.0, 1.0, 2.0], \"y\": [0.0, 0.8, "
+        "0.0]}}]} ");
+    const CameraModel templated = load_camera_model_json(with_templates);
+    const auto &responses = templated.electronics.gains.front().response_templates;
+    CHECK(responses.size() == 2);
+    CHECK_NEAR(responses[0].intensity, 1.0, 0.0);
+    CHECK(responses[0].pulse_shape.x == std::vector<double>({0.0, 1.0, 2.0}));
+    CHECK_NEAR(responses[1].intensity, 2.0, 0.0);
+    CHECK_NEAR(responses[1].pulse_shape.y[1], 0.8, 0.0);
+    CHECK(rejects(edit(with_templates, "\"intensity\": 2.0", "\"intensity\": 1.0"),
+                  "intensity must be finite, positive and strictly increasing"));
+    CHECK(rejects(edit(with_templates, "\"intensity\": 1.0", "\"intensity\": 0.0"),
+                  "intensity must be finite, positive and strictly increasing"));
+    CHECK(rejects(edit(with_templates, "[0.0, 1.0, 2.0], \"y\": [0.0, 0.8, 0.0]",
+                       "[0.0, 1.5, 2.0], \"y\": [0.0, 0.8, 0.0]"),
+                  "pulse shapes must use the same time grid"));
+    CHECK(rejects(edit(with_templates, "[0.0, 1.0, 2.0], \"y\": [0.0, 0.8, 0.0]",
+                       "[0.0, 2.0], \"y\": [0.0, 0.8]"),
+                  "needs at least three points"));
+    CHECK(rejects(edit(with_templates, "[0.0, 0.8, 0.0]", "[0.0, 0.0, 0.0]"),
+                  "must have a positive peak"));
+    CHECK(rejects(edit(with_templates,
+                       ",{\"intensity\": 2.0, \"pulse_shape\": {\"x\": [0.0, 1.0, 2.0], "
+                       "\"y\": [0.0, 0.8, 0.0]}}",
+                       ""),
+                  "expected at least two templates"));
+    CHECK(rejects(edit(with_templates, "\"collection_efficiency\": 1.0",
+                       "\"collection_efficiency\": 1.0, \"pixel_cells\": 10"),
+                  "cannot be combined with detection.pixel_cells"));
+
     // Optional sections that are null count as absent; optional sections given are read.
     const std::string with_optics =
         edit(std::string(kValid), "\"provenance\"",
