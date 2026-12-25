@@ -643,6 +643,61 @@ void digitizing() {
   CHECK_NEAR(adc_sum(row, 0, 5, 0.0), 150.0, 1e-12);
 }
 
+// A triangular pulse becomes a plateau at 4 p.e. At 3 p.e. its second sample
+// is halfway between the two templates. No extra factor of illumination applies.
+void nonlinear_response() {
+  CameraModel m = camera_fixtures::hex7();
+  auto &g = m.electronics.gains.front();
+  g.pulse_shape = Curve{{0, 1, 2, 3}, {0, 1, 0, 0}};
+  const auto linear = m;
+  g.response_templates = {{2, {{0, 1, 2, 3}, {0, 2, 0, 0}}}, {4, {{0, 1, 2, 3}, {0, 2, 2, 0}}}};
+  m.validate();
+  PixelPulses p;
+  p.offsets = {0, 2, 2, 2, 2, 2, 2, 2};
+  p.time = {0, 0};
+  p.amplitude = {1, 1};
+  p.is_nsb = {0, 0};
+  const auto samples = [&](const CameraModel &model, std::size_t gain = 0, std::size_t first = 0) {
+    std::vector<std::uint16_t> out;
+    digitize_samples(model, p, gain, first, 8, EventKey{}, out);
+    out.resize(8);
+    return out;
+  };
+  CHECK(samples(m) == samples(linear));
+  p.amplitude = {1, 2};
+  CHECK(samples(m)[0] == 420);
+  CHECK(samples(m)[1] == 410);
+  CHECK(samples(m, 1) == samples(linear, 1));
+  CHECK(samples(m, 0, 1)[0] == samples(m)[1]);
+  // Separated pulses stay linear even when their total exceeds the onset.
+  p.time[1] = 4;
+  CHECK(samples(m) == samples(linear));
+  p.time[1] = 0;
+  p.amplitude = {2, 2};
+  const auto plateau = samples(m);
+  CHECK(plateau[0] == 420);
+  CHECK(plateau[1] == 420);
+  p.amplitude = {10, 10};
+  CHECK(samples(m) == plateau);
+  p.is_nsb[1] = 1;
+  CHECK(samples(m)[0] == 519);
+  CHECK(samples(m)[1] == 421);
+  g.max_signal = 450;
+  CHECK(samples(m)[0] == 450);
+
+  // The stochastic jitter remains available for the linear and discriminator paths.
+  m.spe.time_jitter = 0.7;
+  const SpeSampler spe(m.spe.amplitude_pdf);
+  const std::vector<std::uint32_t> pixels(100, 0);
+  const std::vector<double> times(100, 0);
+  build_pulses(m, spe, pixels.data(), times.data(), times.size(), EventKey{}, false, 20, p);
+  CHECK(p.arrival_time == times);
+  CHECK(p.time != times);
+  CHECK(samples(m) == plateau);
+  build_pulses(linear, spe, pixels.data(), times.data(), times.size(), EventKey{}, false, 20, p);
+  CHECK(p.arrival_time.empty());
+}
+
 // Without NSB expectation or sensitivity, a lone pedestal channel digitizes to the pedestal.
 void pedestal_only() {
   CameraModel m = camera_fixtures::hex7();
@@ -685,6 +740,7 @@ int main() {
     onset_scale_invariance();
     building_pulses();
     digitizing();
+    nonlinear_response();
     pedestal_only();
   });
 }

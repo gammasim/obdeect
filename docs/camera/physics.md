@@ -82,6 +82,26 @@ therefore cannot establish agreement in trigger efficiency near threshold.
   signals, with ⟨A⟩ the mean of `amplitude_pdf`. If the mean NSB amplitude differs from ⟨A⟩, a
   residual remains; a saturated pixel (scale factor s) leaves (s − 1) × B.
 
+### Nonlinear readout of narrow flashes
+
+With [response templates](model.md#intensity-dependent-fadc-response), the effective intensity
+of a pixel is the peak of its summed linear signal in nominal p.e. units, evaluated separately
+for each gain on the 1/40-sample grid. The reference pulse is convolved with the Gaussian
+transit-time distribution out to four standard deviations and normalized to unit peak.
+The sum uses the individual signal amplitudes including pixel gain and the arrival times
+before individual transit-time jitter.
+
+At or below the first intensity the ordinary linear calculation applies. Above it, the two
+neighbouring waveforms are interpolated linearly in intensity. Beyond the last intensity the
+last waveform is held fixed. Each arrival contributes this waveform shifted to its arrival
+time and scaled by its amplitude divided by the effective intensity. This preserves the
+arrival-time spread without adding jitter twice. Digitization and ADC clipping follow.
+
+A single intensity applies to the whole pixel trace for that gain. A weak pulse separated
+from a bright pulse therefore also receives the bright pulse shape. The model describes
+narrow flashes and does not simulate electronics recovery. Night-sky background pulses and
+analog trigger pulses remain linear. A digital sum uses the digitized high-gain samples.
+
 ### Timing conventions
 
 FADC sampling interval I = 1 / `sampling_rate`; the discriminator runs in steps of I/4.

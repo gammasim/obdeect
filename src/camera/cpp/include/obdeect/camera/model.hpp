@@ -113,6 +113,12 @@ struct SinglePe {
   double time_jitter{0.0};
 };
 
+// Gain-dependent photoelectron response template, tabulated as a pulse shape at one intensity.
+struct ResponseTemplate {
+  double intensity{};
+  Curve pulse_shape;
+};
+
 // One FADC gain channel. Pulse shape peak normalized to 1 (time in ns relative to the
 // photoelectron arrival). `amplitude` is the peak in counts per mean photoelectron.
 struct GainChannel {
@@ -121,6 +127,7 @@ struct GainChannel {
   double pedestal{};   // counts per sample
   double noise{};      // Gaussian noise per sample (counts, sigma)
   double max_signal{}; // largest count (saturation)
+  std::vector<ResponseTemplate> response_templates{};
 };
 
 // Pixel DC (anode) current limit. The DC current of a pixel in uA is
@@ -453,6 +460,35 @@ inline void CameraModel::validate() const {
   for (std::size_t g = 0; g < e.gains.size(); ++g) {
     const GainChannel &c = e.gains[g];
     c.pulse_shape.validate("electronics.gains[" + std::to_string(g) + "].pulse_shape");
+    if (!c.response_templates.empty()) {
+      const std::string where = "electronics.gains[" + std::to_string(g) + "].response_templates";
+      if (c.response_templates.size() < 2) {
+        fail(where + " needs at least two templates");
+      }
+      const Curve &grid = c.response_templates.front().pulse_shape;
+      for (std::size_t r = 0; r < c.response_templates.size(); ++r) {
+        const ResponseTemplate &response = c.response_templates[r];
+        const std::string item = where + "[" + std::to_string(r) + "]";
+        if (!(response.intensity > 0.0) || !std::isfinite(response.intensity) ||
+            (r > 0 && !(response.intensity > c.response_templates[r - 1].intensity))) {
+          fail(item + ".intensity must be finite, positive and strictly increasing");
+        }
+        response.pulse_shape.validate(item + ".pulse_shape");
+        if (response.pulse_shape.x.size() < 3) {
+          fail(item + ".pulse_shape needs at least three points");
+        }
+        if (response.pulse_shape.x != grid.x) {
+          fail(where + " pulse shapes must use the same time grid");
+        }
+        if (!(*std::max_element(response.pulse_shape.y.begin(), response.pulse_shape.y.end()) >
+              0.0)) {
+          fail(item + ".pulse_shape must have a positive peak");
+        }
+      }
+      if (detection.pixel_cells != 0) {
+        fail(where + " cannot be combined with detection.pixel_cells");
+      }
+    }
     if (!(c.amplitude > 0.0) || !(c.noise >= 0.0) || !(c.max_signal > 0.0) ||
         !std::isfinite(c.pedestal)) {
       fail("gain channel " + std::to_string(g) +
