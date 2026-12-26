@@ -153,7 +153,7 @@ No changes for users.
 
 ### Maintenance
 
-- New release workflow: pushing a tag prepares the changelog and citation update, the GitHub release and the PyPI upload. (#107)
+- New release workflow: pushing a tag prepares the changelog and citation update; merging the resulting pull request moves the tag, creates the GitHub release and publishes to PyPI. (#107)
 
 
 ## [v0.13.0] - 2026-12-05
