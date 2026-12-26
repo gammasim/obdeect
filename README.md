@@ -6,7 +6,7 @@
 
 [![LICENSE](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://github.com/gammasim/simtools/blob/main/LICENSE)
 [![release](https://img.shields.io/github/v/release/gammasim/obdeect)](https://github.com/gammasim/obdeect/releases)
-[![DOI](https://zenodo.org/badge/1376945125.svg)](https://doi.org/10.5281/zenodo.23942573)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23942573-blue)](https://doi.org/10.5281/zenodo.23942573)
 [![pypyi](https://img.shields.io/pypi/v/obdeect)](https://pypi.org/project/obdeect/)
 
 obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
