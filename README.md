@@ -8,7 +8,7 @@
 
 obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
-obdeect build heavily on the experience of detailed simulations in gamma-ray astronomy, including the excellent simulation codes sim_telarray (K.Bernlöhr; [arXiv:0808.2253](https://arxiv.org/abs/0808.2253)), GrISU (C.Duke, S. LeBohec), [GrOptics](https://github.com/groptics/GrOptics/tree/master) (C.Duke), [CARE](https://github.com/nepomukotte/CARE) (N.Otte), [ROBAST](https://github.com/ROBAST/ROBAST) (A.Okumura).
+obdeect builds heavily on the experience of detailed simulations in gamma-ray astronomy, including the excellent simulation codes sim_telarray (K. Bernlöhr; [arXiv:0808.2253](https://arxiv.org/abs/0808.2253)), GrISU (C. Duke, S. LeBohec), [GrOptics](https://github.com/groptics/GrOptics/tree/master) (C. Duke), [CARE](https://github.com/nepomukotte/CARE) (N. Otte), [ROBAST](https://github.com/ROBAST/ROBAST) (A. Okumura).
 
 obdeect consists of C++20 components providing Python interfaces and command-line tools. They exchange photon streams and run independently or in pipelines. obdeect supports CORSIKA7, CORSIKA8, and sim_telarray. [simtools](https://github.com/gammasim/simtools) configures and runs the chain with CTAO [simulation models](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models).
 
