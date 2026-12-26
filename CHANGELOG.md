@@ -278,7 +278,7 @@ No significant changes.
   paths. `obdeect propagation pathlen` reports the in-telescope optical path. (#78, #80, #81)
 - **Ray tracing:** Trace flat or spherical camera windows, including refraction, transmission
   losses and delay. Add non-sequential reflections, per-element scatter and reflectivity, rigid
-  optical poses, and deterministic facet and segment figure errors. Ray tracing accepts photons
+  optical positions and orientations, and deterministic facet and segment figure errors. Ray tracing accepts photons
   arriving from below and from points on or inside the telescope sphere. (#68, #80, #81, #88)
 - **Photon streams:** Format 1.1 supports signed `cz` directions; format 1.2 adds a `path` column
   and a telescope-sphere ground representation. Readers continue to accept formats 1.0 and 1.1.

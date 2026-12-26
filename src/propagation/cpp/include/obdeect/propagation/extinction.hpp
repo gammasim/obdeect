@@ -200,10 +200,10 @@ struct SphereGeometry {
 // Both forms get the in-telescope depth od_focus of the run's telescope depths, and the same
 // limits as the plane rows (zero below the observation level, zero for tau(h_Q) above
 // max_telescope_depth and for a total depth above max_total_depth; zero for a downward row (cz <=
-// 0) emitted below Q, h_E < h_Q: it moves away from Q). A row with L = 0 (emitted inside the
-// sphere) has no atmospheric depth: p = exp(-od_focus) with the same limits. Spherical rows need a
-// cz column (the sphere representation always has one). Per row pure: the result does not depend on
-// row order or chunking.
+// 0) emitted below Q, h_E < h_Q by more than the float32 rounding of zem: it moves away from Q). A
+// row with L = 0 (emitted inside the sphere) has no atmospheric depth: p = exp(-od_focus) with the
+// same limits. Spherical rows need a cz column (the sphere representation always has one). Per row
+// pure: the result does not depend on row order or chunking.
 template <class T>
 void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
                                    const TransmissionTable &table, const TelescopeDepths &depths,
@@ -242,7 +242,7 @@ void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
       p[row] = T(0);
       continue;
     }
-    const double emission = static_cast<double>(zem[row]);
+    double emission = static_cast<double>(zem[row]);
     const double length = static_cast<double>(path[row]);
     const double dx = static_cast<double>(cx[row]);
     const double dy = static_cast<double>(cy[row]);
@@ -285,8 +285,13 @@ void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
       continue;
     }
     if (dz <= 0.0 && emission < h_q) {
-      p[row] = T(0); // downward photon emitted below Q: moving away (as plane and curved)
-      continue;
+      // zem is float32: a horizontal photon emitted at the altitude of Q may lie just below h_q.
+      const double rounding = std::abs(h_q) * std::numeric_limits<float>::epsilon();
+      if (emission < h_q - rounding) {
+        p[row] = T(0); // downward photon emitted below Q: moving away (as plane and curved)
+        continue;
+      }
+      emission = h_q;
     }
     // u: cosine between d and the local vertical at Q (signed: positive upward).
     const double u = dx * normal[0] + dy * normal[1] + dz * normal[2];

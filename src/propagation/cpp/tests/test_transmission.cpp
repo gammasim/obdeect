@@ -9,6 +9,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // Reference data: cpp/tests/data/atm_trans_2000_1_10_0_0_2000.dat is a transmission table in
 // the extinction-table format (MODTRAN tropical model, 2000 m observation level).
@@ -462,6 +463,45 @@ void test_linear_telescope_depths() {
   CHECK_NEAR(truncated.od_focus, floor_depths.od_focus[400], 0.0);
 }
 
+// Sphere rows: h_Q = 2030.00005 m is not a float32, zem of a photon emitted at that altitude rounds
+// below it. Rows: horizontal at the rounded altitude (chord integral, kept), horizontal 1 m below
+// (moving away), vertical from 3000 m (plane formula) and emitted inside the sphere (no depth).
+void test_sphere_rows() {
+  using obdeect::stream::Column;
+  const auto table = constant_table();
+  obdeect::propagation::SphereGeometry geometry;
+  geometry.observation_m = 2000.0;
+  geometry.telescope_z_m = 30.00005;
+  const double h_q = geometry.observation_m + geometry.telescope_z_m;
+  const float rounded = static_cast<float>(h_q);
+  CHECK(static_cast<double>(rounded) < h_q);
+
+  obdeect::stream::PhotonChunk chunk;
+  chunk.frame = obdeect::stream::Frame::ground;
+  chunk.set_rows_without_columns(4);
+  chunk[Column::x] = {-12.0F, -12.0F, 0.0F, 1.0F};
+  chunk[Column::y] = {0.0F, 0.0F, 0.0F, 0.0F};
+  chunk[Column::z] = {0.0F, 0.0F, 0.0F, 0.0F};
+  chunk[Column::cx] = {1.0F, 1.0F, 0.0F, 1.0F};
+  chunk[Column::cy] = {0.0F, 0.0F, 0.0F, 0.0F};
+  chunk[Column::cz] = {0.0F, 0.0F, -1.0F, 0.0F};
+  chunk[Column::t] = {0.0F, 0.0F, 0.0F, 0.0F};
+  chunk[Column::w] = {1.0F, 1.0F, 1.0F, 1.0F};
+  chunk[Column::zem] = {rounded, rounded - 1.0F, 3000.0F, rounded};
+  chunk[Column::path] = {1000.0F, 1000.0F, 970.0F, 0.0F};
+  chunk[Column::wavelength] = {400.0F, 400.0F, 400.0F, 400.0F};
+
+  std::vector<double> p(chunk.rows());
+  obdeect::propagation::atmospheric_acceptance_sphere<double>(
+      chunk, table, obdeect::propagation::TelescopeDepths{}, geometry, p);
+  const double k = table.extinction_coefficient<double>(400.0, h_q);
+  CHECK(k > 0.0);
+  CHECK_NEAR(p[0], std::exp(-1000.0 * k), 1e-6);
+  CHECK_NEAR(p[1], 0.0, 0.0);
+  CHECK_NEAR(p[2], std::exp(-(0.5 - table.optical_depth<double>(400.0, h_q))), 1e-12);
+  CHECK_NEAR(p[3], 1.0, 0.0);
+}
+
 } // namespace
 
 int main() {
@@ -483,5 +523,6 @@ int main() {
     test_wavelength_outside_rows_rejected();
     test_linear_non_finite_rejected();
     test_linear_telescope_depths();
+    test_sphere_rows();
   });
 }
