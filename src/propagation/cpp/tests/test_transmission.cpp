@@ -464,8 +464,9 @@ void test_linear_telescope_depths() {
 }
 
 // Sphere rows: h_Q = 2030.00005 m is not a float32, zem of a photon emitted at that altitude rounds
-// below it. Rows: horizontal at the rounded altitude (chord integral, kept), horizontal 1 m below
-// (moving away), vertical from 3000 m (plane formula) and emitted inside the sphere (no depth).
+// below it. Rows: horizontal at the rounded altitude (chord integral, kept), horizontal at the next
+// lower float32 (moving away), vertical from 3000 m (plane formula) and emitted inside the sphere
+// (no depth).
 void test_sphere_rows() {
   using obdeect::stream::Column;
   const auto table = constant_table();
@@ -487,7 +488,7 @@ void test_sphere_rows() {
   chunk[Column::cz] = {0.0F, 0.0F, -1.0F, 0.0F};
   chunk[Column::t] = {0.0F, 0.0F, 0.0F, 0.0F};
   chunk[Column::w] = {1.0F, 1.0F, 1.0F, 1.0F};
-  chunk[Column::zem] = {rounded, rounded - 1.0F, 3000.0F, rounded};
+  chunk[Column::zem] = {rounded, std::nextafter(rounded, 0.0F), 3000.0F, rounded};
   chunk[Column::path] = {1000.0F, 1000.0F, 970.0F, 0.0F};
   chunk[Column::wavelength] = {400.0F, 400.0F, 400.0F, 400.0F};
 

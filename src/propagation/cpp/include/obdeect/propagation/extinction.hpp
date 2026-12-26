@@ -286,8 +286,7 @@ void atmospheric_acceptance_sphere(const obdeect::stream::PhotonChunk &chunk,
     }
     if (dz <= 0.0 && emission < h_q) {
       // zem is float32: a horizontal photon emitted at the altitude of Q may lie just below h_q.
-      const double rounding = std::abs(h_q) * std::numeric_limits<float>::epsilon();
-      if (emission < h_q - rounding) {
+      if (zem[row] != static_cast<float>(h_q)) {
         p[row] = T(0); // downward photon emitted below Q: moving away (as plane and curved)
         continue;
       }
