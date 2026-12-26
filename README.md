@@ -4,7 +4,10 @@
   <img src="docs/_static/images/obdeect_21ratio_small.jpg" alt="obdeect simulation chain for imaging atmospheric Cherenkov telescopes" width="800">
 </p>
 
+[![LICENSE](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://github.com/gammasim/simtools/blob/main/LICENSE)
+[![release](https://img.shields.io/github/v/release/gammasim/obdeect)](https://github.com/gammasim/obdeect/releases)
 [![DOI](https://zenodo.org/badge/1376945125.svg)](https://doi.org/10.5281/zenodo.23942573)
+[![pypyi](https://img.shields.io/pypi/v/obdeect)](https://pypi.org/project/obdeect/)
 
 obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
@@ -52,6 +55,13 @@ obdeect sources run point-source --observation-level 2156 --spectrum fixed:wavel
 obdeect camera run camera.json light.pst --seed 3 --nsb --output events.npz \
     --pointing-zenith-deg 0 --pointing-azimuth-deg 0 --eventio events.simtel
 ```
+
+## Software Quality
+
+[![CI-docs](https://github.com/gammasim/obdeect/actions/workflows/docs.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/docs.yml)
+[![CI-linter](https://github.com/gammasim/obdeect/actions/workflows/ci.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/ci.yml)
+[![CI-tests](https://github.com/gammasim/obdeect/actions/workflows/tests.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/tests.yml)
+[![CI-mutation](https://github.com/gammasim/obdeect/actions/workflows/mutation.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/mutation.yml)
 
 ## Generative AI disclosure
 
