@@ -4,7 +4,7 @@
   <img src="docs/_static/images/obdeect_21ratio_small.jpg" alt="obdeect simulation chain for imaging atmospheric Cherenkov telescopes" width="800">
 </p>
 
-[![LICENSE](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://github.com/gammasim/simtools/blob/main/LICENSE)
+[![LICENSE](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://github.com/gammasim/obdeect/blob/main/LICENSE)
 [![release](https://img.shields.io/github/v/release/gammasim/obdeect)](https://github.com/gammasim/obdeect/releases)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23942573-blue)](https://doi.org/10.5281/zenodo.23942573)
 [![pypyi](https://img.shields.io/pypi/v/obdeect)](https://pypi.org/project/obdeect/)
