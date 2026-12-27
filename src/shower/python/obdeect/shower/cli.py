@@ -11,7 +11,7 @@ from obdeect.stream.cli import Command, Group
 
 def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="obdeect shower run")
-    parser.add_argument("config", type=Path, help="versioned JSON shower configuration")
+    parser.add_argument("config", type=Path, help="JSON shower configuration")
     parser.add_argument("-o", "--output", required=True, help="output .pst file or - for stdout")
     options = parser.parse_args(argv)
     try:

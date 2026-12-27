@@ -2,7 +2,7 @@
 
 Camera response of Cherenkov telescopes: photons at the focal surface to photoelectrons,
 electronics signals, local triggers, array trigger decisions and readout. The camera
-configuration is a versioned camera model that simtools writes from the resolved
+configuration is a camera model that simtools writes from the resolved
 simulation-model parameters. The C++20 core uses only the standard library.
 
 ```sh
