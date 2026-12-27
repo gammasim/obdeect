@@ -5,6 +5,18 @@ Changes that matter to users of obdeect. All components are released together wi
 
 <!-- towncrier release notes start -->
 
+## [v0.19.2] - 2026-12-27
+
+### Fixed
+
+- Accept wavelengths up to 1 nm past the last row of a transmission table (the row covers that nanometre). Runs with CORSIKA photons up to 1000 nm no longer stop on a table ending at 999 nm. (#167)
+- Extinction of sphere rows keeps exactly horizontal photons whose float32 emission altitude rounds just below the altitude of their entry point on the telescope sphere; they were dropped as moving away. (#172)
+
+### API Changes
+
+- A camera window is traced by default instead of applying `camera_filter`; `--camera-window flat` keeps the previous flat-window treatment. (#168)
+
+
 ## [v0.19.1] - 2026-12-23
 
 No changes for users.
