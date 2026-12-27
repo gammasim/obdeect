@@ -4,11 +4,16 @@
   <img src="docs/_static/images/obdeect_21ratio_small.jpg" alt="obdeect simulation chain for imaging atmospheric Cherenkov telescopes" width="800">
 </p>
 
-[![DOI](https://zenodo.org/badge/1376945125.svg)](https://doi.org/10.5281/zenodo.23942573)
+[![LICENSE](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://github.com/gammasim/obdeect/blob/main/LICENSE)
+[![release](https://img.shields.io/github/v/release/gammasim/obdeect)](https://github.com/gammasim/obdeect/releases)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23942573-blue)](https://doi.org/10.5281/zenodo.23942573)
+[![PyPI](https://img.shields.io/pypi/v/obdeect)](https://pypi.org/project/obdeect/)
 
 obdeect simulates the response of imaging atmospheric Cherenkov telescopes, from light emission through atmospheric propagation and telescope optics to camera readout.
 
-Its C++20 components provide Python interfaces and command-line tools. They exchange photon streams and run independently or in pipelines. obdeect supports CORSIKA7, CORSIKA8, and sim_telarray. [simtools](https://github.com/gammasim/simtools) configures and runs the chain with CTAO [simulation models](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models).
+obdeect builds heavily on the experience of detailed simulations in gamma-ray astronomy, including the excellent simulation codes sim_telarray (K. Bernlöhr; [arXiv:0808.2253](https://arxiv.org/abs/0808.2253)), GrISU (C. Duke, S. LeBohec), [GrOptics](https://github.com/groptics/GrOptics/tree/master) (C. Duke), [CARE](https://github.com/nepomukotte/CARE) (N. Otte), [ROBAST](https://github.com/ROBAST/ROBAST) (A. Okumura).
+
+obdeect consists of C++20 components providing Python interfaces and command-line tools. They exchange photon streams and run independently or in pipelines. obdeect supports CORSIKA7, CORSIKA8, and sim_telarray. [simtools](https://github.com/gammasim/simtools) configures and runs the chain with CTAO [simulation models](https://gitlab.cta-observatory.org/cta-science/simulations/simulation-model/simulation-models).
 
 [Documentation](https://gammasim.github.io/obdeect/) · [Quick start](docs/user-guide/quickstart.md) · [Installation](docs/user-guide/installation.md)
 
@@ -51,9 +56,16 @@ obdeect camera run camera.json light.pst --seed 3 --nsb --output events.npz \
     --pointing-zenith-deg 0 --pointing-azimuth-deg 0 --eventio events.simtel
 ```
 
+## Software Quality
+
+[![CI-docs](https://github.com/gammasim/obdeect/actions/workflows/docs.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/docs.yml)
+[![CI-linter](https://github.com/gammasim/obdeect/actions/workflows/ci.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/ci.yml)
+[![CI-tests](https://github.com/gammasim/obdeect/actions/workflows/tests.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/tests.yml)
+[![CI-mutation](https://github.com/gammasim/obdeect/actions/workflows/mutation.yml/badge.svg)](https://github.com/gammasim/obdeect/actions/workflows/mutation.yml)
+
 ## Generative AI disclosure
 
-The authors used generative AI tools, primarily Codex and Claude Code, to write all project code. Authors handle planning, testing and validation.
+The authors used generative AI tools, primarily Codex and Claude Code, to write all project code. Authors handle scientific development, planning, testing and validation.
 
 ## License and citation
 
