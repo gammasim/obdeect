@@ -377,7 +377,7 @@ void test_spherical_scaled(const AtmosphereProfile &profile) {
   // Unequal scales: geometry with k, time with k_group, against the quadrature with that split.
   double worst_group_bent = 0., worst_group_straight = 0.;
   double worst_group_bent_rel = 0.;
-  for (const auto [k, k_group] : {std::pair{0.97, 0.98}, std::pair{1.03, 1.02}}) {
+  for (const auto &[k, k_group] : {std::pair{0.97, 0.98}, std::pair{1.03, 1.02}}) {
     for (int deg = 0; deg <= 85; deg += 5) {
       const double theta = radians(deg);
       for (const double h_e : {10000., 30000.}) {
@@ -426,7 +426,7 @@ void test_spherical_scaled(const AtmosphereProfile &profile) {
           1e-3);
 
     // Cover both ends of the supported scale range and the zenith transition.
-    for (const auto [lambda, reference] :
+    for (const auto &[lambda, reference] :
          {std::pair{200., 2000.}, std::pair{200., 500.}, std::pair{225., 500.},
           std::pair{250., 500.}, std::pair{300., 500.}, std::pair{350., 500.},
           std::pair{400., 500.}, std::pair{500., 500.}, std::pair{700., 500.},
