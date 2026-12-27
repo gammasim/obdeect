@@ -702,7 +702,6 @@ def _array_config(multiplicity=2, window=10.0, min_separation=0.0, **extra):
     """Array configuration (schema obdeect.camera.array_trigger) of two telescopes 100 m apart."""
     config = {
         "schema": "obdeect.camera.array_trigger",
-        "schema_version": cli.ARRAY_SCHEMA_VERSION,
         "telescopes": [
             {"telescope": 1, "name": "LSTN-01", "x": 0.0, "y": 0.0, "z": 0.0, "delay": 0.0},
             {"telescope": 2, "name": "LSTN-02", "x": 100.0, "y": 0.0, "z": 0.0, "delay": 0.0},
@@ -928,7 +927,6 @@ def test_run_array_config_is_validated(tmp_path, model_file, capsys):
     _write_stereo_stream(stream)
     cases = {
         "schema": _array_config() | {"schema": "other"},
-        "version": _array_config() | {"schema_version": "1.0.0"},
         "unknown": _array_config(surprise=1),
         "pointing": _array_config(pointing_zenith=0.1),
     }
@@ -938,7 +936,6 @@ def test_run_array_config_is_validated(tmp_path, model_file, capsys):
         assert code == 1, name
     err = capsys.readouterr().err
     assert "schema must be 'obdeect.camera.array_trigger'" in err
-    assert "unsupported schema_version '1.0.0'" in err
     assert "unknown keys ['surprise']" in err
     assert "must be given together" in err
 

@@ -94,7 +94,7 @@ Root `docs/changes/` is the Towncrier input for all components.
   reference together, with a test that runs the native program (`find_program`); a Python-only
   option is rejected by the installed command. Check with `obdeect <component> <command> --help`
   on a built tree, not with the Python function alone.
-- `camera`: Configuration is the versioned camera model (`docs/camera/model.md`) written
+- `camera`: Configuration is the camera model (`docs/camera/model.md`) written
   by simtools; never fill in camera values in the core. Keep the trigger-path and readout
   samples of one telescope event from one signal and noise realization. Use sim_telarray only as
   the reference for parity tests.
