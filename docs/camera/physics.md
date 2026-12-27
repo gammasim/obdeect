@@ -84,23 +84,36 @@ therefore cannot establish agreement in trigger efficiency near threshold.
 
 ### Nonlinear readout of narrow flashes
 
-With [response templates](model.md#intensity-dependent-fadc-response), the effective intensity
-of a pixel is the peak of its summed linear signal in nominal p.e. units, evaluated separately
-for each gain on the 1/40-sample grid. The reference pulse is convolved with the Gaussian
-transit-time distribution out to four standard deviations and normalized to unit peak.
-The sum uses the individual signal amplitudes including pixel gain and the arrival times
-before individual transit-time jitter.
+With [response templates](model.md#intensity-dependent-fadc-response), each gain uses
+signal amplitudes in nominal p.e. units including pixel gain. The templates already
+include transit-time jitter, so their input times precede individual jitter.
 
-At or below the first intensity the ordinary linear calculation applies. Above it, the two
-neighbouring waveforms are interpolated linearly in intensity. Beyond the last intensity the
-last waveform is held fixed. Each arrival contributes this waveform shifted to its arrival
-time and scaled by its amplitude divided by the effective intensity. This preserves the
-arrival-time spread without adding jitter twice. Digitization and ADC clipping follow.
+Each gain can have a different grouping window. With a window configured, the following
+steps apply independently to each pixel and gain over the full event. The window uses
+unbinned arrivals. Only pulse placement uses the FADC phase grid.
 
-A single intensity applies to the whole pixel trace for that gain. A weak pulse separated
-from a bright pulse therefore also receives the bright pulse shape. The model describes
-narrow flashes and does not simulate electronics recovery. Night-sky background pulses and
-analog trigger pulses remain linear. A digital sum uses the digitized high-gain samples.
+1. Slide a window of the configured width over the signal arrivals. Include its left
+   endpoint and exclude its right endpoint. Select the earliest window with the
+   largest sum of amplitudes.
+2. If the sum reaches the first template intensity, place one complete template at
+   the amplitude-weighted mean arrival time on the 1/40-sample grid. Interpolate
+   linearly between adjacent intensities and hold the final template above its range.
+   Remove the selected arrivals and repeat.
+3. Keep the ordinary jittered pulses for all remaining photoelectrons. When any
+   template was used, limit the combined signal at each sample to the largest
+   tabulated amplitude of that gain. Otherwise the linear response is unchanged.
+
+Without a grouping window, one intensity applies to the whole pixel trace for that
+gain. It is the peak of the summed linear signal on the 1/40-sample grid, using the
+reference pulse convolved with Gaussian transit-time jitter out to four standard
+deviations and normalized to unit peak. At or below the first intensity the response
+is linear. Above it each arrival contributes the interpolated template shifted to
+its arrival time and scaled by its amplitude divided by the effective intensity.
+The final template applies beyond the tabulated range.
+
+Neither convention models electronics recovery. Night-sky background pulses are
+added separately. Analog trigger pulses remain linear. A digital sum uses the
+digitized high-gain samples.
 
 ### Timing conventions
 

@@ -128,6 +128,7 @@ struct GainChannel {
   double noise{};      // Gaussian noise per sample (counts, sigma)
   double max_signal{}; // largest count (saturation)
   std::vector<ResponseTemplate> response_templates{};
+  double saturation_grouping_window_ns{}; // full width for this gain, zero if absent
 };
 
 // Pixel DC (anode) current limit. The DC current of a pixel in uA is
@@ -175,6 +176,8 @@ struct Electronics {
   // (the default). See nsb_autoscale().
   std::array<double, 2> nsb_autoscale_airmass{0.0, 0.0};
   bool disc_ac_coupled{false};
+  // Legacy shared width in ns. Cannot be combined with gain-specific widths.
+  double saturation_grouping_window_ns{0.0};
 };
 
 enum class TriggerKind : std::uint8_t { analog_sum = 0, majority = 1, digital_sum = 2 };
@@ -437,6 +440,10 @@ inline void CameraModel::validate() const {
   if (!std::isfinite(e.photon_delay)) {
     fail("electronics.photon_delay must be finite");
   }
+  if (e.saturation_grouping_window_ns != 0.0 && (!(e.saturation_grouping_window_ns > 0.0) ||
+                                                 !std::isfinite(e.saturation_grouping_window_ns))) {
+    fail("electronics.saturation_grouping_window_ns must be finite and > 0 when specified");
+  }
   // The trace length in FADC bins enters the time origin.
   const double bins = e.trace_length * e.sampling_rate;
   if (!(std::abs(bins - std::round(bins)) <= 1e-6 * std::max(1.0, bins)) || !(bins >= 1.0)) {
@@ -459,6 +466,13 @@ inline void CameraModel::validate() const {
   }
   for (std::size_t g = 0; g < e.gains.size(); ++g) {
     const GainChannel &c = e.gains[g];
+    if (c.saturation_grouping_window_ns != 0.0) {
+      if (e.saturation_grouping_window_ns != 0.0)
+        fail("cannot combine shared and gain-specific saturation_grouping_window_ns");
+      if (!std::isfinite(c.saturation_grouping_window_ns) || c.saturation_grouping_window_ns < 0)
+        fail("electronics.gains[" + std::to_string(g) +
+             "].saturation_grouping_window_ns must be finite and positive");
+    }
     c.pulse_shape.validate("electronics.gains[" + std::to_string(g) + "].pulse_shape");
     if (!c.response_templates.empty()) {
       const std::string where = "electronics.gains[" + std::to_string(g) + "].response_templates";

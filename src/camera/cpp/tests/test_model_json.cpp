@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -182,6 +183,8 @@ void check_same_model(const CameraModel &a, const CameraModel &b) {
   CHECK_NEAR(a.electronics.analog_step, b.electronics.analog_step, 0.0);
   CHECK_NEAR(a.electronics.trace_start, b.electronics.trace_start, 0.0);
   CHECK_NEAR(a.electronics.trace_length, b.electronics.trace_length, 0.0);
+  CHECK_NEAR(a.electronics.saturation_grouping_window_ns,
+             b.electronics.saturation_grouping_window_ns, 0.0);
   CHECK(a.electronics.gains.size() == b.electronics.gains.size());
   for (std::size_t g = 0; g < a.electronics.gains.size() && g < b.electronics.gains.size(); ++g) {
     const GainChannel &x = a.electronics.gains[g];
@@ -192,6 +195,7 @@ void check_same_model(const CameraModel &a, const CameraModel &b) {
     CHECK_NEAR(x.pedestal, y.pedestal, 0.0);
     CHECK_NEAR(x.noise, y.noise, 0.0);
     CHECK_NEAR(x.max_signal, y.max_signal, 0.0);
+    CHECK_NEAR(x.saturation_grouping_window_ns, y.saturation_grouping_window_ns, 0.0);
   }
   CHECK(a.trigger.kind == b.trigger.kind);
   CHECK(a.trigger.groups.size() == b.trigger.groups.size());
@@ -224,6 +228,27 @@ int main() {
     CHECK(loaded.pixels.size() == 2);
     CHECK(!loaded.optics.has_value());
 
+    // The grouping window is optional and independent of response templates.
+    const CameraModel grouped = load_camera_model_json(
+        edit(std::string(kValid), "\"trace_length\": 120.0,",
+             "\"trace_length\": 120.0, \"saturation_grouping_window_ns\": 1.5,"));
+    CHECK_NEAR(grouped.electronics.saturation_grouping_window_ns, 1.5, 0.0);
+    CHECK(rejects(edit(std::string(kValid), "\"trace_length\": 120.0,",
+                       "\"trace_length\": 120.0, \"saturation_grouping_window_ns\": 0.0,"),
+                  "saturation_grouping_window_ns: expected a finite number > 0"));
+    CHECK(rejects(edit(std::string(kValid), "\"trace_length\": 120.0,",
+                       "\"trace_length\": 120.0, \"saturation_grouping_window_ns\": -1.0,"),
+                  "saturation_grouping_window_ns: expected a finite number > 0"));
+    CHECK(rejects(edit(std::string(kValid), "\"trace_length\": 120.0,",
+                       "\"trace_length\": 120.0, \"saturation_grouping_window_ns\": 1e400,"),
+                  "not valid JSON"));
+    CameraModel invalid_grouping = loaded;
+    invalid_grouping.electronics.saturation_grouping_window_ns = -1.0;
+    CHECK(throws_with([&] { invalid_grouping.validate(); }, "saturation_grouping_window_ns"));
+    invalid_grouping.electronics.saturation_grouping_window_ns =
+        std::numeric_limits<double>::infinity();
+    CHECK(throws_with([&] { invalid_grouping.validate(); }, "saturation_grouping_window_ns"));
+
     // Gain response templates load in order and retain their tabulated shapes.
     const std::string with_templates = edit(
         std::string(kValid), "\"pedestal\": 400.0, \"noise\": 0.0, \"max_signal\": 4095.0}",
@@ -232,6 +257,18 @@ int main() {
         "{\"intensity\": 1.0, \"pulse_shape\": {\"x\": [0.0, 1.0, 2.0], \"y\": [0.0, 1.0, 0.0]}},"
         "{\"intensity\": 2.0, \"pulse_shape\": {\"x\": [0.0, 1.0, 2.0], \"y\": [0.0, 0.8, "
         "0.0]}}]} ");
+    const auto gain_window = [&](const std::string &value) {
+      return edit(with_templates, "\"response_templates\":",
+                  "\"saturation_grouping_window_ns\": " + value + ", \"response_templates\":");
+    };
+    const auto per_gain = load_camera_model_json(gain_window("2.27"));
+    CHECK_NEAR(per_gain.electronics.gains.front().saturation_grouping_window_ns, 2.27, 0.0);
+    CHECK(rejects(gain_window("0"), "saturation_grouping_window_ns: expected a finite number > 0"));
+    CHECK(
+        rejects(gain_window("-1"), "saturation_grouping_window_ns: expected a finite number > 0"));
+    CHECK(rejects(edit(gain_window("2.27"), "\"trace_length\": 120.0,",
+                       "\"trace_length\": 120.0, \"saturation_grouping_window_ns\": 1.5,"),
+                  "cannot combine shared and gain-specific"));
     const CameraModel templated = load_camera_model_json(with_templates);
     const auto &responses = templated.electronics.gains.front().response_templates;
     CHECK(responses.size() == 2);

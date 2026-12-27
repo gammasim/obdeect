@@ -275,18 +275,32 @@ inline const Keys kDetectionOptional{"filter", "filter_angle", "camera_transmiss
                                      "pixel_cells"};
 inline const Keys kSpe{"amplitude_pdf", "time_jitter", "amplitude_pdf_nsb"};
 inline const Keys kSpeOptional{"amplitude_pdf_nsb"};
-inline const Keys kElectronics{
-    "sampling_rate",        "n_samples",           "readout_offset", "analog_step",
-    "trace_start",          "trace_length",        "gains",          "fadc_ac_coupled",
-    "disc_ac_coupled",      "trigger_path_offset", "photon_delay",   "pixel_current",
-    "nsb_autoscale_airmass"};
-inline const Keys kElectronicsOptional{"fadc_ac_coupled",     "disc_ac_coupled",
-                                       "trigger_path_offset", "photon_delay",
-                                       "pixel_current",       "nsb_autoscale_airmass"};
+inline const Keys kElectronics{"sampling_rate",
+                               "n_samples",
+                               "readout_offset",
+                               "analog_step",
+                               "trace_start",
+                               "trace_length",
+                               "gains",
+                               "fadc_ac_coupled",
+                               "disc_ac_coupled",
+                               "trigger_path_offset",
+                               "photon_delay",
+                               "pixel_current",
+                               "nsb_autoscale_airmass",
+                               "saturation_grouping_window_ns"};
+inline const Keys kElectronicsOptional{
+    "fadc_ac_coupled", "disc_ac_coupled",       "trigger_path_offset",          "photon_delay",
+    "pixel_current",   "nsb_autoscale_airmass", "saturation_grouping_window_ns"};
 inline const Keys kPixelCurrent{"limit_ua", "pm_gain", "spe_norm", "elementary_charge_c"};
-inline const Keys kGain{"pulse_shape", "amplitude",  "pedestal",
-                        "noise",       "max_signal", "response_templates"};
-inline const Keys kGainOptional{"response_templates"};
+inline const Keys kGain{"pulse_shape",
+                        "amplitude",
+                        "pedestal",
+                        "noise",
+                        "max_signal",
+                        "response_templates",
+                        "saturation_grouping_window_ns"};
+inline const Keys kGainOptional{"response_templates", "saturation_grouping_window_ns"};
 inline const Keys kResponseTemplate{"intensity", "pulse_shape"};
 inline const Keys kTriggerAnalogPath{"pulse_shape", "amplitude"};
 inline const Keys kTriggerSkip{"min_photons", "min_photoelectrons", "store_photoelectrons"};

@@ -732,16 +732,121 @@ inline std::vector<double> intensity_reference(const Curve &shape, double step, 
 struct ResponseWorkspace {
   std::vector<double> reference, histogram, trace;
 
+  std::vector<std::uint32_t> remaining;
+  double peak_limit = 0;
+
+  static auto interpolated(const std::vector<ResponseTemplate> &levels, double intensity) {
+    auto hi = std::lower_bound(
+        levels.begin() + 1, levels.end(), intensity,
+        [](const ResponseTemplate &level, double value) { return level.intensity < value; });
+    if (hi == levels.end())
+      --hi;
+    const auto lo = hi - 1;
+    const double weight =
+        std::min(1., (intensity - lo->intensity) / (hi->intensity - lo->intensity));
+    return [lo, hi, weight](double arrival, double scale, double dt, double t0,
+                            std::vector<double> &out) {
+      for (std::size_t k = 0; k < out.size(); ++k) {
+        const double t = t0 + static_cast<double>(k + 1) * dt - arrival;
+        out[k] += scale * std::lerp(lo->pulse_shape.at(t), hi->pulse_shape.at(t), weight);
+      }
+    };
+  }
+
+  // Sorted signal indices allow a moving sum without binning the arrival times.
+  struct Bunch {
+    std::size_t first{}, end{};
+    double intensity{};
+  };
+
+  Bunch brightest(const PixelPulses &pulses, const std::vector<double> &times, double width) const {
+    Bunch best;
+    std::size_t right = 0;
+    long double sum = 0;
+    for (std::size_t left = 0; left < remaining.size(); ++left) {
+      while (right < remaining.size() && times[remaining[right]] - times[remaining[left]] < width)
+        sum += pulses.amplitude[remaining[right++]];
+      if (static_cast<double>(sum) > best.intensity)
+        best = {left, right, static_cast<double>(sum)};
+      sum -= pulses.amplitude[remaining[left]];
+    }
+    return best;
+  }
+
+  bool grouped(const PixelPulses &pulses, std::uint32_t pixel, const GainChannel &gain,
+               std::uint32_t end, double width, double dt, double t0, std::vector<double> &out) {
+    const auto &times = pulses.arrival_time.empty() ? pulses.time : pulses.arrival_time;
+    const auto &levels = gain.response_templates;
+    remaining.clear();
+    remaining.reserve(end - pulses.offsets[pixel]);
+    bool sorted = true;
+    for (auto i = pulses.offsets[pixel]; i < end; ++i) {
+      if (!remaining.empty() && times[i] < times[i - 1])
+        sorted = false;
+      remaining.push_back(i);
+    }
+    if (!sorted)
+      std::sort(remaining.begin(), remaining.end(), [&](auto i, auto j) {
+        return times[i] < times[j] || (times[i] == times[j] && i < j);
+      });
+
+    auto bunch = brightest(pulses, times, width);
+    if (bunch.intensity < levels.front().intensity)
+      return false;
+    std::fill(out.begin(), out.end(), 0.);
+    while (bunch.intensity >= levels.front().intensity) {
+      const auto first = remaining.begin() + static_cast<std::ptrdiff_t>(bunch.first);
+      const auto last = remaining.begin() + static_cast<std::ptrdiff_t>(bunch.end);
+      const double start = times[*first];
+      double moment = 0;
+      for (auto it = first; it != last; ++it)
+        moment += (times[*it] - start) * pulses.amplitude[*it];
+      const double arrival =
+          fadc_phase_time(start + moment / bunch.intensity, pulses.grid_origin, dt);
+
+      // A template already represents the entire bunch, including transit-time jitter.
+      interpolated(levels, bunch.intensity)(arrival, gain.amplitude, dt, t0, out);
+      remaining.erase(first, last);
+      bunch = brightest(pulses, times, width);
+    }
+
+    const auto add_linear = [&](std::uint32_t i) {
+      const double arrival = fadc_phase_time(pulses.time[i], pulses.grid_origin, dt);
+      for (std::size_t k = 0; k < out.size(); ++k)
+        out[k] += gain.amplitude * pulses.amplitude[i] *
+                  gain.pulse_shape.at(t0 + static_cast<double>(k + 1) * dt - arrival);
+    };
+    for (auto i : remaining)
+      add_linear(i);
+    if (peak_limit == 0) {
+      for (const auto &level : levels) {
+        const auto &y = level.pulse_shape.y;
+        peak_limit = std::max(peak_limit, *std::max_element(y.begin(), y.end()));
+      }
+    }
+    for (auto &sample : out)
+      sample = std::min(sample, gain.amplitude * peak_limit);
+    for (auto i = end; i < pulses.offsets[pixel + 1]; ++i)
+      add_linear(i);
+    return true;
+  }
+
   bool accumulate(const PixelPulses &pulses, std::uint32_t pixel, const GainChannel &gain,
-                  double jitter, double duration, double dt, double t0, std::vector<double> &out) {
+                  double jitter, double duration, double dt, double t0, std::vector<double> &out,
+                  double width) {
     const auto &levels = gain.response_templates;
     const auto &support = levels.front().pulse_shape.x;
     const auto begin = pulses.offsets[pixel];
     auto end = begin;
+    // Bound the intensity of any window before allocating or sorting indices.
     double total = 0;
     while (end < pulses.offsets[pixel + 1] && (pulses.is_nsb.empty() || !pulses.is_nsb[end])) {
-      total += pulses.amplitude[end++];
+      const double a = pulses.amplitude[end++];
+      total += width > 0 ? std::max(0., a) : a;
     }
+    if (width > 0)
+      return total >= levels.front().intensity &&
+             grouped(pulses, pixel, gain, end, width, dt, t0, out);
     if (total <= levels.front().intensity)
       return false;
 
@@ -786,23 +891,14 @@ struct ResponseWorkspace {
 
     // Hold the final waveform above the measured range. Dividing by the actual
     // intensity prevents a second scaling of the full flash amplitude.
-    auto hi = std::lower_bound(
-        levels.begin(), levels.end(), intensity,
-        [](const ResponseTemplate &level, double value) { return level.intensity < value; });
-    if (hi == levels.end())
-      --hi;
-    const auto &lo = *(hi - 1);
-    const double weight = std::min(1., (intensity - lo.intensity) / (hi->intensity - lo.intensity));
+    const auto pulse = interpolated(levels, intensity);
     std::fill(out.begin(), out.end(), 0.);
     for (std::size_t i = 0; i < histogram.size(); ++i) {
       if (histogram[i] == 0)
         continue;
       const double arrival = pulses.grid_origin + (first + static_cast<double>(i) + 0.5) * step;
       const double scale = gain.amplitude * histogram[i] / intensity;
-      for (std::size_t k = 0; k < out.size(); ++k) {
-        const double t = t0 + static_cast<double>(k + 1) * dt - arrival;
-        out[k] += scale * std::lerp(lo.pulse_shape.at(t), hi->pulse_shape.at(t), weight);
-      }
+      pulse(arrival, scale, dt, t0, out);
     }
     // Night-sky background retains the original jittered single-p.e. response.
     for (auto i = end; i < pulses.offsets[pixel + 1]; ++i) {
@@ -1049,6 +1145,9 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
           : FadcKernel(g.pulse_shape, g.pulse_shape.x.front(), g.pulse_shape.x.back(), dt,
                        pulses.grid_origin, t0, fadc_phases);
   samples.assign(n_pix * n, 0);
+  const double grouping_window = g.saturation_grouping_window_ns > 0
+                                     ? g.saturation_grouping_window_ns
+                                     : m.electronics.saturation_grouping_window_ns;
   detail::ResponseWorkspace response;
   std::vector<double> signal(n, 0.0);
   for (std::size_t p = 0; p < n_pix; ++p) {
@@ -1066,7 +1165,7 @@ inline void digitize_samples(const CameraModel &m, const PixelPulses &pulses, st
     if (m.pixels.enabled[p] != 0) {
       if (g.response_templates.empty() ||
           !response.accumulate(pulses, pixel, g, m.spe.time_jitter, m.electronics.trace_length, dt,
-                               t0, signal)) {
+                               t0, signal, grouping_window)) {
         accumulate(pulses, pixel, g.pulse_shape, g.amplitude, pulses.grid_origin, dt, t0, n,
                    signal.data(), &kernel);
       }
