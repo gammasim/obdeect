@@ -916,7 +916,7 @@ struct Optics {
 
   // The factors whose state trace-stream sets. `inside`: a source inside the telescope (direct
   // path), whose mirror and telescope-transmission factors are not on its light path.
-  [[nodiscard]] std::vector<std::string> own_factors(bool inside = false) const {
+  [[nodiscard]] std::vector<std::string> own_factors(bool inside) const {
     std::vector<std::string> names;
     if (inside) {
       names.assign(kNotOnInsidePath.begin(), kNotOnInsidePath.end());
@@ -964,57 +964,40 @@ make_optics(std::shared_ptr<const StreamModel> model, TransmissionPart part,
          kNotOnInsidePath.end();
 }
 
-// The efficiency status record with the factors obdeect applies marked applied. `inside`: a
-// source inside the telescope; the factors not on its light path are applied with source
-// kInsideSource, and the transmission is not normalised (the direct path does not apply it).
-[[nodiscard]] inline st::Metadata with_applied(const st::Metadata &metadata, const Optics &optics,
-                                               bool inside = false) {
-  const auto all_names = names_of(metadata);
-  if (!inside && optics.normalise() && contains(all_names, kConstantFactor))
+// Shared optics already have a run status, so telescope overrides only update named factors.
+enum class StatusScope { all, overrides };
+
+[[nodiscard]] inline st::Metadata trace_status(st::Metadata updated, const Optics &optics,
+                                               bool inside, StatusScope scope) {
+  auto names = names_of(updated);
+  const auto original_size = names.size();
+  if (!inside && optics.normalise() && contains(names, kConstantFactor))
     throw ModelError(std::string("the efficiency status already names ") + kConstantFactor);
-  std::vector<std::string> names;
-  const auto own = optics.own_factors(inside);
-  for (const auto &name : all_names)
-    if (contains(own, name))
+  for (const auto &name : optics.own_factors(inside)) {
+    if (!contains(names, name)) {
+      if (scope == StatusScope::overrides)
+        continue;
       names.push_back(name);
-  if (names.empty())
-    return metadata;
-  st::Metadata updated = metadata;
-  for (const auto &name : names) {
+    }
     updated[name + ".state"] = std::string("applied");
     updated[name + ".source"] =
         inside && not_on_inside_path(name) ? std::string(kInsideSource) : optics.provenance;
-  }
-  if (contains(names, kCameraFactor))
-    updated[std::string(kCameraFactor) + ".value"] = *optics.model->model.camera_transmission;
-  if (!inside && contains(names, "telescope_transmission")) {
-    updated["telescope_transmission.part"] = std::string(optics.normalise() ? "angular" : "full");
-    if (optics.normalise()) {
-      updated[std::string(kConstantFactor) + ".state"] = std::string("pending");
-      updated[std::string(kConstantFactor) + ".value"] = optics.on_axis;
-      auto factors = names_of(updated);
-      factors.emplace_back(kConstantFactor);
-      updated["factors"] = join(factors);
+    if (name == kCameraFactor)
+      updated[name + ".value"] = *optics.model->model.camera_transmission;
+    if (!inside && name == "telescope_transmission") {
+      updated[name + ".part"] = std::string(optics.normalise() ? "angular" : "full");
+      if (optics.normalise()) {
+        updated[std::string(kConstantFactor) + ".state"] = std::string("pending");
+        updated[std::string(kConstantFactor) + ".value"] = optics.on_axis;
+        names.emplace_back(kConstantFactor);
+      }
     }
   }
+  if (scope == StatusScope::all || names.size() != original_size)
+    updated["factors"] = join(names);
   return updated;
 }
 
-// The efficiency status that marks the factors obdeect applies as applied, merged into an
-// incoming one (each factor named once). `inside` as in with_applied.
-[[nodiscard]] inline st::Metadata
-own_status(const Optics &optics, const st::Metadata &metadata = {}, bool inside = false) {
-  st::Metadata merged = metadata;
-  auto names = names_of(metadata);
-  for (const auto &name : optics.own_factors(inside))
-    if (!contains(names, name))
-      names.push_back(name);
-  merged["factors"] = join(names);
-  return with_applied(merged, optics, inside);
-}
-
-// source_inside_telescope of a run record: absent or 0 (false), 1 (true); anything else is an
-// error.
 [[nodiscard]] inline bool source_inside_telescope(const st::Metadata &run) {
   const auto found = run.find(kInsideKey);
   if (found == run.end())
@@ -1216,7 +1199,8 @@ public:
     const RecordType kind = record.type;
     if (run_status_pending_ && (kind == RecordType::event || kind == RecordType::run_end)) {
       writer_.write_metadata(RecordType::efficiency_status,
-                             stream_trace_detail::own_status(*shared_, {}, inside_));
+                             stream_trace_detail::trace_status(
+                                 {}, *shared_, inside_, stream_trace_detail::StatusScope::all));
       run_status_pending_ = false;
     }
     switch (kind) {
@@ -1265,16 +1249,17 @@ private:
 
   [[nodiscard]] bool per_telescope() const { return !shared_; }
 
-  // The error of an own factor that the input status already has applied.
-  [[nodiscard]] std::string already_applied(const std::string &prefix,
-                                            const std::string &name) const {
+  [[nodiscard]] std::string factor_error(const std::string &name, const std::string &state) const {
+    const auto message = "the efficiency status says " + name + " is " +
+                         (state == "applied" ? "already applied" : state);
     if (inside_ && stream_trace_detail::not_on_inside_path(name))
-      return prefix + "the efficiency status says " + name +
-             " is already applied; it is not on the light path of a source inside the telescope "
+      return message +
+             "; it is not on the light path of a source inside the telescope "
              "(source_inside_telescope = 1), which trace-stream marks applied, so it must be "
              "pending or absent";
-    return prefix + "the efficiency status says " + name +
-           " is already applied; trace-stream applies it in its trace and cannot skip it";
+    if (state == "applied")
+      return message + "; trace-stream applies it in its trace and cannot skip it";
+    return message + "; trace-stream applies it in full (state pending), not as an envelope";
   }
 
   [[nodiscard]] const Optics &optics(std::uint32_t telescope_id) const {
@@ -1356,7 +1341,7 @@ private:
         for (const auto &name : shared_->own_factors(inside_)) {
           const auto found = run_factors_.find(name);
           if (found != run_factors_.end() && found->second.state == "applied")
-            throw ModelError(already_applied("", name));
+            throw ModelError(factor_error(name, found->second.state));
         }
       bool normalise = shared_ && shared_->normalise();
       for (const auto &[id, optics] : per_telescope_)
@@ -1381,8 +1366,9 @@ private:
       write_status(telescope, metadata);
       return;
     }
-    writer_.write_metadata(obdeect::stream::RecordType::efficiency_status,
-                           with_applied(metadata, optics(telescope.id), inside_));
+    writer_.write_metadata(
+        obdeect::stream::RecordType::efficiency_status,
+        trace_status(metadata, optics(telescope.id), inside_, StatusScope::overrides));
   }
 
   void event(const Metadata &metadata) {
@@ -1426,7 +1412,8 @@ private:
   void write_status(Telescope &telescope, const Metadata &metadata) {
     writer_.write_metadata(
         obdeect::stream::RecordType::efficiency_status,
-        stream_trace_detail::own_status(optics(telescope.id), metadata, inside_));
+        stream_trace_detail::trace_status(metadata, optics(telescope.id), inside_,
+                                          stream_trace_detail::StatusScope::all));
     telescope.status_written = true;
   }
 
@@ -1464,20 +1451,10 @@ private:
         const auto found = factors.find(name);
         if (found == factors.end() || found->second.state == "pending")
           continue;
-        if (found->second.state == "applied")
-          throw ModelError(
-              already_applied("telescope " + std::to_string(telescope.id) + ": ", name));
-        if (inside_ && not_on_inside_path(name))
-          throw ModelError("telescope " + std::to_string(telescope.id) +
-                           ": the efficiency status says " + name + " is " + found->second.state +
-                           "; it is not on the light path of a source inside the telescope "
-                           "(source_inside_telescope = 1), which trace-stream marks applied, so "
-                           "it must be pending or absent");
-        if (name == kCameraFactor)
-          throw ModelError("telescope " + std::to_string(telescope.id) +
-                           ": the efficiency status says " + name + " is " + found->second.state +
-                           "; trace-stream applies it in full (state "
-                           "pending), not as an envelope");
+        if (found->second.state == "applied" || (inside_ && not_on_inside_path(name)) ||
+            name == kCameraFactor)
+          throw ModelError("telescope " + std::to_string(telescope.id) + ": " +
+                           factor_error(name, found->second.state));
         config.envelopes.push_back(envelope_table(name, found->second));
       }
       telescope.config = std::move(config);
@@ -1589,7 +1566,6 @@ private:
     // Rows that start at their own point: sphere rows and the photons of a source inside the
     // telescope (no input plane, any direction).
     const bool own_start = sphere_rows || inside_;
-    // Plane rows cannot be horizontal (they have no plane to start on); sphere rows can.
     if (horizontal && !own_start)
       throw ModelError("horizontal photons relative to the telescope axis are not supported yet");
     const bool ground = chunk.frame == obdeect::stream::Frame::ground;
@@ -1602,7 +1578,6 @@ private:
     InputPlanes &input = input_planes(telescope.id, ground);
     const std::array<double, 9> rotation = input.rotation;
     const Vec offset = input.offset;
-    // Sphere rows and inside rows start at their own z: the input planes are not used.
     const double plane = own_start ? 0.0 : input.upper;
     const double lower = own_start ? std::numeric_limits<double>::quiet_NaN() : input.lower;
 
@@ -1623,19 +1598,15 @@ private:
     const auto &x_in = chunk[Column::x];
     const auto &y_in = chunk[Column::y];
     const auto &t_in = chunk[Column::t];
-    std::vector<float> x(rows), y(rows), time(rows);
+    const auto plane_rows = own_start ? 0 : rows;
+    std::vector<float> x(plane_rows), y(plane_rows), time(plane_rows);
     std::vector<std::uint64_t> bunch_id(rows);
     // Path from the emission to each start point [m] (format 1.2 column path, carried through):
     // the input path, moved by the signed distance along the direction from the row to the start.
     const bool has_path = chunk.has(Column::path);
     std::vector<double> path_start(has_path ? rows : 0);
     for (std::size_t i = 0; i < rows; ++i) {
-      if (own_start) {
-        // The row is the start point itself; its time and path are those there.
-        x[i] = x_in[i];
-        y[i] = y_in[i];
-        time[i] = t_in[i];
-      } else {
+      if (!own_start) {
         const double z = ground ? 0.0 : static_cast<double>(chunk[Column::z][i]);
         const double row_plane = cz[i] < 0.0 ? plane : lower;
         const double s = (row_plane - z) / cz[i];
@@ -1646,9 +1617,9 @@ private:
         time[i] = static_cast<float>(static_cast<double>(t_in[i]) + s * norm / kSpeedOfLightMPerNs);
         if (has_path)
           path_start[i] = static_cast<double>(chunk[Column::path][i]) + s * norm;
+      } else if (has_path) {
+        path_start[i] = chunk[Column::path][i];
       }
-      if (has_path && own_start)
-        path_start[i] = static_cast<double>(chunk[Column::path][i]);
       if (has_path && path_start[i] < 0.0)
         throw ModelError("photon path is shorter than its move to the start point");
       bunch_id[i] = chunk.first_index + i;
@@ -1663,11 +1634,11 @@ private:
                            : own_start           ? derived_cz.data()
                                                  : nullptr;
     const auto &wavelength = chunk.has(Column::wavelength) ? chunk[Column::wavelength] : zeros;
-    const BunchBlock block{x.data(),
-                           y.data(),
+    const BunchBlock block{own_start ? x_in.data() : x.data(),
+                           own_start ? y_in.data() : y.data(),
                            cx_in.data(),
                            cy_in.data(),
-                           time.data(),
+                           own_start ? t_in.data() : time.data(),
                            zem.data(),
                            chunk[Column::w].data(),
                            wavelength.data(),

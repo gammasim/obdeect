@@ -15,7 +15,15 @@ from obdeect.ray_tracing.errors import ModelError
 from obdeect.ray_tracing.stream import trace_stream
 from telescopes import STRUCTURE, dual, segmented, window_records
 from telescopes import record as telescope_record
-from test_stream import SEED, camera_photons, efficiency_status_of, read_records, write_stream
+from test_stream import (
+    SEED,
+    camera_photons,
+    efficiency_status_of,
+    flasher_photons,
+    read_records,
+    write_chunks,
+    write_stream,
+)
 
 INSIDE = "not on the light path (source inside the telescope)"
 INSIDE_RUN = {
@@ -25,26 +33,6 @@ INSIDE_RUN = {
     "source_inside_telescope": 1,
 }
 FOCAL_PLANE_Z_M = 8.5  # focal plane of segmented()
-
-
-def flasher_photons(count, z_m, *, radius_m=0.3, cx=0.01, cy=-0.02, up=True, seed=4):
-    """Telescope-frame photons at height `z_m` within `radius_m` of the axis, all moving along
-    (cx, cy, +-cz) (up or down)."""
-    rng = np.random.default_rng(seed)
-    radius = radius_m * np.sqrt(rng.random(count))
-    angle = 2.0 * np.pi * rng.random(count)
-    cz = np.sqrt(1.0 - cx * cx - cy * cy) * (1.0 if up else -1.0)
-    return {
-        "x": (radius * np.cos(angle)).astype(np.float32),
-        "y": (radius * np.sin(angle)).astype(np.float32),
-        "z": np.full(count, z_m, np.float32),
-        "cx": np.full(count, cx, np.float32),
-        "cy": np.full(count, cy, np.float32),
-        "cz": np.full(count, cz, np.float32),
-        "t": np.zeros(count, np.float32),
-        "w": np.ones(count, np.float32),
-        "wavelength": np.full(count, 400.0, np.float32),
-    }
 
 
 def trace_inside(model, tmp_path, photons, *, name="inside", run=INSIDE_RUN, frame=2, **options):
@@ -142,11 +130,16 @@ def dual_model():
     return build(records, files)
 
 
-def test_inside_photons_above_a_dual_mirror_camera_move_down(dual_model, tmp_path, obdeect_stream):
+@pytest.mark.parametrize("explicit_cz", [True, False])
+def test_inside_photons_above_a_dual_mirror_camera_move_down(
+    dual_model, tmp_path, obdeect_stream, explicit_cz
+):
     # A flasher between the secondary and the focal surface of a dual mirror emits downwards:
     # the photons reach the curved focal surface; the camera-frame z is the sag there.
     asphere = dual_model.document["optics"]["focal_surface"]["asphere"]
     photons = flasher_photons(300, asphere["vertex_z_m"] + 0.2, radius_m=0.2, up=False)
+    if not explicit_cz:
+        del photons["cz"]
     counts, output = trace_inside(dual_model, tmp_path, photons)
     assert counts["photons_out"] == 300
     columns = camera_photons(output, obdeect_stream)
@@ -161,7 +154,7 @@ def test_inside_photons_above_a_dual_mirror_camera_move_down(dual_model, tmp_pat
 @pytest.mark.parametrize(
     ("frame", "photons", "message"),
     [
-        (1, dict(flasher_photons(4, 0.0, up=False), z=np.zeros(4, np.float32)), "frame 1"),
+        (1, flasher_photons(4, 0.0, up=False), "frame 1"),
         (3, flasher_photons(4, 0.0), "camera frame \\(3\\): they are already at the camera"),
     ],
 )
@@ -178,7 +171,7 @@ def test_inside_key_must_be_an_integer_flag(model, tmp_path, value):
             model,
             tmp_path,
             flasher_photons(4, 4.0),
-            run=dict(INSIDE_RUN, **{"source_inside_telescope": value}),
+            run=dict(INSIDE_RUN, source_inside_telescope=value),
         )
 
 
@@ -204,17 +197,7 @@ def test_inside_output_does_not_depend_on_chunking_or_threads(model, tmp_path, o
     outputs = []
     for index, (chunk, threads) in enumerate([(None, 1), (333, 3), (7, 1)]):
         source = tmp_path / f"c{index}.in"
-        step = chunk or 3000
-        with obdeect_stream.Writer(str(source), "pytest") as writer:
-            writer.write("run", INSIDE_RUN)
-            writer.write("event", {"event_number": 1})
-            writer.write("telescope", {"telescope_id": 1, "frame": 2})
-            for start in range(0, 3000, step):
-                part = {k: v[start : start + step] for k, v in photons.items()}
-                writer.write_photons(1, 2, start, part)
-            writer.write("telescope_end", {"telescope_id": 1, "photons": 3000.0})
-            writer.write("event_end", {})
-            writer.write("run_end", {})
+        write_chunks(source, {1: photons}, chunk, obdeect_stream, frame=2, run=INSIDE_RUN)
         output = tmp_path / f"c{index}.out"
         trace_stream(window, source, output, seed=SEED, threads=threads)
         outputs.append(camera_photons(output, obdeect_stream))
@@ -229,12 +212,7 @@ def test_trace_bunches_direct_matches_the_direct_trace(model):
     # with `direct` gives the points of trace(direct=True) of the same rays.
     photons = flasher_photons(50, 4.0)
     bunches = {
-        "x": photons["x"],
-        "y": photons["y"],
-        "z": photons["z"],
-        "cx": photons["cx"],
-        "cy": photons["cy"],
-        "cz": photons["cz"],
+        **{key: photons[key] for key in ("x", "y", "z", "cx", "cy", "cz")},
         "time_ns": photons["t"],
         "zem": np.zeros(50, np.float32),
         "size": photons["w"],
@@ -242,15 +220,10 @@ def test_trace_bunches_direct_matches_the_direct_trace(model):
         "bunch_id": np.arange(50, dtype=np.uint64),
     }
     offset = model.document["optics"].get("axes_offset_m", [0.0, 0.0, 0.0])
-    result = model.trace_bunches(
-        bunches,
-        seed=1,
-        frame_rotation=np.eye(3),
-        frame_offset_m=offset,
-        length_unit_m=1.0,
-        plane_z=0.0,
-        direct=True,
+    options = dict(
+        seed=1, frame_rotation=np.eye(3), frame_offset_m=offset, length_unit_m=1.0, direct=True
     )
+    result = model.trace_bunches(bunches, plane_z=0.0, **options)
     position = np.stack([photons[k] for k in ("x", "y", "z")], axis=1).astype(float)
     direction = np.stack([photons[k] for k in ("cx", "cy", "cz")], axis=1).astype(float)
     direction /= np.linalg.norm(direction, axis=1)[:, None]
@@ -271,26 +244,9 @@ def test_trace_bunches_direct_matches_the_direct_trace(model):
     assert reference["index"].size == result["position_m"].shape[0] == 50
     np.testing.assert_allclose(result["position_m"], reference["position_m"], atol=1e-9)
     with pytest.raises(ValueError, match="direct path needs the start heights z"):
-        model.trace_bunches(
-            {k: v for k, v in bunches.items() if k != "z"},
-            seed=1,
-            frame_rotation=np.eye(3),
-            frame_offset_m=offset,
-            length_unit_m=1.0,
-            plane_z=10.0,
-            direct=True,
-        )
+        model.trace_bunches({k: v for k, v in bunches.items() if k != "z"}, plane_z=10.0, **options)
     with pytest.raises(ValueError, match="no telescope transmission to normalise"):
-        model.trace_bunches(
-            bunches,
-            seed=1,
-            frame_rotation=np.eye(3),
-            frame_offset_m=offset,
-            length_unit_m=1.0,
-            plane_z=0.0,
-            direct=True,
-            normalise_transmission=True,
-        )
+        model.trace_bunches(bunches, plane_z=0.0, normalise_transmission=True, **options)
 
 
 def test_model_without_structure_still_marks_the_transmission(tmp_path, obdeect_stream):

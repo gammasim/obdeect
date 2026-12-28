@@ -66,10 +66,8 @@ inline double response_bound(const Mirror &mirror, double wavelength_nm, double 
 // The bound of one mirror, prepared once: the facets and segments of a real mirror nearly all
 // carry the same reflectivity, so the distinct ones are collected (max over them equals the max
 // over all elements, bit for bit) and a wavelength costs one lookup per distinct response.
-// A default-constructed one holds no mirror and must not be evaluated (ResponseBound tracks that).
 class MirrorBound {
 public:
-  MirrorBound() = default;
   explicit MirrorBound(const Mirror &mirror)
       : mirror_(&mirror), degradation_max_(degradation_maximum(mirror)) {
     const auto include = [&](const ElementOptics &optics) {
@@ -146,26 +144,25 @@ inline void validate_bound_support(const OpticalModel &model) {
 // so the estimator stays unbiased (trace_bunches). The bound is tight for the
 // sequential photons, which therefore keep their output.
 // The same bound for many wavelengths of one model: the degradation maxima are computed once.
-// The model must outlive the object. With `direct` (trace_photon's direct path: no mirror and
-// no telescope transmission act) the bound is that of the camera window and the camera
-// transmission only.
+// The model must outlive the object. Only the camera window and camera transmission
+// contribute to the bound for a direct path.
 class ResponseBound {
 public:
-  explicit ResponseBound(const OpticalModel &model, bool direct = false)
-      : model_(model), primary_(model.primary), direct_(direct) {
-    if (model.secondary) {
-      secondary_ = detail::MirrorBound(*model.secondary);
-      has_secondary_ = true;
-    }
+  explicit ResponseBound(const OpticalModel &model, bool direct = false) : model_(model) {
     validate_bound_support(model);
+    if (!direct) {
+      primary_.emplace(model.primary);
+      if (model.secondary)
+        secondary_.emplace(*model.secondary);
+    }
   }
 
   [[nodiscard]] double at(double wavelength_nm) const {
     double bound = 1.0;
-    if (!direct_) {
-      bound = primary_.at(wavelength_nm);
-      if (has_secondary_)
-        bound *= secondary_.at(wavelength_nm);
+    if (primary_) {
+      bound = primary_->at(wavelength_nm);
+      if (secondary_)
+        bound *= secondary_->at(wavelength_nm);
       if (const auto &t = model_.telescope_transmission)
         bound *= t->on_axis;
     }
@@ -178,10 +175,7 @@ public:
 
 private:
   const OpticalModel &model_;
-  detail::MirrorBound primary_;
-  detail::MirrorBound secondary_; // used only if has_secondary_
-  bool has_secondary_{false};
-  bool direct_{false};
+  std::optional<detail::MirrorBound> primary_, secondary_;
 };
 
 [[nodiscard]] inline double response_bound(const OpticalModel &model, double wavelength_nm) {

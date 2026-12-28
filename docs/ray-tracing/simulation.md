@@ -122,13 +122,11 @@ gives each telescope its own optical model; telescopes without a model, or not l
 |---|---|
 | G (ground) | Telescope pointing from `--pointing-zenith-deg` and `--pointing-azimuth-deg` (azimuth from north through east), or from the run record |
 | T (telescope) | Column `z` |
-| T, source inside the telescope | Column `z`; run key `source_inside_telescope` = 1 |
 
-- Photons in frame G are moved along their direction to a plane above the optics (below the optics
-  for upward photons). In the sphere representation each photon is traced from its entry point on
-  the telescope sphere.
-- Photons in frame T are moved in the same way, unless the run is a source inside the telescope
-  (see below).
+By default, `trace-stream` moves photons along their direction to a plane above the optics
+or, for upward photons, below the optics. Ground-frame sphere rows start at the sphere
+entry point. [Sources inside the telescope](#sources-inside-the-telescope) start at emission.
+
 - Photons without a wavelength get one from the 1/λ² spectrum between the run keys
   `wavelength_min_nm` and `wavelength_max_nm`.
 - `--telescope-transmission angular` applies only the angular part T(θ)/t₀ of the telescope
@@ -137,31 +135,19 @@ gives each telescope its own optical model; telescopes without a model, or not l
 
 ### Sources inside the telescope
 
-A source whose photons start inside the telescope, such as a camera flasher at the dish, writes
-the run key `source_inside_telescope` = 1 and telescope-frame photons at their emission points
-(`obdeect sources run flasher --type dish --frame telescope`, see
-[presets](../sources/presets.md#flasher)). No command-line option is needed:
+The [dish flasher](../sources/presets.md#flasher) with `--frame telescope` sets the run key
+`source_inside_telescope = 1`. This selects direct tracing in `trace-stream` without an
+extra command-line option ([pipeline example](../user-guide/pipelines.md#dish-flasher-traced-through-the-telescope-structure)).
 
-```sh
-obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --camera-z 16 \
-    --camera-radius 1.2 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    --photons 1e9 | obdeect ray-tracing trace-stream --model lst.json --seed 7 -o camera.pst
-```
-
-- Each photon is traced from its own position with the direct path of `trace(direct=True)`: it
-  starts on the leg to the focal surface, so the obscurers of that leg, the camera window (if in
-  the optical model) and the camera transmission (if in the optical model) act; the mirrors and
-  the telescope transmission do not. The response bound of the thinning is that of the direct
-  path.
-- Upward and downward photons are both valid (a flasher below a single-mirror camera, or above
-  a dual-mirror camera); a photon that misses the focal surface is lost.
-- The output is in the camera frame, as for other inputs; the run key passes through. The
-  efficiency status is in [output](output.md#efficiency-status).
-- Rejected: ground-frame or camera-frame photons in such a run (camera-frame photons are already
-  at the camera and go to the camera directly), a key value other than 0 or 1, and an input
-  efficiency status in which `mirror_reflectivity`, `telescope_transmission` or
-  `telescope_transmission_constant` is `applied` or `envelope`.
-- `--telescope-transmission angular` has no effect on such a run.
+- Input photons must be in frame T at their emission points. Both upward and downward
+  directions are valid. Camera-frame photons go directly to the camera simulation.
+- Each ray starts at (x, y, z) and travels towards the focal surface. Obscurers along
+  this path can block the ray. A ray that misses the surface is lost.
+- Only the camera window and camera transmission contribute to the response bound.
+  The path bypasses the mirrors and telescope transmission, so `--telescope-transmission
+  angular` has no effect on the trace.
+- Output photons are in frame C. The run key is preserved and the
+  [efficiency status](output.md#efficiency-status) records the bypassed factors.
 
 ## Cherenkov photon bunches in Python
 
@@ -171,8 +157,11 @@ wavelength. The photons are thinned before tracing with an upper bound of the op
 and kept after tracing with the remaining fraction ([thinning](physics.md#thinning-of-photon-bunches)).
 An optional acceptance table over wavelength and emission height (atmosphere, QE) enters the
 thinning. The input plane must lie above all optics; frame rotation and offset map the input
-frame to the telescope frame. With the column `z` each bunch starts at its own point instead;
-`direct=True` then traces sources inside the telescope with the direct path.
+frame to the telescope frame.
+
+With columns `z` and `cz`, each bunch starts at its recorded position. For sources inside
+the telescope, `direct=True` selects the same path as `trace(direct=True)` and requires
+`normalise_transmission=False`.
 
 For batched tracing, [`trace_many`](api.md) accepts a reusable `ThreadPool`.
 

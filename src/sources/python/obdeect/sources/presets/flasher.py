@@ -1,13 +1,8 @@
-"""Flasher: a light source in front of the camera (dish) or of a dual-mirror telescope.
+"""Camera flashers on the dish or at the corners of a dual-mirror camera.
 
-Dish, ``--frame camera`` (default): one flasher at ``--position`` in the camera frame (z < 0: on
-the optical side of the camera plane z = 0), aimed at the telescope and emitting towards the
-camera (cz > 0), into the camera plane (``to_plane_z0``). Dish, ``--frame telescope``: the
-flasher at ``--position`` in the telescope frame, emitting towards the camera disc at
-``--camera-z`` (radius ``--camera-radius``); the photons stay at their emission point and the run
-key ``source_inside_telescope = 1`` makes ``obdeect ray-tracing trace-stream`` trace them from
-there (obscurers, camera window, camera). Secondary: four flashers in the telescope frame; flasher
-``i``
+Dish flashers either project photons onto the camera plane (default) or emit
+telescope-frame photons for direct tracing to the camera. Secondary flashers
+aim at the secondary mirror. Flasher ``i``
 sits at ``(+-offset, +-offset, mirror_camera_distance + depth)`` and points at altitude
 ``-90 deg + inclination``, towards its azimuth (as sim_telarray ff-gct.cc:227; a positive depth
 is towards +z). Camera-frame convention: docs/stream/format.md.
@@ -66,7 +61,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--position",
         type=_common.vector,
         metavar="X,Y,Z",
-        help="flasher position in the frame of --frame [m]",
+        help="flasher position in the selected frame [m]",
     )
     dish.add_argument(
         "--camera-radius",
@@ -165,7 +160,9 @@ def _profiles(args: argparse.Namespace) -> dict:
     }
 
 
-def _point(args, profiles, position, axis, photons, *, offset_ns=0.0, to_plane_z0=False):
+def _point(
+    args, profiles, position, axis, photons, *, offset_ns=0.0, target="auto", to_plane_z0=False
+):
     return _common.point_emission(
         photons=photons,
         bunch_size=args.bunch_size,
@@ -174,7 +171,7 @@ def _point(args, profiles, position, axis, photons, *, offset_ns=0.0, to_plane_z
         angular=profiles["angular"],
         spectrum=profiles["spectrum"],
         pulse=profiles["pulse"],
-        target="auto",
+        target=target,
         time_offset_ns=offset_ns,
         to_plane_z0=to_plane_z0,
     )
@@ -182,8 +179,29 @@ def _point(args, profiles, position, axis, photons, *, offset_ns=0.0, to_plane_z
 
 def _dish(args: argparse.Namespace) -> dict:
     _reject(args, _SECONDARY_ONLY, "secondary")
-    if args.frame == "telescope":
-        return _dish_telescope(args)
+    frame = args.frame or "camera"
+    if frame == "telescope":
+        position, radius, axis, target = _dish_telescope(args)
+        run = _common.run_section(args, frame=frame, **{INSIDE_KEY: 1})
+    else:
+        position, radius = _dish_camera(args)
+        axis, target = _TOWARDS_CAMERA, "auto"
+        run = _common.run_section(args, frame=frame)
+
+    run["efficiency_status"] = _common.inside_telescope_status(frame)
+    if args.emission_altitude is not None:
+        run["emission_altitude_m"] = args.emission_altitude
+    profiles = _profiles(args)
+    events = []
+    for photons in args.photons:
+        emission = _point(
+            args, profiles, position, axis, photons, target=target, to_plane_z0=frame == "camera"
+        )
+        events.append({"repeat": args.events, "emissions": [emission]})
+    return {"run": run, "telescopes": _common.single_telescope(radius), "events": events}
+
+
+def _dish_camera(args: argparse.Namespace):
     if args.camera_z is not None:
         raise ValueError("--camera-z applies only to --frame telescope")
     position = _required(args.position, "--position X,Y,Z (camera frame) with --type dish")
@@ -193,30 +211,10 @@ def _dish(args: argparse.Namespace) -> dict:
             "side of the camera plane z = 0, and camera-frame photons travel towards +z"
         )
     radius = _required(args.camera_radius, "--camera-radius with --type dish")
-    profiles = _profiles(args)
-    events = [
-        {
-            "repeat": args.events,
-            "emissions": [
-                _point(args, profiles, position, _TOWARDS_CAMERA, photons, to_plane_z0=True)
-            ],
-        }
-        for photons in args.photons
-    ]
-    run = _common.run_section(args, frame="camera")
-    run["efficiency_status"] = _common.inside_telescope_status("camera")
-    if args.emission_altitude is not None:
-        run["emission_altitude_m"] = args.emission_altitude
-    return {
-        "run": run,
-        "telescopes": _common.single_telescope(radius),
-        "events": events,
-    }
+    return position, radius
 
 
-def _dish_telescope(args: argparse.Namespace) -> dict:
-    """Dish flasher in the telescope frame: photons at their emission point, traced by
-    trace-stream from there (run key ``source_inside_telescope``)."""
+def _dish_telescope(args: argparse.Namespace):
     position = _required(args.position, "--position X,Y,Z (telescope frame) with --frame telescope")
     camera_z = _required(args.camera_z, "--camera-z with --frame telescope")
     radius = _required(args.camera_radius, "--camera-radius with --type dish")
@@ -235,25 +233,7 @@ def _dish_telescope(args: argparse.Namespace) -> dict:
         "normal": [0.0, 0.0, 1.0],
         "radius_m": radius,
     }
-    profiles = _profiles(args)
-    events = [
-        {
-            "repeat": args.events,
-            "emissions": [
-                dict(_point(args, profiles, position, axis, photons), target=target),
-            ],
-        }
-        for photons in args.photons
-    ]
-    run = _common.run_section(args, frame="telescope", **{INSIDE_KEY: 1})
-    run["efficiency_status"] = _common.inside_telescope_status("telescope")
-    if args.emission_altitude is not None:
-        run["emission_altitude_m"] = args.emission_altitude
-    return {
-        "run": run,
-        "telescopes": _common.single_telescope(radius),
-        "events": events,
-    }
+    return position, radius, axis, target
 
 
 def _flasher(index: int, offset: float, depth: float, inclination: float, mirror: float):

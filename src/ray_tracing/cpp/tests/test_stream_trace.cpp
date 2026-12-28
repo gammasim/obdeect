@@ -11,6 +11,7 @@
 #include "obdeect/stream/stream.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -27,6 +28,28 @@ namespace {
 
 constexpr double kPiValue = 3.141592653589793;
 
+using st::Column;
+
+struct Traced {
+  std::string bytes;
+  StreamTraceCounts counts;
+};
+
+Traced trace_segmented(const std::string &input, const StreamTraceSettings &settings) {
+  std::ifstream file(std::string(OBDEECT_RAY_TRACING_TEST_MODELS) + "/segmented.json");
+  CHECK(file.good());
+  std::stringstream text;
+  text << file.rdbuf();
+  auto run_optics =
+      make_run_optics({ModelSource{.telescope = std::nullopt, .text = text.str()}}, std::nullopt,
+                      stream_trace_detail::TransmissionPart::full, "test");
+  std::istringstream in(input);
+  std::ostringstream out;
+  const auto counts = trace_stream(in, out, std::move(run_optics.shared),
+                                   std::move(run_optics.per_telescope), settings);
+  return {out.str(), counts};
+}
+
 // Traces a stream holding one run record `run` (no events) with the segmented fixture model and
 // the pointing `pointing_deg` (zenith, azimuth in deg; none: the settings have no pointing).
 // Returns the metadata of the output run record.
@@ -39,22 +62,11 @@ st::Metadata traced_run(const st::Metadata &run,
     writer.write_metadata(st::RecordType::run_end, {});
     writer.finish();
   }
-  std::ifstream file(std::string(OBDEECT_RAY_TRACING_TEST_MODELS) + "/segmented.json");
-  CHECK(file.good());
-  std::stringstream text;
-  text << file.rdbuf();
-  auto run_optics =
-      make_run_optics({ModelSource{.telescope = std::nullopt, .text = text.str()}}, std::nullopt,
-                      stream_trace_detail::TransmissionPart::full, "test");
   StreamTraceSettings settings;
   settings.seed = 7;
   settings.version = "test";
   settings.pointing = pointing_deg;
-  std::istringstream in(input.str());
-  std::ostringstream out;
-  static_cast<void>(trace_stream(in, out, std::move(run_optics.shared),
-                                 std::move(run_optics.per_telescope), settings));
-  std::istringstream out_in(out.str());
+  std::istringstream out_in(trace_segmented(input.str(), settings).bytes);
   st::Reader reader(out_in);
   st::Record record;
   st::Metadata result;
@@ -179,38 +191,30 @@ void test_golden_camera_frame() {
 
 // ---- Sources inside the telescope ----
 
-std::string segmented_model_text() {
-  std::ifstream file(std::string(OBDEECT_RAY_TRACING_TEST_MODELS) + "/segmented.json");
-  CHECK(file.good());
-  std::stringstream text;
-  text << file.rdbuf();
-  return text.str();
-}
-
 // Photons of a flasher between the dish and the camera of the segmented fixture (focal plane at
 // z = 8.5 m): n rows at z = 4 m within 0.3 m of the axis, moving up with (0.01, -0.02, cz).
-struct InsidePhotons {
-  std::vector<float> x, y, z, cx, cy, cz;
-};
-
-InsidePhotons inside_photons(std::size_t n) {
-  InsidePhotons p;
+st::PhotonChunk inside_photons(std::size_t n) {
+  st::PhotonChunk p;
+  p.resize(n, st::required_columns | st::column_bit(Column::z) | st::column_bit(Column::cz) |
+                  st::column_bit(Column::wavelength));
   const float cz = static_cast<float>(std::sqrt(1.0 - 0.01 * 0.01 - 0.02 * 0.02));
   for (std::size_t i = 0; i < n; ++i) {
     const double phi = 2.399963229728653 * static_cast<double>(i); // golden angle
     const double r = 0.3 * std::sqrt((static_cast<double>(i) + 0.5) / static_cast<double>(n));
-    p.x.push_back(static_cast<float>(r * std::cos(phi)));
-    p.y.push_back(static_cast<float>(r * std::sin(phi)));
-    p.z.push_back(4.0F);
-    p.cx.push_back(0.01F);
-    p.cy.push_back(-0.02F);
-    p.cz.push_back(cz);
+    p[Column::x][i] = static_cast<float>(r * std::cos(phi));
+    p[Column::y][i] = static_cast<float>(r * std::sin(phi));
+    p[Column::z][i] = 4.0F;
+    p[Column::cx][i] = 0.01F;
+    p[Column::cy][i] = -0.02F;
+    p[Column::cz][i] = cz;
+    p[Column::w][i] = 1.0F;
+    p[Column::wavelength][i] = 400.0F;
   }
   return p;
 }
 
 // One event, one telescope block (id 1) of `frame` photons, in chunks of `chunk_rows` rows.
-std::string inside_stream(const st::Metadata &run, st::Frame frame, const InsidePhotons &p,
+std::string inside_stream(const st::Metadata &run, st::Frame frame, const st::PhotonChunk &p,
                           std::size_t chunk_rows, const st::Metadata &run_status = {}) {
   std::ostringstream out;
   st::Writer writer(out, "test");
@@ -220,30 +224,16 @@ std::string inside_stream(const st::Metadata &run, st::Frame frame, const Inside
   writer.write_metadata(st::RecordType::event, {{"event_number", std::int64_t{1}}});
   writer.write_metadata(st::RecordType::telescope, {{"telescope_id", std::int64_t{1}},
                                                     {"frame", static_cast<std::int64_t>(frame)}});
-  using st::Column;
-  std::uint32_t mask = 0;
-  for (const Column c : {Column::x, Column::y, Column::z, Column::cx, Column::cy, Column::cz,
-                         Column::t, Column::w, Column::wavelength})
-    mask |= st::column_bit(c);
-  const std::size_t n = p.x.size();
+  const auto n = p.rows();
   for (std::size_t start = 0; start < n; start += chunk_rows) {
-    const std::size_t rows = std::min(chunk_rows, n - start);
     st::PhotonChunk chunk;
-    chunk.resize(rows, mask);
+    chunk.resize(std::min(chunk_rows, n - start), p.mask());
     chunk.telescope_id = 1;
     chunk.frame = frame;
     chunk.first_index = start;
-    for (std::size_t k = 0; k < rows; ++k) {
-      chunk[Column::x][k] = p.x[start + k];
-      chunk[Column::y][k] = p.y[start + k];
-      chunk[Column::z][k] = p.z[start + k];
-      chunk[Column::cx][k] = p.cx[start + k];
-      chunk[Column::cy][k] = p.cy[start + k];
-      chunk[Column::cz][k] = p.cz[start + k];
-      chunk[Column::t][k] = 0.0F;
-      chunk[Column::w][k] = 1.0F;
-      chunk[Column::wavelength][k] = 400.0F;
-    }
+    for (std::size_t i = 0; i < p.columns.size(); ++i)
+      if (!p.columns[i].empty())
+        std::copy_n(p.columns[i].data() + start, chunk.rows(), chunk.columns[i].data());
     writer.write_chunk(chunk);
   }
   writer.write_metadata(st::RecordType::telescope_end,
@@ -261,24 +251,12 @@ st::Metadata inside_run(st::Value key = std::int64_t{1}) {
           {"source_inside_telescope", std::move(key)}};
 }
 
-struct Traced {
-  std::string bytes;
-  StreamTraceCounts counts;
-};
-
 Traced trace_inside(const std::string &input, unsigned threads) {
-  auto run_optics =
-      make_run_optics({ModelSource{.telescope = std::nullopt, .text = segmented_model_text()}},
-                      std::nullopt, stream_trace_detail::TransmissionPart::full, "test");
   StreamTraceSettings settings;
   settings.seed = 11;
   settings.threads = threads;
   settings.version = "test";
-  std::istringstream in(input);
-  std::ostringstream out;
-  const auto counts = trace_stream(in, out, std::move(run_optics.shared),
-                                   std::move(run_optics.per_telescope), settings);
-  return {out.str(), counts};
+  return trace_segmented(input, settings);
 }
 
 // The message of the ModelError of a trace (empty: no error).
@@ -292,22 +270,17 @@ std::string inside_error(const std::string &input) {
 }
 
 // The photon columns of a traced stream, concatenated over its chunks (in column order).
-std::vector<std::vector<float>> camera_columns(const std::string &bytes) {
+auto camera_columns(const std::string &bytes) {
   std::istringstream in(bytes);
   st::Reader reader(in);
   st::Record record;
-  std::vector<std::vector<float>> columns;
+  std::array<std::vector<float>, st::n_columns> columns;
   while (reader.next(record)) {
     if (record.type != st::RecordType::photons)
       continue;
-    std::size_t index = 0;
-    for (const st::Column c : {st::Column::x, st::Column::y, st::Column::cx, st::Column::cy,
-                               st::Column::cz, st::Column::t, st::Column::w}) {
-      if (columns.size() <= index)
-        columns.emplace_back();
-      const auto &values = record.chunk[c];
-      columns[index].insert(columns[index].end(), values.begin(), values.end());
-      ++index;
+    for (std::size_t i = 0; i < columns.size(); ++i) {
+      const auto &values = record.chunk.columns[i];
+      columns[i].insert(columns[i].end(), values.begin(), values.end());
     }
   }
   return columns;
@@ -349,9 +322,9 @@ void test_inside_source_takes_the_direct_path() {
       continue;
     CHECK(record.chunk.frame == st::Frame::camera);
     for (std::size_t k = 0; k < record.chunk.rows(); ++k, ++row) {
-      const double s = 4.5 / static_cast<double>(photons.cz[row]);
-      CHECK_NEAR(record.chunk[st::Column::x][k], photons.x[row] + s * 0.01F, 2e-6);
-      CHECK_NEAR(record.chunk[st::Column::y][k], photons.y[row] - s * 0.02F, 2e-6);
+      const double s = 4.5 / static_cast<double>(photons[Column::cz][row]);
+      CHECK_NEAR(record.chunk[st::Column::x][k], photons[Column::x][row] + s * 0.01F, 2e-6);
+      CHECK_NEAR(record.chunk[st::Column::y][k], photons[Column::y][row] - s * 0.02F, 2e-6);
       CHECK(record.chunk[st::Column::w][k] == 1.0F);
     }
   }
@@ -383,8 +356,8 @@ void test_inside_source_takes_the_direct_path() {
 void test_inside_source_rejects_inconsistent_input() {
   const auto photons = inside_photons(4);
   auto flat = photons;
-  std::fill(flat.z.begin(), flat.z.end(), 0.0F);
-  std::fill(flat.cz.begin(), flat.cz.end(), -flat.cz.front());
+  std::ranges::fill(flat[Column::z], 0.0F);
+  std::ranges::fill(flat[Column::cz], -flat[Column::cz].front());
   const auto ground = inside_error(inside_stream(inside_run(), st::Frame::ground, flat, 4));
   CHECK(has(ground, "source_inside_telescope = 1") && has(ground, "telescope-frame"));
   const auto camera = inside_error(inside_stream(inside_run(), st::Frame::camera, photons, 4));

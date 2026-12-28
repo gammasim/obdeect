@@ -50,53 +50,49 @@ telescope frame; neither takes a compass azimuth.
 
 ## flasher
 
-Camera flasher, with `--type`:
+Each value of `--photons` defines an event with the specified `--spectrum`.
+The flasher geometry determines the next simulation stage.
 
-- `dish` (default): one point emission at `--position` in the camera frame, on the optical side
-  of the camera plane (z < 0), aimed at the telescope and emitting towards the camera (cz > 0).
-  It is for single-mirror telescopes: `obdeect stream to-simtel` rejects its photons (cz > 0) for a
-  dual-mirror telescope ([](../simtools/sim-telarray.md)).
-  Frame `camera`, target `auto` with the sphere of `--camera-radius`. The camera-frame convention
-  is in [](../stream/format.md#camera-frame-convention). `--emission-altitude M` (m a.s.l.) writes
-  the emission altitude as `zem` of every photon; to-simtel then uses it. Without the option the
-  photons have no `zem` and to-simtel takes the observation level + z. For a flasher 16 m above
-  a telescope at 2150 m, use
-  `--observation-level 2150 --emission-altitude 2166`.
-- `dish` with `--frame telescope`: one point emission at `--position` in the telescope frame,
-  emitting towards the disc of radius `--camera-radius` about `(0, 0, --camera-z)` (normal along
-  z), with `--camera-z` the height of the camera plane in the telescope frame (required with
-  `--frame telescope`, rejected otherwise). The emission axis points from the flasher towards that
-  plane, up below it (single mirror) and down above it (dual mirror). The photons stay at their
-  emission point (frame `telescope`, column `z`) and the run record carries
-  `source_inside_telescope` = 1, so `obdeect ray-tracing trace-stream` traces them from there past
-  the obscurers and through the camera window to the camera
-  ([](../ray-tracing/simulation.md#sources-inside-the-telescope)). `--emission-altitude` writes
-  `zem` as for the camera frame. The default `--frame camera` is the item above.
-- `secondary`: four point emissions in the telescope frame, one per flasher. Flasher `i` sits at
-  `(+-offset, +-offset, mirror-camera-distance + depth)` and points at `-90 deg + inclination`.
-  Frame `telescope`, target `auto` with `--fiducial-radius`. `--fire` picks the flashers of an
-  event and `--delays` sets their time offsets.
+| Options | Photon positions | Next stage |
+| --- | --- | --- |
+| `--type dish --frame camera` (default) | Camera plane, z = 0 | Camera simulation |
+| `--type dish --frame telescope` | Flasher position in the telescope frame | [Direct tracing to the camera](../user-guide/pipelines.md#dish-flasher-traced-through-the-telescope-structure) |
+| `--type secondary` | Camera corners in the telescope frame | [Tracing via the secondary mirror](../user-guide/pipelines.md#flasher-at-the-camera-corners-dual-mirror-telescopes) |
 
-The light source of `dish` and `secondary` is inside the telescope, so factors that are not on its
-light path are a factor 1 that is already applied. Both write a run-level
-[efficiency status](../stream/efficiency-status.md) with source `not on the light path (source
-inside the telescope)`: `dish` (camera frame) has `atmosphere`, `mirror_reflectivity`,
-`telescope_transmission` and `telescope_transmission_constant` applied; `dish` with
-`--frame telescope` and `secondary` (telescope frame, ray traced next) only `atmosphere`. The ray
-tracer marks the other factors.
+### Dish flasher
 
-Each value of `--photons` is one event. Required: `--spectrum`, `--photons`; for `dish`
-`--position` and `--camera-radius` (`--emission-altitude` is optional), and `--camera-z` with
-`--frame telescope`; for `secondary` the `--flasher-*`, `--mirror-camera-distance`
-and `--fiducial-radius` options.
+Both frames require `--position X,Y,Z` and `--camera-radius R` in metres.
+
+- **Camera frame**. The flasher lies at z < 0 and emits towards +z. The automatic target
+  is a sphere of radius R. This [direction convention](../stream/format.md#camera-frame-convention)
+  is valid for single-mirror telescopes. `to-simtel` rejects it for dual-mirror telescopes.
+- **Telescope frame**. The additional option `--camera-z ZC` is required only in this frame.
+  The target is a disc of radius R centred at (0, 0, ZC), perpendicular to the z axis.
+  The emission axis points up for Z < ZC and down for Z > ZC. Z = ZC is invalid.
+  The preset sets `source_inside_telescope = 1` for [direct tracing](../ray-tracing/simulation.md#sources-inside-the-telescope).
+
+`--emission-altitude` records the absolute emission altitude in `zem` (m above sea level).
+For example, a flasher 16 m above a telescope at 2150 m has `--emission-altitude 2166`.
+Without `zem`, `to-simtel` uses the observation level plus the photon z coordinate.
 
 ```sh
 obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e4 -o /dev/null
-obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --camera-z 16 \
-    --camera-radius 1.2 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
-    --photons 1e8 -o /dev/null
 ```
+
+### Secondary mirror illumination
+
+Four flashers at `(±offset, ±offset, mirror-camera-distance + depth)` point at altitude
+`-90 deg + inclination`. The required `--flasher-*` and `--mirror-camera-distance` options
+set the geometry. `--fiducial-radius` sets the automatic target radius.
+`--fire` selects the flashers for each event and `--delays` sets their time offsets.
+
+### Flasher efficiency status
+
+All flashers mark `atmosphere` as `applied` in the run [efficiency status](../stream/efficiency-status.md).
+Camera-frame output also marks `mirror_reflectivity`, `telescope_transmission` and
+`telescope_transmission_constant` as `applied` with unit efficiency. For telescope-frame
+output, [ray tracing](../ray-tracing/output.md#efficiency-status) sets the optical factors.
 
 ## led
 

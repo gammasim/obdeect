@@ -97,11 +97,10 @@ The same flasher through sim_telarray: [](../simtools/pipelines.md#dish-flasher-
 
 ## Dish flasher traced through the telescope structure
 
-With `--frame telescope` the dish flasher writes its photons at the flasher, in the telescope
-frame, with the run key `source_inside_telescope`. The ray tracing traces them from there past the
-obscurers and through the camera window (if in the optical model) to the camera; the mirrors and
-the telescope transmission do not act. `--camera-z` is the height of the camera plane in the
-telescope frame of the optical model.
+The [dish flasher](../sources/presets.md#flasher) in the telescope frame allows
+`trace-stream` to account for obstructions and the camera window. The example places
+the flasher at z = 1 m and the camera plane at z = 16 m. Both coordinates refer to
+the telescope frame of the optical model.
 
 ```sh
 obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --camera-z 16 \
@@ -111,12 +110,10 @@ obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --cam
   obdeect camera run camera.json -i - --seed 7 --output flasher.npz
 ```
 
-- The efficiency status of the traced stream has the atmosphere, the mirrors and the telescope
-  transmission applied (not on the light path), and the camera window and camera transmission
-  applied when the optical model has them; the camera then skips its filter and the camera
-  transmission.
-- For a single-mirror telescope the traced stream also converts with
-  `obdeect stream to-simtel --bypass-optics 1` ([](../simtools/sim-telarray.md)).
+The camera skips its filter or transmission if the corresponding factor is already
+[applied by ray tracing](../ray-tracing/output.md#efficiency-status). For single-mirror
+telescopes, the traced stream also supports
+[`obdeect stream to-simtel --bypass-optics 1`](../simtools/sim-telarray.md).
 
 ## Flasher at the camera corners (dual-mirror telescopes)
 

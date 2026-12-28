@@ -9,15 +9,14 @@ traces them through the camera window to the camera; ``obdeect camera run`` and
 import json
 import os
 import re
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 from obdeect.ray_tracing.compile import optical_model_from_records
 from telescopes import window_records
+from test_stream_native import obdeect_command
 
 SRC = Path(__file__).resolve().parents[3]
 CAMERA = SRC / "camera/examples/hex7/camera.json"
@@ -25,8 +24,7 @@ CAMERA = SRC / "camera/examples/hex7/camera.json"
 
 @pytest.fixture(scope="module")
 def cli():
-    beside = Path(sys.executable).with_name("obdeect")
-    path = str(beside) if beside.exists() else shutil.which("obdeect")
+    path = obdeect_command()
     if path is None:
         if os.environ.get("OBDEECT_REQUIRE_TOOLS") == "1":
             pytest.fail("the obdeect command is not installed")

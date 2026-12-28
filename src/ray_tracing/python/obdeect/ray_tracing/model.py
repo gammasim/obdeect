@@ -531,11 +531,10 @@ class OpticalModel:
         `bunches` holds x, y, cx, cy, time_ns, zem, size, wavelength_nm (all
         float32; wavelength 0 means "sample one from `wavelength_density` or
         `wavelength_law`") and bunch_id (uint64, unique per bunch for one
-        `seed`). The optional column cz (float32, either sign, never 0) gives the
-        direction; without it the bunches move towards -z. With the column z
-        (float32, input units; sphere rows, which need cz and may have cz = 0) every
-        bunch starts at its own point (x, y, z) in the input frame, with time_ns there,
-        and the input planes (`plane_z`, `lower_plane_z`) are not used. The optional column
+        `seed`). Without cz (float32), bunches move towards -z. With z (float32,
+        input units), each bunch starts at (x, y, z) at time_ns in the input frame.
+        This requires cz, allows horizontal rays (cz = 0) and bypasses both input
+        planes (`plane_z`, `lower_plane_z`). The optional column
         path (float64, m) is the path from the emission to each start point; the result then
         gives path_m, the path to each output point (the input path plus the traced path).
         The random draws are keyed
@@ -543,7 +542,7 @@ class OpticalModel:
         `frame_rotation` (3 x 3, input to telescope frame), `frame_offset_m`,
         `length_unit_m` (metres per input length unit) and `plane_z` (input units) place
         the input plane in the telescope frame; bunches moving up (cz > 0) start on
-        `lower_plane_z` (input units), which must lie below every optic. The trace of a
+        `lower_plane_z` (input units), which must lie below every optic. Unless `direct=True`, a
         bunch whose direction in the telescope frame has z >= 0 uses the first-hit path
         (photons from behind the dish). The
         native tracer applies the model's `axes_offset_m` O_t (telescope frame): with zero
@@ -569,10 +568,10 @@ class OpticalModel:
         Invalid input raises ``ValueError`` before any tracing. With
         `normalise_transmission` the output weights and bound are relative to the
         telescope transmission's on-axis value (the caller applies that value itself).
-        With `direct` (sources inside the telescope; needs the column z) every bunch starts at
-        its own point on the leg to the focal surface, as `trace(direct=True)`: no mirror and no
-        telescope transmission act, the response bound is that of the camera window and the
-        camera transmission, and `normalise_transmission` is rejected.
+        For sources inside the telescope, `direct=True` traces each bunch to the focal
+        surface as in `trace(direct=True)`. Only the camera window and camera transmission
+        enter the response bound. This mode requires z and cz and rejects
+        `normalise_transmission=True`.
         The result does not depend on `threads` or `pool`.
         """
         dtypes = {
@@ -602,7 +601,6 @@ class OpticalModel:
         if direct and "z" not in bunches:
             raise ValueError("the direct path needs the start heights z")
         if "z" in bunches:
-            # Sphere rows: each bunch starts at its own height; the input planes do not apply.
             if "cz" not in bunches:
                 raise ValueError("start heights z need the direction column cz")
             arrays["z"] = np.ascontiguousarray(bunches["z"], dtype=np.float32)
