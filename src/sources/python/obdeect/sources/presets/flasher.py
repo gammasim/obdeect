@@ -152,6 +152,11 @@ def _reject(args: argparse.Namespace, names: tuple, applies: str) -> None:
         raise ValueError(f"{', '.join(given)} applies only to --type {applies}")
 
 
+def _truth(args: argparse.Namespace) -> dict:
+    """Monte Carlo truth of a flasher event (the light-source record of sim_telarray)."""
+    return _common.light_source_truth_metadata(args.observation_level)
+
+
 def _profiles(args: argparse.Namespace) -> dict:
     return {
         "spectrum": _common.profile(args.spectrum, "spectrum"),
@@ -199,7 +204,7 @@ def _dish(args: argparse.Namespace) -> dict:
         emission = _point(
             args, profiles, position, axis, photons, target=target, to_plane_z0=frame == "camera"
         )
-        events.append({"repeat": count, "emissions": [emission]})
+        events.append({"repeat": count, "metadata": _truth(args), "emissions": [emission]})
     return {"run": run, "telescopes": _common.single_telescope(radius), "events": events}
 
 
@@ -285,14 +290,14 @@ def _secondary(args: argparse.Namespace) -> dict:
                 index = k % 4
                 events.append({
                     "repeat": 1,
-                    "metadata": {"flashers": [float(index + 1)]},
+                    "metadata": {"flashers": [float(index + 1)], **_truth(args)},
                     "emissions": [emission(index, photons)],
                 })
         else:
             fired = list(range(4)) if fire == "all" else [int(fire) - 1]
             events.append({
                 "repeat": count,
-                "metadata": {"flashers": [float(i + 1) for i in fired]},
+                "metadata": {"flashers": [float(i + 1) for i in fired], **_truth(args)},
                 "emissions": [emission(i, photons) for i in fired],
             })
     run = _common.run_section(args, frame="telescope")

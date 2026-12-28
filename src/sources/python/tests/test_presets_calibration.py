@@ -84,6 +84,36 @@ def test_flasher_dish_structure():
     assert_normalizes(d)
 
 
+LIGHT_SOURCE_TRUTH = {
+    "primary_id": 1,
+    "energy_gev": 1e-9,
+    "zenith_rad": 0.0,
+    "azimuth_rad": math.pi,
+    "first_interaction_m": 2150.0,
+    "core_x_m": [0.0],
+    "core_y_m": [0.0],
+}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        DISH,
+        DISH + ["--frame", "telescope", "--camera-z", "1.0"],
+        SECONDARY,
+        SECONDARY + ["--fire", "alternate", "--events", "2"],
+    ],
+    ids=["dish-camera", "dish-telescope", "secondary", "secondary-alternate"],
+)
+def test_flasher_events_carry_light_source_truth(argv):
+    # sim_telarray's light-source record (IactLightEmission.cc): the camera writes MC truth.
+    d = flasher.build(parse(flasher, argv))
+    for event in d["events"]:
+        truth = {key: event["metadata"][key] for key in LIGHT_SOURCE_TRUTH}
+        assert truth == LIGHT_SOURCE_TRUTH
+    assert_normalizes(d)
+
+
 def test_flasher_dish_rejects_position_on_the_camera_side():
     # The camera-frame photons travel towards +z: a dish at z >= 0 cannot reach the camera plane.
     with pytest.raises(ValueError, match="z must be negative"):
