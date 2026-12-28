@@ -5,6 +5,17 @@ Changes that matter to users of obdeect. All components are released together wi
 
 <!-- towncrier release notes start -->
 
+## [v0.20.0] - 2026-12-28
+
+### Added
+
+- Dish flashers support `--frame telescope --camera-z M`. With `source_inside_telescope = 1`, `trace-stream` traces photons from emission to the camera through the telescope structure and camera window, bypassing mirrors and telescope transmission. Python exposes this path through `OpticalModel.trace_bunches(direct=True)`. The flasher preset takes one `--events` count per `--photons` value. (#175)
+
+### Fixed
+
+- In `obdeect sources run` and `check`, `--set` now changes only the selected event or emission, even when several share a profile or target. (#175)
+
+
 ## [v0.19.2] - 2026-12-27
 
 ### Fixed
