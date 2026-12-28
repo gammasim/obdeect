@@ -51,6 +51,26 @@ def test_dish_stream_runs_in_the_camera(tmp_path, model_file):  # noqa: F811
         assert int(np.sum(data["photoelectrons_primary"])) > 0
 
 
+def test_dish_stream_eventio_has_light_source_mc_truth(tmp_path, model_file):  # noqa: F811
+    # The flasher events carry the light-source record of sim_telarray, so the EventIO file has
+    # the MC run header and an MC shower and MC event per flasher event (written with or without
+    # a camera trigger), as sim_telarray writes them.
+    from obdeect.camera import eventio
+
+    stream = _dish_stream(tmp_path, "0,0,-1.6")
+    simtel = tmp_path / "out.simtel"
+    argv = [str(model_file), str(stream), "--seed", "2", "--eventio", str(simtel)]
+    pointing = ["--pointing-zenith-deg", "0", "--pointing-azimuth-deg", "0"]
+    assert run([*argv, *pointing, "--focal-length", "28"]) == 0
+    data = eventio.read(simtel)
+    assert {key: data["skipped"].get(key) for key in (2001, 2020, 2021)} == {
+        2001: 1,
+        2020: 2,
+        2021: 2,
+    }
+    assert data["calibration_events"] == []
+
+
 def test_led_stream_runs_in_the_camera(tmp_path, model_file):  # noqa: F811
     try:
         from obdeect.sources.presets import led

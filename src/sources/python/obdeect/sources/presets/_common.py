@@ -264,3 +264,25 @@ def sky_truth_metadata(
         "azimuth_rad": math.atan2(travel[1], travel[0]),
         "first_interaction_m": first_interaction_m,
     }
+
+
+#: Monte Carlo truth of a light-source event, as sim_telarray's LightEmission programs write their
+#: CORSIKA event header (IactLightEmission.cc): a gamma-ray primary (id 1) with a dummy energy of
+#: 1 eV, a vertical direction (CORSIKA azimuth pi), the first interaction at the observation level
+#: and no core offset. The camera EventIO writer then writes telescope (data) events with Monte
+#: Carlo truth, as for sim_telarray (docs/camera/output.md).
+LIGHT_SOURCE_PRIMARY_ID = 1
+LIGHT_SOURCE_ENERGY_GEV = 1e-9
+
+
+def light_source_truth_metadata(observation_level_m: float) -> dict:
+    """Event-metadata keys of the Monte Carlo truth of a light-source event."""
+    return {
+        "primary_id": LIGHT_SOURCE_PRIMARY_ID,
+        "energy_gev": LIGHT_SOURCE_ENERGY_GEV,
+        "zenith_rad": 0.0,
+        "azimuth_rad": math.pi,
+        "first_interaction_m": float(observation_level_m),
+        "core_x_m": [0.0],
+        "core_y_m": [0.0],
+    }

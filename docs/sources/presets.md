@@ -96,6 +96,22 @@ Camera-frame output also marks `mirror_reflectivity`, `telescope_transmission` a
 `telescope_transmission_constant` as `applied` with unit efficiency. For telescope-frame
 output, [ray tracing](../ray-tracing/output.md#efficiency-status) sets the optical factors.
 
+### Flasher Monte Carlo truth
+
+Every flasher event carries the light-source record of the sim_telarray LightEmission programs
+(`IactLightEmission.cc`), so the camera writes [Monte Carlo truth](../camera/output.md#mc-truth)
+and telescope (data) events, as sim_telarray does:
+
+| Event key | Value |
+|---|---|
+| `primary_id` | 1 (gamma ray) |
+| `energy_gev` | 1e-9 (dummy energy of 1 eV) |
+| `zenith_rad`, `azimuth_rad` | 0 and pi (vertical, CORSIKA azimuth) |
+| `first_interaction_m` | observation level |
+| `core_x_m`, `core_y_m` | `[0]` |
+
+These values are a fixed convention of the flasher preset, not options.
+
 ## led
 
 LEDs in front of selected camera pixels. Frame `camera`. Each lit pixel is one point emission
