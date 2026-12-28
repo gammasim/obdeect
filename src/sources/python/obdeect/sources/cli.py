@@ -99,9 +99,22 @@ def _seed_override(args: argparse.Namespace) -> Any:
     return seed
 
 
+def _unshared_copy(value: Any) -> Any:
+    """Deep copy in which no two places share an object.
+
+    Presets reuse one profile or target dictionary for several emissions; ``copy.deepcopy``
+    keeps that sharing, so a --set on one emission would change all of them.
+    """
+    if isinstance(value, dict):
+        return {key: _unshared_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_unshared_copy(item) for item in value)
+    return copy.copy(value)
+
+
 def _overrides(description: dict, args: argparse.Namespace) -> dict:
     """Copy of the run description with the run seed and the --set values applied."""
-    result = copy.deepcopy(description)
+    result = _unshared_copy(description)
     seed = _seed_override(args)
     if seed is not None:
         apply_set(result, ["run", "seed"], seed, f"--seed {seed}")

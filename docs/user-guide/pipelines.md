@@ -9,6 +9,7 @@ for inspection or reuse.
 | Sky · shower or distant light source | Propagate through the atmosphere, trace the optics, simulate the camera |
 | Ground (G) · CORSIKA | Apply outstanding atmospheric effects, trace the optics, simulate the camera |
 | Telescope (T) · flasher aimed at a secondary mirror | Trace the optics, then [check the atmospheric status](#flasher-at-the-camera-corners-dual-mirror-telescopes) |
+| Telescope (T) · dish flasher inside the telescope | [Trace from the flasher to the camera](#dish-flasher-traced-through-the-telescope-structure), simulate the camera |
 | Camera (C) · focal surface or direct illumination | Simulate the camera |
 
 ## Air showers through the full chain
@@ -93,6 +94,26 @@ obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 
 ```
 
 The same flasher through sim_telarray: [](../simtools/pipelines.md#dish-flasher-in-front-of-the-camera).
+
+## Dish flasher traced through the telescope structure
+
+The [dish flasher](../sources/presets.md#flasher) in the telescope frame allows
+`trace-stream` to account for obstructions and the camera window. The example places
+the flasher at z = 1 m and the camera plane at z = 16 m. Both coordinates refer to
+the telescope frame of the optical model.
+
+```sh
+obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --camera-z 16 \
+    --camera-radius 1.2 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
+    --photons 1e9 |
+  obdeect ray-tracing trace-stream --model telescope.json --seed 7 |
+  obdeect camera run camera.json -i - --seed 7 --output flasher.npz
+```
+
+The camera skips its filter or transmission if the corresponding factor is already
+[applied by ray tracing](../ray-tracing/output.md#efficiency-status). For single-mirror
+telescopes, the traced stream also supports
+[`obdeect stream to-simtel --bypass-optics 1`](../simtools/sim-telarray.md).
 
 ## Flasher at the camera corners (dual-mirror telescopes)
 

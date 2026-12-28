@@ -46,6 +46,13 @@ def beam(count, direction, *, radius_m=0.5, wavelength_nm=400.0, seed=3):
     }
 
 
+def flasher_photons(count, z_m, *, radius_m=0.3, cx=0.01, cy=-0.02, up=True, seed=4):
+    """Parallel telescope-frame photons emitted at height z_m."""
+    photons = beam(count, (cx, cy), radius_m=radius_m, seed=seed)
+    photons["z"] = np.full(count, z_m, np.float32)
+    return with_direction(photons, cx, cy, 1 if up else -1)
+
+
 def write_stream(
     path,
     photons,
@@ -709,19 +716,19 @@ def test_mixed_directions_do_not_depend_on_chunking_or_threads(model, tmp_path, 
             assert np.array_equal(outputs[0][name], other[name]), name
 
 
-def write_chunks(path, photons, chunk, obdeect_stream):
+def write_chunks(path, photons, chunk, obdeect_stream, *, frame=1, run=RUN):
     """A stream whose photon chunks hold `chunk` rows each (None: one chunk)."""
     columns = next(iter(photons.values()))
     rows = len(columns["w"])
     step = chunk or rows
     with obdeect_stream.Writer(str(path), "pytest") as writer:
-        writer.write("run", RUN)
+        writer.write("run", run)
         writer.write("event", {"event_number": 1, "zenith_rad": 0.0, "azimuth_rad": 0.0})
         for telescope_id, cols in photons.items():
-            writer.write("telescope", {"telescope_id": telescope_id, "frame": 1})
+            writer.write("telescope", {"telescope_id": telescope_id, "frame": frame})
             for start in range(0, rows, step):
                 part = {k: v[start : start + step] for k, v in cols.items()}
-                writer.write_photons(telescope_id, 1, start, part)
+                writer.write_photons(telescope_id, frame, start, part)
             writer.write("telescope_end", {"telescope_id": telescope_id, "photons": float(rows)})
         writer.write("event_end", {})
         writer.write("run_end", {})

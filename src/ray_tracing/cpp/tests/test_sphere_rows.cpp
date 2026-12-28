@@ -394,6 +394,93 @@ void horizontal_rows_need_a_sphere_start() {
   CHECK(rejected);
 }
 
+// The direct path of a source inside the telescope (BunchOptions::direct): the row of
+// start_inside_moving_towards_camera starts on the leg to the focal surface, so it is detected
+// at (0.3, 0, 10) instead of being lost as direct_focal; it matches trace_photon's direct path.
+// No mirror and no telescope transmission act: with a constant telescope transmission of 0.5 and
+// a camera transmission of 0.8 the direct bound is 0.8 (the full bound 0.4), so without
+// unweighting the output weight is exactly 1 (the camera transmission over the direct bound).
+void direct_rows_take_the_direct_path() {
+  auto model = single_facet(10.0, 0.6);
+  model.telescope_transmission = TelescopeTransmission{.on_axis = 0.5};
+  model.camera_transmission = 0.8;
+  CHECK_NEAR(ResponseBound(model, true).at(400.0), 0.8, 1e-9);
+  CHECK_NEAR(ResponseBound(model).at(400.0), 0.4, 1e-9);
+  // The start of the first row as stored (float32).
+  const double x0 = static_cast<double>(0.3F);
+  const auto reference = trace_photon(model, {{x0, 0.0, 5.0}, {0.0, 0.0, 1.0}}, 400.0, 0.0, 1.0, 0,
+                                      {20261123, 1, 1}, {.direct = true});
+  CHECK(reference.status == Status::detected);
+  CHECK_NEAR(reference.weight, 0.8, 1e-12);
+  Columns row;
+  row.x = {0.3F, -0.2F};
+  row.y = {0.0F, 0.1F};
+  row.z = {5.0F, 12.0F}; // The second row starts above the focal surface and moves down.
+  row.cx = {0.0F, 0.0F};
+  row.cy = {0.0F, 0.0F};
+  row.cz = {1.0F, -1.0F};
+  row.time = {0.0F, 0.0F};
+  row.zem = {0.0F, 0.0F};
+  row.size = {1.0F, 1.0F};
+  row.wavelength = {400.0F, 400.0F};
+  row.id = {0, 1};
+  for (const unsigned threads : {1U, 3U}) {
+    Output out;
+    ThreadPool pool(threads);
+    BunchOptions options;
+    options.unweighting = false;
+    options.direct = true;
+    const std::size_t written =
+        trace_bunches(model, row.block(true), identity_frame(0.0), options, {20261123, 1, 1}, pool,
+                      [&](std::size_t rows) {
+                        out.position.resize(3 * rows);
+                        out.direction.resize(3 * rows);
+                        out.time.resize(rows);
+                        out.weight.resize(rows);
+                        out.wavelength.resize(rows);
+                        out.index.resize(rows);
+                        out.sub.resize(rows);
+                        return BunchResult{.position_m = out.position.data(),
+                                           .direction = out.direction.data(),
+                                           .time_ns = out.time.data(),
+                                           .weight = out.weight.data(),
+                                           .wavelength_nm = out.wavelength.data(),
+                                           .bunch_index = out.index.data(),
+                                           .sub_photon = out.sub.data()};
+                      });
+    CHECK(written == 2);
+    out.resize_to(written);
+    CHECK_NEAR(out.position[0], reference.position.x, 1e-9);
+    CHECK_NEAR(out.position[2], 10.0, 1e-9);
+    CHECK_NEAR(out.position[3], static_cast<double>(-0.2F), 1e-12);
+    CHECK_NEAR(out.position[5], 10.0, 1e-9);
+    CHECK_NEAR(out.time[0], reference.time_ns, 1e-9);
+    CHECK_NEAR(out.time[1], 2.0 / kLightSpeed, 1e-9);
+    CHECK_NEAR(out.weight[0], 1.0, 1e-9);
+    CHECK_NEAR(out.weight[1], 1.0, 1e-9);
+  }
+  // The direct path needs the start heights, and has no telescope transmission to normalise.
+  ThreadPool pool(1);
+  const auto allocate = [](std::size_t) { return BunchResult{}; };
+  BunchOptions direct;
+  direct.direct = true;
+  bool rejected = false;
+  try {
+    trace_bunches(model, row.block(false), identity_frame(20.0), direct, {1, 1, 1}, pool, allocate);
+  } catch (const std::invalid_argument &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+  direct.normalise_transmission = true;
+  rejected = false;
+  try {
+    trace_bunches(model, row.block(true), identity_frame(0.0), direct, {1, 1, 1}, pool, allocate);
+  } catch (const std::invalid_argument &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+}
+
 } // namespace
 
 void all_tests() {
@@ -404,6 +491,7 @@ void all_tests() {
   horizontal_rows_on_tilted_telescope();
   horizontal_rows_need_a_sphere_start();
   sphere_row_path_is_carried();
+  direct_rows_take_the_direct_path();
 }
 
 int main() { return run_checks(all_tests); }

@@ -22,6 +22,7 @@ from test_stream import (
     RUN,
     SEED,
     beam,
+    flasher_photons,
     parallel_beam_in_both_frames,
     with_direction,
     write_stream,
@@ -301,6 +302,31 @@ def test_same_errors(command, models, tmp_path, status, pointing, frame):
     )
     error = compare(command, models, tmp_path, source, pointing=pointing)
     assert isinstance(error, str)
+
+
+@pytest.mark.parametrize("model", ["segmented", "dual"])
+def test_source_inside_the_telescope_matches(command, models, tmp_path, model):
+    # The run key source_inside_telescope = 1: telescope-frame photons are traced from their own
+    # position with the direct path, by the native program as by the Python function. The dual
+    # mirror's photons start above its focal surface and move down.
+    if model == "segmented":
+        photons = flasher_photons(800, 4.0, seed=3)
+    else:
+        vertex = models["dual"][0].document["optics"]["focal_surface"]["asphere"]["vertex_z_m"]
+        photons = flasher_photons(800, vertex + 0.2, up=False, seed=3)
+    run = dict(RUN, source_inside_telescope=1)
+    source = write_stream(tmp_path / "in.pst", {1: photons}, frame=2, run=run)
+    counts = compare(command, models, tmp_path, source, model=model, pointing=None, threads=2)
+    assert counts["photons_out"] == 800
+
+
+@pytest.mark.parametrize("frame", [1, 3])
+def test_source_inside_the_telescope_errors_match(command, models, tmp_path, frame):
+    run = dict(RUN, source_inside_telescope=1)
+    photons = flasher_photons(20, 0.0, up=frame == 3, seed=3)
+    source = write_stream(tmp_path / "in.pst", {1: photons}, frame=frame, run=run)
+    error = compare(command, models, tmp_path, source)
+    assert "source_inside_telescope = 1" in error
 
 
 def test_model_hash_is_checked(command, models, tmp_path):

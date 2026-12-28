@@ -45,6 +45,12 @@ telescope_transmission_constant.state = pending
 telescope_transmission_constant.value = 0.9
 ```
 
+For [direct tracing](simulation.md#sources-inside-the-telescope), three factors must be
+absent or `pending` on input. These are `mirror_reflectivity`, `telescope_transmission`
+and `telescope_transmission_constant`. The output marks all three as `applied` with
+source `not on the light path (source inside the telescope)`. The usual rules apply
+to the camera window and camera transmission when present in the optical model.
+
 Quantum efficiency and other camera factors pass unchanged.
 
 ## Photon fates

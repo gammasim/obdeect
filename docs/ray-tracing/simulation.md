@@ -123,14 +123,31 @@ gives each telescope its own optical model; telescopes without a model, or not l
 | G (ground) | Telescope pointing from `--pointing-zenith-deg` and `--pointing-azimuth-deg` (azimuth from north through east), or from the run record |
 | T (telescope) | Column `z` |
 
-- Photons in frame G are moved along their direction to a plane above the optics (below the optics
-  for upward photons). In the sphere representation each photon is traced from its entry point on
-  the telescope sphere.
+By default, `trace-stream` moves photons along their direction to a plane above the optics
+or, for upward photons, below the optics. Ground-frame sphere rows start at the sphere
+entry point. [Sources inside the telescope](#sources-inside-the-telescope) start at emission.
+
 - Photons without a wavelength get one from the 1/λ² spectrum between the run keys
   `wavelength_min_nm` and `wavelength_max_nm`.
 - `--telescope-transmission angular` applies only the angular part T(θ)/t₀ of the telescope
   transmission, for a camera that applies the on-axis value t₀ itself (default `full`).
 - The pointing is the telescope pointing, not the CORSIKA shower azimuth.
+
+### Sources inside the telescope
+
+The [dish flasher](../sources/presets.md#flasher) with `--frame telescope` sets the run key
+`source_inside_telescope = 1`. This selects direct tracing in `trace-stream` without an
+extra command-line option ([pipeline example](../user-guide/pipelines.md#dish-flasher-traced-through-the-telescope-structure)).
+
+- Input photons must be in frame T at their emission points. Both upward and downward
+  directions are valid. Camera-frame photons go directly to the camera simulation.
+- Each ray starts at (x, y, z) and travels towards the focal surface. Obscurers along
+  this path can block the ray. A ray that misses the surface is lost.
+- Only the camera window and camera transmission contribute to the response bound.
+  The path bypasses the mirrors and telescope transmission, so `--telescope-transmission
+  angular` has no effect on the trace.
+- Output photons are in frame C. The run key is preserved and the
+  [efficiency status](output.md#efficiency-status) records the bypassed factors.
 
 ## Cherenkov photon bunches in Python
 
@@ -141,6 +158,10 @@ and kept after tracing with the remaining fraction ([thinning](physics.md#thinni
 An optional acceptance table over wavelength and emission height (atmosphere, QE) enters the
 thinning. The input plane must lie above all optics; frame rotation and offset map the input
 frame to the telescope frame.
+
+With columns `z` and `cz`, each bunch starts at its recorded position. For sources inside
+the telescope, `direct=True` selects the same path as `trace(direct=True)` and requires
+`normalise_transmission=False`.
 
 For batched tracing, [`trace_many`](api.md) accepts a reusable `ThreadPool`.
 

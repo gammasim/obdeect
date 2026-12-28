@@ -195,6 +195,73 @@ def test_overrides_do_not_change_the_loaded_file(tmp_path, fake_run):
     assert json.loads(open(path).read())["run"] == MINIMAL["run"]
 
 
+def test_override_changes_only_the_named_event():
+    # Presets share one profile and one target dictionary between the events of a run.
+    spectrum = {"kind": "fixed", "wavelength_nm": 400.0}
+    target = {
+        "kind": "disc",
+        "centre_m": [0.0, 0.0, 17.0],
+        "normal": [0.0, 0.0, 1.0],
+        "radius_m": 2.0,
+    }
+    emission = {"spectrum": spectrum, "target": target}
+    description = {
+        "run": {"seed": 1},
+        "events": [{"emissions": [dict(emission)]}, {"emissions": [dict(emission)]}],
+    }
+    args = argparse.Namespace(
+        overrides=[
+            "events[0].emissions[0].target.radius_m=0.1",
+            "events[0].emissions[0].target.centre_m[2]=5",
+            "events[0].emissions[0].spectrum.wavelength_nm=500",
+        ]
+    )
+    events = cli._overrides(description, args)["events"]
+    first, second = events[0]["emissions"][0], events[1]["emissions"][0]
+    assert first["target"]["radius_m"] == 0.1
+    assert first["target"]["centre_m"] == [0.0, 0.0, 5]
+    assert first["spectrum"]["wavelength_nm"] == 500
+    assert second["target"] == {
+        "kind": "disc",
+        "centre_m": [0.0, 0.0, 17.0],
+        "normal": [0.0, 0.0, 1.0],
+        "radius_m": 2.0,
+    }
+    assert second["spectrum"]["wavelength_nm"] == 400.0
+    assert target["radius_m"] == 2.0  # the preset's description is unchanged
+
+
+def test_override_of_one_flasher_event_keeps_the_other_events(fake_run, tmp_path):
+    code = cli.run([
+        "flasher",
+        "--type",
+        "dish",
+        "--frame",
+        "telescope",
+        "--position",
+        "0,0,1",
+        "--camera-z",
+        "17",
+        "--camera-radius",
+        "2",
+        "--photons",
+        "100",
+        "200",
+        "--observation-level",
+        "2000",
+        "--spectrum",
+        "fixed:wavelength_nm=400",
+        "-o",
+        str(tmp_path / "o.pst"),
+        "--set",
+        "events[0].emissions[0].target.radius_m=0.1",
+    ])
+    assert code == 0
+    first, second = (e["emissions"][0] for e in fake_run["write"][0]["config"]["events"])
+    assert first["target"]["radius_m"] == 0.1
+    assert second["target"]["radius_m"] == 2.0
+
+
 def test_run_without_output_writes_to_stdout(tmp_path, fake_run):
     assert cli.run([write_json(tmp_path)]) == 0
     assert fake_run["write"][0]["output"] == "-"

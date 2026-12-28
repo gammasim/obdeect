@@ -104,6 +104,7 @@ Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources):
 | `telescope_photons_identical` | int 1, optional | all telescope blocks hold the same photons (sources with more than one telescope) |
 | `ground_representation` | string, format 1.2 | `plane` (default) or `sphere` |
 | `telescope_pointing_zenith_rad`, `telescope_pointing_azimuth_rad` | rad | telescope pointing; both or neither |
+| `source_inside_telescope` | optional integer, 0 or 1 | 1 selects [direct tracing](../ray-tracing/simulation.md#sources-inside-the-telescope) from telescope-frame emission points. The default is 0. |
 
 - `telescope_photons_identical`: single scattering then needs exactly one
   `--scattering-primaries` ID, because scattering several identical blocks counts each photon more
