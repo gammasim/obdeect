@@ -5,6 +5,13 @@ Changes that matter to users of obdeect. All components are released together wi
 
 <!-- towncrier release notes start -->
 
+## [v0.20.1] - 2026-12-28
+
+### Fixed
+
+- Flasher events carry the light-source Monte Carlo truth of sim_telarray (gamma primary, 1e-9 GeV), so `obdeect camera run` writes telescope (data) events with Monte Carlo truth for flasher streams instead of events read as calibration events. (#177)
+
+
 ## [v0.20.0] - 2026-12-28
 
 ### Added
