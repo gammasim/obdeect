@@ -101,6 +101,10 @@ struct BunchOptions {
   bool normalise_transmission{false};
   // Alternative to wavelength_density for bunches of wavelength 0 (not both).
   const InverseSquareLaw *wavelength_law{};
+  // trace_photon's direct path for sources inside the telescope: every bunch starts at its own
+  // point (BunchBlock::z required) on the leg to the focal surface; no mirror and no telescope
+  // transmission act, and the response bound is that of the direct path.
+  bool direct{false};
 };
 
 // Output columns, with room for the rows the allocator was asked for. Vectors
@@ -157,9 +161,12 @@ class BunchTask {
 public:
   BunchTask(const OpticalModel &model, const BunchBlock &in, const BunchFrame &frame,
             const BunchOptions &options, const RandomKey &seed)
-      : model_(model), in_(in), frame_(frame), options_(options), seed_(seed), bound_(model) {
+      : model_(model), in_(in), frame_(frame), options_(options), seed_(seed),
+        bound_(model, options.direct) {
     if (in.z && !in.cz)
       throw std::invalid_argument("bunches: start heights z need the direction column cz");
+    if (options.direct && !in.z)
+      throw std::invalid_argument("bunches: the direct path needs the start heights z");
     for (std::size_t k = 0; k < in.n; ++k)
       check_photon_ids(in.bunch_id[k], 1);
   }
@@ -311,7 +318,8 @@ public:
         // from behind the dish) takes the first-hit path. The start plane follows cz.
         const bool from_below = moves_up_from_below(ray.direction.z);
         const auto t = trace_photon(model_, ray, lambda, time, 1.0, id, seed_,
-                                    {.incidence_angles = false,
+                                    {.direct = options_.direct,
+                                     .incidence_angles = false,
                                      .classify_losses = options_.classify_losses,
                                      .sub_photon = sub,
                                      .from_below = from_below});
@@ -378,9 +386,14 @@ private:
 // with trace_photon's from_below path; they are never detected unless their first
 // hit is the reflecting face of the primary (see trace_photon).
 //
+// With BunchOptions::direct every bunch starts at its own point (z) inside the telescope and is
+// traced with trace_photon's direct path (obscurers of the leg to the focal surface, the camera
+// window and the camera transmission; no mirror, no telescope transmission).
+//
 // Invalid input (a non-orthonormal frame, acceptance outside [0, 1], a bunch of
 // wavelength 0 without a density or law, bad sizes, cz = 0 without z or an upward bunch
-// without lower_plane_z) throws std::invalid_argument before any tracing; so does a
+// without lower_plane_z, the direct path without z or with normalise_transmission) throws
+// std::invalid_argument before any tracing; so does a
 // transmission without a known maximum (ModelError).
 //
 // `allocate(rows)` is called once, after validation, with the number
@@ -410,6 +423,9 @@ std::size_t trace_bunches(const OpticalModel &model, const BunchBlock &in, const
     if (options.wavelength_density)
       throw std::invalid_argument("bunch wavelength: set one wavelength law");
   }
+  if (options.direct && options.normalise_transmission)
+    throw std::invalid_argument("bunches: the direct path has no telescope transmission to "
+                                "normalise");
   validate_bound_support(model); // Throws ModelError for an unsupported transmission.
   const detail::BunchTask task(model, in, frame, options, seed);
 

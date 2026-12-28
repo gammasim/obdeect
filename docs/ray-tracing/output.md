@@ -45,6 +45,19 @@ telescope_transmission_constant.state = pending
 telescope_transmission_constant.value = 0.9
 ```
 
+For a [source inside the telescope](simulation.md#sources-inside-the-telescope)
+(`source_inside_telescope` = 1) the mirrors and the telescope transmission are not on the light
+path. They are marked `applied` with source `not on the light path (source inside the telescope)`;
+the camera window and the camera transmission are marked as above, when the optical model has
+them:
+
+```text
+factors = mirror_reflectivity,telescope_transmission,telescope_transmission_constant,camera_window
+mirror_reflectivity.state = applied
+mirror_reflectivity.source = not on the light path (source inside the telescope)
+camera_window.state = applied
+```
+
 Quantum efficiency and other camera factors pass unchanged.
 
 ## Photon fates

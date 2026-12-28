@@ -45,8 +45,8 @@ west, z up) the unit vector of zenith `z` and azimuth `a` is `(sin z cos a, -sin
 - Beam devices (`laser-beam`, `lidar`, `beam-scan`): the zenith and azimuth give the direction the
   beam POINTS TO. The zenith of a beam counts from up: 180 points down, 90 is horizontal.
 
-`point-source` takes a Cartesian `--direction` and `flasher` a position in the camera frame; neither
-takes a compass azimuth.
+`point-source` takes a Cartesian `--direction` and `flasher` a position in the camera or the
+telescope frame; neither takes a compass azimuth.
 
 ## flasher
 
@@ -62,6 +62,16 @@ Camera flasher, with `--type`:
   photons have no `zem` and to-simtel takes the observation level + z. For a flasher 16 m above
   a telescope at 2150 m, use
   `--observation-level 2150 --emission-altitude 2166`.
+- `dish` with `--frame telescope`: one point emission at `--position` in the telescope frame,
+  emitting towards the disc of radius `--camera-radius` about `(0, 0, --camera-z)` (normal along
+  z), with `--camera-z` the height of the camera plane in the telescope frame (required with
+  `--frame telescope`, rejected otherwise). The emission axis points from the flasher towards that
+  plane, up below it (single mirror) and down above it (dual mirror). The photons stay at their
+  emission point (frame `telescope`, column `z`) and the run record carries
+  `source_inside_telescope` = 1, so `obdeect ray-tracing trace-stream` traces them from there past
+  the obscurers and through the camera window to the camera
+  ([](../ray-tracing/simulation.md#sources-inside-the-telescope)). `--emission-altitude` writes
+  `zem` as for the camera frame. The default `--frame camera` is the item above.
 - `secondary`: four point emissions in the telescope frame, one per flasher. Flasher `i` sits at
   `(+-offset, +-offset, mirror-camera-distance + depth)` and points at `-90 deg + inclination`.
   Frame `telescope`, target `auto` with `--fiducial-radius`. `--fire` picks the flashers of an
@@ -71,16 +81,21 @@ The light source of `dish` and `secondary` is inside the telescope, so factors t
 light path are a factor 1 that is already applied. Both write a run-level
 [efficiency status](../stream/efficiency-status.md) with source `not on the light path (source
 inside the telescope)`: `dish` (camera frame) has `atmosphere`, `mirror_reflectivity`,
-`telescope_transmission` and `telescope_transmission_constant` applied; `secondary` (telescope
-frame, ray traced next) only `atmosphere`.
+`telescope_transmission` and `telescope_transmission_constant` applied; `dish` with
+`--frame telescope` and `secondary` (telescope frame, ray traced next) only `atmosphere`. The ray
+tracer marks the other factors.
 
 Each value of `--photons` is one event. Required: `--spectrum`, `--photons`; for `dish`
-`--position` and `--camera-radius` (`--emission-altitude` is optional); for `secondary` the `--flasher-*`, `--mirror-camera-distance`
+`--position` and `--camera-radius` (`--emission-altitude` is optional), and `--camera-z` with
+`--frame telescope`; for `secondary` the `--flasher-*`, `--mirror-camera-distance`
 and `--fiducial-radius` options.
 
 ```sh
 obdeect sources run flasher --type dish --position 0,0,-1.6 --camera-radius 0.9 \
     --observation-level 2150 --spectrum fixed:wavelength_nm=400 --photons 1e4 -o /dev/null
+obdeect sources run flasher --type dish --frame telescope --position 0,0,1 --camera-z 16 \
+    --camera-radius 1.2 --observation-level 2150 --spectrum fixed:wavelength_nm=400 \
+    --photons 1e8 -o /dev/null
 ```
 
 ## led

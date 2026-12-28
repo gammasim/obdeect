@@ -104,6 +104,7 @@ Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources):
 | `telescope_photons_identical` | int 1, optional | all telescope blocks hold the same photons (sources with more than one telescope) |
 | `ground_representation` | string, format 1.2 | `plane` (default) or `sphere` |
 | `telescope_pointing_zenith_rad`, `telescope_pointing_azimuth_rad` | rad | telescope pointing; both or neither |
+| `source_inside_telescope` | int 1, optional | the telescope-frame photons start inside the telescope and are ray traced from their own position |
 
 - `telescope_photons_identical`: single scattering then needs exactly one
   `--scattering-primaries` ID, because scattering several identical blocks counts each photon more
@@ -112,6 +113,10 @@ Run keys (from CORSIKA RUNH and TELPOS, or from obdeect sources):
   ([frame definitions](#frame-definitions)); absent means `plane`, any other value is rejected by
   readers and writers. `from-corsika` writes `sphere` for runs with 1217 blocks; runs with 1205
   blocks have no key ([](corsika7.md)).
+- `source_inside_telescope`: written by sources inside the telescope with telescope-frame photons
+  (the dish flasher with `--frame telescope`); `trace-stream` then traces each photon from its
+  emission point with the direct path ([](../ray-tracing/simulation.md#sources-inside-the-telescope)).
+  Allowed values are 1 and 0 (absent).
 - Pointing: zenith from the vertical, azimuth from north through east (not the CORSIKA shower
   azimuth). `trace-stream` uses the command-line pointing if given, else these keys, and writes the
   pointing it used under the same keys. A stream without a pointing has neither key.

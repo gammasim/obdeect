@@ -93,6 +93,7 @@ class Model:
         lower_plane_z: float | None = None,
         z: Float32Array | None = None,
         path: FloatArray | None = None,
+        direct: bool = False,
         pool: ThreadPool,
     ) -> dict: ...
     def obscurer_crossings(

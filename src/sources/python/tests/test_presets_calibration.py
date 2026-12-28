@@ -119,6 +119,100 @@ def test_flasher_emission_altitude_is_dish_only():
         flasher.build(parse(flasher, SECONDARY + ["--emission-altitude", "2166"]))
 
 
+# The dish flasher in the telescope frame: a flasher 1 m above the dish centre, the camera plane at
+# z = 8.5 m (single mirror).
+DISH_T = [
+    "--type",
+    "dish",
+    "--frame",
+    "telescope",
+    "--photons",
+    "1e6",
+    "--position",
+    "0.1,0.2,1.0",
+    "--camera-z",
+    "8.5",
+    "--camera-radius",
+    "0.3",
+]
+
+
+def test_flasher_dish_telescope_frame_structure():
+    d = flasher.build(parse(flasher, DISH_T))
+    assert d["run"]["frame"] == "telescope"
+    assert d["run"]["metadata"] == {"source_inside_telescope": 1}
+    assert d["telescopes"] == [{"id": 1, "position_m": [0.0, 0.0, 0.0], "radius_m": 0.3}]
+    ((em,),) = [e["emissions"] for e in d["events"]]
+    assert em["position_m"] == [0.1, 0.2, 1.0]
+    assert em["axis"] == [0.0, 0.0, 1.0]
+    assert em["to_plane_z0"] is False
+    assert em["target"] == {
+        "kind": "disc",
+        "centre_m": [0.0, 0.0, 8.5],
+        "normal": [0.0, 0.0, 1.0],
+        "radius_m": 0.3,
+    }
+    # Only the atmosphere: the ray tracer sets the telescope factors.
+    assert status_names(d) == {"atmosphere"}
+    assert_normalizes(d)
+
+
+def test_flasher_dish_telescope_frame_points_down_above_the_camera():
+    # Dual mirror: the camera plane lies below the flasher, so the emission points down.
+    argv = DISH_T[:-5] + ["0,0,3.0", "--camera-z", "2.5"] + DISH_T[-2:]
+    (em,) = flasher.build(parse(flasher, argv))["events"][0]["emissions"]
+    assert em["axis"] == [0.0, 0.0, -1.0]
+    assert em["target"]["centre_m"] == [0.0, 0.0, 2.5]
+
+
+def test_flasher_dish_camera_frame_is_the_default():
+    d = flasher.build(parse(flasher, DISH))
+    assert d["run"]["frame"] == "camera"
+    assert "metadata" not in d["run"]
+    assert d == flasher.build(parse(flasher, DISH + ["--frame", "camera"]))
+
+
+def test_flasher_dish_telescope_frame_options():
+    with pytest.raises(ValueError, match="--camera-z with --frame telescope"):
+        flasher.build(parse(flasher, drop(DISH_T, "--camera-z")))
+    with pytest.raises(ValueError, match="--camera-z applies only to --frame telescope"):
+        flasher.build(parse(flasher, DISH + ["--camera-z", "8.5"]))
+    with pytest.raises(ValueError, match="--camera-radius"):
+        flasher.build(parse(flasher, drop(DISH_T, "--camera-radius")))
+    with pytest.raises(ValueError, match="--camera-radius must be positive"):
+        flasher.build(parse(flasher, DISH_T[:-1] + ["0"]))
+    with pytest.raises(ValueError, match="must differ from --camera-z"):
+        flasher.build(parse(flasher, DISH_T[:-5] + ["0,0,8.5"] + DISH_T[-4:]))
+    with pytest.raises(ValueError, match="--frame, --camera-z applies only to --type dish"):
+        flasher.build(parse(flasher, SECONDARY + ["--frame", "telescope", "--camera-z", "1"]))
+
+
+def test_flasher_dish_telescope_frame_stream(tmp_path):
+    # The photons stay at the emission point (column z), aim at the camera disc, and the run
+    # record carries the key; --emission-altitude writes zem.
+    stream = pytest.importorskip("obdeect.stream")
+    run = pytest.importorskip("obdeect.sources.run")
+    argv = DISH_T[:5] + ["1e8"] + DISH_T[6:] + ["--emission-altitude", "2151"]
+    path = tmp_path / "flasher.pst"
+    summary = run.write(flasher.build(parse(flasher, argv)), path, seed=3)
+    assert summary["rows"] > 1000
+    records = list(stream.Reader(str(path)))
+    (run_record,) = [r for r in records if r["type"] == "run"]
+    assert run_record["metadata"]["source_inside_telescope"] == 1
+    (telescope,) = [r for r in records if r["type"] == "telescope"]
+    assert telescope["metadata"]["frame"] == 2
+    columns = [r["columns"] for r in records if r["type"] == "photons"]
+    for c in columns:
+        assert all(abs(v - 1.0) < 1e-6 for v in c["z"])
+        assert all(abs(x - 0.1) < 1e-6 for x in c["x"])
+        assert all(v == 2151.0 for v in c["zem"])
+        # Each direction reaches the disc of radius 0.3 m at z = 8.5 m.
+        for cx, cy, cz in zip(c["cx"], c["cy"], c["cz"], strict=True):
+            assert cz > 0.0
+            path_m = 7.5 / cz
+            assert math.hypot(0.1 + path_m * cx, 0.2 + path_m * cy) <= 0.3 + 1e-5
+
+
 def test_flasher_secondary_structure_and_positions():
     d = flasher.build(parse(flasher, SECONDARY))
     assert d["run"]["frame"] == "telescope"

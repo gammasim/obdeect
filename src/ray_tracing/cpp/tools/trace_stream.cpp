@@ -1,7 +1,8 @@
 // obdeect ray-tracing trace-stream: trace a photon stream (G or T photons) to camera-frame (C)
 // photons (docs/ray-tracing/output.md). Reads a stream from a file or stdin, writes the
 // traced stream to a file or stdout, and prints a summary to stderr. The Python API
-// (obdeect.ray_tracing.stream.trace_stream) runs the same code.
+// (obdeect.ray_tracing.stream.trace_stream) runs the same code. A run with the run key
+// source_inside_telescope = 1 is traced from the photons' own positions with the direct path.
 
 #include "obdeect/ray_tracing/stream_trace.hpp"
 #include "obdeect/stream/cli.hpp"

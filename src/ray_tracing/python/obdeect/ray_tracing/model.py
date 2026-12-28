@@ -522,6 +522,7 @@ class OpticalModel:
         unweighting: bool = True,
         classify_losses: bool = True,
         normalise_transmission: bool = False,
+        direct: bool = False,
         pool: ThreadPool | None = None,
         threads: int = 0,
     ) -> dict[str, np.ndarray]:
@@ -568,6 +569,10 @@ class OpticalModel:
         Invalid input raises ``ValueError`` before any tracing. With
         `normalise_transmission` the output weights and bound are relative to the
         telescope transmission's on-axis value (the caller applies that value itself).
+        With `direct` (sources inside the telescope; needs the column z) every bunch starts at
+        its own point on the leg to the focal surface, as `trace(direct=True)`: no mirror and no
+        telescope transmission act, the response bound is that of the camera window and the
+        camera transmission, and `normalise_transmission` is rejected.
         The result does not depend on `threads` or `pool`.
         """
         dtypes = {
@@ -594,6 +599,8 @@ class OpticalModel:
             path = np.ascontiguousarray(bunches["path"], dtype=np.float64)
             if path.shape != arrays["x"].shape:
                 raise ValueError("bunch arrays must have the same length")
+        if direct and "z" not in bunches:
+            raise ValueError("the direct path needs the start heights z")
         if "z" in bunches:
             # Sphere rows: each bunch starts at its own height; the input planes do not apply.
             if "cz" not in bunches:
@@ -662,6 +669,7 @@ class OpticalModel:
             unweighting=unweighting,
             classify_losses=classify_losses,
             normalise_transmission=normalise_transmission,
+            direct=direct,
             pool=pool if pool is not None else self._shared_pool(threads),
         )
 

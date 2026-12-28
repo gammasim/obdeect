@@ -5,7 +5,9 @@ hands the optical models and the file paths to ``_core.trace_stream``, which rel
 it runs. The command and the function therefore write the same bytes. Ground-frame (G) or
 telescope-frame (T) photons go in; camera-frame (C) photons come out. Records pass through
 unchanged, except that telescopes not selected are dropped and the efficiency status is updated
-(docs/ray-tracing/output.md).
+(docs/ray-tracing/output.md). A run with the run key ``source_inside_telescope = 1`` has
+telescope-frame photons that start inside the telescope: they are traced from their own position
+with the direct path (``OpticalModel.trace(direct=True)``), see docs/ray-tracing/simulation.md.
 """
 
 from __future__ import annotations
@@ -132,7 +134,8 @@ def trace_stream(
         value t0. "angular" applies t(theta) / t0 only; the efficiency status then leaves
         t0 as the pending factor ``telescope_transmission_constant`` for the
         downstream camera module. Models without telescope transmission reject
-        "angular".
+        "angular". It has no effect on a run of a source inside the telescope, which takes
+        the direct path without the telescope transmission.
 
     Returns
     -------
@@ -145,7 +148,9 @@ def trace_stream(
         For an invalid stream, a missing pointing (ground-frame photons only), an
         unsupported frame or column, an efficiency status that says a factor is already
         applied, an unknown telescope_transmission, "angular" with a model that has none, and
-        a telescope id without a model or outside 1..65535.
+        a telescope id without a model or outside 1..65535; for a run with
+        ``source_inside_telescope = 1`` also photons that are not in the telescope frame and
+        an input status with mirror or telescope-transmission factors applied or as envelope.
     """
     if seed < 0:
         raise ModelError("seed must not be negative")

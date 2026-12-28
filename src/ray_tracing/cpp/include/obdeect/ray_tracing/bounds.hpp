@@ -146,10 +146,13 @@ inline void validate_bound_support(const OpticalModel &model) {
 // so the estimator stays unbiased (trace_bunches). The bound is tight for the
 // sequential photons, which therefore keep their output.
 // The same bound for many wavelengths of one model: the degradation maxima are computed once.
-// The model must outlive the object.
+// The model must outlive the object. With `direct` (trace_photon's direct path: no mirror and
+// no telescope transmission act) the bound is that of the camera window and the camera
+// transmission only.
 class ResponseBound {
 public:
-  explicit ResponseBound(const OpticalModel &model) : model_(model), primary_(model.primary) {
+  explicit ResponseBound(const OpticalModel &model, bool direct = false)
+      : model_(model), primary_(model.primary), direct_(direct) {
     if (model.secondary) {
       secondary_ = detail::MirrorBound(*model.secondary);
       has_secondary_ = true;
@@ -158,11 +161,14 @@ public:
   }
 
   [[nodiscard]] double at(double wavelength_nm) const {
-    double bound = primary_.at(wavelength_nm);
-    if (has_secondary_)
-      bound *= secondary_.at(wavelength_nm);
-    if (const auto &t = model_.telescope_transmission)
-      bound *= t->on_axis;
+    double bound = 1.0;
+    if (!direct_) {
+      bound = primary_.at(wavelength_nm);
+      if (has_secondary_)
+        bound *= secondary_.at(wavelength_nm);
+      if (const auto &t = model_.telescope_transmission)
+        bound *= t->on_axis;
+    }
     if (model_.camera_window)
       bound *= detail::response_bound(model_.camera_window->internal_transmittance, wavelength_nm);
     if (model_.camera_transmission)
@@ -175,6 +181,7 @@ private:
   detail::MirrorBound primary_;
   detail::MirrorBound secondary_; // used only if has_secondary_
   bool has_secondary_{false};
+  bool direct_{false};
 };
 
 [[nodiscard]] inline double response_bound(const OpticalModel &model, double wavelength_nm) {

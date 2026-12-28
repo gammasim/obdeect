@@ -1,8 +1,13 @@
 """Flasher: a light source in front of the camera (dish) or of a dual-mirror telescope.
 
-Dish: one flasher at ``--position`` in the camera frame (z < 0: on the optical side of the camera
-plane z = 0), aimed at the telescope and emitting towards the camera (cz > 0), into the camera
-plane (``to_plane_z0``). Secondary: four flashers in the telescope frame; flasher ``i``
+Dish, ``--frame camera`` (default): one flasher at ``--position`` in the camera frame (z < 0: on
+the optical side of the camera plane z = 0), aimed at the telescope and emitting towards the
+camera (cz > 0), into the camera plane (``to_plane_z0``). Dish, ``--frame telescope``: the
+flasher at ``--position`` in the telescope frame, emitting towards the camera disc at
+``--camera-z`` (radius ``--camera-radius``); the photons stay at their emission point and the run
+key ``source_inside_telescope = 1`` makes ``obdeect ray-tracing trace-stream`` trace them from
+there (obscurers, camera window, camera). Secondary: four flashers in the telescope frame; flasher
+``i``
 sits at ``(+-offset, +-offset, mirror_camera_distance + depth)`` and points at altitude
 ``-90 deg + inclination``, towards its azimuth (as sim_telarray ff-gct.cc:227; a positive depth
 is towards +z). Camera-frame convention: docs/stream/format.md.
@@ -27,7 +32,10 @@ _SECONDARY_ONLY = (
     "delays",
     "fire",
 )
-_DISH_ONLY = ("position", "camera_radius", "emission_altitude")
+_DISH_ONLY = ("position", "camera_radius", "emission_altitude", "frame", "camera_z")
+#: Run key of a source whose photons start inside the telescope and are ray traced from their own
+#: position (read by obdeect ray-tracing trace-stream).
+INSIDE_KEY = "source_inside_telescope"
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -48,16 +56,31 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     dish = parser.add_argument_group("dish (--type dish)")
     dish.add_argument(
+        "--frame",
+        choices=["camera", "telescope"],
+        help="camera (default): photons in the camera frame, moved to the camera plane; "
+        "telescope: photons in the telescope frame at their emission point, ray traced from there "
+        "by trace-stream (needs --camera-z)",
+    )
+    dish.add_argument(
         "--position",
         type=_common.vector,
         metavar="X,Y,Z",
-        help="flasher position in the camera frame [m]",
+        help="flasher position in the frame of --frame [m]",
     )
     dish.add_argument(
         "--camera-radius",
         type=float,
         metavar="M",
-        help="camera radius [m]; sets the telescope radius of the target rule",
+        help="camera radius [m]; sets the telescope radius of the target rule (camera frame) or "
+        "the radius of the target disc (telescope frame)",
+    )
+    dish.add_argument(
+        "--camera-z",
+        type=float,
+        metavar="M",
+        help="--frame telescope: height of the camera plane in the telescope frame [m]; the "
+        "photons aim at the disc of --camera-radius about (0, 0, camera-z)",
     )
     dish.add_argument(
         "--emission-altitude",
@@ -159,6 +182,10 @@ def _point(args, profiles, position, axis, photons, *, offset_ns=0.0, to_plane_z
 
 def _dish(args: argparse.Namespace) -> dict:
     _reject(args, _SECONDARY_ONLY, "secondary")
+    if args.frame == "telescope":
+        return _dish_telescope(args)
+    if args.camera_z is not None:
+        raise ValueError("--camera-z applies only to --frame telescope")
     position = _required(args.position, "--position X,Y,Z (camera frame) with --type dish")
     if position[2] >= 0.0:
         raise ValueError(
@@ -178,6 +205,48 @@ def _dish(args: argparse.Namespace) -> dict:
     ]
     run = _common.run_section(args, frame="camera")
     run["efficiency_status"] = _common.inside_telescope_status("camera")
+    if args.emission_altitude is not None:
+        run["emission_altitude_m"] = args.emission_altitude
+    return {
+        "run": run,
+        "telescopes": _common.single_telescope(radius),
+        "events": events,
+    }
+
+
+def _dish_telescope(args: argparse.Namespace) -> dict:
+    """Dish flasher in the telescope frame: photons at their emission point, traced by
+    trace-stream from there (run key ``source_inside_telescope``)."""
+    position = _required(args.position, "--position X,Y,Z (telescope frame) with --frame telescope")
+    camera_z = _required(args.camera_z, "--camera-z with --frame telescope")
+    radius = _required(args.camera_radius, "--camera-radius with --type dish")
+    if not radius > 0.0:
+        raise ValueError(f"--camera-radius must be positive (got {radius:g})")
+    if position[2] == camera_z:
+        raise ValueError(
+            f"--position z ({position[2]:g}) must differ from --camera-z ({camera_z:g}): the "
+            "flasher emits towards the camera plane"
+        )
+    # Towards the camera plane: up for a flasher below it (single mirror), down above it (dual).
+    axis = [0.0, 0.0, math.copysign(1.0, camera_z - position[2])]
+    target = {
+        "kind": "disc",
+        "centre_m": [0.0, 0.0, camera_z],
+        "normal": [0.0, 0.0, 1.0],
+        "radius_m": radius,
+    }
+    profiles = _profiles(args)
+    events = [
+        {
+            "repeat": args.events,
+            "emissions": [
+                dict(_point(args, profiles, position, axis, photons), target=target),
+            ],
+        }
+        for photons in args.photons
+    ]
+    run = _common.run_section(args, frame="telescope", **{INSIDE_KEY: 1})
+    run["efficiency_status"] = _common.inside_telescope_status("telescope")
     if args.emission_altitude is not None:
         run["emission_altitude_m"] = args.emission_altitude
     return {
