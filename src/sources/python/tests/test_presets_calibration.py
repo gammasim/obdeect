@@ -253,6 +253,40 @@ def test_flasher_secondary_delays_and_fire_modes():
     assert all(len(event["emissions"]) == 1 and event["repeat"] == 1 for event in d["events"])
 
 
+def test_flasher_events_per_photon_value():
+    argv = drop(DISH, "--events") + ["--events", "300000", "1"]
+    d = flasher.build(parse(flasher, argv))
+    assert [(e["repeat"], e["emissions"][0]["photons"]) for e in d["events"]] == [
+        (300000, 1e6),
+        (1, 2e6),
+    ]
+    assert_normalizes(d)
+
+    d = flasher.build(parse(flasher, SECONDARY + ["--photons", "1e6", "2e6", "--events", "3", "2"]))
+    assert [e["repeat"] for e in d["events"]] == [3, 2]
+    d = flasher.build(
+        parse(
+            flasher,
+            SECONDARY + ["--photons", "1e6", "2e6", "--fire", "alternate", "--events", "2", "3"],
+        )
+    )
+    assert [e["emissions"][0]["photons"] for e in d["events"]] == [1e6, 1e6, 2e6, 2e6, 2e6]
+
+
+@pytest.mark.parametrize(
+    ("events", "match"),
+    [
+        (["1", "2", "3"], "one count or one per --photons value"),
+        (["0"], "at least 1"),
+        (["2", "0"], "at least 1"),
+    ],
+)
+def test_flasher_rejects_invalid_event_counts(events, match):
+    argv = drop(DISH, "--events") + ["--events", *events]
+    with pytest.raises(ValueError, match=match):
+        flasher.build(parse(flasher, argv))
+
+
 def test_flasher_secondary_rejects_missing_geometry():
     for option in [
         "--flasher-offset",

@@ -144,8 +144,12 @@ def point_emission(
     }
 
 
-def add_run_arguments(parser: argparse.ArgumentParser) -> None:
-    """Options of the run section and the event count."""
+def add_run_arguments(parser: argparse.ArgumentParser, *, events_per_value: bool = False) -> None:
+    """Options of the run section and the event count.
+
+    ``events_per_value``: --events takes one count for all --photons values or one per value
+    (read with :func:`events_per_value`).
+    """
     group = parser.add_argument_group("run")
     group.add_argument(
         "--observation-level",
@@ -163,7 +167,30 @@ def add_run_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="N",
         help="atmosphere profile number (-1: none)",
     )
-    group.add_argument("--events", type=int, default=1, metavar="N", help="events to write")
+    if events_per_value:
+        group.add_argument(
+            "--events",
+            type=int,
+            nargs="+",
+            default=[1],
+            metavar="N",
+            help="events per --photons value: one count for all values or one per value",
+        )
+    else:
+        group.add_argument("--events", type=int, default=1, metavar="N", help="events to write")
+
+
+def events_per_value(events: Sequence[int], photons: Sequence[float]) -> list[int]:
+    """The event count of each --photons value (one --events count for all, or one per value)."""
+    counts = list(events) * len(photons) if len(events) == 1 else list(events)
+    if len(counts) != len(photons):
+        raise ValueError(
+            f"--events takes one count or one per --photons value (got {len(events)} counts "
+            f"for {len(photons)} --photons values)"
+        )
+    if any(count < 1 for count in counts):
+        raise ValueError(f"--events counts must be at least 1 (got {list(events)})")
+    return counts
 
 
 def add_profile_arguments(parser: argparse.ArgumentParser, *, angular: str | None) -> None:

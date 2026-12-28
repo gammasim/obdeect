@@ -50,7 +50,9 @@ telescope frame; neither takes a compass azimuth.
 
 ## flasher
 
-Each value of `--photons` defines an event with the specified `--spectrum`.
+Each value of `--photons` defines an event with the specified `--spectrum`, written
+`--events` times: give one count for all `--photons` values or one count per value
+(for example `--photons 1e6 2e6 --events 1000 10`).
 The flasher geometry determines the next simulation stage.
 
 | Options | Photon positions | Next stage |

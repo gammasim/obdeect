@@ -36,7 +36,7 @@ INSIDE_KEY = "source_inside_telescope"
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """Options of the flasher preset."""
     parser.add_argument("--type", choices=["dish", "secondary"], default="dish")
-    _common.add_run_arguments(parser)
+    _common.add_run_arguments(parser, events_per_value=True)
     _common.add_profile_arguments(parser, angular="isotropic")
     parser.add_argument(
         "--photons",
@@ -44,7 +44,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         nargs="+",
         required=True,
         metavar="N",
-        help="photons into 4 pi per flasher; one event per value",
+        help="photons into 4 pi per flasher; --events events per value",
     )
     parser.add_argument(
         "--bunch-size", type=float, default=1.0, metavar="N", help="photons per bunch (>= 1)"
@@ -193,11 +193,13 @@ def _dish(args: argparse.Namespace) -> dict:
         run["emission_altitude_m"] = args.emission_altitude
     profiles = _profiles(args)
     events = []
-    for photons in args.photons:
+    for photons, count in zip(
+        args.photons, _common.events_per_value(args.events, args.photons), strict=True
+    ):
         emission = _point(
             args, profiles, position, axis, photons, target=target, to_plane_z0=frame == "camera"
         )
-        events.append({"repeat": args.events, "emissions": [emission]})
+        events.append({"repeat": count, "emissions": [emission]})
     return {"run": run, "telescopes": _common.single_telescope(radius), "events": events}
 
 
@@ -275,9 +277,11 @@ def _secondary(args: argparse.Namespace) -> dict:
         return _point(args, profiles, position, axis, photons, offset_ns=delays[index])
 
     events = []
-    for photons in args.photons:
+    for photons, count in zip(
+        args.photons, _common.events_per_value(args.events, args.photons), strict=True
+    ):
         if fire == "alternate":
-            for k in range(args.events):
+            for k in range(count):
                 index = k % 4
                 events.append({
                     "repeat": 1,
@@ -287,7 +291,7 @@ def _secondary(args: argparse.Namespace) -> dict:
         else:
             fired = list(range(4)) if fire == "all" else [int(fire) - 1]
             events.append({
-                "repeat": args.events,
+                "repeat": count,
                 "metadata": {"flashers": [float(i + 1) for i in fired]},
                 "emissions": [emission(i, photons) for i in fired],
             })
