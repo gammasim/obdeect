@@ -659,6 +659,49 @@ def test_run_pedestal_only_eventio(tmp_path, model_file, options, calibration_ty
     assert len(eventio.read(simtel)["calibration_events"]) == 6
 
 
+def test_run_pedestal_only_default_model_with_telescope_model(tmp_path, model_file, model, capsys):
+    """A default model and a --telescope-model override need --no-input to select a pedestal-only
+    run: one positional is otherwise the photon stream."""
+    other = copy.deepcopy(model)
+    other["electronics"]["n_samples"] = 20
+    other_file = tmp_path / "other.json"
+    other_file.write_text(json.dumps(other))
+    simtel = tmp_path / "out.simtel"
+    argv = [
+        str(model_file),
+        "--telescope-model",
+        f"2={other_file}",
+        "--seed",
+        "4",
+        "--telescope",
+        "1",
+        "--telescope",
+        "2",
+        "--pedestal-events",
+        "2",
+        "--focal-length",
+        "28",
+        "--eventio",
+        str(simtel),
+    ]
+    assert run(argv) == 1  # the default model is read as the photon stream
+    assert run([*argv, "--no-input"]) == 0
+    events = eventio.read(simtel)["calibration_events"]
+    assert [list(event["telescopes"]) for event in events] == [[1], [1], [2], [2]]
+    lengths = [
+        next(iter(event["telescopes"].values()))["adc_samples"]["samples"].shape[-1]
+        for event in events
+    ]
+    assert lengths == [40, 40, 20, 20]
+
+    capsys.readouterr()
+    assert run([str(model_file), "--seed", "4", "--no-input"]) == USAGE_ERROR
+    assert "--no-input needs --pedestal-events" in capsys.readouterr().err
+    stream = tmp_path / "unused.pst"
+    assert run([*argv, "-i", str(stream), "--no-input"]) == USAGE_ERROR
+    assert "--no-input conflicts with -i/--input" in capsys.readouterr().err
+
+
 def test_run_pedestal_events_with_stream_eventio(tmp_path, model_file, capsys):
     stream = tmp_path / "array.pst"
     _write_array_stream(stream)

@@ -88,6 +88,9 @@ obdeect camera run camera.json --seed 7 --telescope 1 --nsb --pedestal-events 10
 | Pointing | `--pointing-zenith-deg` and `--pointing-azimuth-deg` or the array configuration. Without them, no pointing enters the simulation and the EventIO file records zenith 0, azimuth 0 |
 | Telescope positions (EventIO) | `--array-config`; without it (0, 0, 0) |
 
+With `--telescope-model ID=FILE`, a single positional is the photon stream; `--no-input` selects
+the pedestal-only run, and the positional is the default model.
+
 A camera model with an NSB zenith auto-scale needs the pointing, `--zenith-deg` or `--nsb-scale`.
 
 ## Several camera types

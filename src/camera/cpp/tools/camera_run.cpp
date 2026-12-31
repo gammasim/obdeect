@@ -39,13 +39,16 @@ void usage() {
       "                          [--zenith-deg DEG] [--pointing-zenith-deg DEG\n"
       "                          --pointing-azimuth-deg DEG] [--nominal] [--allow-weighted]\n"
       "                          [--readout-all] [--forced-readout-time NS] [--trigger-only]\n"
-      "                          [--pedestal-events N] [--run-number N] [--focal-length M]\n"
+      "                          [--pedestal-events N [--no-input]] [--run-number N]\n"
+      "                          [--focal-length M]\n"
       "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
       "                          [--metadata FILE.json]\n"
       "                          [--output OUT.npz] [--keep-all-events] [--buffered]\n"
       "                          [--tmpdir DIR]\n"
       "Without -i and INPUT, --pedestal-events N simulates pedestal events only\n"
-      "(--run-number, default 1; -i - reads the photon stream from stdin).\n");
+      "(--run-number, default 1; -i - reads the photon stream from stdin). With\n"
+      "--telescope-model, --no-input selects a pedestal-only run, so that one positional\n"
+      "is the default MODEL and not INPUT.\n");
 }
 
 // The pointing recorded in the EventIO output and used for its array configuration. A
@@ -133,7 +136,7 @@ int main(int argc, char **argv) {
         std::optional<std::string> model_path;
         std::vector<std::pair<std::uint32_t, std::string>> telescope_models;
         std::optional<std::uint64_t> seed;
-        bool keep_all_events = false, buffered = false;
+        bool keep_all_events = false, buffered = false, no_input = false;
         std::optional<std::string> tmpdir;
         std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
         std::optional<std::uint32_t> run_number;
@@ -205,6 +208,8 @@ int main(int argc, char **argv) {
             } else if (arg == "--pedestal-events") {
               options.pedestal_events = static_cast<std::uint32_t>(obdeect::stream::cli::integer(
                   value("--pedestal-events"), "--pedestal-events", 0, 0x7FFFFFFFLL));
+            } else if (arg == "--no-input") {
+              no_input = true;
             } else if (arg == "--run-number") {
               run_number = static_cast<std::uint32_t>(obdeect::stream::cli::integer(
                   value("--run-number"), "--run-number", 0, 0x7FFFFFFFLL));
@@ -232,10 +237,17 @@ int main(int argc, char **argv) {
         }
         // With -i/--input the positionals are the model only; without it, INPUT or MODEL INPUT.
         // Pedestal-only run: pedestal events and no input, i.e. no positionals, or one positional
-        // without --telescope-model (the model).
-        options.no_stream =
-            options.pedestal_events > 0 && !input_path &&
-            (positionals.empty() || (positionals.size() == 1 && telescope_models.empty()));
+        // without --telescope-model (the model). With --telescope-model, one positional is the
+        // input unless --no-input says that it is the default model.
+        if (no_input && input_path) {
+          throw UsageError("--no-input conflicts with -i/--input");
+        }
+        if (no_input && options.pedestal_events == 0) {
+          throw UsageError("--no-input needs --pedestal-events");
+        }
+        options.no_stream = options.pedestal_events > 0 && !input_path &&
+                            (no_input || positionals.empty() ||
+                             (positionals.size() == 1 && telescope_models.empty()));
         if (input_path || options.no_stream) {
           if (positionals.size() > 1) {
             throw UsageError("unexpected argument: " + positionals[1]);
