@@ -7,6 +7,8 @@ a summary.
 simulates every telescope event of a photon stream (camera frame C) with the camera model and
 writes the trigger results and readout samples as ``.npz`` and, with ``--eventio OUT.simtel``,
 the read-out telescope events as EventIO in the hessio layout (docs/camera/index.md).
+``--pedestal-events N`` adds events without Cherenkov light (EventIO calibration events); without
+an input stream only these are simulated (docs/camera/simulation.md).
 """
 
 import argparse

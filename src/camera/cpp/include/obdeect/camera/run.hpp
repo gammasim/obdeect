@@ -46,6 +46,10 @@ struct Options {
   bool readout_all{false};
   std::optional<double> forced_readout_time;
   std::uint32_t pedestal_events{0};
+  // No photon stream: only the pedestal events are simulated, with run number run_number (the key
+  // of the run-level variations).
+  bool no_stream{false};
+  std::uint32_t run_number{1};
   // Keep only the trigger results of every event: the samples and the per-pixel photoelectron
   // arrays are dropped as soon as the event is simulated, so memory does not grow with the
   // number of triggered events (--trigger-only).
@@ -155,6 +159,8 @@ struct EventRecord {
   std::uint32_t reuse{};
   double nsb_scale{1.0};
   bool pedestal{false};
+  // hessio calibration type of a pedestal event: 1 pedestal (with NSB), 0 dark (without).
+  std::uint32_t calibration_type{};
   EventResult result;
 };
 
@@ -174,7 +180,7 @@ public:
 
   // Simulates the stream and passes each telescope event to `sink`, in stream order, without
   // keeping it. `stream_done` (optional) is called after the last stream event, before the
-  // pedestal events. `strict_events`: see RunInfo.
+  // pedestal events. `strict_events`: see RunInfo. With Options::no_stream, `in` is not read.
   void simulate_to(std::istream &in, const RecordSink &sink,
                    const std::function<void()> &stream_done = {}, bool strict_events = false) {
     info_.strict_events = strict_events;
@@ -191,7 +197,7 @@ public:
         pending.pop_front();
       }
     };
-    read_blocks(in, options_.telescopes, info_, [&](Block &&block) {
+    const auto handle = [&](Block &&block) {
       const auto key = std::make_tuple(block.event, block.telescope, block.reuse);
       if (!seen.insert(key).second) {
         throw std::invalid_argument("event " + std::to_string(block.event) + ": telescope " +
@@ -257,7 +263,12 @@ public:
       } else {
         append(task());
       }
-    });
+    };
+    if (options_.no_stream) {
+      info_.run = options_.run_number;
+    } else {
+      read_blocks(in, options_.telescopes, info_, handle);
+    }
     drain(0);
     stream_records_ = emitted;
     if (stream_done) {
@@ -374,6 +385,7 @@ private:
         record.telescope = telescope;
         record.nsb_scale = camera.nsb_scale;
         record.pedestal = true;
+        record.calibration_type = options_.nsb ? 1U : 0U;
         record.result = simulate_event(*camera.compiled, none, eo);
         sink(std::move(record));
       }

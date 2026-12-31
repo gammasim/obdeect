@@ -39,11 +39,31 @@ void usage() {
       "                          [--zenith-deg DEG] [--pointing-zenith-deg DEG\n"
       "                          --pointing-azimuth-deg DEG] [--nominal] [--allow-weighted]\n"
       "                          [--readout-all] [--forced-readout-time NS] [--trigger-only]\n"
-      "                          [--pedestal-events N] [--focal-length M]\n"
+      "                          [--pedestal-events N] [--run-number N] [--focal-length M]\n"
       "                          [--array-config CONFIG.json] [--eventio OUT.simtel]\n"
       "                          [--metadata FILE.json]\n"
       "                          [--output OUT.npz] [--keep-all-events] [--buffered]\n"
-      "                          [--tmpdir DIR]\n");
+      "                          [--tmpdir DIR]\n"
+      "Without -i and INPUT, --pedestal-events N simulates pedestal events only\n"
+      "(--run-number, default 1; -i - reads the photon stream from stdin).\n");
+}
+
+// The pointing recorded in the EventIO output and used for its array configuration. A
+// pedestal-only run without pointing records zenith 0, azimuth 0; the simulation is not affected.
+std::optional<std::array<double, 2>> file_pointing(const cam::run::Run &run,
+                                                   const cam::run::Options &options) {
+  const auto pointing = run.pointing();
+  if (!pointing && options.no_stream) {
+    return std::array<double, 2>{0.0, 0.0};
+  }
+  return pointing;
+}
+
+void print_calibration_events(const cam::run::Options &options, const char *path) {
+  if (options.pedestal_events > 0) {
+    std::printf("obdeect camera run: %zu calibration events written to %s\n",
+                options.telescopes.size() * options.pedestal_events, path);
+  }
 }
 
 // The run with --array-config: each shower is decided and written as soon as it is complete, so the
@@ -71,8 +91,8 @@ int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options 
     writer.emplace(*eventio_path, *temp, array, models, focal_length, history);
   }
   cam::run::ShowerPipeline pipeline(
-      array, [&run] { return run.pointing(); }, run.info(), writer ? &*writer : nullptr,
-      npz ? &*npz : nullptr);
+      array, [&run, &options] { return file_pointing(run, options); }, run.info(),
+      writer ? &*writer : nullptr, npz ? &*npz : nullptr);
   run.simulate_to(
       in, [&pipeline](cam::run::EventRecord &&record) { pipeline(std::move(record)); },
       [&pipeline] { pipeline.close_shower(); }, true);
@@ -84,7 +104,8 @@ int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options 
     }
   }
   pipeline.finish();
-  const auto pointing = cam::run::require_pointing(run.pointing(), "the array decision");
+  const auto pointing =
+      cam::run::require_pointing(file_pointing(run, options), "the array decision");
   if (npz) {
     npz->finish(run.realized(), run.info().run);
   }
@@ -97,6 +118,7 @@ int run_streaming(cam::run::Run &run, std::istream &in, const cam::run::Options 
         writer->finish(cam::run::decision_config(array, pointing), run.info());
     std::printf("obdeect camera run: %zu array events written to %s\n", events,
                 eventio_path->c_str());
+    print_calibration_events(options, eventio_path->c_str());
   }
   return 0;
 }
@@ -114,6 +136,7 @@ int main(int argc, char **argv) {
         bool keep_all_events = false, buffered = false;
         std::optional<std::string> tmpdir;
         std::optional<double> pointing_zenith_deg, pointing_azimuth_deg, focal_length;
+        std::optional<std::uint32_t> run_number;
         std::optional<std::string> array_config, eventio_path, output_path, input_path,
             metadata_path;
         // Positionals: INPUT, or MODEL INPUT (the form `obdeect camera run` passes on).
@@ -182,6 +205,9 @@ int main(int argc, char **argv) {
             } else if (arg == "--pedestal-events") {
               options.pedestal_events = static_cast<std::uint32_t>(obdeect::stream::cli::integer(
                   value("--pedestal-events"), "--pedestal-events", 0, 0x7FFFFFFFLL));
+            } else if (arg == "--run-number") {
+              run_number = static_cast<std::uint32_t>(obdeect::stream::cli::integer(
+                  value("--run-number"), "--run-number", 0, 0x7FFFFFFFLL));
             } else if (arg == "--focal-length") {
               focal_length = number("--focal-length");
             } else if (arg == "--array-config") {
@@ -205,7 +231,12 @@ int main(int argc, char **argv) {
           }
         }
         // With -i/--input the positionals are the model only; without it, INPUT or MODEL INPUT.
-        if (input_path) {
+        // Pedestal-only run: pedestal events and no input, i.e. no positionals, or one positional
+        // without --telescope-model (the model).
+        options.no_stream =
+            options.pedestal_events > 0 && !input_path &&
+            (positionals.empty() || (positionals.size() == 1 && telescope_models.empty()));
+        if (input_path || options.no_stream) {
           if (positionals.size() > 1) {
             throw UsageError("unexpected argument: " + positionals[1]);
           }
@@ -252,6 +283,11 @@ int main(int argc, char **argv) {
         if (options.forced_readout_time && !(options.readout_all || options.pedestal_events > 0)) {
           throw UsageError("--forced-readout-time needs --readout-all or --pedestal-events");
         }
+        if (run_number && !options.no_stream) {
+          throw UsageError("--run-number is for pedestal-only runs (no input); else the photon "
+                           "stream gives the run number");
+        }
+        options.run_number = run_number.value_or(1);
         if (options.trigger_only) {
           if (options.readout_all || options.pedestal_events > 0) {
             throw UsageError("--trigger-only conflicts with --readout-all and --pedestal-events: "
@@ -321,8 +357,27 @@ int main(int argc, char **argv) {
           }
         }
 
+        // The pedestal events are written to the EventIO output, so their telescopes must be in
+        // the array configuration.
+        if (array && eventio_path && options.pedestal_events > 0) {
+          std::set<std::uint32_t> known;
+          for (const cam::ArrayTelescope &t : array->decide.telescopes) {
+            known.insert(t.telescope);
+          }
+          std::vector<std::uint32_t> absent;
+          for (const std::uint32_t t : options.telescopes) {
+            if (known.count(t) == 0) {
+              absent.push_back(t);
+            }
+          }
+          if (!absent.empty()) {
+            throw std::invalid_argument("--array-config lacks telescopes " +
+                                        cam::run::id_list(absent) + " of --pedestal-events");
+          }
+        }
+
         std::ifstream in_file;
-        if (input != "-") {
+        if (!options.no_stream && input != "-") {
           in_file.open(input, std::ios::binary);
           if (!in_file) {
             throw std::runtime_error("cannot open input stream: " + input);
@@ -335,7 +390,8 @@ int main(int argc, char **argv) {
         }
         obdeect::stream::StdinBuffer stdin_buffer;
         std::istream stdin_stream(&stdin_buffer);
-        std::istream &in = input == "-" ? stdin_stream : static_cast<std::istream &>(in_file);
+        std::istream &in =
+            input == "-" || options.no_stream ? stdin_stream : static_cast<std::istream &>(in_file);
 
         const cam::run::Models &models_ref = models;
         cam::run::Run run(options, models);
@@ -363,9 +419,22 @@ int main(int argc, char **argv) {
         std::vector<cam::run::ArrayEvent> decisions;
         if (array || eventio_path) {
           if (!array) {
-            array = cam::run::stream_array_config(run.stream_telescopes(), run.positions());
+            // The telescopes of the stream and, in the EventIO output, of the pedestal events.
+            // Without a stream there are no positions: the telescopes are placed at (0, 0, 0).
+            auto telescopes = run.stream_telescopes();
+            auto positions = run.positions();
+            if (eventio_path && options.pedestal_events > 0) {
+              for (const std::uint32_t t : options.telescopes) {
+                telescopes.insert(t);
+                if (options.no_stream) {
+                  positions.emplace(t, std::array<double, 3>{});
+                }
+              }
+            }
+            array = cam::run::stream_array_config(telescopes, positions);
           }
-          decided_pointing = cam::run::require_pointing(run.pointing(), "the array decision");
+          decided_pointing =
+              cam::run::require_pointing(file_pointing(run, options), "the array decision");
           decisions = cam::run::decide_events(*array, records, n_stream, *decided_pointing);
         }
         if (array_config) {
@@ -394,6 +463,7 @@ int main(int argc, char **argv) {
               focal_length, history ? &*history : nullptr);
           std::printf("obdeect camera run: %zu array events written to %s\n", events,
                       eventio_path->c_str());
+          print_calibration_events(options, eventio_path->c_str());
         }
         return 0;
       });

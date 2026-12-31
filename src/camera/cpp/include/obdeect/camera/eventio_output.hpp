@@ -27,6 +27,7 @@
 // tracking angles rad, wavefront speed cm/ns (ls_comp).
 // Pixel rotation is written in the hessio layout: the pixel positions are rotated by -rotation
 // and cam_rot holds the rotation (camera settings v5).
+// Pedestal events are written as calibration events (2028), before the events of the showers.
 // Not written yet, and rejected rather than dropped: trigger types with individual times (more
 // than one type bit per telescope), and reserved trigger bits.
 
@@ -1079,6 +1080,20 @@ make_array_event(std::uint32_t event_id, const ArrayTriggerConfig &config,
                                                      config.pointing_azimuth, altitude));
   }
   return make_container(array_event_type, 0, event_id, children);
+}
+
+// Calibration event (2028, v0; hessio write_simtel_calib_event): one array event (2010) in a
+// container whose identifier is the hessio calibration type (0 dark, lid closed; 1 pedestal, lid
+// open; 2 LED in the lid; 2 + n flat-field source n).
+inline void write_calibration_event(std::ostream &out, std::uint32_t calibration_type,
+                                    std::uint32_t event_id, const ArrayTriggerConfig &config,
+                                    const ArrayDecision &decision,
+                                    const std::vector<TelescopeSummary> &summaries,
+                                    const std::vector<TelescopeReadout> &readouts) {
+  obdeect::stream::write_block(
+      out, obdeect::stream::make_container(
+               calibration_event_type, 0, calibration_type,
+               {make_array_event(event_id, config, decision, summaries, readouts)}));
 }
 
 // Stream writers: each writes one top-level block.

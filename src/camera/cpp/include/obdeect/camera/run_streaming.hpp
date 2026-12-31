@@ -334,10 +334,20 @@ public:
                       const eventio_output::HistoryMetadata *history)
       : path_(std::move(path)), array_(array), models_(models), focal_length_(focal_length),
         history_(history), body_path_(temp.file("eventio-body")),
-        body_(body_path_, std::ios::binary | std::ios::trunc) {
+        calibration_path_(temp.file("eventio-calibration")),
+        body_(body_path_, std::ios::binary | std::ios::trunc),
+        calibration_(calibration_path_, std::ios::binary | std::ios::trunc) {
     if (!body_) {
       throw std::runtime_error("cannot create temporary file " + body_path_.string());
     }
+    if (!calibration_) {
+      throw std::runtime_error("cannot create temporary file " + calibration_path_.string());
+    }
+  }
+
+  // One pedestal event; the calibration events precede the events of the showers in the output.
+  void add_calibration(const EventRecord &record, const ArrayTriggerConfig &config) {
+    write_calibration(calibration_, record, config, models_, state_);
   }
 
   // The telescope events of one shower with their array events (indices into `records`).
@@ -361,32 +371,17 @@ public:
         write_slots(shower_slots(shower, {}, info.events), none, config, info);
       }
     }
-    body_.close();
-    if (body_.fail()) {
-      throw std::runtime_error("write failed: " + body_path_.string());
-    }
-    std::ifstream body(body_path_, std::ios::binary);
-    if (!body) {
-      throw std::runtime_error("cannot read temporary file " + body_path_.string());
-    }
+    close(body_, body_path_);
+    close(calibration_, calibration_path_);
+    std::ifstream calibration = reopen(calibration_path_);
+    std::ifstream body = reopen(body_path_);
     std::ofstream out(path_, std::ios::binary);
     if (!out) {
       throw std::invalid_argument("cannot open EventIO file '" + path_.string() + "' for writing");
     }
     write_eventio_prefix(out, config, info, models_, focal_length_, history_);
-    std::vector<char> buffer(1U << 20);
-    for (;;) {
-      body.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-      if (body.gcount() > 0) {
-        out.write(buffer.data(), body.gcount());
-      }
-      if (!body) {
-        break;
-      }
-    }
-    if (!body.eof()) { // a read error, not the end of the file
-      throw std::runtime_error("read failed: " + body_path_.string());
-    }
+    append(out, calibration, calibration_path_);
+    append(out, body, body_path_);
     out.close();
     if (!out) {
       throw std::runtime_error("write failed: " + path_.string());
@@ -395,6 +390,37 @@ public:
   }
 
 private:
+  static void close(std::ofstream &file, const std::filesystem::path &path) {
+    file.close();
+    if (file.fail()) {
+      throw std::runtime_error("write failed: " + path.string());
+    }
+  }
+
+  static std::ifstream reopen(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+      throw std::runtime_error("cannot read temporary file " + path.string());
+    }
+    return in;
+  }
+
+  static void append(std::ostream &out, std::ifstream &in, const std::filesystem::path &path) {
+    std::vector<char> buffer(1U << 20);
+    for (;;) {
+      in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      if (in.gcount() > 0) {
+        out.write(buffer.data(), in.gcount());
+      }
+      if (!in) {
+        break;
+      }
+    }
+    if (!in.eof()) { // a read error, not the end of the file
+      throw std::runtime_error("read failed: " + path.string());
+    }
+  }
+
   void write_slots(const std::vector<Slot> &slots, const std::vector<EventRecord> &records,
                    const ArrayTriggerConfig &config, const RunInfo &info) {
     bool first = true;
@@ -410,7 +436,9 @@ private:
   std::optional<double> focal_length_;
   const eventio_output::HistoryMetadata *history_;
   std::filesystem::path body_path_;
+  std::filesystem::path calibration_path_;
   std::ofstream body_;
+  std::ofstream calibration_;
   EventioState state_;
   std::set<std::uint32_t> with_events_;
 };
@@ -438,6 +466,9 @@ public:
       count(record);
       if (npz_ != nullptr) {
         npz_->add(record, {});
+      }
+      if (eventio_ != nullptr) {
+        add_calibration(record);
       }
       return;
     }
@@ -492,6 +523,21 @@ private:
     triggered_ += r.result.local.trigger.triggered ? 1 : 0;
     skipped_ += r.result.skipped ? 1 : 0;
     read_out_ += r.result.read ? 1 : 0;
+  }
+
+  void add_calibration(const EventRecord &record) {
+    const auto pointing = pointing_();
+    if (!pointing) {
+      no_pointing_ = true;
+      return;
+    }
+    if (!absent_.empty()) {
+      return; // finish() throws
+    }
+    if (!config_) {
+      config_ = decision_config(array_, *pointing);
+    }
+    eventio_->add_calibration(record, *config_);
   }
 
   void process(std::uint32_t shower) {

@@ -71,6 +71,24 @@ obdeect camera run camera.json -i camera.pst --seed 7 --telescope 1 \
 
 Adds 100 events without Cherenkov light (NSB and electronic noise only) for telescope 1 (needs
 `--telescope`), read out at a fixed time (`--forced-readout-time`, default: start of the trace).
+The `.npz` output marks them with `pedestal`; the
+[EventIO output](output.md#pedestal-events) holds them as calibration events.
+
+A run without `-i` and `INPUT` simulates pedestal events only:
+
+```sh
+obdeect camera run camera.json --seed 7 --telescope 1 --nsb --pedestal-events 100 \
+    --pointing-zenith-deg 20 --pointing-azimuth-deg 0 --eventio pedestals.simtel
+```
+
+| Setting | Pedestal-only run |
+|---|---|
+| Photon stream | Not read; `-i -` reads it from standard input |
+| Run number (key of the run-level variations) | `--run-number`, default 1 |
+| Pointing | `--pointing-zenith-deg` and `--pointing-azimuth-deg` or the array configuration. Without them, no pointing enters the simulation and the EventIO file records zenith 0, azimuth 0 |
+| Telescope positions (EventIO) | `--array-config`; without it (0, 0, 0) |
+
+A camera model with an NSB zenith auto-scale needs the pointing, `--zenith-deg` or `--nsb-scale`.
 
 ## Several camera types
 
