@@ -86,18 +86,6 @@ TelescopeReadout make_readout(std::uint32_t telescope, const CameraModel &m, dou
   return r;
 }
 
-// Test fixture: calibration event (2028, v0): the array event (2010) in a container whose
-// identifier is the calibration type.
-void write_calibration_event(std::ostream &stream, std::uint32_t calibration_type,
-                             std::uint32_t event_id, const ArrayTriggerConfig &config,
-                             const ArrayDecision &decision,
-                             const std::vector<TelescopeSummary> &summaries,
-                             const std::vector<TelescopeReadout> &readouts) {
-  write_block(stream,
-              make_container(out::calibration_event_type, 0, calibration_type,
-                             {make_array_event(event_id, config, decision, summaries, readouts)}));
-}
-
 // Camera run of one telescope: photons, local trigger and readout of its own trigger.
 struct Simulated {
   TelescopeSummary summary;

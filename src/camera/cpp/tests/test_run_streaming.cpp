@@ -84,6 +84,7 @@ EventRecord simulate_record(const CompiledCamera &camera, std::uint32_t event,
   record.telescope = telescope;
   record.reuse = reuse;
   record.pedestal = pedestal;
+  record.calibration_type = pedestal ? 1U : 0U;
   record.result = simulate_event(camera, light.cols, eo);
   return record;
 }
@@ -195,11 +196,43 @@ void test_streaming_equals_buffered() {
   // no telescope event, and of the untriggered shower 3.
   std::istringstream in(simtel);
   const auto file = eventio_input::read_instrument(in);
+  std::istringstream blocks(simtel);
+  obdeect::stream::EventioReader reader(blocks);
+  std::vector<std::uint32_t> types;
+  obdeect::stream::EventioBlock block;
+  while (reader.next(block)) {
+    if (block.type == 2028U || block.type == 2020U) {
+      types.push_back(block.type);
+    }
+  }
+  CHECK((types == std::vector<std::uint32_t>{2028, 2028, 2020, 2020, 2020}));
   CHECK(file.skipped.at(2020) == 3U); // MC shower of shower 1, 2 and 3
   CHECK(file.skipped.at(2021) == 6U); // MC event of each of the two reuses of each shower
   // Array events: both reuses of shower 1 (reuse 1 has one triggered telescope).
   CHECK(file.events.size() == 2U && file.events[0].event_id == 100U &&
         file.events[1].event_id == 101U);
+
+  // The two pedestal events are calibration events of type 1 before the events of the showers,
+  // each with the samples of the one telescope and the tracking positions of the array.
+  const std::vector<EventRecord> records = make_records(f.camera, true);
+  CHECK(file.calibration_events.size() == 2U);
+  if (file.calibration_events.size() == 2U) {
+    for (std::size_t i = 0; i < 2; ++i) {
+      const auto &c = file.calibration_events[i];
+      CHECK(c.calibration_type == 1U && c.event.event_id == i + 1);
+      CHECK(c.event.tracking.size() == 2U);
+      CHECK(c.event.central && c.event.central->triggered_telescopes.empty());
+      CHECK(c.event.central && c.event.central->telescopes_with_data.size() == 1U);
+      CHECK(c.event.telescopes.size() == 1U);
+      if (c.event.telescopes.size() == 1U) {
+        const auto &telescope = c.event.telescopes[0];
+        CHECK(telescope.telescope == 1U && telescope.header &&
+              telescope.header->local_count == static_cast<std::int32_t>(i));
+        CHECK(telescope.adc_samples &&
+              telescope.adc_samples->samples == records[5 + i].result.samples);
+      }
+    }
+  }
 }
 
 // The CORSIKA cards that follow the first event (or the last one) are in the head of the file.

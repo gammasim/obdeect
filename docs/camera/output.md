@@ -78,12 +78,32 @@ obdeect camera run -i camera.pst --seed 7 --array-config array.json \
 
 - **Event numbers.** Each core position is an event, numbered 100 × shower number + `array_index`
   (shower 42, core position 3: event 4203).
-- **Selection.** Only events with a read-out telescope have detector data. Pedestal events and
-  forced readouts are not written.
+- **Selection.** Only events with a read-out telescope have detector data. Forced readouts of
+  `--readout-all` are not written. Pedestal events are written as calibration events.
 - **Times.** `readout_time + relative_trigger_time` of the telescope header is the trigger time in
   photon-stream time.
 - **Metadata.** `--metadata history.json` adds history records, with sections `global` and
   `telescopes`.
+
+### Pedestal events
+
+The events of `--pedestal-events` are written as calibration events (object 2028), before the
+events of the showers. Each calibration event wraps one array event with the event of one
+telescope: raw samples of all gains and pixels, and no trigger.
+
+| Item | Value |
+|---|---|
+| Calibration type | 1 (pedestal) with `--nsb`, 0 (dark) without |
+| Event ID | 1, 2, ... in the order of the telescopes and their pedestal events |
+| Local event count | Number of the pedestal event of the telescope, from 0 |
+| Telescopes | Those of `--telescope`; with `--array-config`, all must be listed |
+| Telescope positions | Array configuration, else the photon stream; (0, 0, 0) without a stream |
+| MC truth | None |
+
+With a photon stream and without `--array-config`, each telescope of `--telescope` needs a
+position in the stream. Readers return these events only on request, for example
+`eventio.SimTelFile(path, skip_calibration=False)`; the obdeect reader lists them in
+`data["calibration_events"]`.
 
 ### MC truth
 

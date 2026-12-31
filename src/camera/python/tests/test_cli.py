@@ -597,6 +597,138 @@ def test_run_pedestal_events(tmp_path, model_file, capsys):
     assert "needs --telescope" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("options", "calibration_type"), [([], 0), (["--nsb"], 1)])
+def test_run_pedestal_only_eventio(tmp_path, model_file, options, calibration_type):
+    output = tmp_path / "out.npz"
+    simtel = tmp_path / "out.simtel"
+    argv = [
+        str(model_file),
+        "--seed",
+        "4",
+        "--telescope",
+        "2",
+        "--telescope",
+        "5",
+        "--pedestal-events",
+        "3",
+        "--focal-length",
+        "28",
+        "--eventio",
+        str(simtel),
+        "--output",
+        str(output),
+        *options,
+    ]
+    assert run(argv) == 0
+
+    data = eventio.read(simtel)
+    assert data["events"] == []
+    assert data["skipped"] == {}
+    assert data["run"]["run"] == 1
+    assert data["run"]["direction_altitude"] == pytest.approx(math.pi / 2)
+    events = data["calibration_events"]
+    assert [event["event_id"] for event in events] == [1, 2, 3, 4, 5, 6]
+    assert {event["calibration_type"] for event in events} == {calibration_type}
+    assert [list(event["telescopes"]) for event in events] == [[2]] * 3 + [[5]] * 3
+    with np.load(output) as npz:
+        assert npz["pedestal"].all()
+        assert npz["run"] == 1
+        for row, event in enumerate(events):
+            (telescope,) = event["telescopes"].values()
+            np.testing.assert_array_equal(telescope["adc_samples"]["samples"], npz["samples"][row])
+
+    # Reproducible: the same seed gives the same file, the streaming path too.
+    first = simtel.read_bytes()
+    assert run(argv) == 0
+    assert simtel.read_bytes() == first
+    telescopes = [
+        {"telescope": t, "name": f"LSTN-0{t}", "x": 0.0, "y": 0.0, "z": 0.0, "delay": 0.0}
+        for t in (2, 5)
+    ]
+    groups = [
+        {
+            "telescopes": [2, 5],
+            "multiplicity": 2,
+            "window": 10.0,
+            "hard_stereo": False,
+            "min_separation": 0.0,
+        }
+    ]
+    config = _write_config(tmp_path, _array_config(telescopes=telescopes, groups=groups))
+    assert run([*argv, "--array-config", str(config)]) == 0
+    assert len(eventio.read(simtel)["calibration_events"]) == 6
+
+
+def test_run_pedestal_only_default_model_with_telescope_model(tmp_path, model_file, model, capsys):
+    """A default model and a --telescope-model override need --no-input to select a pedestal-only
+    run: one positional is otherwise the photon stream."""
+    other = copy.deepcopy(model)
+    other["electronics"]["n_samples"] = 20
+    other_file = tmp_path / "other.json"
+    other_file.write_text(json.dumps(other))
+    simtel = tmp_path / "out.simtel"
+    argv = [
+        str(model_file),
+        "--telescope-model",
+        f"2={other_file}",
+        "--seed",
+        "4",
+        "--telescope",
+        "1",
+        "--telescope",
+        "2",
+        "--pedestal-events",
+        "2",
+        "--focal-length",
+        "28",
+        "--eventio",
+        str(simtel),
+    ]
+    assert run(argv) == 1  # the default model is read as the photon stream
+    assert run([*argv, "--no-input"]) == 0
+    events = eventio.read(simtel)["calibration_events"]
+    assert [list(event["telescopes"]) for event in events] == [[1], [1], [2], [2]]
+    lengths = [
+        next(iter(event["telescopes"].values()))["adc_samples"]["samples"].shape[-1]
+        for event in events
+    ]
+    assert lengths == [40, 40, 20, 20]
+
+    capsys.readouterr()
+    assert run([str(model_file), "--seed", "4", "--no-input"]) == USAGE_ERROR
+    assert "--no-input needs --pedestal-events" in capsys.readouterr().err
+    stream = tmp_path / "unused.pst"
+    assert run([*argv, "-i", str(stream), "--no-input"]) == USAGE_ERROR
+    assert "--no-input conflicts with -i/--input" in capsys.readouterr().err
+
+
+def test_run_pedestal_events_with_stream_eventio(tmp_path, model_file, capsys):
+    stream = tmp_path / "array.pst"
+    _write_array_stream(stream)
+    simtel = tmp_path / "out.simtel"
+    argv = [
+        str(model_file),
+        "-i",
+        str(stream),
+        "--seed",
+        "5",
+        "--focal-length",
+        "28",
+        "--eventio",
+        str(simtel),
+    ]
+    assert run(argv) == 0
+    without = eventio.read(simtel)
+    assert run([*argv, "--telescope", "1", "--telescope", "2", "--pedestal-events", "2"]) == 0
+    data = eventio.read(simtel)
+    assert len(data["calibration_events"]) == 4
+    assert [e["event_id"] for e in data["events"]] == [e["event_id"] for e in without["events"]]
+    assert run([*argv, "--telescope", "9", "--pedestal-events", "2"]) == 1
+    assert "no position in the stream" in capsys.readouterr().err
+    assert run([*argv, "--run-number", "3"]) == USAGE_ERROR
+    assert "pedestal-only" in capsys.readouterr().err
+
+
 def test_run_eventio_matches_npz(tmp_path, model, model_file, capsys):
     stream = tmp_path / "array.pst"
     _write_array_stream(stream)

@@ -623,12 +623,57 @@ struct Slot {
   const ArrayEvent *array_event;
 };
 
-// The running state of the EventIO events: the count of read-out events of each telescope and the
-// number of array events written.
+// The running state of the EventIO events: the count of read-out events of each telescope, the
+// number of array events written and the number of calibration events written.
 struct EventioState {
   std::map<std::uint32_t, std::uint32_t> local_count;
   std::size_t written{0};
+  std::uint32_t calibration{0};
 };
+
+// The EventIO readout of one read-out telescope event. `what` names the readout in errors.
+inline eventio_output::TelescopeReadout readout_of(const EventRecord &r, const CameraModel &model,
+                                                   std::uint32_t local_count,
+                                                   const std::string &what) {
+  const EventResult &e = r.result;
+  const double start_bin =
+      std::nearbyint((e.readout_start - e.grid_origin) * model.electronics.sampling_rate);
+  if (!(start_bin >= 0.0 && start_bin <= 4294967295.0)) {
+    throw std::invalid_argument(what + ".start_bin: expected an integer from 0 to 2^32 - 1");
+  }
+  eventio_output::TelescopeReadout x;
+  x.telescope = r.telescope;
+  x.local_count = local_count;
+  x.n_gains = static_cast<std::uint32_t>(model.electronics.gains.size());
+  x.n_pixels = static_cast<std::uint32_t>(model.pixels.size());
+  x.n_samples = model.electronics.n_samples;
+  x.start_bin = static_cast<std::uint32_t>(start_bin);
+  x.readout_time = e.readout_start + e.time_origin;
+  x.relative_trigger_time = (e.local.trigger.time - e.time_origin) - e.readout_start;
+  x.samples = e.samples;
+  return x;
+}
+
+// Writes one pedestal event as a calibration event (2028): an array event without a trigger that
+// holds the telescope event of this one telescope. Event ids count the calibration events of the
+// file from 1; the local count is the pedestal event number of the telescope.
+inline void write_calibration(std::ostream &out, const EventRecord &r,
+                              const ArrayTriggerConfig &config, const Models &models,
+                              EventioState &state) {
+  eventio_output::TelescopeReadout x =
+      readout_of(r, models.at(r.telescope), r.event, "pedestal readout");
+  x.relative_trigger_time = 0.0; // no trigger
+  const std::size_t n = config.telescopes.size();
+  ArrayDecision decision;
+  decision.readout.assign(n, 0);
+  decision.in_coincidence.assign(n, 0);
+  decision.central_time.assign(n, std::numeric_limits<double>::quiet_NaN());
+  for (std::size_t k = 0; k < n; ++k) {
+    decision.readout[k] = config.telescopes[k].telescope == r.telescope ? 1 : 0;
+  }
+  eventio_output::write_calibration_event(out, r.calibration_type, ++state.calibration, config,
+                                          decision, {}, {std::move(x)});
+}
 
 // The slots of one shower in file order: its array events (first appearance of (event, reuse)),
 // then each reuse of the shower that has none. `array_events` are the array events of the shower
@@ -689,23 +734,8 @@ inline void write_slot(std::ostream &out, const Slot &slot, bool shower_block,
                                   std::to_string(r.telescope) + " has no readout");
     }
     const std::uint32_t count = state.local_count[r.telescope]++;
-    const CameraModel &model = models.at(r.telescope);
-    const double start_bin =
-        std::nearbyint((e.readout_start - e.grid_origin) * model.electronics.sampling_rate);
-    if (!(start_bin >= 0.0 && start_bin <= 4294967295.0)) {
-      throw std::invalid_argument("readouts[" + std::to_string(readouts.size()) +
-                                  "].start_bin: expected an integer from 0 to 2^32 - 1");
-    }
-    eventio_output::TelescopeReadout x;
-    x.telescope = r.telescope;
-    x.local_count = count;
-    x.n_gains = static_cast<std::uint32_t>(model.electronics.gains.size());
-    x.n_pixels = static_cast<std::uint32_t>(model.pixels.size());
-    x.n_samples = model.electronics.n_samples;
-    x.start_bin = static_cast<std::uint32_t>(start_bin);
-    x.readout_time = e.readout_start + e.time_origin;
-    x.relative_trigger_time = (e.local.trigger.time - e.time_origin) - e.readout_start;
-    x.samples = e.samples;
+    eventio_output::TelescopeReadout x = readout_of(
+        r, models.at(r.telescope), count, "readouts[" + std::to_string(readouts.size()) + "]");
     // Trigger pixels of a triggered telescope (majority trigger; pixel list 2027).
     if (e.local.trigger.triggered) {
       for (std::size_t p = 0; p < e.local.trigger.pixel_fired.size(); ++p) {
@@ -743,6 +773,7 @@ inline void write_slot(std::ostream &out, const Slot &slot, bool shower_block,
 // Writes the array events as EventIO (hessio layout). `records` are the
 // stream records (the first n_stream are the telescope events; the readout mask of --array-config
 // does not change what is written). `pointing` is the telescope pointing (zenith, azimuth [rad]).
+// The pedestal records are written first, as calibration events.
 // An event without a triggered telescope writes its MC blocks only (no array event). Returns the
 // number of array events written. `history` (the simulation metadata) is written first.
 inline std::size_t write_eventio(const std::filesystem::path &path,
@@ -781,6 +812,11 @@ inline std::size_t write_eventio(const std::filesystem::path &path,
     for (const std::uint32_t shower : order) {
       const auto more = shower_slots(shower, present[shower], info.events);
       slots.insert(slots.end(), more.begin(), more.end());
+    }
+  }
+  for (const EventRecord &r : records) {
+    if (r.pedestal) {
+      write_calibration(out, r, config, models, state);
     }
   }
   for (const Slot &slot : slots) {
