@@ -124,9 +124,12 @@ electronics
   trace_length    ns; trace_length x sampling_rate must be a whole number of FADC bins
   photon_delay    optional ns, default 0; part of fadc_delay:
                   the light arrives photon_delay later in the trace.
+  saturation_grouping_window_ns  optional shared width in ns for older models
   gains           list, high gain first: {pulse_shape: curve (ns, peak 1), amplitude: counts
                   per mean photoelectron at the peak, pedestal: counts per sample, noise: counts,
-                  max_signal: counts}
+                  max_signal: counts, saturation_grouping_window_ns: optional full width in ns,
+                  response_templates: optional list of
+                  {intensity: p.e., pulse_shape: curve}}
   fadc_ac_coupled optional boolean, default false: subtract the expected NSB baseline from the
                   FADC samples
   disc_ac_coupled optional boolean, default false: the same for the trigger input
@@ -144,6 +147,27 @@ electronics
                   spe_norm: achieved / expected mean single-p.e. signal,
                   elementary_charge_c: C}. See "Pixel current limit" in the physics model.
 ```
+
+### Intensity-dependent FADC response
+
+Each gain can supply its own `response_templates`. Each entry describes the **complete**
+response to a narrow flash, including transit-time jitter. The curve gives time in ns relative
+to the photoelectron arrival and amplitude in units of the nominal single-photoelectron peak.
+The time origin must match the linear pulse. Amplitudes retain their measured scale.
+
+A gain needs at least two strictly increasing positive intensities. All templates of that gain
+share a strictly increasing time grid with at least three samples and have a positive peak.
+The first template should match the linear pulse at that intensity after transit-time smearing.
+Cell saturation (`detection.pixel_cells` greater than zero) is incompatible with these templates.
+
+The simtools exporter maps the `single_pe` and `intensity_dependent` rows of a unified
+`fadc_pulse_shape` table to the reference pulse and templates of each gain.
+The optional simulation model parameter `fadc_saturation_grouping_window` supplies
+the full grouping window for each gain in `electronics.gains[].saturation_grouping_window_ns`.
+Each width must be finite and positive. The shared `electronics.saturation_grouping_window_ns`
+is supported for older models and cannot be combined with gain-specific settings.
+A gain without templates stays linear. See [Electronics and readout](physics.md#electronics-and-readout)
+for the intensity convention.
 
 ### Local trigger
 
@@ -269,6 +293,9 @@ identity defaults leave a value unchanged.
 | --- | --- | --- |
 | `electronics.photon_delay` | 0 ns | inactive (adds nothing to `fadc_delay`) |
 | `electronics.trigger_path_offset` | 0 ns | inactive |
+| `electronics.saturation_grouping_window_ns` | absent | use gain-specific settings |
+| `electronics.gains[].saturation_grouping_window_ns` | absent | shared width if supplied, otherwise one intensity per pixel and gain |
+| `electronics.gains[].response_templates` | absent | fixed single-photoelectron pulse |
 | `electronics.fadc_ac_coupled` | false | inactive (NSB baseline stays in the samples) |
 | `electronics.disc_ac_coupled` | false | inactive |
 | `electronics.pixel_current` | absent | inactive (no current limit) |

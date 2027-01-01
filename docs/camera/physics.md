@@ -82,6 +82,39 @@ therefore cannot establish agreement in trigger efficiency near threshold.
   signals, with ⟨A⟩ the mean of `amplitude_pdf`. If the mean NSB amplitude differs from ⟨A⟩, a
   residual remains; a saturated pixel (scale factor s) leaves (s − 1) × B.
 
+### Nonlinear readout of narrow flashes
+
+With [response templates](model.md#intensity-dependent-fadc-response), each gain uses
+signal amplitudes in nominal p.e. units including pixel gain. The templates already
+include transit-time jitter, so their input times precede individual jitter.
+
+Each gain can have a different grouping window. With a window configured, the following
+steps apply independently to each pixel and gain over the full event. The window uses
+unbinned arrivals. Only pulse placement uses the FADC phase grid.
+
+1. Slide a window of the configured width over the signal arrivals. Include its left
+   endpoint and exclude its right endpoint. Select the earliest window with the
+   largest sum of amplitudes.
+2. If the sum reaches the first template intensity, place one complete template at
+   the amplitude-weighted mean arrival time on the 1/40-sample grid. Interpolate
+   linearly between adjacent intensities and hold the final template above its range.
+   Remove the selected arrivals and repeat.
+3. Keep the ordinary jittered pulses for all remaining photoelectrons. When any
+   template was used, limit the combined signal at each sample to the largest
+   tabulated amplitude of that gain. Otherwise the linear response is unchanged.
+
+Without a grouping window, one intensity applies to the whole pixel trace for that
+gain. It is the peak of the summed linear signal on the 1/40-sample grid, using the
+reference pulse convolved with Gaussian transit-time jitter out to four standard
+deviations and normalized to unit peak. At or below the first intensity the response
+is linear. Above it each arrival contributes the interpolated template shifted to
+its arrival time and scaled by its amplitude divided by the effective intensity.
+The final template applies beyond the tabulated range.
+
+Neither convention models electronics recovery. Night-sky background pulses are
+added separately. Analog trigger pulses remain linear. A digital sum uses the
+digitized high-gain samples.
+
 ### Timing conventions
 
 FADC sampling interval I = 1 / `sampling_rate`; the discriminator runs in steps of I/4.

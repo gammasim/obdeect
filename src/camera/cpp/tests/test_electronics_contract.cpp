@@ -643,6 +643,177 @@ void digitizing() {
   CHECK_NEAR(adc_sum(row, 0, 5, 0.0), 150.0, 1e-12);
 }
 
+// A triangular pulse becomes a plateau at 4 p.e. At 3 p.e. its second sample
+// is halfway between the two templates. No extra factor of illumination applies.
+void nonlinear_response() {
+  CameraModel m = camera_fixtures::hex7();
+  auto &g = m.electronics.gains.front();
+  g.pulse_shape = Curve{{0, 1, 2, 3}, {0, 1, 0, 0}};
+  const auto linear = m;
+  g.response_templates = {{2, {{0, 1, 2, 3}, {0, 2, 0, 0}}}, {4, {{0, 1, 2, 3}, {0, 2, 2, 0}}}};
+  m.validate();
+  PixelPulses p;
+  p.offsets = {0, 2, 2, 2, 2, 2, 2, 2};
+  p.time = {0, 0};
+  p.amplitude = {1, 1};
+  p.is_nsb = {0, 0};
+  const auto samples = [&](const CameraModel &model, std::size_t gain = 0, std::size_t first = 0) {
+    std::vector<std::uint16_t> out;
+    digitize_samples(model, p, gain, first, 8, EventKey{}, out);
+    out.resize(8);
+    return out;
+  };
+  CHECK(samples(m) == samples(linear));
+  p.amplitude = {1, 2};
+  CHECK(samples(m)[0] == 420);
+  CHECK(samples(m)[1] == 410);
+  CHECK(samples(m, 1) == samples(linear, 1));
+  CHECK(samples(m, 0, 1)[0] == samples(m)[1]);
+  // Separated pulses stay linear even when their total exceeds the onset.
+  p.time[1] = 4;
+  CHECK(samples(m) == samples(linear));
+  p.time[1] = 0;
+  p.amplitude = {2, 2};
+  const auto plateau = samples(m);
+  CHECK(plateau[0] == 420);
+  CHECK(plateau[1] == 420);
+  p.amplitude = {10, 10};
+  CHECK(samples(m) == plateau);
+  p.is_nsb[1] = 1;
+  CHECK(samples(m)[0] == 519);
+  CHECK(samples(m)[1] == 421);
+  g.max_signal = 450;
+  CHECK(samples(m)[0] == 450);
+
+  // The stochastic jitter remains available for the linear and discriminator paths.
+  m.spe.time_jitter = 0.7;
+  const SpeSampler spe(m.spe.amplitude_pdf);
+  const std::vector<std::uint32_t> pixels(100, 0);
+  const std::vector<double> times(100, 0);
+  build_pulses(m, spe, pixels.data(), times.data(), times.size(), EventKey{}, false, 20, p);
+  CHECK(p.arrival_time == times);
+  CHECK(p.time != times);
+  CHECK(samples(m) == plateau);
+  build_pulses(linear, spe, pixels.data(), times.data(), times.size(), EventKey{}, false, 20, p);
+  CHECK(p.arrival_time.empty());
+}
+
+void local_bunches() {
+  CameraModel m = camera_fixtures::hex7();
+  auto &g = m.electronics.gains.front();
+  g.pulse_shape = Curve{{0, 1, 2, 3}, {0, 1, 0, 0}};
+  const auto linear = m;
+  g.response_templates = {{2, {{0, 1, 2, 3}, {0, 2, 0, 0}}}, {4, {{0, 1, 2, 3}, {0, 2, 2, 0}}}};
+  m.electronics.saturation_grouping_window_ns = 1;
+  m.validate();
+  PixelPulses p;
+  const auto read = [&](const CameraModel &model, std::size_t gain = 0, std::size_t first = 0) {
+    p.offsets.assign(8, static_cast<std::uint32_t>(p.time.size()));
+    p.offsets[0] = 0;
+    std::vector<std::uint16_t> out;
+    digitize_samples(model, p, gain, first, 12, EventKey{}, out);
+    out.resize(12);
+    return out;
+  };
+
+  // No bunch reaches threshold, even though their combined amplitude exceeds it.
+  p.time = {0, 1, 4};
+  p.amplitude = {1, 1, 1};
+  CHECK(read(m) == read(linear));
+
+  // The bright bunch uses its pre-jitter time. The weak pulses keep their jitter.
+  p.time = {5, 1, 8};
+  p.arrival_time = {4, 0, 9};
+  p.amplitude = {3, 1, 1};
+  const auto mixed = read(m);
+  CHECK(mixed[1] == 410);
+  CHECK(mixed[4] == 420);
+  CHECK(mixed[5] == 410);
+  CHECK(mixed[8] == 410);
+  CHECK(read(m, 1) == read(linear, 1));
+  CHECK(read(m, 0, 5)[0] == mixed[5]);
+
+  // Three bunches. Two are exactly one window apart and overlap on the plateau.
+  p.arrival_time.clear();
+  p.time = {1, 6, 0};
+  p.amplitude = {4, 3, 8};
+  const auto three = read(m);
+  CHECK(three[0] == 420);
+  CHECK(three[1] == 420);
+  CHECK(three[2] == 420);
+  CHECK(three[6] == 420);
+  CHECK(three[7] == 410);
+  p.time = {0, 1, 6};
+  p.amplitude = {8, 4, 3};
+  CHECK(read(m) == three);
+  // Widening the window merges the first two bunches at (8 * 0 + 4 * 1) / 12 ns.
+  auto wider = m;
+  wider.electronics.saturation_grouping_window_ns = 1.5;
+  CHECK(read(wider)[0] == 413);
+  CHECK(read(wider)[6] == three[6]);
+
+  // The brightest window is the later pair. Its centre is 0.75 + 3/4 * 0.5 ns.
+  p.time = {0, 0.75, 1.25};
+  p.amplitude = {0.5, 1, 3};
+  const auto weighted = read(m);
+  CHECK(weighted[0] == 405);
+  CHECK(weighted[1] == 417);
+  CHECK(weighted[2] == 420);
+  CHECK(weighted[3] == 403);
+
+  // Equality uses the first template, even if jitter moved the individual pulse.
+  p.time = {2, 0};
+  p.arrival_time = {0, 0};
+  p.amplitude = {2, 1};
+  p.is_nsb = {0, 1};
+  CHECK(read(m)[0] == 430);
+  CHECK(read(m)[1] == 400);
+  CHECK(read(m)[2] == 400);
+}
+
+// Separate windows must change the partition even for identical arrival times.
+void gain_specific_bunches() {
+  CameraModel m = camera_fixtures::hex7();
+  auto &hg = m.electronics.gains[0];
+  auto &lg = m.electronics.gains[1];
+  hg.pulse_shape = lg.pulse_shape = Curve{{0, 1, 2}, {0, 1, 0}};
+  hg.amplitude = lg.amplitude = 1;
+  hg.pedestal = lg.pedestal = 0;
+  hg.saturation_grouping_window_ns = 2.27;
+  lg.saturation_grouping_window_ns = 3.25;
+  hg.response_templates = {{100, {{0, 1, 2}, {0, 100, 0}}}, {1000, {{0, 1, 2}, {0, 200, 0}}}};
+  lg.response_templates = {{2000, {{0, 1, 2}, {0, 1000, 0}}}, {4000, {{0, 1, 2}, {0, 2000, 0}}}};
+  m.validate();
+  PixelPulses p;
+  p.offsets = {0, 3, 3, 3, 3, 3, 3, 3};
+  p.time = {0, 20, 25};
+  p.amplitude = {20, 3000, 500};
+  const auto read = [&](std::size_t gain) {
+    std::vector<std::uint16_t> out;
+    digitize_samples(m, p, gain, 0, 30, EventKey{}, out);
+    out.resize(30);
+    return out;
+  };
+  const auto separate = read(1);
+  CHECK(separate[0] == 20);
+  CHECK(separate[20] == 1481); // 1500 at a phase offset of 0.0125 ns
+  CHECK(separate[25] == 494);  // 500 p.e. remains linear in low gain
+  CHECK(read(0)[25] == 143);
+  p.time[2] = 23;
+  const auto high = read(0);
+  const auto low = read(1);
+  CHECK(high[20] == 198);
+  CHECK(high[23] == 143);
+  CHECK(low[0] == 20);
+  // 3500 p.e. at 20 + 3/7 ns, placed at the phase midpoint 20.4375 ns.
+  CHECK(low[20] == 984);
+  CHECK(low[21] == 766);
+  CHECK(low[23] == 0);
+  lg.saturation_grouping_window_ns = 2.27;
+  CHECK(read(0) == high);
+  CHECK(read(1)[23] == 494);
+}
+
 // Without NSB expectation or sensitivity, a lone pedestal channel digitizes to the pedestal.
 void pedestal_only() {
   CameraModel m = camera_fixtures::hex7();
@@ -685,6 +856,9 @@ int main() {
     onset_scale_invariance();
     building_pulses();
     digitizing();
+    nonlinear_response();
+    local_bunches();
+    gain_specific_bunches();
     pedestal_only();
   });
 }

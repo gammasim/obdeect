@@ -139,6 +139,52 @@ def test_bright_pixel_triggers_and_reads_out(camera):
     assert result.samples[0, 0].max() > 400
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+def test_response_templates_change_only_the_configured_gain(model, grouped):
+    light = photons(4, w=2000.0)
+    linear = run(simulate.compile_camera(model), light)
+    if grouped:
+        model["electronics"]["saturation_grouping_window_ns"] = 2.5
+    model["electronics"]["gains"][0]["response_templates"] = [
+        {"intensity": 100, "pulse_shape": {"x": [0, 2, 8, 10], "y": [0, 100, 0, 0]}},
+        {"intensity": 200, "pulse_shape": {"x": [0, 2, 8, 10], "y": [0, 100, 100, 0]}},
+    ]
+    response = run(simulate.compile_camera(model), light)
+    assert response.time == linear.time
+    assert response.readout_start == linear.readout_start
+    np.testing.assert_array_equal(response.samples[1], linear.samples[1])
+    assert linear.samples[0, 0].max() == 4095
+    assert response.samples[0, 0].max() == 1400
+    assert np.count_nonzero(response.samples[0, 0] == 1400) == 6
+
+
+def test_gain_specific_grouping_windows(model):
+    # Identical channels isolate the timing decision from thresholds and gain scales.
+    electronics = model["electronics"]
+    high = electronics["gains"][0]
+    high["response_templates"] = [
+        {"intensity": 100, "pulse_shape": {"x": [0, 1, 2], "y": [0, 100, 0]}},
+        {"intensity": 200, "pulse_shape": {"x": [0, 1, 2], "y": [0, 150, 0]}},
+    ]
+    low = copy.deepcopy(high)
+    electronics["gains"][1] = low
+    high["saturation_grouping_window_ns"] = 2.27
+    low["saturation_grouping_window_ns"] = 3.25
+    light = photons(4, w=2000.0)
+    light["t"][2:] = 3.0
+    result = run(simulate.compile_camera(model), light)
+    assert np.count_nonzero(result.samples[0, 0] > 400) > np.count_nonzero(
+        result.samples[1, 0] > 400
+    )
+    low["saturation_grouping_window_ns"] = 2.27
+    same = run(simulate.compile_camera(model), light)
+    np.testing.assert_array_equal(result.samples[0], same.samples[0])
+    np.testing.assert_array_equal(same.samples[0], same.samples[1])
+    electronics["saturation_grouping_window_ns"] = 3.0
+    with pytest.raises(ValueError, match="cannot combine shared and gain-specific"):
+        simulate.compile_camera(model)
+
+
 def test_forced_readout_of_untriggered_telescope(camera):
     result = run(camera, photons(0), forced_readout_time=5.0)
     assert not result.triggered

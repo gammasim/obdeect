@@ -163,11 +163,33 @@ template <class Section> [[nodiscard]] CameraModel to_model(const Section &top) 
   e.analog_step = el.real("analog_step");
   e.trace_start = el.real("trace_start");
   e.trace_length = el.real("trace_length");
+  const auto grouping_window = [](const Section &section) {
+    constexpr auto key = "saturation_grouping_window_ns";
+    if (!section.has_value(key))
+      return 0.0;
+    const double width = section.real(key);
+    if (!(width > 0.0))
+      bad(section.where(key), "expected a finite number > 0");
+    return width;
+  };
+  e.saturation_grouping_window_ns = grouping_window(el);
   const std::size_t gains = el.count("gains");
   for (std::size_t g = 0; g < gains; ++g) {
     const Section gs = el.element("gains", g);
-    e.gains.push_back(GainChannel{gs.curve("pulse_shape"), gs.real("amplitude"),
-                                  gs.real("pedestal"), gs.real("noise"), gs.real("max_signal")});
+    GainChannel channel{gs.curve("pulse_shape"), gs.real("amplitude"), gs.real("pedestal"),
+                        gs.real("noise"), gs.real("max_signal")};
+    channel.saturation_grouping_window_ns = grouping_window(gs);
+    if (gs.has_value("response_templates")) {
+      const std::size_t templates = gs.count("response_templates");
+      if (templates < 2)
+        bad(gs.where("response_templates"), "expected at least two templates");
+      for (std::size_t r = 0; r < templates; ++r) {
+        const Section rs = gs.element("response_templates", r);
+        channel.response_templates.push_back(
+            ResponseTemplate{rs.real("intensity"), rs.curve("pulse_shape")});
+      }
+    }
+    e.gains.push_back(std::move(channel));
   }
   // Optional AC coupling (docs/camera/model.md, electronics); absent = decoupled.
   if (el.has_value("fadc_ac_coupled"))
