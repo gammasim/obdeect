@@ -5,6 +5,13 @@ Changes that matter to users of obdeect. All components are released together wi
 
 <!-- towncrier release notes start -->
 
+## [v0.21.0] - 2027-01-01
+
+### Added
+
+- Write pedestal events to EventIO and allow pedestal-only runs. (#179)
+
+
 ## [v0.20.1] - 2026-12-28
 
 ### Fixed
